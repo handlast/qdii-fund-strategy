@@ -200,9 +200,12 @@ def compute_t_signal(
 
     # ── 止盈 ──────────────────────────────────────────────────────────────
     if pnl_pct >= T_TAKE_PROFIT_PCT and total_shares > MIN_PROTECT_SHARES:
-        # 卖出盈利部分的一半
+        # 先尝试卖出盈利部分的一半；若不够最低卖出额则卖出全部盈利部分
         profit_shares = unrealized_pnl / current_nav / 2
         sell_shares = min(profit_shares, total_shares - MIN_PROTECT_SHARES)
+        if sell_shares * current_nav < T_MIN_SELL_AMOUNT:
+            profit_shares = unrealized_pnl / current_nav
+            sell_shares = min(profit_shares, total_shares - MIN_PROTECT_SHARES)
         sell_amount = sell_shares * current_nav
         if sell_amount >= T_MIN_SELL_AMOUNT:
             fee = calc_sell_fee(pd.DataFrame([{"date": datetime.now(), "action": "买入", "shares": total_shares, "nav": avg_cost}]),
@@ -258,7 +261,7 @@ def record_trade(
 ) -> None:
     ledger = load_ledger(fund_code)
     new_row = pd.DataFrame([{
-        "date": trade_date,
+        "date": pd.Timestamp(trade_date),
         "action": action,
         "amount": round(amount, 2),
         "nav": round(nav, 6),
