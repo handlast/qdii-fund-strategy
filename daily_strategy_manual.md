@@ -1,8 +1,8 @@
-# fund_dca_backtest.py 说明书
+# QDII 基金动态定投系统说明书
 
-## 1. 这个脚本是做什么的
+## 1. 系统概述
 
-`fund_dca_backtest.py` 是一个基金定投回测和每日建议生成脚本。
+`daily_strategy.py` 是核心策略引擎，负责基金定投回测和每日建议生成。系统还包括做T策略（`position_tracker.py`）、选基（`fund_screener.py`）、组合汇总（`portfolio.py`）、结汇跟踪（`fx_tracker.py`）等模块。
 
 它的目标不是“预测涨跌”，而是：
 
@@ -346,13 +346,25 @@
 - `portfolio_today_recommendation.csv`  
   两只基金的组合调度汇总
 
+做T策略输出（`position_tracker.py`）：
+
+- `data/positions/{fund_code}_ledger.csv`  
+  持仓交易账本（每笔买入/卖出记录）
+- `data/positions/{fund_code}_position.csv`  
+  当前持仓快照
+- `results/{fund_code}_t_recommendation.csv`  
+  最新做T建议
+- `results/{fund_code}_position_history.csv`  
+  持仓历史明细
+
 ## 11. 每天你应该看什么
 
-最直接看这三个：
+最直接看这几个：
 
 1. `results/yfd_global_growth_c_012922_today_buy_amount.csv`
 2. `results/guofu_global_tech_021842_today_buy_amount.csv`
 3. `results/portfolio_today_recommendation.csv`
+4. `results/021842_t_recommendation.csv`（做T建议）
 
 你要重点看这些列：
 
@@ -367,17 +379,33 @@
 
 ## 12. 当前这个项目的运行方式
 
+### 12.1 每日定投流程
+
 三个 bat：
 
-- `run_yfd_012922.bat`
-- `run_guofu_021842.bat`
-- `run_portfolio_daily.bat`
+- `run_yfd_012922.bat` — 单独跑易方达
+- `run_guofu_021842.bat` — 单独跑国富
+- `run_portfolio_daily.bat` — 组合汇总
 
-它们分别负责：
+### 12.2 做T策略（不限额基金）
 
-- 单独跑易方达
-- 单独跑国富
-- 组合汇总
+`position_tracker.py` 用于国富等限额较高的基金，执行低买高卖的做T操作：
+
+```bash
+# 查看建议（不记录）
+python position_tracker.py --fund 021842 --score 32.5 --nav 7.85
+
+# 实际执行交易
+python position_tracker.py --fund 021842 --score 32.5 --nav 7.85 --execute
+```
+
+做T逻辑：
+- 评分 < 35：低位加仓
+- 评分 > 65：高估减仓 30%
+- 浮盈 > 8%：止盈卖出一半
+- 浮亏 > 12%：止损清仓
+
+持仓账本存在 `data/positions/{fund_code}_ledger.csv`，自动记录每笔交易和手续费（FIFO 法计算赎回费率）。
 
 ## 13. 你可以把它理解成什么
 
@@ -460,11 +488,34 @@ run_portfolio_daily.bat
   +--> run_guofu_021842.bat
   |       再跑国富，辅仓
   |
-  +--> portfolio_daily_summary.py
+  +--> portfolio.py
           汇总两只基金今日建议
 ```
 
-### 14.3 寻优流程
+### 14.3 做T策略流程
+
+```text
+position_tracker.py --fund 021842 --score X --nav Y
+  |
+  v
+加载持仓账本 (data/positions/021842_ledger.csv)
+  |
+  v
+计算当前持仓：份额、成本、均价
+  |
+  v
+判断信号：
+  - 浮亏 > 12%  → 止损清仓
+  - 浮盈 > 8%   → 止盈卖出一半
+  - 评分 > 65   → 高估减仓 30%
+  - 评分 < 35   → 低位加仓
+  - 其他        → 持有不动
+  |
+  v
+输出建议 (dry-run) 或记录交易 (--execute)
+```
+
+### 14.4 寻优流程
 
 ```text
 开启 --optimize
