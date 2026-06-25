@@ -1,0 +1,30 @@
+# Data cache
+data/
+results/
+
+# Local libraries
+_libs/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Claude Code
+.claude/
+.codegraph/
+.cursor/
+.gemini/
+.mcp.json
