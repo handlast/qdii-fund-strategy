@@ -34,6 +34,10 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 
+_ROOT = Path(__file__).resolve().parent.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
 from core.config import (
     ROOT, LOCAL_LIBS, DATA_DIR, RESULTS_DIR,
     LOCAL_VALUATION_CSV, LOCAL_BREADTH_CSV,

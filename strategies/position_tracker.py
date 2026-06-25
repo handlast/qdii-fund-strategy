@@ -11,6 +11,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+_ROOT = Path(__file__).resolve().parent.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
 from core.config import DATA_DIR, FUND_CODE_TO_NAME, RESULTS_DIR
 from core.utils import write_csv
 

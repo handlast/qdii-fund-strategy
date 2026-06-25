@@ -20,6 +20,10 @@ import sys
 import numpy as np
 import pandas as pd
 
+_ROOT = Path(__file__).resolve().parent.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
 from core.config import RESULTS_DIR
 from core.utils import (
     cached_df,
