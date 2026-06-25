@@ -13,8 +13,8 @@ import math
 import sys
 from pathlib import Path
 
-from config import FUNDS, RESULTS_DIR
-from utils import parse_float, amount_text, read_last_row, read_rows
+from core.config import FUNDS, RESULTS_DIR
+from core.utils import parse_float, amount_text, read_last_row, read_rows
 
 
 try:

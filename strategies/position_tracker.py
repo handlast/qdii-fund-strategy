@@ -11,8 +11,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from config import DATA_DIR, FUND_CODE_TO_NAME, RESULTS_DIR
-from utils import write_csv
+from core.config import DATA_DIR, FUND_CODE_TO_NAME, RESULTS_DIR
+from core.utils import write_csv
 
 POSITIONS_DIR = DATA_DIR / "positions"
 POSITIONS_DIR.mkdir(parents=True, exist_ok=True)

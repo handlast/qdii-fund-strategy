@@ -34,7 +34,7 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 
-from config import (
+from core.config import (
     ROOT, LOCAL_LIBS, DATA_DIR, RESULTS_DIR,
     LOCAL_VALUATION_CSV, LOCAL_BREADTH_CSV,
     DEFAULT_DAILY_PURCHASE_LIMIT_OVERRIDES,
@@ -61,7 +61,7 @@ from config import (
     VIX_HISTORY_URL, VIX_CACHE_FILE, SHILLER_VALUATION_URL, SHILLER_CACHE_FILE,
     BacktestConfig, StrategySpec,
 )
-from utils import (
+from core.utils import (
     scale_clip, clean_score, weighted_score, rolling_percentile_low_is_good,
     rolling_zscore, first_available_series,
     relative_strength_index, average_true_range, on_balance_volume,

@@ -18,6 +18,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 LIB_DIR = BASE_DIR / "_libs"
 if LIB_DIR.exists():
     sys.path.insert(0, str(LIB_DIR))
+sys.path.insert(0, str(BASE_DIR))
 
 RESULTS_DIR = BASE_DIR / "results"
 FUNDS = [

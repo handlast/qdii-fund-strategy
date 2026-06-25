@@ -22,8 +22,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from config import ScreenerConfig, RESULTS_DIR
-from utils import (
+from core.config import ScreenerConfig, RESULTS_DIR
+from core.utils import (
     calc_risk_metrics,
     fetch_fund_name_list,
     fetch_fund_nav,

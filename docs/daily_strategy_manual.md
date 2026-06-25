@@ -2,7 +2,7 @@
 
 ## 1. 系统概述
 
-`daily_strategy.py` 是核心策略引擎，负责基金定投回测和每日建议生成。系统还包括做T策略（`position_tracker.py`）、选基（`fund_screener.py`）、组合汇总（`portfolio.py`）、结汇跟踪（`fx_tracker.py`）等模块。
+`strategies/daily_strategy.py` 是核心策略引擎，负责基金定投回测和每日建议生成。系统还包括做T策略（`strategies/position_tracker.py`）、选基（`tools/fund_screener.py`）、组合汇总（`portfolio.py`）、结汇跟踪（`tools/fx_tracker.py`）等模块。共享配置在 `core/config.py`，工具函数在 `core/utils.py`。
 
 它的目标不是“预测涨跌”，而是：
 

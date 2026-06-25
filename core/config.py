@@ -8,7 +8,7 @@ from pathlib import Path
 
 # ── 路径 ──────────────────────────────────────────────────────────────────────
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 LOCAL_LIBS = ROOT / "_libs"
 DATA_DIR = ROOT / "data"
 RESULTS_DIR = ROOT / "results"

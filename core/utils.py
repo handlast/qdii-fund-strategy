@@ -19,7 +19,7 @@ from typing import Callable, Iterable
 import numpy as np
 import pandas as pd
 
-from config import (
+from core.config import (
     CACHE_DIR,
     CACHE_TTL_HOURS,
     CACHE_TTL_NAV_HOURS,
