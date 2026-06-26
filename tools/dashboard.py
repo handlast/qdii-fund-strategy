@@ -194,6 +194,64 @@ def api_smart_money() -> dict:
     }
 
 
+def api_news() -> dict:
+    """新闻/研报信号面板：从 SQLite 读取。"""
+    from core.db import load_news_aggregate, load_news_latest, DB_PATH
+    from datetime import timedelta
+
+    today = date.today().isoformat()
+    agg = load_news_aggregate(today)
+
+    # 如果今天没数据，找最近一天有数据的
+    if not agg:
+        if DB_PATH.exists():
+            with get_connection() as conn:
+                row = conn.execute(
+                    "SELECT DISTINCT news_date FROM news_items ORDER BY news_date DESC LIMIT 1"
+                ).fetchone()
+                if row:
+                    agg = load_news_aggregate(row[0])
+
+    # 最新几条新闻
+    recent_df = load_news_latest(days=1)
+    recent_items = []
+    if not recent_df.empty:
+        for _, r in recent_df.head(10).iterrows():
+            recent_items.append({
+                "source": str(r.get("source", "")),
+                "title": str(r.get("title", ""))[:80],
+                "sentiment": int(r.get("sentiment", 0)),
+                "sectors": str(r.get("sectors", "")),
+            })
+
+    # 周报（从 JSON 文件读）
+    weekly_dir = DATA_DIR / "news" / "weekly"
+    latest_weekly = None
+    if weekly_dir.exists():
+        weekly_files = sorted(weekly_dir.glob("*.json"), reverse=True)
+        if weekly_files:
+            latest_weekly = json.loads(weekly_files[0].read_text(encoding="utf-8"))
+
+    return {
+        "daily": agg,
+        "recent_items": recent_items,
+        "weekly": latest_weekly,
+    }
+
+
+def api_run_news() -> dict:
+    """运行 news_pipeline daily，返回结果摘要。"""
+    from tools.news_pipeline import run_daily
+    try:
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            run_daily()
+        return {"ok": True, "output": buf.getvalue()}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
 def api_system_status() -> dict:
     """系统状态概览。"""
     init_db()
@@ -441,6 +499,22 @@ HTML = r"""<!DOCTYPE html>
       <thead><tr><th>基金</th><th>溢价</th><th>防御等级</th><th>说明</th></tr></thead>
       <tbody id="premiumBody"></tbody>
     </table>
+  </div>
+
+  <!-- 新闻/研报信号 -->
+  <div class="card full-width">
+    <h2>新闻/研报信号</h2>
+    <div class="stat-row" id="newsStats">
+      <div class="stat"><div class="label">今日情绪</div><div class="value" id="newsSentiment">--</div></div>
+      <div class="stat"><div class="label">新闻条数</div><div class="value" id="newsCount">--</div></div>
+      <div class="stat"><div class="label">多/空信号</div><div class="value" id="newsBullBear">--</div></div>
+    </div>
+    <div id="newsSectors" style="font-size:13px;color:var(--muted);margin-top:8px"></div>
+    <div id="newsStocks" style="font-size:13px;color:var(--muted);margin-top:4px"></div>
+    <div id="newsWeekly" style="font-size:13px;margin-top:12px;padding:8px;background:var(--bg);border-radius:6px"></div>
+    <div style="margin-top:8px;text-align:right">
+      <button onclick="runNewsDaily()" style="padding:4px 12px;font-size:12px;cursor:pointer">拉取今日新闻</button>
+    </div>
   </div>
 
   <!-- 系统状态 -->
@@ -705,7 +779,7 @@ async function refreshData() {
   try {
     await fetchJSON('/api/refresh-nav');
   } catch(e) { /* 忽略刷新失败 */ }
-  await Promise.all([loadPositions(), loadTrades(), loadSystem(), loadChart(), loadSmartMoney()]);
+  await Promise.all([loadPositions(), loadTrades(), loadSystem(), loadChart(), loadSmartMoney(), loadNews()]);
   btn.disabled = false;
   btn.textContent = '刷新数据';
 }
@@ -747,6 +821,71 @@ async function loadSmartMoney() {
   } catch(e) {
     document.getElementById('xlyDetail').textContent = '加载失败: ' + e.message;
   }
+}
+
+async function loadNews() {
+  try {
+    const data = await fetchJSON('/api/news');
+    const d = data.daily;
+    if (d && d.item_count > 0) {
+      const sentEl = document.getElementById('newsSentiment');
+      sentEl.textContent = (d.total_sentiment >= 0 ? '+' : '') + d.total_sentiment;
+      sentEl.className = 'value ' + (d.total_sentiment >= 0 ? 'positive' : 'negative');
+      document.getElementById('newsCount').textContent = d.item_count + '条';
+      const bb = document.getElementById('newsBullBear');
+      bb.innerHTML = '<span style="color:var(--green)">多' + d.bullish_total + '</span> / <span style="color:var(--red)">空' + d.bearish_total + '</span>';
+      const sectors = Object.entries(d.top_sectors || {}).filter(([k,v]) => v !== 0);
+      document.getElementById('newsSectors').textContent = sectors.length ? '板块: ' + sectors.map(([k,v]) => k + '(' + (v>0?'+':'') + v + ')').join(', ') : '无明确板块信号';
+      const stocks = Object.entries(d.top_stocks || {}).slice(0, 5);
+      let stockText = stocks.length ? '热股: ' + stocks.map(([k,v]) => k + '(' + v + ')').join(', ') : '';
+      // 研报信息
+      const rr = d.report_ratings || {};
+      const rc = d.report_count || 0;
+      if (rc > 0) {
+        const rrText = Object.entries(rr).map(([k,v]) => k + v).join(' ');
+        stockText += '<br><b>研报' + rc + '份:</b> ' + rrText;
+        const rs = Object.entries(d.report_stocks || {}).slice(0, 5);
+        if (rs.length) stockText += ' | 覆盖: ' + rs.map(([k,v]) => k + '(' + v + ')').join(', ');
+      }
+      document.getElementById('newsStocks').innerHTML = stockText;
+    } else {
+      document.getElementById('newsSentiment').textContent = '无数据';
+      document.getElementById('newsCount').textContent = '--';
+    }
+    // 最新新闻条目
+    const items = data.recent_items || [];
+    if (items.length) {
+      const listHtml = items.map(it => {
+        const c = it.sentiment > 0 ? 'var(--green)' : it.sentiment < 0 ? 'var(--red)' : 'var(--muted)';
+        return '<div style="font-size:12px;padding:2px 0;color:' + c + '">[' + it.source + '] ' + it.title + '</div>';
+      }).join('');
+      document.getElementById('newsStocks').innerHTML += '<div style="margin-top:8px;max-height:120px;overflow:auto">' + listHtml + '</div>';
+    }
+    // 周报
+    const w = data.weekly;
+    if (w && w.summary) {
+      document.getElementById('newsWeekly').innerHTML = '<b>' + w.week_id + '</b>: ' + w.summary.replace(/\n/g, '<br>');
+    } else {
+      document.getElementById('newsWeekly').textContent = '暂无周报数据';
+    }
+  } catch(e) {
+    document.getElementById('newsSentiment').textContent = '加载失败';
+  }
+}
+
+async function runNewsDaily() {
+  const btn = event.target;
+  btn.disabled = true;
+  btn.textContent = '拉取中...';
+  try {
+    const r = await fetch('/api/news/run');
+    const data = await r.json();
+    btn.textContent = '完成';
+    loadNews();
+  } catch(e) {
+    btn.textContent = '失败: ' + e.message;
+  }
+  setTimeout(() => { btn.disabled = false; btn.textContent = '拉取今日新闻'; }, 3000);
 }
 
 async function acceptAction(fundCode, btn) {
@@ -805,6 +944,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._respond_json(api_market_summary())
             elif path == "/api/smart-money":
                 self._respond_json(api_smart_money())
+            elif path == "/api/news":
+                self._respond_json(api_news())
+            elif path == "/api/news/run":
+                self._respond_json(api_run_news())
             elif path == "/api/system":
                 self._respond_json(api_system_status())
             elif path == "/api/run/daily":

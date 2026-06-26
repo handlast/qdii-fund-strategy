@@ -686,16 +686,40 @@ def check_blacklist_veto(fund_code: str, holdings: list[str]) -> tuple[bool, str
     return False, ""
 
 
+def _rule_purity_check(fund_type: str, fund_name: str, holdings: list[str]) -> tuple[bool, str]:
+    """规则化纯度检查：按基金类型判断持仓是否匹配。返回 (通过, 原因)。"""
+    if not holdings:
+        return True, "无持仓数据，放行"
+    ft = (fund_type + " " + fund_name).lower()
+    # 指数型：纯跟踪，无风格漂移风险
+    if any(k in ft for k in ("指数", "etf", "被动", "index", "标普", "纳斯达克", "恒生", "日经", "msci")):
+        return True, "指数型"
+    # 主题型：检查持仓是否含主题关键词
+    theme_map = {
+        "科技": ("科技", "技术", "半导体", "芯片", "软件", "互联网", "AI", "云计算", "苹果", "微软", "谷歌", "英伟达", "台积电"),
+        "医药": ("医药", "生物", "医疗", "制药", "健康"),
+        "消费": ("消费", "零售", "食品", "饮料", "酒店", "餐饮"),
+        "新能源": ("新能源", "光伏", "锂", "电池", "风电", "储能"),
+        "金融": ("银行", "保险", "证券", "金融"),
+    }
+    for theme, keywords in theme_map.items():
+        if theme in ft:
+            match_count = sum(1 for h in holdings if any(k in str(h) for k in keywords))
+            ratio = match_count / len(holdings) if holdings else 0
+            if ratio < 0.2:
+                return False, f"主题型({theme})持仓匹配{ratio:.0%}偏低"
+            return True, f"主题型({theme})匹配{ratio:.0%}"
+    # 主动型：有持仓就放行（XLY/SSF 共振另行加分）
+    return True, "主动型"
+
+
 def check_purity_batch(funds: pd.DataFrame) -> tuple[list[str], dict[str, tuple[int, list[str]]]]:
-    """批量 LLM 持仓纯度检查 + 影子匹配。返回 (通过的基金代码, {基金代码: (匹配数, 匹配详情)})。"""
+    """规则化持仓纯度检查 + 影子匹配。返回 (通过的基金代码, {基金代码: (匹配数, 匹配详情)})。"""
     if funds.empty:
         return [], {}
 
-    # 收集每只基金的持仓 + 影子匹配 + 经理重要性 + 黑名单前置检查
-    lines: list[str] = []
     fund_codes: list[str] = []
     shadow_scores: dict[str, tuple[int, list[str]]] = {}
-    blacklist_vetoed: list[str] = []
     for _, row in funds.iterrows():
         code = str(row["fund_code"])
         name = str(row["fund_name"])
@@ -706,62 +730,22 @@ def check_purity_batch(funds: pd.DataFrame) -> tuple[list[str], dict[str, tuple[
         vetoed, veto_reason = check_blacklist_veto(code, holdings)
         if vetoed:
             print(f"    ❌ {code} {name} 被黑名单否决: {veto_reason}")
-            blacklist_vetoed.append(code)
+            continue
+
+        # 规则纯度检查
+        passed, reason = _rule_purity_check(fund_type, name, holdings)
+        if not passed:
+            print(f"    ❌ {code} {name} 风格漂移: {reason}")
             continue
 
         score, matched = shadow_match_score(holdings)
         shadow_scores[code] = (score, matched)
         mgr_weight, mgr_tag = classify_manager_importance(fund_type, name)
-        if not holdings:
-            lines.append(f"{code}|{name}|{fund_type}|{mgr_tag}(经理权重{mgr_weight:.0%})|持仓数据缺失|XLY重合:0")
-        else:
-            lines.append(f"{code}|{name}|{fund_type}|{mgr_tag}(经理权重{mgr_weight:.0%})|{','.join(holdings)}|XLY重合:{score}")
+        xly_tag = f" XLY重合:{score}" if score > 0 else ""
+        print(f"    ✓ {code} {name} [{mgr_tag}]{xly_tag} {reason}")
         fund_codes.append(code)
 
-    system = """你是基金风格分析师，同时精通全球可选消费赛道。
-任务：对每只基金同时做三件事：
-1. 纯度检查：前十大重仓股是否与基金宣称的投资主题匹配（纯度<70%判风格漂移）
-2. 影子匹配：重仓股中是否有美股可选消费龙头。XLY重合>=2的基金是"天选之基"，不应轻易剔除。
-3. 基金经理重要性（按类型分档）：
-   - 主动型(经理权重80%+): 经理任期、回撤控制力是核心，任期<3年需谨慎
-   - 主题型(经理权重40%): 赛道趋势>个人能力，重在选股微雕
-   - 指数型(经理权重≈0): 纯工具，只看跟踪误差和费率
-
-XLY可选消费龙头参考：亚马逊、特斯拉、家得宝、麦当劳、耐克、Booking、星巴克、希尔顿、万豪、Uber、达美航空、福特、通用汽车"""
-
-    user = """格式：基金代码|基金名称|基金类型|经理权重|前十大重仓股|XLY重合数
-请逐只评估。即使XLY重合低，只要纯度合格也应保留。主动型基金重点审查经理任期和回撤控制。
-
-严格输出格式（每只基金一行，不要任何其他文字）：
-基金代码|【保留】
-或
-基金代码|【剔除】
-
-""" + "\n".join(lines)
-
-    try:
-        response = llm_chat(system=system, user=user, temperature=0.1)
-    except Exception as exc:
-        print(f"  ⚠ LLM 纯度检查失败: {exc}，跳过纯度过滤")
-        return fund_codes, shadow_scores
-
-    # 解析输出
-    passed: list[str] = []
-    for line in response.strip().split("\n"):
-        line = line.strip()
-        if "|" not in line:
-            continue
-        parts = line.split("|", 1)
-        if len(parts) != 2:
-            continue
-        code = parts[0].strip().zfill(6)
-        signal = parts[1].strip()
-        if signal == "【保留】":
-            passed.append(code)
-        elif signal == "【剔除】":
-            print(f"    ❌ {code} 被判定风格漂移，剔除")
-
-    return passed, shadow_scores
+    return fund_codes, shadow_scores
 
 
 # ══════════════════════════════════════════════════════════════════════════════

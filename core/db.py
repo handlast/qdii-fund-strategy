@@ -96,6 +96,33 @@ FACTORS_INDEX_DDL = """
 CREATE INDEX IF NOT EXISTS idx_factors_fund_date ON daily_factors(fund_code, snapshot_date)
 """
 
+NEWS_ITEMS_DDL = """
+CREATE TABLE IF NOT EXISTS news_items (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    news_date       TEXT    NOT NULL,
+    source          TEXT    NOT NULL,
+    tag             TEXT    DEFAULT '',
+    title           TEXT    NOT NULL,
+    url             TEXT    DEFAULT '',
+    sentiment       INTEGER DEFAULT 0,
+    bullish_count   INTEGER DEFAULT 0,
+    bearish_count   INTEGER DEFAULT 0,
+    sectors         TEXT    DEFAULT '',
+    stock_codes     TEXT    DEFAULT '',
+    importance      INTEGER DEFAULT 0,
+    rating          TEXT    DEFAULT '',
+    broker          TEXT    DEFAULT '',
+    created_at      TEXT    DEFAULT (datetime('now')),
+    UNIQUE(news_date, source, title)
+)
+"""
+
+NEWS_INDEX_DDL = """
+CREATE INDEX IF NOT EXISTS idx_news_date ON news_items(news_date)
+CREATE INDEX IF NOT EXISTS idx_news_source ON news_items(source)
+CREATE INDEX IF NOT EXISTS idx_news_sentiment ON news_items(sentiment)
+"""
+
 
 def get_connection() -> sqlite3.Connection:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -112,6 +139,11 @@ def init_db() -> None:
         conn.execute(SNAPSHOTS_INDEX_DDL)
         conn.execute(FACTORS_DDL)
         conn.execute(FACTORS_INDEX_DDL)
+        conn.execute(NEWS_ITEMS_DDL)
+        for ddl in NEWS_INDEX_DDL.strip().split("\n"):
+            ddl = ddl.strip()
+            if ddl:
+                conn.execute(ddl)
         # 迁移：新增列（已存在则忽略）
         for alter in (
             "ALTER TABLE daily_factors ADD COLUMN ssf_sentiment_score REAL DEFAULT 50",
@@ -403,3 +435,171 @@ def load_daily_factors(fund_code: str, days: int = 30) -> pd.DataFrame:
         return df
     df["snapshot_date"] = pd.to_datetime(df["snapshot_date"])
     return df.sort_values("snapshot_date").reset_index(drop=True)
+
+
+# ── 新闻/研报 ────────────────────────────────────────────────────────────────
+
+def insert_news_item(
+    news_date: str,
+    source: str,
+    title: str,
+    tag: str = "",
+    url: str = "",
+    sentiment: int = 0,
+    bullish_count: int = 0,
+    bearish_count: int = 0,
+    sectors: str = "",
+    stock_codes: str = "",
+    importance: int = 0,
+    rating: str = "",
+    broker: str = "",
+) -> bool:
+    """插入新闻条目。重复则跳过。"""
+    with get_connection() as conn:
+        try:
+            conn.execute(
+                "INSERT INTO news_items "
+                "(news_date, source, tag, title, url, sentiment, bullish_count, bearish_count, "
+                "sectors, stock_codes, importance, rating, broker) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (str(news_date), str(source), str(tag), str(title[:200]), str(url),
+                 int(sentiment), int(bullish_count), int(bearish_count),
+                 str(sectors), str(stock_codes), int(importance), str(rating), str(broker)),
+            )
+            return True
+        except sqlite3.IntegrityError:
+            return False
+
+
+def insert_news_batch(items: list[dict]) -> int:
+    """批量插入新闻条目。同日数据先删后插，保证不重复。"""
+    if not items:
+        return 0
+    news_date = items[0].get("news_date", "")
+    if not news_date:
+        return 0
+    # 删除当天旧数据
+    with get_connection() as conn:
+        conn.execute("DELETE FROM news_items WHERE news_date = ?", (str(news_date),))
+    # 全量插入
+    count = 0
+    for it in items:
+        # stock_codes: 合并列表和单个 stock_code
+        codes = list(it.get("stock_codes", []))
+        sc = it.get("stock_code", "")
+        if sc and sc not in codes:
+            codes.append(sc)
+        if insert_news_item(
+            news_date=it.get("news_date", ""),
+            source=it.get("source", ""),
+            title=it.get("title", ""),
+            tag=it.get("tag", ""),
+            url=it.get("url", ""),
+            sentiment=it.get("sentiment", 0),
+            bullish_count=it.get("bullish_count", 0),
+            bearish_count=it.get("bearish_count", 0),
+            sectors=",".join(it.get("sectors", [])),
+            stock_codes=",".join(codes),
+            importance=it.get("importance", 0),
+            rating=it.get("rating", ""),
+            broker=it.get("broker", ""),
+        ):
+            count += 1
+    return count
+
+
+def load_news_by_date(news_date: str) -> pd.DataFrame:
+    """读取指定日期全部新闻。"""
+    if not DB_PATH.exists():
+        return pd.DataFrame()
+    with get_connection() as conn:
+        return pd.read_sql_query(
+            "SELECT * FROM news_items WHERE news_date = ? ORDER BY id",
+            conn,
+            params=(news_date,),
+        )
+
+
+def load_news_latest(days: int = 7) -> pd.DataFrame:
+    """读取最近 N 天新闻。"""
+    if not DB_PATH.exists():
+        return pd.DataFrame()
+    with get_connection() as conn:
+        return pd.read_sql_query(
+            "SELECT * FROM news_items ORDER BY news_date DESC, id DESC LIMIT ?",
+            conn,
+            params=(days * 500,),
+        )
+
+
+def load_news_aggregate(news_date: str) -> dict:
+    """聚合指定日期的新闻信号。"""
+    if not DB_PATH.exists():
+        return {}
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) as cnt, "
+            "SUM(sentiment) as total_sentiment, "
+            "SUM(bullish_count) as bullish, "
+            "SUM(bearish_count) as bearish "
+            "FROM news_items WHERE news_date = ?",
+            (news_date,),
+        ).fetchone()
+        if not row or row[0] == 0:
+            return {}
+        # 板块统计
+        sector_rows = conn.execute(
+            "SELECT sectors, SUM(sentiment) as s FROM news_items "
+            "WHERE news_date = ? AND sectors != '' GROUP BY sectors ORDER BY s DESC",
+            (news_date,),
+        ).fetchall()
+        sector_scores: dict[str, int] = {}
+        for sr in sector_rows:
+            for sector in sr[0].split(","):
+                sector = sector.strip()
+                if sector:
+                    sector_scores[sector] = sector_scores.get(sector, 0) + int(sr[1])
+        # 热股统计
+        stock_rows = conn.execute(
+            "SELECT stock_codes, COUNT(*) as c FROM news_items "
+            "WHERE news_date = ? AND stock_codes != '' GROUP BY stock_codes ORDER BY c DESC LIMIT 10",
+            (news_date,),
+        ).fetchall()
+        stock_counts: dict[str, int] = {}
+        for sr in stock_rows:
+            for code in sr[0].split(","):
+                code = code.strip()
+                if code:
+                    stock_counts[code] = stock_counts.get(code, 0) + int(sr[1])
+        # 研报评级统计
+        report_rows = conn.execute(
+            "SELECT rating, COUNT(*) as c FROM news_items "
+            "WHERE news_date = ? AND source = '个股研报' AND rating != '' GROUP BY rating",
+            (news_date,),
+        ).fetchall()
+        report_ratings: dict[str, int] = {r[0]: r[1] for r in report_rows}
+        report_count = sum(report_ratings.values())
+        # 研报覆盖个股
+        report_stock_rows = conn.execute(
+            "SELECT stock_codes, COUNT(*) as c FROM news_items "
+            "WHERE news_date = ? AND source = '个股研报' AND stock_codes != '' "
+            "GROUP BY stock_codes ORDER BY c DESC LIMIT 10",
+            (news_date,),
+        ).fetchall()
+        report_stocks: dict[str, int] = {r[0]: r[1] for r in report_stock_rows}
+        # 研报情绪加分
+        bull_reports = sum(v for k, v in report_ratings.items() if any(r in k for r in ("买入", "增持", "推荐")))
+        bear_reports = sum(v for k, v in report_ratings.items() if any(r in k for r in ("减持", "卖出", "回避")))
+
+        return {
+            "date": news_date,
+            "item_count": row[0],
+            "total_sentiment": int(row[1] or 0),
+            "bullish_total": int(row[2] or 0) + bull_reports,
+            "bearish_total": int(row[3] or 0) + bear_reports,
+            "top_sectors": dict(sorted(sector_scores.items(), key=lambda x: -x[1])[:5]),
+            "top_stocks": dict(sorted(stock_counts.items(), key=lambda x: -x[1])[:10]),
+            "report_ratings": report_ratings,
+            "report_count": report_count,
+            "report_stocks": report_stocks,
+        }
