@@ -1846,6 +1846,16 @@ def main() -> None:
     fund_m60 = latest.get("momentum_60d", np.nan)
     premium = latest.get("qdii_premium_pct", np.nan)
 
+    # DXY 流动性冲击检测（领先指标）
+    dxy_close = latest.get("dxy_close", np.nan)
+    if len(df) >= 5 and pd.notna(dxy_close):
+        dxy_3d = dxy_close / df["dxy_close"].iloc[-4] - 1 if pd.notna(df["dxy_close"].iloc[-4]) else np.nan
+        dxy_5d = dxy_close / df["dxy_close"].iloc[-6] - 1 if len(df) >= 6 and pd.notna(df["dxy_close"].iloc[-6]) else np.nan
+        if pd.notna(dxy_3d) and dxy_3d >= 0.03:
+            divergence_warnings.append(f"⚠ DXY流动性冲击：美元指数3日暴拉{dxy_3d:.1%}（雷曼级信号）")
+        elif pd.notna(dxy_5d) and dxy_5d >= 0.05:
+            divergence_warnings.append(f"⚠ DXY流动性冲击：美元指数5日暴拉{dxy_5d:.1%}（极端信号）")
+
     # 科技 vs 大盘背离：QQQ/SPY 偏离 MA200 > 8% 且大盘在涨
     if pd.notna(qqq_spy_spread) and pd.notna(mkt_m60):
         if qqq_spy_spread < -0.08 and mkt_m60 > 0:

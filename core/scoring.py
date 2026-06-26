@@ -23,6 +23,7 @@ from core.config import (
     PANIC_ENTER_DRAWDOWN, PANIC_EXIT_DRAWDOWN,
     PANIC_ENTER_VIX, PANIC_EXIT_VIX,
     PANIC_ENTER_CREDIT_SPREAD, PANIC_EXIT_CREDIT_SPREAD,
+    DXY_SHOCK_3D_THRESHOLD, DXY_SHOCK_5D_THRESHOLD,
     STRONG_BULL_ENTER_DRAWDOWN, STRONG_BULL_EXIT_DRAWDOWN,
     STRONG_BULL_ENTER_MA200_DEVIATION, STRONG_BULL_EXIT_MA200_DEVIATION,
     STRONG_BULL_ENTER_VIX, STRONG_BULL_EXIT_VIX,
@@ -314,8 +315,14 @@ def classify_score_regime(
     ma200_deviation: pd.Series,
     vix_close: pd.Series,
     credit_spread: pd.Series,
+    dxy_change_3d: pd.Series | None = None,
+    dxy_change_5d: pd.Series | None = None,
 ) -> pd.Series:
-    """带滞回的市场状态机，避免临界阈值附近频繁切换权重。"""
+    """带滞回的市场状态机，避免临界阈值附近频繁切换权重。
+
+    DXY 冲击是领先指标：美元指数短期暴拉 = 全球美元流动性枯竭，
+    比 VIX/信用利差提前 1-2 天触发 panic。
+    """
     regimes: list[str] = []
     current = "normal"
 
@@ -324,11 +331,18 @@ def classify_score_regime(
         ma200_dev = ma200_deviation.loc[idx]
         vix = vix_close.loc[idx]
         credit = credit_spread.loc[idx]
+        dxy3 = dxy_change_3d.loc[idx] if dxy_change_3d is not None else np.nan
+        dxy5 = dxy_change_5d.loc[idx] if dxy_change_5d is not None else np.nan
 
+        dxy_shock = (
+            (pd.notna(dxy3) and dxy3 >= DXY_SHOCK_3D_THRESHOLD)
+            or (pd.notna(dxy5) and dxy5 >= DXY_SHOCK_5D_THRESHOLD)
+        )
         panic_enter = (
             (pd.notna(drawdown) and drawdown <= PANIC_ENTER_DRAWDOWN)
             or (pd.notna(vix) and vix >= PANIC_ENTER_VIX)
             or (pd.notna(credit) and credit >= PANIC_ENTER_CREDIT_SPREAD)
+            or dxy_shock
         )
         panic_exit = (
             (pd.isna(drawdown) or drawdown >= PANIC_EXIT_DRAWDOWN)
@@ -433,10 +447,17 @@ def compute_score(indicator_df: pd.DataFrame) -> pd.DataFrame:
     vix_close = pd.to_numeric(df.get("vix_close", pd.Series(np.nan, index=df.index)), errors="coerce")
     credit_spread = pd.to_numeric(df.get("hy_credit_spread", pd.Series(np.nan, index=df.index)), errors="coerce")
 
+    # DXY 短期冲击检测：美元指数暴力拉升 = 全球流动性枯竭（领先指标）
+    dxy = pd.to_numeric(df.get("dxy_close", pd.Series(np.nan, index=df.index)), errors="coerce")
+    dxy_change_3d = dxy.pct_change(3)
+    dxy_change_5d = dxy.pct_change(5)
+    dxy_shock = dxy_change_3d.ge(DXY_SHOCK_3D_THRESHOLD) | dxy_change_5d.ge(DXY_SHOCK_5D_THRESHOLD)
+
     panic_market = (
         market_drawdown.le(PANIC_ENTER_DRAWDOWN)
         | vix_close.ge(PANIC_ENTER_VIX)
         | credit_spread.ge(PANIC_ENTER_CREDIT_SPREAD)
+        | dxy_shock.fillna(False)
     )
     strong_bull_market = (
         market_drawdown.ge(STRONG_BULL_ENTER_DRAWDOWN)
@@ -448,7 +469,7 @@ def compute_score(indicator_df: pd.DataFrame) -> pd.DataFrame:
         [panic_market.fillna(False), strong_bull_market.fillna(False)],
         ["panic", "strong_bull"], default="normal",
     )
-    df["score_regime"] = classify_score_regime(market_drawdown, ma200_deviation, vix_close, credit_spread)
+    df["score_regime"] = classify_score_regime(market_drawdown, ma200_deviation, vix_close, credit_spread, dxy_change_3d, dxy_change_5d)
 
     regime_scores = {
         regime: score_from_component_weights(df, weights)
