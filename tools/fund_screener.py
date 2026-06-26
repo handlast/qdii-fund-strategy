@@ -45,11 +45,63 @@ except Exception:
     pass
 
 
+# ── 四宇宙分类 ────────────────────────────────────────────────────────────────
+
+UNIVERSE_KEYWORDS: dict[str, list[str]] = {
+    "偏股型": ["股票", "混合-偏股", "积极成长", "QDII-股票", "偏股"],
+    "偏债型": ["债券", "偏债", "固收", "QDII-债券"],
+    "混合型": ["混合", "灵活配置", "平衡"],
+    "均衡型": [],  # fallback
+}
+
+
+def classify_universe(fund_type: str, fund_name: str) -> str:
+    """根据基金类型和名称分流到四个宇宙之一。"""
+    ft = (fund_type + " " + fund_name).lower()
+    for universe, keywords in UNIVERSE_KEYWORDS.items():
+        if any(k in ft for k in keywords):
+            return universe
+    return "均衡型"
+
+
+# 四宇宙因子权重（Z-Score 宇宙隔离：同宇宙内排名，不跨宇宙比较）
+UNIVERSE_WEIGHTS: dict[str, dict[str, float]] = {
+    "偏股型": {
+        "w_sharpe": 0.25, "w_calmar": 0.15, "w_max_drawdown": 0.20, "w_annualized_return": 0.15,
+        "w_manager_tenure": 0.08, "w_manager_best_return": 0.04, "w_return_consistency": 0.03,
+        "w_company_reputation": 0.02, "w_fund_size": 0.03, "w_daily_limit": 0.02,
+        "w_concentration": 0.01, "w_fee": 0.01, "w_age": 0.01,
+    },
+    "偏债型": {
+        "w_sharpe": 0.15, "w_calmar": 0.10, "w_max_drawdown": 0.30, "w_annualized_return": 0.05,
+        "w_manager_tenure": 0.08, "w_manager_best_return": 0.02, "w_return_consistency": 0.02,
+        "w_company_reputation": 0.03, "w_fund_size": 0.10, "w_daily_limit": 0.05,
+        "w_concentration": 0.03, "w_fee": 0.05, "w_age": 0.02,
+    },
+    "混合型": {
+        "w_sharpe": 0.15, "w_calmar": 0.10, "w_max_drawdown": 0.15, "w_annualized_return": 0.10,
+        "w_manager_tenure": 0.15, "w_manager_best_return": 0.06, "w_return_consistency": 0.04,
+        "w_company_reputation": 0.05, "w_fund_size": 0.08, "w_daily_limit": 0.03,
+        "w_concentration": 0.04, "w_fee": 0.03, "w_age": 0.02,
+    },
+    "均衡型": {
+        "w_sharpe": 0.12, "w_calmar": 0.08, "w_max_drawdown": 0.12, "w_annualized_return": 0.10,
+        "w_manager_tenure": 0.10, "w_manager_best_return": 0.05, "w_return_consistency": 0.04,
+        "w_company_reputation": 0.05, "w_fund_size": 0.08, "w_daily_limit": 0.04,
+        "w_concentration": 0.08, "w_fee": 0.07, "w_age": 0.07,
+    },
+}
+
+
 def score_normalize(series: pd.Series, low: float, high: float, invert: bool = False) -> pd.Series:
     return scale_clip(series, low, high, invert)
 
 
-def build_scores(df: pd.DataFrame, cfg: ScreenerConfig) -> pd.DataFrame:
+def build_scores(df: pd.DataFrame, cfg: ScreenerConfig, weights: dict[str, float] | None = None) -> pd.DataFrame:
+    """计算因子得分。Z-Score 归一化仅在 df 内部排名（宇宙隔离）。
+
+    weights: 若传入则覆盖 cfg 中的默认权重，用于四宇宙差异化打分。
+    """
     out = df.copy()
     out["s_sharpe"] = score_normalize(out["sharpe"], 0.0, 2.0)
     out["s_calmar"] = score_normalize(out["calmar"], 0.0, 3.0)
@@ -58,12 +110,10 @@ def build_scores(df: pd.DataFrame, cfg: ScreenerConfig) -> pd.DataFrame:
     out["s_tenure"] = score_normalize(out["tenure_years"], 0.0, 10.0)
     out["s_best_ret"] = score_normalize(out["best_return_pct"], 0.0, 300.0)
 
-    # 回报一致性：最佳回报 / 从业年数，防"一个爆款吃十年"
     consistency = out["best_return_pct"] / out["tenure_years"].clip(lower=0.5)
     out["return_consistency"] = consistency
     out["s_consistency"] = score_normalize(consistency, 0.0, 80.0)
 
-    # 公司声誉：已在 run_screener 中计算并合并
     if "company_reputation" in out.columns:
         out["s_company"] = score_normalize(out["company_reputation"], 0.0, 100.0)
     else:
@@ -80,38 +130,44 @@ def build_scores(df: pd.DataFrame, cfg: ScreenerConfig) -> pd.DataFrame:
     limit = out["daily_limit"]
     out["s_limit"] = score_normalize(limit.fillna(100), 10, 1000)
 
-    # 基本面：行业集中度（越分散越好）
     if "top1_sector_pct" in out.columns:
         out["s_concentration"] = score_normalize(out["top1_sector_pct"], 30, 70, invert=True)
     else:
         out["s_concentration"] = pd.Series(50.0, index=out.index)
 
-    # 基本面：总费率（越低越好）
     if "total_fee" in out.columns:
         out["s_fee"] = score_normalize(out["total_fee"], 0.5, 2.5, invert=True)
     else:
         out["s_fee"] = pd.Series(50.0, index=out.index)
 
-    # 基本面：基金年龄（越老越稳）
     if "fund_age_years" in out.columns:
         out["s_age"] = score_normalize(out["fund_age_years"], 1.0, 10.0)
     else:
         out["s_age"] = pd.Series(50.0, index=out.index)
 
+    w = weights or {
+        "w_sharpe": cfg.w_sharpe, "w_calmar": cfg.w_calmar, "w_max_drawdown": cfg.w_max_drawdown,
+        "w_annualized_return": cfg.w_annualized_return, "w_manager_tenure": cfg.w_manager_tenure,
+        "w_manager_best_return": cfg.w_manager_best_return, "w_return_consistency": cfg.w_return_consistency,
+        "w_company_reputation": cfg.w_company_reputation, "w_fund_size": cfg.w_fund_size,
+        "w_daily_limit": cfg.w_daily_limit, "w_concentration": cfg.w_concentration,
+        "w_fee": cfg.w_fee, "w_age": cfg.w_age,
+    }
+
     out["total_score"] = (
-        out["s_sharpe"] * cfg.w_sharpe
-        + out["s_calmar"] * cfg.w_calmar
-        + out["s_max_dd"] * cfg.w_max_drawdown
-        + out["s_ann_ret"] * cfg.w_annualized_return
-        + out["s_tenure"] * cfg.w_manager_tenure
-        + out["s_best_ret"] * cfg.w_manager_best_return
-        + out["s_consistency"] * cfg.w_return_consistency
-        + out["s_company"] * cfg.w_company_reputation
-        + out["s_size"] * cfg.w_fund_size
-        + out["s_limit"] * cfg.w_daily_limit
-        + out["s_concentration"] * cfg.w_concentration
-        + out["s_fee"] * cfg.w_fee
-        + out["s_age"] * cfg.w_age
+        out["s_sharpe"] * w.get("w_sharpe", 0)
+        + out["s_calmar"] * w.get("w_calmar", 0)
+        + out["s_max_dd"] * w.get("w_max_drawdown", 0)
+        + out["s_ann_ret"] * w.get("w_annualized_return", 0)
+        + out["s_tenure"] * w.get("w_manager_tenure", 0)
+        + out["s_best_ret"] * w.get("w_manager_best_return", 0)
+        + out["s_consistency"] * w.get("w_return_consistency", 0)
+        + out["s_company"] * w.get("w_company_reputation", 0)
+        + out["s_size"] * w.get("w_fund_size", 0)
+        + out["s_limit"] * w.get("w_daily_limit", 0)
+        + out["s_concentration"] * w.get("w_concentration", 0)
+        + out["s_fee"] * w.get("w_fee", 0)
+        + out["s_age"] * w.get("w_age", 0)
     ).clip(0, 100)
 
     return out.sort_values("total_score", ascending=False).reset_index(drop=True)
@@ -127,7 +183,12 @@ def run_screener(cfg: ScreenerConfig) -> pd.DataFrame:
     qdii_list = qdii_list.rename(columns={cols[0]: "fund_code", cols[2]: "fund_name", cols[3]: "fund_type"})
     qdii_list["fund_code"] = qdii_list["fund_code"].astype(str).str.zfill(6)
     qdii_list = qdii_list[["fund_code", "fund_name", "fund_type"]].reset_index(drop=True)
+    qdii_list["universe"] = qdii_list.apply(
+        lambda r: classify_universe(str(r["fund_type"]), str(r["fund_name"])), axis=1
+    )
     print(f"   共 {len(qdii_list)} 只 QDII 基金")
+    for uv, cnt in qdii_list["universe"].value_counts().items():
+        print(f"     {uv}: {cnt} 只")
 
     if cfg.category_filter:
         qdii_list = qdii_list[qdii_list["fund_type"].str.contains(cfg.category_filter, na=False)]
@@ -291,11 +352,19 @@ def run_screener(cfg: ScreenerConfig) -> pd.DataFrame:
     result = merged.merge(risk_df, on="fund_code", how="left")
     result = result[result["sharpe"].notna() & result["max_drawdown"].notna()].copy()
     print(f"   有完整风险指标的基金：{len(result)} 只")
-    print(f"7/7 评分计算...")
+    print(f"7/7 评分计算（宇宙隔离 Z-Score）...")
 
-    result = build_scores(result, cfg)
+    # 按宇宙分组打分，Z-Score 仅在同宇宙内排名
+    universe_groups = []
+    for universe, group in result.groupby("universe", dropna=False):
+        uv_weights = UNIVERSE_WEIGHTS.get(universe, UNIVERSE_WEIGHTS["均衡型"])
+        scored = build_scores(group, cfg, weights=uv_weights)
+        universe_groups.append(scored)
+        print(f"   {universe}: {len(group)} 只, 最高分 {scored['total_score'].max():.1f}")
+    result = pd.concat(universe_groups, ignore_index=True)
+    result = result.sort_values("total_score", ascending=False).reset_index(drop=True)
     display_cols = [
-        "fund_code", "fund_name", "fund_type",
+        "fund_code", "fund_name", "fund_type", "universe",
         "sharpe", "calmar", "max_drawdown", "annualized_return", "annualized_vol", "sortino",
         "manager_name", "fund_company", "tenure_years", "best_return_pct", "return_consistency",
         "company_reputation", "aum_billion",
@@ -348,7 +417,7 @@ def main() -> None:
 
         print(
             f"\n#{rank:>2d}  {row.get('fund_name', '')}（{row.get('fund_code', '')}）  "
-            f"综合分 {row.get('total_score', 0):.1f}"
+            f"综合分 {row.get('total_score', 0):.1f}  [{row.get('universe', '')}]"
         )
         print(
             f"     类型: {row.get('fund_type', '')}  |  "

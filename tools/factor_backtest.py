@@ -311,7 +311,6 @@ def compute_regime_returns(
         if len(period_nav) < 10:
             continue
         ret = float(period_nav["nav"].iloc[-1]) / float(period_nav["nav"].iloc[0]) - 1
-        # 年化
         days = (period_nav["date"].iloc[-1] - period_nav["date"].iloc[0]).days
         if days > 0:
             ann_ret = (1 + ret) ** (365.0 / days) - 1
@@ -320,6 +319,40 @@ def compute_regime_returns(
         returns[code] = ann_ret
 
     return pd.Series(returns)
+
+
+def compute_portfolio_sharpe(
+    nav_data: dict[str, pd.DataFrame],
+    period: dict[str, object],
+    fund_codes: list[str],
+) -> float:
+    """计算等权组合在指定时期的 Sharpe 比率（年化）。"""
+    start = pd.Timestamp(period["start"])
+    end = pd.Timestamp(period["end"])
+
+    daily_rets_list: list[pd.Series] = []
+    for code in fund_codes:
+        if code not in nav_data:
+            continue
+        df = nav_data[code]
+        period_nav = df[(df["date"] >= start) & (df["date"] <= end)].copy()
+        if len(period_nav) < 10:
+            continue
+        dr = period_nav["nav"].pct_change().dropna()
+        dr.index = period_nav["date"].iloc[1:]
+        daily_rets_list.append(dr)
+
+    if not daily_rets_list:
+        return 0.0
+
+    # 等权组合日收益率
+    combined = pd.concat(daily_rets_list, axis=1).fillna(0)
+    portfolio_daily = combined.mean(axis=1)
+
+    if len(portfolio_daily) < 5 or portfolio_daily.std() == 0:
+        return 0.0
+
+    return float(portfolio_daily.mean() / portfolio_daily.std() * (252 ** 0.5))
 
 
 # ── 归一化工具 ────────────────────────────────────────────────────────────────
@@ -350,6 +383,8 @@ def backtest_fund_selection(
     fund_metrics: pd.DataFrame,
     returns: pd.Series,
     grid: list[dict[str, float]],
+    nav_data: dict[str, pd.DataFrame] | None = None,
+    period: dict[str, object] | None = None,
     top_n: int = 5,
 ) -> list[dict[str, object]]:
     """对给定权重网格做基金选择回测。"""
@@ -372,9 +407,11 @@ def backtest_fund_selection(
         top_funds = df.nlargest(top_n, "_score")["fund_code"].tolist()
         fund_rets = [returns.get(c, 0.0) for c in top_funds if c in returns.index]
         avg_ret = float(np.mean(fund_rets)) if fund_rets else 0.0
+        sharpe = compute_portfolio_sharpe(nav_data, period, top_funds) if nav_data and period else 0.0
         results.append({
             "weights": weights,
             "avg_return": avg_ret,
+            "sharpe": sharpe,
             "top_funds": top_funds,
         })
 
@@ -468,6 +505,8 @@ def backtest_scoring_weights(
     fund_metrics: pd.DataFrame,
     returns: pd.Series,
     macro_scores: dict[str, float] | None = None,
+    nav_data: dict[str, pd.DataFrame] | None = None,
+    period: dict[str, object] | None = None,
     n_combos: int = 720,
     top_n: int = 5,
     seed: int = 42,
@@ -495,9 +534,11 @@ def backtest_scoring_weights(
         top_funds = df.nlargest(top_n, "_score")["fund_code"].tolist()
         fund_rets = [returns.get(c, 0.0) for c in top_funds if c in returns.index]
         avg_ret = float(np.mean(fund_rets)) if fund_rets else 0.0
+        sharpe = compute_portfolio_sharpe(nav_data, period, top_funds) if nav_data and period else 0.0
         results.append({
             "weights": normed,
             "avg_return": avg_ret,
+            "sharpe": sharpe,
             "top_funds": top_funds,
         })
 
@@ -662,7 +703,8 @@ def print_regime_report(
         print(f"\n  ── {REGIME_NAMES[regime]} ──")
         for i, r in enumerate(top3, 1):
             w_str = " ".join(f"{k[:4]}={v:.0%}" for k, v in r["weights"].items())
-            print(f"    #{i} 收益={r['avg_return']:+.1%} | {w_str}")
+            sharpe_str = f"Sharpe={r['sharpe']:.2f}" if r.get('sharpe') else ""
+            print(f"    #{i} 收益={r['avg_return']:+.1%} {sharpe_str} | {w_str}")
         print(f"    最差: 收益={worst['avg_return']:+.1%}")
 
     # Phase 2: 16 因子
@@ -678,10 +720,10 @@ def print_regime_report(
 
         print(f"\n  ── {REGIME_NAMES[regime]} ──")
         for i, r in enumerate(top3, 1):
-            # 只显示权重 > 5% 的因子
             sig = {k: v for k, v in r["weights"].items() if v > 0.05}
             w_str = " ".join(f"{k[:8]}={v:.0%}" for k, v in sorted(sig.items(), key=lambda x: -x[1])[:6])
-            print(f"    #{i} 收益={r['avg_return']:+.1%} | {w_str} ...")
+            sharpe_str = f"Sharpe={r['sharpe']:.2f}" if r.get('sharpe') else ""
+            print(f"    #{i} 收益={r['avg_return']:+.1%} {sharpe_str} | {w_str} ...")
 
     # 对比
     print(f"\n{'='*80}")
@@ -786,12 +828,12 @@ def run_backtest(years: int = 10, sample_n: int = 50, apply: bool = False) -> No
         returns: pd.Series = data["returns"]
 
         # Phase 1: 5 因子
-        results = backtest_fund_selection(metrics, returns, fund_grid)
+        results = backtest_fund_selection(metrics, returns, fund_grid, nav_data=nav_data, period=p)
         fund_results_by_regime[regime].extend(results)
 
         # Phase 2: 16 因子（用真实宏观因子分）
         macro_scores = compute_macro_factor_scores(fred, p["start"])
-        results2 = backtest_scoring_weights(metrics, returns, macro_scores=macro_scores, n_combos=720)
+        results2 = backtest_scoring_weights(metrics, returns, macro_scores=macro_scores, nav_data=nav_data, period=p, n_combos=720)
         scoring_results_by_regime[regime].extend(results2)
 
     # 每个场景取最优（去重按 weights 排序）
@@ -829,7 +871,11 @@ def run_backtest(years: int = 10, sample_n: int = 50, apply: bool = False) -> No
         "run_time": datetime.now().isoformat(),
         "periods": periods,
         "best_fund_weights": {
-            r: {k: round(v, 4) for k, v in w.items()}
+            r: {
+                "weights": {k: round(v, 4) for k, v in w.items()},
+                "return": round(fund_results_by_regime[r][0]["avg_return"], 4),
+                "sharpe": round(fund_results_by_regime[r][0].get("sharpe", 0), 2),
+            }
             for r, w in ((regime, fund_results_by_regime[regime][0]["weights"])
                          for regime in fund_results_by_regime if fund_results_by_regime[regime])
         },

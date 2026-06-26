@@ -20,6 +20,7 @@ FACTOR_COLS = [
     "valuation_rate_score", "real_rate_score", "currency_score",
     "growth_relative_score", "market_width_score", "fund_premium_score",
     "ssf_sentiment_score", "qdii_purity_score",
+    "resonance_score", "xly_overlap_count", "ssf_overlap_count",
 ]
 MARKET_COLS = ["usdcny", "vix_close", "hy_credit_spread", "sp500_close", "dxy_close", "us10y_real_yield"]
 

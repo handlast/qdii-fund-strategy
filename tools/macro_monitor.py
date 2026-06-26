@@ -52,6 +52,9 @@ FRED_SERIES: dict[str, str] = {
     "BAMLH0A0HYM2": "高收益债利差(%)",
 }
 
+# 内存级动态黑名单 — 每日主流程启动时由 LLM 扫雷更新
+GLOBAL_STOCK_BLACKLIST: list[str] = []
+
 # XLY (Consumer Discretionary Select Sector SPDR) 前 20 大持仓
 # 来源：SPDR 官网季度再平衡，2025-Q4 数据
 # 尝试用 OpenBB 实时拉取，失败则回退此硬编码列表
@@ -257,7 +260,8 @@ def score_and_rank_funds(
             })
             continue
 
-        weights = get_dynamic_weights(mgr_tag, macro_data)
+        universe = str(row.get("universe", "均衡型"))
+        weights = get_dynamic_weights(mgr_tag, macro_data, universe=universe)
 
         # 拉净值算 Sharpe + 回撤
         nav_df = fetch_fund_nav(code, years=1)
@@ -340,15 +344,16 @@ DEFAULT_FACTOR_WEIGHTS: dict[str, float] = {
 def get_dynamic_weights(
     fund_type_tag: str,
     macro_data: dict[str, pd.DataFrame] | None = None,
+    universe: str = "均衡型",
 ) -> dict[str, float]:
-    """根据基金类型 + 宏观场景动态选择因子权重（场景回测自动生成）。
+    """根据基金类型 + 宏观场景 + 宇宙分类动态选择因子权重。
 
     场景分类:
       紧缩防御: VIX>25 或 DGS10>4.0% — 高波动/高利率，防守优先
       宽松进攻: VIX<20 且 DGS10<3.5% 且 DXY下行 — 低波动低利率弱美元
       常态震荡: 其他
 
-    权重来源: tools/factor_backtest.py 宏观场景回测
+    宇宙联动: 防御场景下，偏债型/均衡型获得回撤和规模加权。
     """
     # 基准权重（主题型固定）
     if fund_type_tag == "主题型":
@@ -384,6 +389,18 @@ def get_dynamic_weights(
     # 主题型不应用场景权重
     if fund_type_tag == "主题型":
         w = {"sharpe": 0.33, "mgr_tenure": 0.08, "fund_size": 0.17, "max_drawdown": 0.08, "manager_importance": 0.33}
+
+    # 宇宙联动：防御场景下偏债/均衡型加权回撤控制
+    if macro_data is not None and (vix > 25 or dgs10 > 4.0):
+        if universe == "偏债型":
+            w["max_drawdown"] = w.get("max_drawdown", 0.20) + 0.10
+            w["sharpe"] = w.get("sharpe", 0.20) - 0.05
+            w["manager_importance"] = w.get("manager_importance", 0.20) - 0.05
+        elif universe == "均衡型":
+            w["max_drawdown"] = w.get("max_drawdown", 0.20) + 0.05
+            w["fund_size"] = w.get("fund_size", 0.20) + 0.05
+            w["sharpe"] = w.get("sharpe", 0.20) - 0.05
+            w["mgr_tenure"] = w.get("mgr_tenure", 0.20) - 0.05
 
     total = sum(w.values())
     return {k: v / total for k, v in w.items()}
@@ -529,6 +546,60 @@ def ssf_overlap_score(fund_holdings: list[str]) -> tuple[int, list[str]]:
     return len(matched), matched
 
 
+def compute_quarter_decay() -> float:
+    """距离最近一次季报披露截止日的天数 → 衰减系数（0.2~1.0）。
+
+    季报披露截止日: 4/30, 8/31, 10/31, 1/31。
+    每超过 30 天衰减 20%，最低 0.2。
+    """
+    now = pd.Timestamp.now()
+    deadlines = []
+    for year in (now.year, now.year - 1):
+        for m, d in [(4, 30), (8, 31), (10, 31), (1, 31)]:
+            dl = pd.Timestamp(year=year, month=m, day=d)
+            if dl <= now:
+                deadlines.append(dl)
+    if not deadlines:
+        return 1.0
+    latest = max(deadlines)
+    days_since = (now - latest).days
+    return max(0.2, 1.0 - (days_since // 30) * 0.2)
+
+
+def build_golden_stock_pool() -> dict[str, object]:
+    """构建共振池：社保重仓前50 ∪ XLY 可选消费龙头。
+
+    返回 {"ssf": set, "xly": set, "intersection": set, "resonance_mode": bool}
+    """
+    from core.data_fetcher import fetch_ssf_stock_list
+
+    # 社保侧
+    try:
+        ssf_df = fetch_ssf_stock_list()
+        ssf_top = set(ssf_df.nlargest(50, "持股市值")["股票简称"].tolist()) if not ssf_df.empty else set()
+    except Exception:
+        ssf_top = set()
+
+    # XLY 侧（硬编码 + 实时尝试）
+    xly_names = set(XLY_TOP_HOLDINGS_FALLBACK)
+    try:
+        live = _get_xly_live_names()
+        if live:
+            xly_names |= live
+    except Exception:
+        pass
+
+    intersection = ssf_top & xly_names  # ponytail: A股社保与美股XLY天然不重叠，共振通过基金持仓间接发生
+    resonance_mode = len(intersection) > 0 or (len(ssf_top) > 0 and len(xly_names) > 0)
+
+    return {
+        "ssf": ssf_top,
+        "xly": xly_names,
+        "intersection": intersection,
+        "resonance_mode": resonance_mode,
+    }
+
+
 def premium_defense_level(premium_pct: float, fund_return_60d: float | None = None) -> tuple[str, str]:
     """溢价排雷：根据溢价水平和基金近期走势返回防御等级。
 
@@ -576,20 +647,68 @@ def classify_manager_importance(fund_type: str, fund_name: str) -> tuple[float, 
     return 0.8, "主动型"
 
 
+# ── LLM 扫雷 + 黑名单 ────────────────────────────────────────────────────────
+
+def scan_event_risks(research_text: str = "") -> list[str]:
+    """LLM 扫描研报/新闻，提取涉及反垄断、丑闻、暴雷的个股代码。"""
+    if not research_text:
+        return []
+    system = """你是风控分析师。从研报/新闻中提取涉及以下事件的个股标准代码：
+- 反垄断处罚
+- 严重丑闻（财务造假、高管犯罪）
+- 财务暴雷（大幅亏损、债务违约）
+- 重大诉讼
+
+输出格式（每行一个，只输出代码）：
+TSLA
+BA
+没有则输出空行。"""
+    try:
+        response = llm_chat(system=system, user=research_text, temperature=0.1)
+        codes = [line.strip() for line in response.strip().split("\n") if line.strip() and len(line.strip()) <= 10]
+        return codes
+    except Exception as exc:
+        print(f"  ⚠ 事件扫雷失败: {exc}")
+        return []
+
+
+def check_blacklist_veto(fund_code: str, holdings: list[str]) -> tuple[bool, str]:
+    """持仓穿透黑名单检查。返回 (是否否决, 原因)。"""
+    if not GLOBAL_STOCK_BLACKLIST or not holdings:
+        return False, ""
+    for h in holdings:
+        h_clean = str(h).strip()
+        if not h_clean:
+            continue
+        for black in GLOBAL_STOCK_BLACKLIST:
+            if black.upper() in h_clean.upper() or h_clean.upper() in black.upper():
+                return True, f"重仓股 {h_clean} 命中黑名单（{black}）"
+    return False, ""
+
+
 def check_purity_batch(funds: pd.DataFrame) -> tuple[list[str], dict[str, tuple[int, list[str]]]]:
     """批量 LLM 持仓纯度检查 + 影子匹配。返回 (通过的基金代码, {基金代码: (匹配数, 匹配详情)})。"""
     if funds.empty:
         return [], {}
 
-    # 收集每只基金的持仓 + 影子匹配 + 经理重要性
+    # 收集每只基金的持仓 + 影子匹配 + 经理重要性 + 黑名单前置检查
     lines: list[str] = []
     fund_codes: list[str] = []
     shadow_scores: dict[str, tuple[int, list[str]]] = {}
+    blacklist_vetoed: list[str] = []
     for _, row in funds.iterrows():
         code = str(row["fund_code"])
         name = str(row["fund_name"])
         fund_type = str(row.get("fund_type", ""))
         holdings = fetch_holdings(code)
+
+        # 黑名单一票否决
+        vetoed, veto_reason = check_blacklist_veto(code, holdings)
+        if vetoed:
+            print(f"    ❌ {code} {name} 被黑名单否决: {veto_reason}")
+            blacklist_vetoed.append(code)
+            continue
+
         score, matched = shadow_match_score(holdings)
         shadow_scores[code] = (score, matched)
         mgr_weight, mgr_tag = classify_manager_importance(fund_type, name)
@@ -1120,7 +1239,8 @@ def main() -> None:
         print(f"   最终候选: {len(fund_codes)} 只")
         for _, row in fund_df.iterrows():
             aum = row.get("aum_billion", 0)
-            print(f"     {row['fund_name']}({row['fund_code']}) 规模{aum:.1f}亿")
+            universe = row.get("universe", "")
+            print(f"     {row['fund_name']}({row['fund_code']}) 规模{aum:.1f}亿 [{universe}]")
 
     # ── Step 2: 持仓纯度检查 + 影子匹配 ─────────────────────────────────────
     shadow_scores: dict[str, tuple[int, list[str]]] = {}
@@ -1155,12 +1275,12 @@ def main() -> None:
     elif xly_signal["signal"] == "panic_outflow":
         print(f"    → 防御警告：海外资金撤离可选消费，即使信号为进攻也要谨慎")
 
-    # ② 社保国家队安全气囊
+    # ② 社保国家队安全气囊（含时间衰减）
+    quarter_decay = compute_quarter_decay()
+    print(f"    季报衰减系数: {quarter_decay:.2f}（距披露截止{(1-quarter_decay)/0.2*30:.0f}天）")
     ssf_overlap: dict[str, tuple[int, list[str]]] = {}
     for _, row in fund_df.iterrows():
         code = row["fund_code"]
-        # 用 shadow_match_score 的 holdings 或从 fund_data 获取
-        # 此处简化：用基金名称做关键词匹配
         holdings_names = []
         if code in shadow_scores:
             _, matched_detail = shadow_scores[code]
@@ -1172,7 +1292,9 @@ def main() -> None:
         print(f"  ② 社保国家队安全气囊:")
         for code, (count, stocks) in sorted(ssf_overlap.items(), key=lambda x: -x[1][0]):
             name = fund_df[fund_df["fund_code"] == code]["fund_name"].iloc[0] if code in fund_df["fund_code"].values else code
-            print(f"    ★ {name}({code}): 社保重合{count}只 — {', '.join(stocks[:3])}")
+            effective = int(count * quarter_decay)
+            decay_tag = f" (衰减后{effective})" if quarter_decay < 1.0 else ""
+            print(f"    ★ {name}({code}): [国家队重合:{count}]{decay_tag} — {', '.join(stocks[:3])}")
     else:
         print(f"  ② 社保重合: 无匹配（需基金持仓数据）")
 

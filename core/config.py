@@ -141,6 +141,9 @@ PANIC_SCORE_WEIGHTS: dict[str, float] = {
 VALUATION_ABSOLUTE_WEIGHT = 0.55
 VALUATION_RELATIVE_WINDOW = 756
 
+# 内存级动态黑名单 — 每日由 LLM 扫雷更新，持仓穿透一票否决
+GLOBAL_STOCK_BLACKLIST: list[str] = []
+
 
 # ── 市场状态阈值（带滞回） ────────────────────────────────────────────────────
 

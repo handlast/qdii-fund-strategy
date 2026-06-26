@@ -145,6 +145,55 @@ def api_market_summary() -> dict:
     }
 
 
+def api_smart_money() -> dict:
+    """聪明钱信号面板：XLY动量 + 社保重合 + 溢价排雷。"""
+    from tools.macro_monitor import xly_momentum_signal, ssf_overlap_score, premium_defense_level
+    import pandas as pd
+
+    # ① XLY 海外聪明钱
+    xly = xly_momentum_signal()
+
+    # ② 社保国家队重合（简化：用基金名称关键词做粗略匹配）
+    ssf_result: dict[str, object] = {"count": 0, "stocks": [], "detail": "无数据"}
+    try:
+        from core.data_fetcher import fetch_ssf_stock_list
+        ssf_df = fetch_ssf_stock_list()
+        if ssf_df is not None and not ssf_df.empty:
+            top50 = ssf_df.nlargest(50, "持股市值")
+            ssf_names = set(top50["股票简称"].dropna().tolist())
+            ssf_result = {
+                "count": len(ssf_names),
+                "stocks": sorted(ssf_names)[:10],
+                "detail": f"社保重仓前50：{len(ssf_names)}只股票",
+            }
+    except Exception as exc:
+        ssf_result["detail"] = f"获取失败: {exc}"
+
+    # ③ 溢价排雷（逐基金）
+    premiums: list[dict] = []
+    init_db()
+    for fund in FUNDS:
+        code = str(fund["code"])
+        name = str(fund["name"])
+        try:
+            from core.data_fetcher import fetch_qdii_premium_from_jsl
+            pdf = fetch_qdii_premium_from_jsl(code)
+            if pdf is not None and not pdf.empty:
+                latest = float(pdf["qdii_premium_pct"].iloc[-1])
+                level, desc = premium_defense_level(latest)
+                premiums.append({"code": code, "name": name, "premium": round(latest, 2), "level": level, "detail": desc})
+            else:
+                premiums.append({"code": code, "name": name, "premium": None, "level": "safe", "detail": "无溢价数据"})
+        except Exception:
+            premiums.append({"code": code, "name": name, "premium": None, "level": "safe", "detail": "获取失败"})
+
+    return {
+        "xly": xly,
+        "ssf": ssf_result,
+        "premiums": premiums,
+    }
+
+
 def api_system_status() -> dict:
     """系统状态概览。"""
     init_db()
@@ -205,6 +254,67 @@ def api_run_daily(fund_code: str | None = None) -> dict:
         })
 
     return {"results": results, "date": date.today().isoformat()}
+
+
+def api_accept_daily(fund_code: str) -> dict:
+    """接纳今日操作：执行做T策略（非 dry-run），写入 DB。"""
+    import pandas as pd
+    from strategies.position_tracker import run_t_strategy
+    init_db()
+
+    snap = get_latest_snapshot(fund_code)
+    if snap:
+        nav = float(snap["nav"])
+        score = float(snap["execution_score"])
+    else:
+        trades = load_all_trades()
+        ft = trades[trades["fund_code"] == fund_code] if not trades.empty else trades
+        nav = float(ft.iloc[-1]["nav"]) if not ft.empty else 1.0
+        score = 50.0
+
+    signal = run_t_strategy(
+        fund_code=fund_code,
+        execution_score=score,
+        current_nav=nav,
+        dry_run=False,
+    )
+    action = signal.get("t_action", "持有")
+    return {
+        "fund_code": fund_code,
+        "action": action,
+        "amount": float(signal.get("t_amount", 0)),
+        "reason": signal.get("t_reason", ""),
+        "accepted": action != "持有",
+    }
+
+
+def api_refresh_nav() -> dict:
+    """拉取最新基金净值并更新快照，使收益率实时。"""
+    from core.data_fetcher import fetch_fund_nav_from_akshare
+    from strategies.snapshot import record_snapshot_from_signal
+    init_db()
+
+    updated = []
+    for fund in FUNDS:
+        code = str(fund["code"])
+        try:
+            df = fetch_fund_nav_from_akshare(code)
+            if df is None or df.empty:
+                updated.append({"code": code, "status": "无数据"})
+                continue
+            latest = df.iloc[-1]
+            nav = float(latest["nav"])
+            # 更新快照
+            with get_connection() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO daily_snapshots (fund_code, snapshot_date, nav, execution_score) VALUES (?, date('now'), ?, COALESCE((SELECT execution_score FROM daily_snapshots WHERE fund_code=? ORDER BY snapshot_date DESC LIMIT 1), 50))",
+                    (code, nav, code),
+                )
+            updated.append({"code": code, "nav": round(nav, 4), "status": "ok"})
+        except Exception as exc:
+            updated.append({"code": code, "status": f"失败: {exc}"})
+
+    return {"updated": updated, "time": datetime.now().isoformat()}
 
 
 # ── HTML 前端 ─────────────────────────────────────────────────────────────────
@@ -316,6 +426,21 @@ HTML = r"""<!DOCTYPE html>
   <div class="card">
     <h2>收益走势（近30天）</h2>
     <canvas id="pnlChart" height="200"></canvas>
+  </div>
+
+  <!-- 聪明钱信号 -->
+  <div class="card full-width">
+    <h2>聪明钱信号</h2>
+    <div class="stat-row" id="smartMoneyStats">
+      <div class="stat"><div class="label">XLY 海外聪明钱</div><div class="value" id="xlySignal" style="font-size:16px">--</div></div>
+      <div class="stat"><div class="label">社保国家队</div><div class="value" id="ssfSignal" style="font-size:16px">--</div></div>
+    </div>
+    <div id="xlyDetail" style="font-size:13px;color:var(--muted);margin-top:8px"></div>
+    <div id="ssfDetail" style="font-size:13px;color:var(--muted);margin-top:4px"></div>
+    <table style="margin-top:12px">
+      <thead><tr><th>基金</th><th>溢价</th><th>防御等级</th><th>说明</th></tr></thead>
+      <tbody id="premiumBody"></tbody>
+    </table>
   </div>
 
   <!-- 系统状态 -->
@@ -446,23 +571,54 @@ function showRec(idx) {
   if (!lastRecResults) return;
   const r = lastRecResults[idx];
   const rec = r.recommendation;
+  const sig = r.signal;
   const regime = rec.score_regime || 'normal';
   const regimeLabel = {panic:'恐慌',normal:'震荡',strong_bull:'强牛'}[regime]||regime;
   const amt = rec.suggested_amount || 0;
+  const action = sig.t_action || '持有';
+  const score = rec.latest_score || 50;
+  let actionBox = '';
+  if (action === 'T买') {
+    const buyAmt = Math.max(sig.t_amount || 10, 10);
+    actionBox = `<div style="margin:10px 0;padding:12px;background:rgba(74,222,128,0.1);border:1px solid rgba(74,222,128,0.3);border-radius:8px">
+      <div style="font-size:15px;font-weight:700;color:var(--green)">操作：打开支付宝/天天基金 → 搜索 ${r.fund_code} → 买入 ¥${buyAmt}</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:4px">评分${fmt(score,0)} < 35 → 低位加仓摊成本</div>
+    </div>`;
+  } else if (action === 'T卖') {
+    const sellAmt = Math.abs(sig.t_amount || 0);
+    actionBox = `<div style="margin:10px 0;padding:12px;background:rgba(248,113,113,0.1);border:1px solid rgba(248,113,113,0.3);border-radius:8px">
+      <div style="font-size:15px;font-weight:700;color:var(--red)">操作：打开支付宝/天天基金 → 搜索 ${r.fund_code} → 赎回约 ¥${fmt(sellAmt,0)}</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:4px">评分${fmt(score,0)} > 65 → 高估减仓30%</div>
+    </div>`;
+  } else if (action === 'T止盈') {
+    const sellAmt = Math.abs(sig.t_amount || 0);
+    actionBox = `<div style="margin:10px 0;padding:12px;background:rgba(251,191,36,0.1);border:1px solid rgba(251,191,36,0.3);border-radius:8px">
+      <div style="font-size:15px;font-weight:700;color:var(--yellow)">操作：打开支付宝/天天基金 → 搜索 ${r.fund_code} → 赎回约 ¥${fmt(sellAmt,0)}</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:4px">浮盈${fmtPct(sig.pnl_pct)}触及止盈线8%，卖一半利润落袋</div>
+    </div>`;
+  } else if (action === 'T止损') {
+    const sellAmt = Math.abs(sig.t_amount || 0);
+    actionBox = `<div style="margin:10px 0;padding:12px;background:rgba(248,113,113,0.15);border:1px solid rgba(248,113,113,0.4);border-radius:8px">
+      <div style="font-size:15px;font-weight:700;color:var(--red)">操作：打开支付宝/天天基金 → 搜索 ${r.fund_code} → 全部赎回 ¥${fmt(sellAmt,0)}</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:4px">浮亏${fmtPct(sig.pnl_pct)}触及止损线-12%，清仓认赔</div>
+    </div>`;
+  } else {
+    actionBox = `<div style="margin:10px 0;padding:10px;background:rgba(148,163,184,0.08);border:1px solid rgba(148,163,184,0.15);border-radius:8px">
+      <div style="font-size:14px;color:var(--muted)">评分${fmt(score,0)}在35-65之间 → 今天不动手</div>
+    </div>`;
+  }
   document.querySelectorAll('#recTabs .tab').forEach((t,i) => t.classList.toggle('active', i===idx));
   document.getElementById('recContent').innerHTML = `
     <div class="recommendation">
       <div class="suggestion">${rec.suggestion}</div>
       <div style="font-size:13px;margin:8px 0;color:var(--muted)">
-        评分 ${fmt(rec.latest_score,1)} · 盈亏 ${fmtPct(rec.latest_pnl_pct)} ·
+        评分 ${fmt(score,1)} · 盈亏 ${fmtPct(rec.latest_pnl_pct)} ·
         趋势 ${rec.return_trend||'--'} · 评分${rec.score_trend||'--'} · ${rec.cost_action||'--'}
       </div>
+      ${actionBox}
       <ul class="reasons">${(rec.reasons||[]).map(x=>`<li>${x}</li>`).join('')}</ul>
-      <div style="margin-top:12px;padding:12px;background:rgba(74,222,128,0.08);border:1px solid rgba(74,222,128,0.2);border-radius:8px">
-        <div style="font-size:14px;font-weight:600;color:var(--green)">建议今日定投 ¥${amt}</div>
-        <div style="font-size:12px;color:var(--muted);margin-top:4px">
-          基准 ¥${rec.base_amount||'--'} × 市场${regimeLabel}(${regime_mult_label(regime)}) × 评分${fmt(rec.latest_score,0)}(${score_mult_label(rec.latest_score)})
-        </div>
+      <div style="margin-top:12px;padding:12px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.2);border-radius:8px">
+        <div style="font-size:14px;font-weight:600;color:var(--accent)">定投金额 ¥${amt}（基准¥${rec.base_amount||'--'} × ${regimeLabel}${regime_mult_label(regime)} × 评分${fmt(score,0)}${score_mult_label(score)}）</div>
       </div>
       <div style="margin-top:8px;font-size:12px;color:var(--muted)">
         市值 ¥${fmtMoney(rec.market_value)} / 成本 ¥${fmtMoney(rec.total_cost)} · 置信度 ${fmt(rec.confidence*100,0)}%
@@ -478,16 +634,56 @@ async function runDaily() {
   btn.innerHTML = '<span class="spinner"></span>运行中...';
   try {
     const data = await fetchJSON('/api/run/daily');
-    // 每日操作卡片
     const div = document.getElementById('dailyResult');
     div.innerHTML = data.results.map(r => {
       const rec = r.recommendation;
+      const sig = r.signal;
       const amt = rec.suggested_amount || 0;
+      const action = sig.t_action || '持有';
+      const score = rec.latest_score || 50;
+      // 做T操作指引
+      let actionBox = '';
+      if (action === 'T买') {
+        const buyAmt = Math.max(sig.t_amount || 10, 10);
+        actionBox = `<div style="margin:8px 0;padding:12px;background:rgba(74,222,128,0.1);border:1px solid rgba(74,222,128,0.3);border-radius:8px">
+          <div style="font-size:15px;font-weight:700;color:var(--green)">操作：打开支付宝/天天基金 → 搜索 ${r.fund_code} → 买入 ¥${buyAmt}</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px">评分${fmt(score,0)} < 35 → 低位加仓摊成本，当前净值适合买入</div>
+        </div>`;
+      } else if (action === 'T卖') {
+        const sellAmt = Math.abs(sig.t_amount || 0);
+        actionBox = `<div style="margin:8px 0;padding:12px;background:rgba(248,113,113,0.1);border:1px solid rgba(248,113,113,0.3);border-radius:8px">
+          <div style="font-size:15px;font-weight:700;color:var(--red)">操作：打开支付宝/天天基金 → 搜索 ${r.fund_code} → 赎回约 ¥${fmt(sellAmt,0)}</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px">评分${fmt(score,0)} > 65 → 高估减仓锁利，卖出持仓的30%</div>
+        </div>`;
+      } else if (action === 'T止盈') {
+        const sellAmt = Math.abs(sig.t_amount || 0);
+        actionBox = `<div style="margin:8px 0;padding:12px;background:rgba(251,191,36,0.1);border:1px solid rgba(251,191,36,0.3);border-radius:8px">
+          <div style="font-size:15px;font-weight:700;color:var(--yellow)">操作：打开支付宝/天天基金 → 搜索 ${r.fund_code} → 赎回约 ¥${fmt(sellAmt,0)}</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px">浮盈${fmtPct(sig.pnl_pct)}触及止盈线8%，卖出一半利润落袋</div>
+        </div>`;
+      } else if (action === 'T止损') {
+        const sellAmt = Math.abs(sig.t_amount || 0);
+        actionBox = `<div style="margin:8px 0;padding:12px;background:rgba(248,113,113,0.15);border:1px solid rgba(248,113,113,0.4);border-radius:8px">
+          <div style="font-size:15px;font-weight:700;color:var(--red)">操作：打开支付宝/天天基金 → 搜索 ${r.fund_code} → 全部赎回 ¥${fmt(sellAmt,0)}</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:4px">浮亏${fmtPct(sig.pnl_pct)}触及止损线-12%，清仓认赔</div>
+        </div>`;
+      } else {
+        actionBox = `<div style="margin:8px 0;padding:10px;background:rgba(148,163,184,0.08);border:1px solid rgba(148,163,184,0.15);border-radius:8px">
+          <div style="font-size:14px;color:var(--muted)">评分${fmt(score,0)}在35-65之间，信号混杂 → 今天不动手</div>
+        </div>`;
+      }
+      const acceptBtn = action !== '持有' ? `
+        <div style="margin-top:8px;display:flex;gap:8px">
+          <button class="btn primary" onclick="acceptAction('${r.fund_code}', this)">接纳（写入DB）</button>
+          <button class="btn" onclick="this.closest('.recommendation').querySelector('.btn-group-result').textContent='已跳过';this.disabled=true;this.previousElementSibling.disabled=true">跳过</button>
+          <span class="btn-group-result" style="line-height:36px;font-size:13px;color:var(--muted)"></span>
+        </div>` : '';
       return `
       <div class="recommendation">
         <div class="suggestion">${r.fund_name}（${r.fund_code}）: ${rec.suggestion}</div>
-        <div style="font-size:13px;margin:4px 0">评分: ${fmt(rec.latest_score,1)} | 盈亏: ${fmtPct(rec.latest_pnl_pct)} | 建议动作: ${r.signal.t_action||'持有'}</div>
-        <div style="font-size:14px;font-weight:600;color:var(--green);margin:6px 0">建议今日定投 ¥${amt}</div>
+        <div style="font-size:13px;margin:4px 0">评分: ${fmt(score,1)} | 盈亏: ${fmtPct(rec.latest_pnl_pct)} | 定投: ¥${amt}</div>
+        ${actionBox}
+        ${acceptBtn}
         <ul class="reasons">${(rec.reasons||[]).map(x=>`<li>${x}</li>`).join('')}</ul>
       </div>`;
     }).join('');
@@ -502,18 +698,80 @@ async function runDaily() {
   loadTrades();
 }
 
-function refreshData() {
+async function refreshData() {
+  const btn = event.target;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>刷新中...';
+  try {
+    await fetchJSON('/api/refresh-nav');
+  } catch(e) { /* 忽略刷新失败 */ }
+  await Promise.all([loadPositions(), loadTrades(), loadSystem(), loadChart(), loadSmartMoney()]);
+  btn.disabled = false;
+  btn.textContent = '刷新数据';
+}
+
+// 启动时先刷新净值再加载数据
+fetchJSON('/api/refresh-nav').catch(()=>{}).then(() => {
   loadPositions();
   loadTrades();
   loadSystem();
   loadChart();
+  loadSmartMoney();
+});
+window.addEventListener('resize', loadChart);
+
+async function loadSmartMoney() {
+  try {
+    const data = await fetchJSON('/api/smart-money');
+    // XLY
+    const xly = data.xly;
+    const xlyColors = {bullish:'var(--green)', mild_bullish:'var(--green)', panic_outflow:'var(--red)', neutral:'var(--muted)'};
+    const xlyLabels = {bullish:'强势涌入', mild_bullish:'温和流入', panic_outflow:'恐慌出逃', neutral:'平稳'};
+    document.getElementById('xlySignal').textContent = xlyLabels[xly.signal] || xly.signal;
+    document.getElementById('xlySignal').style.color = xlyColors[xly.signal] || 'var(--muted)';
+    document.getElementById('xlyDetail').textContent = xly.detail + (xly.volume_surge ? ' (量比' + xly.volume_surge + 'x, 5日' + (xly.price_change_5d*100).toFixed(1) + '%)' : '');
+    // SSF
+    const ssf = data.ssf;
+    document.getElementById('ssfSignal').textContent = ssf.count > 0 ? '重仓前50:' + ssf.count + '只' : '无数据';
+    document.getElementById('ssfSignal').style.color = ssf.count > 0 ? 'var(--accent)' : 'var(--muted)';
+    document.getElementById('ssfDetail').textContent = ssf.detail + (ssf.stocks.length ? ' — ' + ssf.stocks.slice(0,5).join(', ') : '');
+    // Premiums
+    const levelIcons = {safe:'✓', caution:'⚠', danger:'⛔', evacuate:'🚨'};
+    const levelColors = {safe:'var(--green)', caution:'var(--yellow)', danger:'var(--red)', evacuate:'var(--red)'};
+    document.getElementById('premiumBody').innerHTML = data.premiums.map(p => `<tr>
+      <td>${p.name}(${p.code})</td>
+      <td>${p.premium !== null ? p.premium.toFixed(2) + '%' : '--'}</td>
+      <td style="color:${levelColors[p.level]||'var(--muted)'}">${levelIcons[p.level]||''} ${p.level}</td>
+      <td style="color:var(--muted);font-size:12px">${p.detail}</td>
+    </tr>`).join('');
+  } catch(e) {
+    document.getElementById('xlyDetail').textContent = '加载失败: ' + e.message;
+  }
 }
 
-loadPositions();
-loadTrades();
-loadSystem();
-loadChart();
-window.addEventListener('resize', loadChart);
+async function acceptAction(fundCode, btn) {
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>写入中...';
+  try {
+    const data = await fetchJSON('/api/accept?fund_code=' + fundCode);
+    const span = btn.parentElement.querySelector('.btn-group-result');
+    if (data.accepted) {
+      span.style.color = 'var(--green)';
+      span.textContent = '已接纳：' + data.action + ' ¥' + Math.abs(data.amount).toFixed(0);
+    } else {
+      span.style.color = 'var(--muted)';
+      span.textContent = '已接纳：' + data.action;
+    }
+    btn.textContent = '已接纳';
+    btn.nextElementSibling.disabled = true;
+    loadPositions();
+    loadTrades();
+  } catch(e) {
+    btn.innerHTML = '接纳失败';
+    btn.style.borderColor = 'var(--red)';
+    btn.disabled = false;
+  }
+}
 </script>
 </body>
 </html>"""
@@ -545,11 +803,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._respond_json(api_trades(code, limit))
             elif path == "/api/market":
                 self._respond_json(api_market_summary())
+            elif path == "/api/smart-money":
+                self._respond_json(api_smart_money())
             elif path == "/api/system":
                 self._respond_json(api_system_status())
             elif path == "/api/run/daily":
                 code = params.get("fund_code", [None])[0]
                 self._respond_json(api_run_daily(code))
+            elif path == "/api/accept":
+                code = params.get("fund_code", [None])[0]
+                if not code:
+                    self._respond_json({"error": "missing fund_code"}, 400)
+                else:
+                    self._respond_json(api_accept_daily(code))
+            elif path == "/api/refresh-nav":
+                self._respond_json(api_refresh_nav())
             else:
                 self._respond_json({"error": "not found"}, 404)
         except Exception as e:

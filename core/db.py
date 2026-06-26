@@ -79,6 +79,9 @@ CREATE TABLE IF NOT EXISTS daily_factors (
     fund_premium_score      REAL DEFAULT 50,
     ssf_sentiment_score     REAL DEFAULT 50,
     qdii_purity_score       REAL DEFAULT 50,
+    resonance_score         REAL DEFAULT 0,
+    xly_overlap_count       INTEGER DEFAULT 0,
+    ssf_overlap_count       INTEGER DEFAULT 0,
     usdcny          REAL,
     vix_close       REAL,
     hy_credit_spread REAL,
@@ -113,6 +116,9 @@ def init_db() -> None:
         for alter in (
             "ALTER TABLE daily_factors ADD COLUMN ssf_sentiment_score REAL DEFAULT 50",
             "ALTER TABLE daily_factors ADD COLUMN qdii_purity_score REAL DEFAULT 50",
+            "ALTER TABLE daily_factors ADD COLUMN resonance_score REAL DEFAULT 0",
+            "ALTER TABLE daily_factors ADD COLUMN xly_overlap_count INTEGER DEFAULT 0",
+            "ALTER TABLE daily_factors ADD COLUMN ssf_overlap_count INTEGER DEFAULT 0",
         ):
             try:
                 conn.execute(alter)
@@ -327,6 +333,9 @@ def record_daily_factors(
     fund_premium_score: float = 50.0,
     ssf_sentiment_score: float = 50.0,
     qdii_purity_score: float = 50.0,
+    resonance_score: float = 0.0,
+    xly_overlap_count: int = 0,
+    ssf_overlap_count: int = 0,
     usdcny: float | None = None,
     vix_close: float | None = None,
     hy_credit_spread: float | None = None,
@@ -336,6 +345,7 @@ def record_daily_factors(
 ) -> bool:
     """记录每日因子评分和关键市场指标。同日同基金更新。"""
     _f = lambda v: round(float(v), 2) if v is not None and pd.notna(v) else None
+    _i = lambda v: int(v) if v is not None and pd.notna(v) else 0
     with get_connection() as conn:
         conn.execute(
             "INSERT INTO daily_factors "
@@ -344,8 +354,9 @@ def record_daily_factors(
             "flow_score, risk_appetite_score, vix_risk_score, credit_spread_score, "
             "valuation_rate_score, real_rate_score, currency_score, growth_relative_score, "
             "market_width_score, fund_premium_score, ssf_sentiment_score, qdii_purity_score, "
+            "resonance_score, xly_overlap_count, ssf_overlap_count, "
             "usdcny, vix_close, hy_credit_spread, sp500_close, dxy_close, us10y_real_yield) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(fund_code, snapshot_date) DO UPDATE SET "
             "score_regime=excluded.score_regime, "
             "fund_nav_score=excluded.fund_nav_score, price_position_score=excluded.price_position_score, "
@@ -357,6 +368,9 @@ def record_daily_factors(
             "market_width_score=excluded.market_width_score, fund_premium_score=excluded.fund_premium_score, "
             "ssf_sentiment_score=excluded.ssf_sentiment_score, "
             "qdii_purity_score=excluded.qdii_purity_score, "
+            "resonance_score=excluded.resonance_score, "
+            "xly_overlap_count=excluded.xly_overlap_count, "
+            "ssf_overlap_count=excluded.ssf_overlap_count, "
             "usdcny=excluded.usdcny, vix_close=excluded.vix_close, "
             "hy_credit_spread=excluded.hy_credit_spread, sp500_close=excluded.sp500_close, "
             "dxy_close=excluded.dxy_close, us10y_real_yield=excluded.us10y_real_yield",
@@ -366,6 +380,7 @@ def record_daily_factors(
                 _f(flow_score), _f(risk_appetite_score), _f(vix_risk_score), _f(credit_spread_score),
                 _f(valuation_rate_score), _f(real_rate_score), _f(currency_score), _f(growth_relative_score),
                 _f(market_width_score), _f(fund_premium_score), _f(ssf_sentiment_score), _f(qdii_purity_score),
+                _f(resonance_score), _i(xly_overlap_count), _i(ssf_overlap_count),
                 _f(usdcny), _f(vix_close), _f(hy_credit_spread),
                 _f(sp500_close), _f(dxy_close), _f(us10y_real_yield),
             ),
