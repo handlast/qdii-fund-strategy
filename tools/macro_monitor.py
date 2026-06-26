@@ -443,6 +443,123 @@ def shadow_match_score(holdings: list[str]) -> tuple[int, list[str]]:
     return len(matched), matched
 
 
+# ── 聪明钱信号 ──────────────────────────────────────────────────────────────
+
+def xly_momentum_signal() -> dict[str, object]:
+    """XLY 量价动量代理资金流。
+
+    用 XLY 近 5 日成交量×涨幅的累积值作为"海外聪明钱"方向信号。
+    成交量放大 + 价格上行 = 资金涌入（进攻信号）。
+    返回 dict: signal, volume_surge, price_change_5d, detail
+    """
+    try:
+        import akshare as ak
+    except Exception:
+        return {"signal": "neutral", "volume_surge": 0.0, "price_change_5d": 0.0, "detail": "无数据"}
+
+    try:
+        df = ak.stock_us_daily(symbol="XLY", adjust="")
+        if df is None or len(df) < 10:
+            return {"signal": "neutral", "volume_surge": 0.0, "price_change_5d": 0.0, "detail": "数据不足"}
+
+        df["date"] = pd.to_datetime(df["date"])
+        df = df.sort_values("date").tail(20)
+        df["close"] = pd.to_numeric(df["close"], errors="coerce")
+        df["volume"] = pd.to_numeric(df["volume"], errors="coerce")
+        df = df.dropna(subset=["close", "volume"])
+
+        if len(df) < 10:
+            return {"signal": "neutral", "volume_surge": 0.0, "price_change_5d": 0.0, "detail": "数据不足"}
+
+        # 近 5 日 vs 前 15 日均量比
+        vol_5 = df["volume"].tail(5).mean()
+        vol_15 = df["volume"].iloc[:-5].mean() if len(df) > 5 else vol_5
+        volume_surge = vol_5 / vol_15 if vol_15 > 0 else 1.0
+
+        # 近 5 日涨幅
+        price_5d = df["close"].iloc[-1] / df["close"].iloc[-6] - 1 if len(df) >= 6 else 0.0
+
+        # 动量信号：量价齐升 = 进攻，量升价跌 = 恐慌出逃
+        if volume_surge > 1.5 and price_5d > 0.02:
+            signal = "bullish"
+            detail = f"XLY 聪明钱涌入：量比{volume_surge:.1f}x，5日涨{price_5d:.1%}"
+        elif volume_surge > 1.5 and price_5d < -0.03:
+            signal = "panic_outflow"
+            detail = f"XLY 恐慌出逃：量比{volume_surge:.1f}x，5日跌{price_5d:.1%}"
+        elif volume_surge > 1.3 and price_5d > 0:
+            signal = "mild_bullish"
+            detail = f"XLY 温和流入：量比{volume_surge:.1f}x，5日涨{price_5d:.1%}"
+        else:
+            signal = "neutral"
+            detail = f"XLY 平稳：量比{volume_surge:.1f}x，5日{price_5d:+.1%}"
+
+        return {
+            "signal": signal,
+            "volume_surge": round(volume_surge, 2),
+            "price_change_5d": round(price_5d, 4),
+            "detail": detail,
+        }
+    except Exception as exc:
+        return {"signal": "neutral", "volume_surge": 0.0, "price_change_5d": 0.0, "detail": f"获取失败: {exc}"}
+
+
+def ssf_overlap_score(fund_holdings: list[str]) -> tuple[int, list[str]]:
+    """计算基金重仓股与社保基金重仓股的重合度。
+
+    返回 (重合数, 重合的股票名列表)。
+    社保重合度 >= 3 = "国家队安全气囊"，防御行情下特别有价值。
+    """
+    from core.data_fetcher import fetch_ssf_stock_list
+
+    ssf_df = fetch_ssf_stock_list()
+    if ssf_df is None or ssf_df.empty:
+        return 0, []
+
+    # 取社保持股市值前 50 名作为"社保重仓"
+    ssf_top = ssf_df.nlargest(50, "持股市值")
+    ssf_names = set(ssf_top["股票简称"].dropna().tolist())
+    ssf_codes = set(ssf_top["股票代码"].dropna().astype(str).str.zfill(6).tolist())
+
+    matched = []
+    for h in fund_holdings:
+        h_clean = str(h).strip()
+        if not h_clean:
+            continue
+        # 按名称匹配
+        if h_clean in ssf_names:
+            matched.append(h_clean)
+            continue
+        # 按代码匹配（如果持仓中有代码）
+        for code in ssf_codes:
+            if code in h_clean:
+                matched.append(f"{h_clean}({code})")
+                break
+
+    return len(matched), matched
+
+
+def premium_defense_level(premium_pct: float, fund_return_60d: float | None = None) -> tuple[str, str]:
+    """溢价排雷：根据溢价水平和基金近期走势返回防御等级。
+
+    返回 (等级, 说明)。
+    等级: "safe" / "caution" / "danger" / "evacuate"
+    """
+    if pd.isna(premium_pct):
+        return "safe", "无溢价数据"
+
+    if premium_pct > 5.0:
+        return "evacuate", f"溢价{premium_pct:.1f}%极高，散户疯狂追涨，立即回避"
+    if premium_pct > 3.0:
+        if fund_return_60d is not None and fund_return_60d < 0:
+            return "evacuate", f"溢价追跌：溢价{premium_pct:.1f}%+净值下跌{fund_return_60d:.1%}，散户抄底信号"
+        return "danger", f"溢价{premium_pct:.1f}%偏高，警惕套利资金抹平"
+    if premium_pct > 2.0:
+        if fund_return_60d is not None and fund_return_60d < -0.05:
+            return "danger", f"溢价{premium_pct:.1f}%+净值跌{fund_return_60d:.1%}，谨慎观望"
+        return "caution", f"溢价{premium_pct:.1f}%，关注变化趋势"
+    return "safe", f"溢价{premium_pct:.1f}%正常"
+
+
 def classify_manager_importance(fund_type: str, fund_name: str) -> tuple[float, str]:
     """根据基金类型判断基金经理重要性权重。
     返回 (权重0-1, 类型标签)。
@@ -1036,8 +1153,58 @@ def main() -> None:
         print("⚠ 无候选基金，退出")
         return
 
+    # ── Step 2.5: 聪明钱信号面板 ─────────────────────────────────────────────
+    print("\n[2.5/7] 聪明钱信号面板:")
+
+    # ① XLY 海外聪明钱动量
+    xly_signal = xly_momentum_signal()
+    print(f"  ① XLY 海外聪明钱: {xly_signal['detail']}")
+    if xly_signal["signal"] == "bullish":
+        print(f"    → 进攻加成：海外资金涌入可选消费，★XLY 标签基金优先加仓")
+    elif xly_signal["signal"] == "panic_outflow":
+        print(f"    → 防御警告：海外资金撤离可选消费，即使信号为进攻也要谨慎")
+
+    # ② 社保国家队安全气囊
+    ssf_overlap: dict[str, tuple[int, list[str]]] = {}
+    for _, row in fund_df.iterrows():
+        code = row["fund_code"]
+        # 用 shadow_match_score 的 holdings 或从 fund_data 获取
+        # 此处简化：用基金名称做关键词匹配
+        holdings_names = []
+        if code in shadow_scores:
+            _, matched_detail = shadow_scores[code]
+            holdings_names = [m.split("→")[0] for m in matched_detail]
+        count, matched_stocks = ssf_overlap_score(holdings_names)
+        if count > 0:
+            ssf_overlap[code] = (count, matched_stocks)
+    if ssf_overlap:
+        print(f"  ② 社保国家队安全气囊:")
+        for code, (count, stocks) in sorted(ssf_overlap.items(), key=lambda x: -x[1][0]):
+            name = fund_df[fund_df["fund_code"] == code]["fund_name"].iloc[0] if code in fund_df["fund_code"].values else code
+            print(f"    ★ {name}({code}): 社保重合{count}只 — {', '.join(stocks[:3])}")
+    else:
+        print(f"  ② 社保重合: 无匹配（需基金持仓数据）")
+
+    # ③ 溢价排雷
+    print(f"  ③ 溢价排雷:")
+    premium_checked = False
+    for _, row in fund_df.iterrows():
+        code = row["fund_code"]
+        # 从 fund_data 获取溢价数据
+        if code in fund_data:
+            df = fund_data[code]
+            if "qdii_premium_pct" in df.columns:
+                latest_premium = df["qdii_premium_pct"].iloc[-1]
+                ret_60d = df["nav"].pct_change(60).iloc[-1] if len(df) >= 60 else None
+                level, desc = premium_defense_level(latest_premium, ret_60d)
+                icon = {"safe": "✓", "caution": "⚠", "danger": "⛔", "evacuate": "🚨"}.get(level, "")
+                print(f"    {icon} {row['fund_name']}({code}): {desc}")
+                premium_checked = True
+    if not premium_checked:
+        print(f"    无溢价数据")
+
     # ── Step 3: FRED 数据（已在 Step 1 拉取，此处仅打印） ──────────────────────
-    print("\n[3/6] FRED 宏观数据:")
+    print("\n[3/7] FRED 宏观数据:")
     if not macro_data:
         macro_data = fetch_all_macro()
 
@@ -1047,7 +1214,7 @@ def main() -> None:
         print(f"   DGS10 = {dgs10_value:.2f}%")
 
     # ── Step 4: 拉取基金净值 + 宏观研判 ───────────────────────────────────────
-    print("\n[4/6] 拉取基金净值...")
+    print("\n[4/7] 拉取基金净值...")
     fund_data: dict[str, pd.DataFrame] = {}
     for code in fund_codes:
         nav_df = fetch_fund_nav(code, years=3)
@@ -1057,7 +1224,7 @@ def main() -> None:
     fund_summary = build_fund_summary(fund_df, fund_data, shadow_scores)
     print(fund_summary)
 
-    print("\n[5/6] 宏观研判...")
+    print("\n[5/7] 宏观研判...")
     if args.skip_llm:
         signal, reason = rule_based_signal(macro_data) if macro_data else ("未知", "无数据")
         print(f"  规则判断: {signal}")
@@ -1080,7 +1247,7 @@ def main() -> None:
         allocation = optimize_portfolio(fund_data, args.topup, dgs10_value, name_map)
 
     # ── Step 6: 风控 ──────────────────────────────────────────────────────────
-    print("\n[6/6] 风控检查...")
+    print("\n[6/7] 风控检查...")
     alerts = check_take_profit(signal, fund_codes if args.no_filter else None)
 
     print_result(signal, reason, allocation, fund_df, shadow_scores)

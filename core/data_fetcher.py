@@ -779,6 +779,44 @@ def fetch_ssf_holdings(date: str) -> dict[str, object]:
     }
 
 
+def fetch_ssf_stock_list(date: str | None = None) -> pd.DataFrame:
+    """获取社保基金最新个股级持仓，返回 DataFrame。
+
+    列: 股票代码, 股票简称, 持股变化, 持股市值, 持股数量
+    用于与基金前十大重仓股比对重合度。
+    """
+    import akshare as ak
+    import calendar
+
+    if date is None:
+        now = pd.Timestamp.now()
+        q = (now.month - 1) // 3
+        q_end_month = q * 3 + 3
+        _, last_day = calendar.monthrange(now.year, q_end_month)
+        date = f"{now.year}{q_end_month:02d}{last_day:02d}"
+
+    from core.config import CACHE_DIR, CACHE_TTL_HOURS, DATA_DIR
+    import json, time as _time
+
+    cache_file = CACHE_DIR / f"ssf_stocks_{date}.json"
+    if cache_file.exists():
+        age_h = (_time.time() - cache_file.stat().st_mtime) / 3600
+        if age_h < CACHE_TTL_HOURS * 24:  # 社保数据季度更新，缓存更久
+            return pd.read_json(cache_file, dtype={"股票代码": str})
+
+    df = _with_retry(ak.stock_report_fund_hold, symbol="社保持仓", date=date, retries=1, timeout_sec=30, label=f"社保个股{date}")
+    if df is None or df.empty:
+        return pd.DataFrame(columns=["股票代码", "股票简称", "持股变化", "持股市值"])
+
+    out = df[["股票代码", "股票简称", "持股变化", "持股市值"]].copy()
+    out["股票代码"] = out["股票代码"].astype(str).str.zfill(6)
+    out["持股市值"] = pd.to_numeric(out["持股市值"], errors="coerce")
+
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    out.to_json(cache_file, orient="records", force_ascii=False)
+    return out
+
+
 def fetch_ssf_quarterly_series() -> pd.DataFrame:
     """获取最近 8 个季度的社保基金持仓汇总，返回季度时间序列。"""
     import calendar

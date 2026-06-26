@@ -1870,10 +1870,14 @@ def main() -> None:
         elif fund_m60 > 0.10 and mkt_m60 < -0.05:
             divergence_warnings.append(f"基金逆势上涨：基金60日涨{fund_m60:.1%}，大盘跌{mkt_m60:.1%}（警惕补跌）")
 
-    # 溢价扩张 + NAV 下跌 = 散户在接盘
+    # 溢价排雷：溢价扩张 + NAV 下跌 = 散户在接盘
     if pd.notna(premium) and pd.notna(fund_m60):
-        if premium > 3.0 and fund_m60 < 0:
-            divergence_warnings.append(f"溢价追跌：溢价{premium:.1%}，基金60日跌{fund_m60:.1%}（散户抄底信号）")
+        if premium > 5.0:
+            divergence_warnings.append(f"🚨 溢价{premium:.1%}极高，散户疯狂追涨，立即回避")
+        elif premium > 3.0 and fund_m60 < 0:
+            divergence_warnings.append(f"⛔ 溢价追跌：溢价{premium:.1%}+净值跌{fund_m60:.1%}，散户抄底接盘")
+        elif premium > 2.0 and fund_m60 < -0.05:
+            divergence_warnings.append(f"⚠ 溢价{premium:.1%}+净值跌{fund_m60:.1%}，警惕溢价抹平")
 
     if divergence_warnings:
         print("背离警告：" + "；".join(divergence_warnings))
