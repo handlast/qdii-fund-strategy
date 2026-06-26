@@ -339,6 +339,59 @@ def test_pypfopt_degradation() -> dict[str, object]:
     }
 
 
+def test_max_weight_cap() -> dict[str, object]:
+    """验证单只基金权重不超过 40%：Mock clean_weights 返回极端权重 → 后置检查应截断。"""
+    import tools.macro_monitor as mm
+    from pypfopt import EfficientFrontier
+
+    codes = ["000001", "000002", "000003"]
+    fund_data = _generate_tech_nav(codes)
+
+    # Mock max_sharpe 让它返回极端权重（80/20），模拟夏普率极端分化
+    original_clean_weights = EfficientFrontier.clean_weights
+
+    def _extreme_weights(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        return {"000001": 0.80, "000002": 0.10, "000003": 0.10}
+
+    old_stdout = sys.stdout
+    sys.stdout = captured = io.StringIO()
+
+    try:
+        with unittest.mock.patch.object(EfficientFrontier, "clean_weights", _extreme_weights):
+            allocation = mm.optimize_portfolio(fund_data, topup_amount=10000)
+    finally:
+        sys.stdout = old_stdout
+
+    output = captured.getvalue()
+
+    # 验证：权重应被截断到 40% 以内
+    if allocation:
+        total = sum(allocation.values())
+        ratios = {c: v / total for c, v in allocation.items()}
+        max_ratio = max(ratios.values())
+        has_cap_warning = "超限" in output or "超过上限" in output
+        capped = max_ratio <= 0.41  # 允许微小浮点误差
+    else:
+        ratios = {}
+        max_ratio = 0.0
+        has_cap_warning = False
+        capped = True  # 空分配也算通过
+
+    test_pass = capped and has_cap_warning
+    if test_pass:
+        print(f"  权重上限截断: PASS (最大权重 {max_ratio:.1%}, 截断警告已触发)")
+    else:
+        print(f"  权重上限截断: FAIL (最大权重 {max_ratio:.1%}, 警告={has_cap_warning})")
+        print(f"    stdout: {output[:300]}")
+
+    return {
+        "pass": test_pass,
+        "max_ratio": round(max_ratio, 3),
+        "cap_warning": has_cap_warning,
+        "allocation": allocation,
+    }
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Module 5: 报告输出
 # ══════════════════════════════════════════════════════════════════════════════
@@ -424,8 +477,11 @@ def main() -> None:
     xly_result = test_xly_fallback()
 
     # ── Module 4: pypfopt 降级测试 ───────────────────────────────────────────
-    print("\n[5/5] pypfopt 冲突死锁测试...")
+    print("\n[5/6] pypfopt 冲突死锁测试...")
     pypfopt_result = test_pypfopt_degradation()
+
+    print("\n[6/6] 单只基金权重上限测试...")
+    max_weight_result = test_max_weight_cap()
 
     # ── Module 5: 保存报告 ───────────────────────────────────────────────────
     report_path = _ROOT / "tests" / "sandbox_stress_test_report.json"
@@ -436,6 +492,7 @@ def main() -> None:
         (not weight_tests or all(t.get("pass", False) for t in weight_tests))
         and xly_result.get("pass", False)
         and pypfopt_result.get("pass", False)
+        and max_weight_result.get("pass", False)
     )
 
     print(f"\n{'=' * 60}")

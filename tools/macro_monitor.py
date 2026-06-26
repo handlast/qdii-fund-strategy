@@ -645,13 +645,11 @@ def optimize_portfolio(
     mu = expected_returns.mean_historical_return(nav_matrix)
     S = risk_models.sample_cov(nav_matrix)
 
-    # 强制分散：单只基金 5%-40%（基金少时放宽以保证可行）
+    # 强制分散：单只基金上限 = max(40%, 1/n_funds)，保证可行性
     n_funds = len(nav_matrix.columns)
-    if n_funds <= 2:
-        lower, upper = 0.0, 1.0  # 太少基金无法强制分散
-    else:
-        lower = 0.05
-        upper = max(0.40, 1.0 / (n_funds - 1))  # 确保 sum(upper) >= 1
+    MAX_SINGLE_WEIGHT = max(0.40, 1.0 / n_funds)
+    lower = 0.0 if n_funds <= 2 else 0.05
+    upper = MAX_SINGLE_WEIGHT
     ef = EfficientFrontier(mu, S, weight_bounds=(lower, upper))
 
     # 动态约束：DGS10 > 4.5% 时科技类上限 20%
@@ -675,18 +673,29 @@ def optimize_portfolio(
         ef.max_sharpe(risk_free_rate=0.02)
         weights = ef.clean_weights()
     except Exception as exc:
-        print(f"  ⚠ 优化失败({exc})，尝试无约束...")
-        try:
-            ef2 = EfficientFrontier(mu, S, weight_bounds=(0.0, 1.0))
-            ef2.max_sharpe(risk_free_rate=0.02)
-            weights = ef2.clean_weights()
-        except Exception as exc2:
-            # 无约束也失败 → 降级为 Equal Weight + 人工介入提示
-            print(f"  ⚠ 无约束优化也失败: {exc2}")
-            print(f"  \033[1;33m【降级】组合极端单一，优化模型已降级为平均分配（Equal Weight），请人工介入审查。\033[0m")
-            n = len(nav_matrix.columns)
-            eq_w = 1.0 / n
-            weights = {c: eq_w for c in nav_matrix.columns}
+        # 优化无解 → 降级为 Equal Weight（已在 weight_bounds 中强制 40% 上限）
+        print(f"  ⚠ 优化失败({exc})")
+        print(f"  \033[1;33m【降级】组合极端单一，优化模型已降级为平均分配（Equal Weight），请人工介入审查。\033[0m")
+        n = len(nav_matrix.columns)
+        eq_w = 1.0 / n
+        weights = {c: eq_w for c in nav_matrix.columns}
+
+    # 后置检查：强制单只基金上限（防 pypfopt 数值精度溢出）
+    excess = 0.0
+    capped_codes = []
+    for code, w in weights.items():
+        if w > MAX_SINGLE_WEIGHT:
+            excess += w - MAX_SINGLE_WEIGHT
+            weights[code] = MAX_SINGLE_WEIGHT
+            capped_codes.append(code)
+    if capped_codes:
+        print(f"  ⚠ {len(capped_codes)} 只基金权重超限，截断至 {MAX_SINGLE_WEIGHT:.0%}，多余 {excess:.1%} 分配给其他基金")
+    # 把多余权重平均分配给未被截断的基金
+    uncapped = [c for c in weights if c not in capped_codes]
+    if uncapped and excess > 0:
+        share = excess / len(uncapped)
+        for c in uncapped:
+            weights[c] += share
 
     allocation: dict[str, float] = {}
     for code, w in weights.items():
