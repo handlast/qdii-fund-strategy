@@ -5,9 +5,11 @@ from __future__ import annotations
 import ssl
 import shutil
 import sys
+import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable, TypeVar
 
 import numpy as np
 import pandas as pd
@@ -28,6 +30,45 @@ if LOCAL_LIBS.exists():
     sys.path.insert(0, str(LOCAL_LIBS))
 
 
+# ── 重试与超时 ──────────────────────────────────────────────────────────────
+
+_T = TypeVar("_T")
+
+def _with_retry(
+    func: Callable[..., _T],
+    *args: object,
+    retries: int = 2,
+    timeout_sec: float = 30.0,
+    delay_base: float = 2.0,
+    label: str = "",
+    **kwargs: object,
+) -> _T:
+    """带超时和指数退避的重试包装器。
+
+    用 ThreadPoolExecutor 实现超时（Windows 兼容，signal.alarm 不可用）。
+    最多重试 retries+1 次（首次 + retries 次重试）。
+    """
+    last_exc: Exception | None = None
+    for attempt in range(retries + 1):
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(func, *args, **kwargs)
+                return future.result(timeout=timeout_sec)
+        except FuturesTimeout as exc:
+            last_exc = TimeoutError(f"{label or func.__name__} 超时（{timeout_sec}s）")
+            if attempt < retries:
+                wait = delay_base ** attempt
+                print(f"  {label or func.__name__} 超时，第 {attempt+1} 次重试（等待 {wait:.0f}s）...")
+                time.sleep(wait)
+        except Exception as exc:
+            last_exc = exc
+            if attempt < retries:
+                wait = delay_base ** attempt
+                print(f"  {label or func.__name__} 失败：{exc}，第 {attempt+1} 次重试（等待 {wait:.0f}s）...")
+                time.sleep(wait)
+    raise last_exc  # type: ignore[misc]
+
+
 # ── 基金净值 ─────────────────────────────────────────────────────────────────
 
 def fetch_fund_nav_from_akshare(fund_code: str) -> pd.DataFrame:
@@ -36,7 +77,7 @@ def fetch_fund_nav_from_akshare(fund_code: str) -> pd.DataFrame:
     except Exception as exc:
         raise RuntimeError("无法导入 akshare，请确认 _libs/akshare 或环境安装可用") from exc
 
-    raw = ak.fund_open_fund_info_em(symbol=fund_code, indicator="单位净值走势", period="成立来")
+    raw = _with_retry(ak.fund_open_fund_info_em, symbol=fund_code, indicator="单位净值走势", period="成立来", retries=2, timeout_sec=45, label=f"基金净值{fund_code}")
     if raw is None or raw.empty:
         raise RuntimeError(f"未获取到基金 {fund_code} 的单位净值走势")
 
@@ -57,7 +98,7 @@ def fetch_fund_purchase_status(fund_code: str) -> dict[str, object]:
     except Exception as exc:
         raise RuntimeError("无法导入 akshare，请确认 _libs/akshare 或环境安装可用") from exc
 
-    raw = ak.fund_purchase_em()
+    raw = _with_retry(ak.fund_purchase_em, retries=1, timeout_sec=30, label="申购状态")
     if raw is None or raw.empty:
         raise RuntimeError("未获取到基金申购状态")
     fund_code_str = str(fund_code).zfill(6)
@@ -138,7 +179,7 @@ def fetch_us_index_from_akshare(symbol: str = ".INX") -> pd.DataFrame:
     except Exception as exc:
         raise RuntimeError("无法导入 akshare，请确认 _libs/akshare 或环境安装可用") from exc
 
-    raw = ak.index_us_stock_sina(symbol=symbol)
+    raw = _with_retry(ak.index_us_stock_sina, symbol=symbol, retries=2, timeout_sec=45, label=f"美股指数{symbol}")
     if raw is None or raw.empty:
         raise RuntimeError(f"未获取到美股指数 {symbol} 数据")
 
@@ -189,7 +230,7 @@ def fetch_vix_from_cboe() -> pd.DataFrame:
 
 def fetch_fred_series(series_id: str, value_col: str) -> pd.DataFrame:
     url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
-    raw = pd.read_csv(url)
+    raw = _with_retry(pd.read_csv, url, retries=2, timeout_sec=30, label=f"FRED:{series_id}")
     df = raw.rename(columns={"observation_date": "date", series_id: value_col}).copy()
     df["date"] = pd.to_datetime(df["date"])
     df[value_col] = pd.to_numeric(df[value_col], errors="coerce")
@@ -205,7 +246,7 @@ def fetch_us10y_from_akshare() -> pd.DataFrame:
     except Exception as exc:
         raise RuntimeError("无法导入 akshare，请确认 _libs/akshare 或环境安装可用") from exc
 
-    raw = ak.bond_zh_us_rate(start_date="19901219")
+    raw = _with_retry(ak.bond_zh_us_rate, start_date="19901219", retries=1, timeout_sec=30, label="中美国债")
     if raw is None or raw.empty:
         raise RuntimeError("未获取到中美国债收益率数据")
     df = raw.rename(columns={"日期": "date", "美国国债收益率10年": "us10y_yield"}).copy()
@@ -228,7 +269,7 @@ def fetch_usdcny_from_akshare() -> pd.DataFrame:
     errors = []
     for symbol in ("USDCNYC", "USDCNH"):
         try:
-            raw = ak.forex_hist_em(symbol=symbol)
+            raw = _with_retry(ak.forex_hist_em, symbol=symbol, retries=1, timeout_sec=30, label=f"USDCNY:{symbol}")
             if raw is None or raw.empty:
                 raise RuntimeError(f"{symbol} 数据为空")
             df = raw.rename(columns={"日期": "date", "最新价": "usdcny"}).copy()
@@ -251,7 +292,7 @@ def fetch_usdcny_from_boc(start_date: str = "19901219", end_date: str | None = N
 
     if end_date is None:
         end_date = pd.Timestamp.today().strftime("%Y%m%d")
-    raw = ak.currency_boc_sina(symbol="美元", start_date=start_date, end_date=end_date)
+    raw = _with_retry(ak.currency_boc_sina, symbol="美元", start_date=start_date, end_date=end_date, retries=1, timeout_sec=30, label="中行汇率")
     if raw is None or raw.empty:
         raise RuntimeError("未获取到中行美元人民币牌价数据")
     df = raw.rename(columns={"日期": "date", "中行钞卖价/汇卖价": "usdcny"}).copy()
@@ -279,7 +320,7 @@ def fetch_us_etf_from_akshare(symbol: str, prefix: str) -> pd.DataFrame:
     except Exception as exc:
         raise RuntimeError("无法导入 akshare，请确认 _libs/akshare 或环境安装可用") from exc
 
-    raw = ak.stock_us_daily(symbol=symbol, adjust="")
+    raw = _with_retry(ak.stock_us_daily, symbol=symbol, adjust="", retries=1, timeout_sec=30, label=f"ETF:{symbol}")
     if raw is None or raw.empty:
         raise RuntimeError(f"未获取到 {symbol} 日线数据")
     df = raw.rename(columns={
@@ -303,7 +344,7 @@ def fetch_yfinance_ohlcv(symbol: str, prefix: str, start: str = "1990-01-01") ->
     except Exception as exc:
         raise RuntimeError("无法导入 yfinance") from exc
 
-    raw = yf.download(symbol, start=start, progress=False, auto_adjust=False, threads=False)
+    raw = _with_retry(yf.download, symbol, start=start, progress=False, auto_adjust=False, threads=False, retries=1, timeout_sec=45, label=f"yfinance:{symbol}")
     if raw is None or raw.empty:
         raise RuntimeError(f"yfinance 未获取到 {symbol} 数据")
     if isinstance(raw.columns, pd.MultiIndex):
@@ -329,7 +370,7 @@ def fetch_global_index_from_akshare(symbol: str, prefix: str) -> pd.DataFrame:
     except Exception as exc:
         raise RuntimeError("无法导入 akshare，请确认 _libs/akshare 或环境安装可用") from exc
 
-    raw = ak.index_global_hist_em(symbol=symbol)
+    raw = _with_retry(ak.index_global_hist_em, symbol=symbol, retries=1, timeout_sec=30, label=f"全球指数{symbol}")
     if raw is None or raw.empty:
         raise RuntimeError(f"未获取到全球指数 {symbol} 数据")
     df = raw.rename(columns={
@@ -350,7 +391,7 @@ def fetch_global_index_from_akshare(symbol: str, prefix: str) -> pd.DataFrame:
 
 def fetch_stooq_etf(symbol: str, prefix: str) -> pd.DataFrame:
     url = f"https://stooq.com/q/d/l/?s={symbol.lower()}&i=d"
-    raw = pd.read_csv(url)
+    raw = _with_retry(pd.read_csv, url, retries=1, timeout_sec=30, label=f"Stooq:{symbol}")
     if raw is None or raw.empty:
         raise RuntimeError(f"Stooq {symbol} 数据为空")
     df = raw.rename(columns={
@@ -388,9 +429,9 @@ def fetch_fund_sector_concentration(fund_code: str) -> dict[str, object]:
 
     now = pd.Timestamp.now()
     year = now.year
-    df = ak.fund_portfolio_industry_allocation_em(symbol=str(fund_code).zfill(6), date=str(year))
+    df = _with_retry(ak.fund_portfolio_industry_allocation_em, symbol=str(fund_code).zfill(6), date=str(year), retries=1, timeout_sec=30, label=f"行业集中度{fund_code}")
     if df.empty and year > 2020:
-        df = ak.fund_portfolio_industry_allocation_em(symbol=str(fund_code).zfill(6), date=str(year - 1))
+        df = _with_retry(ak.fund_portfolio_industry_allocation_em, symbol=str(fund_code).zfill(6), date=str(year - 1), retries=1, timeout_sec=30, label=f"行业集中度{fund_code}(上年)")
     if df.empty:
         return {"top1_pct": 50.0, "top3_pct": 80.0, "sector_count": 5, "top_sector": "未知", "quarter": ""}
 
@@ -426,7 +467,7 @@ def fetch_fund_basic_info(fund_code: str) -> dict[str, object]:
     result = {"mgmt_fee": 1.2, "custody_fee": 0.2, "sales_fee": 0.0, "aum": 0.0, "inception_date": "", "fund_type": ""}
 
     try:
-        info = ak.fund_individual_basic_info_xq(symbol=str(fund_code).zfill(6))
+        info = _with_retry(ak.fund_individual_basic_info_xq, symbol=str(fund_code).zfill(6), retries=1, timeout_sec=30, label=f"基金信息{fund_code}")
         for _, row in info.iterrows():
             item, val = str(row.get("item", "")), str(row.get("value", ""))
             if item == "最新规模":
@@ -442,7 +483,7 @@ def fetch_fund_basic_info(fund_code: str) -> dict[str, object]:
         pass
 
     try:
-        detail = ak.fund_individual_detail_info_xq(symbol=str(fund_code).zfill(6))
+        detail = _with_retry(ak.fund_individual_detail_info_xq, symbol=str(fund_code).zfill(6), retries=1, timeout_sec=30, label=f"基金费率{fund_code}")
         for _, row in detail.iterrows():
             fee_type, fee_val = str(row.get("费用类型", "")), str(row.get("条件或名称", "")), float(row.get("费用", 0))
             if "管理费" in fee_val:
@@ -497,9 +538,9 @@ def fetch_qdii_purity(fund_code: str) -> float:
 
     now = pd.Timestamp.now()
     year = now.year
-    df = ak.fund_portfolio_hold_em(symbol=str(fund_code).zfill(6), date=str(year))
+    df = _with_retry(ak.fund_portfolio_hold_em, symbol=str(fund_code).zfill(6), date=str(year), retries=1, timeout_sec=30, label=f"QDII持仓{fund_code}")
     if df.empty and year > 2020:
-        df = ak.fund_portfolio_hold_em(symbol=str(fund_code).zfill(6), date=str(year - 1))
+        df = _with_retry(ak.fund_portfolio_hold_em, symbol=str(fund_code).zfill(6), date=str(year - 1), retries=1, timeout_sec=30, label=f"QDII持仓{fund_code}(上年)")
     if df.empty:
         raise RuntimeError(f"基金 {fund_code} 无持仓数据")
 
@@ -538,7 +579,7 @@ def fetch_qdii_premium_from_jsl(fund_code: str) -> pd.DataFrame:
         if func is None:
             continue
         try:
-            raw = func()
+            raw = _with_retry(func, retries=1, timeout_sec=20, label=f"QDII溢价:{func_name}")
         except Exception:
             continue
         if raw is None or raw.empty or "代码" not in raw.columns:
@@ -724,7 +765,7 @@ def merge_optional_market_data(market: pd.DataFrame, other: pd.DataFrame) -> pd.
 def fetch_ssf_holdings(date: str) -> dict[str, object]:
     """获取单季度社保持仓汇总。date 格式 YYYYMMDD。"""
     import akshare as ak
-    df = ak.stock_report_fund_hold(symbol="社保持仓", date=date)
+    df = _with_retry(ak.stock_report_fund_hold, symbol="社保持仓", date=date, retries=1, timeout_sec=30, label=f"社保持仓{date}")
     increased = int((df["持股变化"] == "增仓").sum())
     decreased = int((df["持股变化"] == "减仓").sum())
     unchanged = int((df["持股变化"] == "不变").sum())
@@ -789,10 +830,10 @@ def fetch_market_data(
         market = apply_availability_lag(market, local_data_lag_days)
     if market is None or "sp500_close" not in market.columns:
         try:
-            sp500 = fetch_us_index_from_akshare(".INX")
+            sp500 = _with_retry(fetch_us_index_from_akshare, ".INX", retries=1, timeout_sec=45, label="SP500")
         except Exception as exc:
             try:
-                sp500 = fetch_yfinance_ohlcv("^GSPC", "sp500")
+                sp500 = _with_retry(fetch_yfinance_ohlcv, "^GSPC", "sp500", retries=1, timeout_sec=45, label="SP500(yf)")
                 sp500 = sp500.rename(columns={"sp500_high": "sp500_high_price", "sp500_low": "sp500_low_price"})
             except Exception as yf_exc:
                 raise RuntimeError(f"标普500指数获取失败：AkShare: {exc}; yfinance: {yf_exc}") from yf_exc
@@ -800,18 +841,18 @@ def fetch_market_data(
         market = sp500 if market is None else merge_optional_market_data(sp500, market)
     if "dxy_close" not in market.columns:
         try:
-            dxy = fetch_fred_series("DTWEXBGS", "dxy_close")
+            dxy = _with_retry(fetch_fred_series, "DTWEXBGS", "dxy_close", retries=2, timeout_sec=30, label="DXY(FRED)")
             dxy["dxy_source"] = "fred:DTWEXBGS"
             dxy = apply_availability_lag(dxy, macro_data_lag_days)
             market = merge_optional_market_data(market, dxy)
         except Exception as exc:
             try:
-                dxy = fetch_global_index_from_akshare("美元指数", "dxy")
+                dxy = _with_retry(fetch_global_index_from_akshare, "美元指数", "dxy", retries=1, timeout_sec=30, label="DXY(AK)")
                 dxy = apply_availability_lag(dxy, us_market_data_lag_days)
                 market = merge_optional_market_data(market, dxy)
             except Exception as ak_exc:
                 try:
-                    dxy = fetch_yfinance_ohlcv("DX-Y.NYB", "dxy")
+                    dxy = _with_retry(fetch_yfinance_ohlcv, "DX-Y.NYB", "dxy", retries=1, timeout_sec=30, label="DXY(yf)")
                     dxy = dxy[["date", "dxy_close"]].copy()
                     dxy["dxy_source"] = "yfinance:DX-Y.NYB"
                     dxy = apply_availability_lag(dxy, us_market_data_lag_days)
@@ -827,43 +868,43 @@ def fetch_market_data(
             print(f"VIX 数据获取失败，VIX 指标将使用中性分：{exc}")
     if "us10y_yield" not in market.columns:
         try:
-            us10y = fetch_fred_series("DGS10", "us10y_yield")
+            us10y = _with_retry(fetch_fred_series, "DGS10", "us10y_yield", retries=2, timeout_sec=30, label="US10Y(FRED)")
             us10y = apply_availability_lag(us10y, macro_data_lag_days)
             market = merge_optional_market_data(market, us10y)
         except Exception as exc:
             try:
-                us10y = fetch_us10y_from_akshare()
+                us10y = _with_retry(fetch_us10y_from_akshare, retries=1, timeout_sec=30, label="US10Y(AK)")
                 us10y = apply_availability_lag(us10y, macro_data_lag_days)
                 market = merge_optional_market_data(market, us10y)
             except Exception as ak_exc:
                 print(f"10年美债收益率获取失败，估值利率指标将使用中性分：FRED: {exc}; AkShare: {ak_exc}")
     if "us10y_real_yield" not in market.columns:
         try:
-            real_yield = fetch_fred_series("DFII10", "us10y_real_yield")
+            real_yield = _with_retry(fetch_fred_series, "DFII10", "us10y_real_yield", retries=2, timeout_sec=30, label="TIPS(FRED)")
             real_yield = apply_availability_lag(real_yield, macro_data_lag_days)
             market = merge_optional_market_data(market, real_yield)
         except Exception as exc:
             print(f"10年 TIPS 实际利率获取失败，实际利率指标将使用中性分：{exc}")
     if "hy_credit_spread" not in market.columns:
         try:
-            credit_spread = fetch_fred_series("BAMLH0A0HYM2", "hy_credit_spread")
+            credit_spread = _with_retry(fetch_fred_series, "BAMLH0A0HYM2", "hy_credit_spread", retries=2, timeout_sec=30, label="信用利差(FRED)")
             credit_spread = apply_availability_lag(credit_spread, macro_data_lag_days)
             market = merge_optional_market_data(market, credit_spread)
         except Exception as exc:
             print(f"美股信用利差获取失败，信用利差指标将使用中性分：{exc}")
     if "usdcny" not in market.columns:
         try:
-            usdcny = fetch_usdcny_from_akshare()
+            usdcny = _with_retry(fetch_usdcny_from_akshare, retries=1, timeout_sec=30, label="USDCNY(AK)")
             usdcny = apply_availability_lag(usdcny, fx_data_lag_days)
             market = merge_optional_market_data(market, usdcny)
         except Exception as exc:
             try:
-                usdcny = fetch_usdcny_from_boc()
+                usdcny = _with_retry(fetch_usdcny_from_boc, retries=1, timeout_sec=30, label="USDCNY(BOC)")
                 usdcny = apply_availability_lag(usdcny, macro_data_lag_days)
                 market = merge_optional_market_data(market, usdcny)
             except Exception as boc_exc:
                 try:
-                    usdcny = fetch_fred_series("DEXCHUS", "usdcny")
+                    usdcny = _with_retry(fetch_fred_series, "DEXCHUS", "usdcny", retries=1, timeout_sec=30, label="USDCNY(FRED)")
                     usdcny = apply_availability_lag(usdcny, macro_data_lag_days)
                     market = merge_optional_market_data(market, usdcny)
                 except Exception as fred_exc:
@@ -871,13 +912,13 @@ def fetch_market_data(
     missing_etfs = [col for col in ("rsp_close", "spy_close", "qqq_close") if col not in market.columns]
     if missing_etfs:
         try:
-            etfs = [apply_availability_lag(fetch_us_etf_from_akshare(symbol, prefix), us_market_data_lag_days) for symbol, prefix in (("RSP", "rsp"), ("SPY", "spy"), ("QQQ", "qqq"))]
+            etfs = [apply_availability_lag(_with_retry(fetch_us_etf_from_akshare, symbol, prefix, retries=1, timeout_sec=30, label=f"{symbol}(AK)"), us_market_data_lag_days) for symbol, prefix in (("RSP", "rsp"), ("SPY", "spy"), ("QQQ", "qqq"))]
         except Exception as exc:
             try:
-                etfs = [apply_availability_lag(fetch_stooq_etf(symbol, prefix), us_market_data_lag_days) for symbol, prefix in (("RSP.US", "rsp"), ("SPY.US", "spy"), ("QQQ.US", "qqq"))]
+                etfs = [apply_availability_lag(_with_retry(fetch_stooq_etf, symbol, prefix, retries=1, timeout_sec=30, label=f"{symbol}(Stooq)"), us_market_data_lag_days) for symbol, prefix in (("RSP.US", "rsp"), ("SPY.US", "spy"), ("QQQ.US", "qqq"))]
             except Exception as stooq_exc:
                 try:
-                    etfs = [apply_availability_lag(fetch_yfinance_ohlcv(symbol, prefix), us_market_data_lag_days) for symbol, prefix in (("RSP", "rsp"), ("SPY", "spy"), ("QQQ", "qqq"))]
+                    etfs = [apply_availability_lag(_with_retry(fetch_yfinance_ohlcv, symbol, prefix, retries=1, timeout_sec=30, label=f"{symbol}(yf)"), us_market_data_lag_days) for symbol, prefix in (("RSP", "rsp"), ("SPY", "spy"), ("QQQ", "qqq"))]
                 except Exception as yf_exc:
                     print(f"RSP/SPY/QQQ ETF 数据获取失败，宽度和纳指相对强弱将使用中性分：AkShare: {exc}; Stooq: {stooq_exc}; yfinance: {yf_exc}")
                 else:
@@ -897,7 +938,7 @@ def fetch_market_data(
     if fund_code:
         try:
             if "qdii_premium_pct" not in market.columns:
-                qdii_premium = fetch_qdii_premium_from_jsl(fund_code)
+                qdii_premium = _with_retry(fetch_qdii_premium_from_jsl, fund_code, retries=1, timeout_sec=30, label="QDII溢价")
                 qdii_premium = apply_availability_lag(qdii_premium, local_data_lag_days)
                 market = merge_optional_market_data(market, qdii_premium)
                 print(f"已并入集思录 QDII 溢价数据：{len(qdii_premium)} 条。")
@@ -928,7 +969,7 @@ def fetch_market_data(
         print(f"标普500市场宽度 CSV 读取失败，宽度项将使用 RSP/SPY 或中性分：{exc}")
     if "ssf_breadth" not in market.columns:
         try:
-            ssf = fetch_ssf_quarterly_series()
+            ssf = _with_retry(fetch_ssf_quarterly_series, retries=1, timeout_sec=60, label="社保持仓")
             if not ssf.empty:
                 ssf = ssf[["date", "ssf_breadth", "ssf_value_change", "total_value", "stock_count"]].copy()
                 ssf = apply_availability_lag(ssf, local_data_lag_days)
@@ -938,7 +979,7 @@ def fetch_market_data(
             print(f"社保基金持仓数据获取失败，社保情绪因子将使用中性分：{exc}")
     if fund_code and "qdii_purity" not in market.columns:
         try:
-            purity = fetch_qdii_purity(fund_code)
+            purity = _with_retry(fetch_qdii_purity, fund_code, retries=1, timeout_sec=30, label="QDII纯度")
             market["qdii_purity"] = purity
         except Exception as exc:
             print(f"QDII 纯度数据获取失败，纯度因子将使用中性分：{exc}")
