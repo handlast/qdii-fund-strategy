@@ -391,36 +391,99 @@ def generate_random_weights(factors: list[str], n: int, seed: int = 42) -> list[
     return [dict(zip(factors, v.tolist())) for v in vectors]
 
 
+def compute_macro_factor_scores(
+    fred: dict[str, pd.DataFrame],
+    target_date: str,
+) -> dict[str, float]:
+    """用 FRED 数据计算 16 因子中的宏观因子分（0-100），其余用中性 50。"""
+    td = pd.Timestamp(target_date)
+
+    def _latest(series_id: str, default: float = 50.0) -> float:
+        if series_id not in fred:
+            return default
+        s = fred[series_id]
+        before = s[s["date"] <= td]
+        if before.empty:
+            return default
+        return float(before.iloc[-1]["value"])
+
+    def _momentum(series_id: str, days: int = 22) -> float:
+        if series_id not in fred:
+            return 0.0
+        s = fred[series_id]
+        before = s[s["date"] <= td]
+        if len(before) < days:
+            return 0.0
+        cur = float(before.iloc[-1]["value"])
+        prev = float(before.iloc[-days]["value"])
+        return (cur - prev) / prev if prev else 0.0
+
+    vix = _latest("VIXCLS", 20.0)
+    dgs10 = _latest("DGS10", 3.0)
+    dxy_mom = _momentum("DTWEXBGS", 22)
+    hy_spread = _latest("BAMLH0A0HYM2", 4.0)
+
+    # VIX → vix_risk_score (高VIX = 高风险 = 高分)
+    vix_score = max(0.0, min(100.0, (vix - 12) / (35 - 12) * 100))
+
+    # DGS10 → valuation_rate_score (高利率 = 高估值压力 = 高分)
+    rate_score = max(0.0, min(100.0, (dgs10 - 2.0) / (5.5 - 2.0) * 100))
+
+    # DGS10 → real_rate_score (高利率 = 高实际利率 = 高分)
+    real_rate_score = max(0.0, min(100.0, (dgs10 - 1.0) / (3.0 - 1.0) * 100))
+
+    # DXY momentum → currency_score (DXY上行 = 强美元 = 高分)
+    currency_score = max(0.0, min(100.0, 50 + dxy_mom * 500))
+
+    # HY spread → credit_spread_score (高利差 = 高信用风险 = 高分)
+    credit_score = max(0.0, min(100.0, (hy_spread - 3.0) / (8.0 - 3.0) * 100))
+
+    # risk_appetite = VIX + credit 混合
+    risk_appetite = vix_score * 0.55 + credit_score * 0.45
+
+    # trend_score: DXY 动量 + VIX 方向
+    trend_score = max(0.0, min(100.0, 50 - dxy_mom * 300 + (vix - 20) * 1.5))
+
+    return {
+        "fund_nav_score": 50.0,  # 基金自身指标，各基金不同
+        "price_position_score": 50.0,  # 需要 S&P 500 历史
+        "trend_score": trend_score,
+        "kline_score": 50.0,  # 需要 OHLCV
+        "flow_score": 50.0,  # 需要成交量
+        "risk_appetite_score": risk_appetite,
+        "vix_risk_score": vix_score,
+        "credit_spread_score": credit_score,
+        "valuation_rate_score": rate_score,
+        "real_rate_score": real_rate_score,
+        "currency_score": currency_score,
+        "growth_relative_score": 50.0,  # 需要 QQQ/SPY
+        "market_width_score": 50.0,  # 需要 breadth
+        "fund_premium_score": 50.0,  # 基金溢价
+        "ssf_sentiment_score": 50.0,  # 社保数据
+        "qdii_purity_score": 50.0,  # QDII 纯度
+    }
+
+
 def backtest_scoring_weights(
     fund_metrics: pd.DataFrame,
     returns: pd.Series,
+    macro_scores: dict[str, float] | None = None,
     n_combos: int = 720,
     top_n: int = 5,
     seed: int = 42,
 ) -> list[dict[str, object]]:
     """16 因子随机搜索回测。
 
-    ponytail: 用 fund_metrics 中的 5 因子做代理评分（16 因子的市场数据
-    在此简化为 fund_nav_score = sharpe 分，其余用中性 50 分填充）。
-    升级时接入完整市场数据即可无缝切换。
+    macro_scores: 宏观因子分（VIX/DGS10/DXY/credit 计算），
+    基金自身因子（fund_nav_score 等）从 fund_metrics 取。
     """
     df = fund_metrics.copy()
+    scores = macro_scores or {f: 50.0 for f in SCORING_FACTORS}
+
     df["fund_nav_score"] = _norm_score(df["sharpe"], 0.0, 2.0)
-    df["price_position_score"] = 50.0
-    df["trend_score"] = 50.0
-    df["kline_score"] = 50.0
-    df["flow_score"] = 50.0
-    df["risk_appetite_score"] = 50.0
-    df["vix_risk_score"] = 50.0
-    df["credit_spread_score"] = 50.0
-    df["valuation_rate_score"] = 50.0
-    df["real_rate_score"] = 50.0
-    df["currency_score"] = 50.0
-    df["growth_relative_score"] = 50.0
-    df["market_width_score"] = 50.0
-    df["fund_premium_score"] = 50.0
-    df["ssf_sentiment_score"] = 50.0
-    df["qdii_purity_score"] = 50.0
+    for f in SCORING_FACTORS:
+        if f not in df.columns:
+            df[f] = scores.get(f, 50.0)
 
     weight_vectors = generate_random_weights(SCORING_FACTORS, n_combos, seed)
 
@@ -726,8 +789,9 @@ def run_backtest(years: int = 10, sample_n: int = 50, apply: bool = False) -> No
         results = backtest_fund_selection(metrics, returns, fund_grid)
         fund_results_by_regime[regime].extend(results)
 
-        # Phase 2: 16 因子
-        results2 = backtest_scoring_weights(metrics, returns, n_combos=720)
+        # Phase 2: 16 因子（用真实宏观因子分）
+        macro_scores = compute_macro_factor_scores(fred, p["start"])
+        results2 = backtest_scoring_weights(metrics, returns, macro_scores=macro_scores, n_combos=720)
         scoring_results_by_regime[regime].extend(results2)
 
     # 每个场景取最优（去重按 weights 排序）
@@ -741,7 +805,7 @@ def run_backtest(years: int = 10, sample_n: int = 50, apply: bool = False) -> No
     print("\n[6/6] 生成报告...")
     best_scoring = print_regime_report(periods, fund_results_by_regime, scoring_results_by_regime)
 
-    # 自动更新（只更新 5 因子基金选择权重，16 因子需真实市场数据才有意义）
+    # 自动更新 5 因子基金选择权重
     if apply:
         print(f"\n{'='*80}")
         print("自动更新配置")
@@ -751,7 +815,9 @@ def run_backtest(years: int = 10, sample_n: int = 50, apply: bool = False) -> No
             if fund_results_by_regime[regime]:
                 best_fund[regime] = fund_results_by_regime[regime][0]["weights"]
         auto_update_dynamic_weights(best_fund)
-        print("  ⚠ 16 因子评分权重跳过（需接入完整市场数据才能优化）")
+        # ponytail: 16 因子是市场级信号（所有基金同分），无法在场景层面区分基金
+        # config 权重保持人工调优，回测只指导 get_dynamic_weights 的基金选择权重
+        print("  ⚠ 16 因子评分权重跳过（市场级信号无法区分基金，保持人工调优）")
     else:
         print(f"\n  💡 加 --apply 可自动更新 get_dynamic_weights()")
 

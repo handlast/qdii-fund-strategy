@@ -341,59 +341,50 @@ def get_dynamic_weights(
     fund_type_tag: str,
     macro_data: dict[str, pd.DataFrame] | None = None,
 ) -> dict[str, float]:
-    """根据基金类型 + 实时宏观信号动态微调因子权重。
+    """根据基金类型 + 宏观场景动态选择因子权重（场景回测自动生成）。
 
-    基准（回测底稿）:
-      主动型: 经理任期25%, 规模25%, Sharpe17%, 回撤17%, 经理重要性17%
-      主题型: Sharpe33%, 经理重要性33%, 规模17%, 任期8%, 回撤8%
-      指数型: 不打分（工具人）
+    场景分类:
+      紧缩防御: VIX>25 或 DGS10>4.0% — 高波动/高利率，防守优先
+      宽松进攻: VIX<20 且 DGS10<3.5% 且 DXY下行 — 低波动低利率弱美元
+      常态震荡: 其他
 
-    动态修正:
-      VIX > 25 → 回撤权重 +10%（恐慌市场，防守优先）
-      DGS10 > 4.5% → 经理任期 +8%（加息周期，老将更稳）
-      美元指数上行 → 规模 +5%（大船抗风浪）
-
-    场景回测权重（tools/factor_backtest.py --apply 更新）:
-      紧缩防御: 回撤50%, 其余均分 — 已验证
-      常态震荡: 均等权重 — 已验证
-      宽松进攻: 待回测（需 VIX<18 + DGS10<3.5 数据）
+    权重来源: tools/factor_backtest.py 宏观场景回测
     """
-    # 基准权重
+    # 基准权重（主题型固定）
     if fund_type_tag == "主题型":
         w = {"sharpe": 0.33, "mgr_tenure": 0.08, "fund_size": 0.17, "max_drawdown": 0.08, "manager_importance": 0.33}
-    else:  # 主动型（默认）
-        w = {"sharpe": 0.17, "mgr_tenure": 0.25, "fund_size": 0.25, "max_drawdown": 0.17, "manager_importance": 0.17}
+    else:
+        w = {"sharpe": 0.20, "mgr_tenure": 0.20, "fund_size": 0.20, "max_drawdown": 0.15, "manager_importance": 0.25}
 
     if macro_data is None:
         return w
 
-    # VIX > 25 → 回撤权重 +10%
+    # 宏观场景分类
+    vix = 20.0
+    dgs10 = 3.0
+    dxy_mom = 0.0
     if "VIXCLS" in macro_data:
         vix = float(macro_data["VIXCLS"].iloc[-1]["value"])
-        if vix > 25:
-            w["max_drawdown"] += 0.10
-            w["sharpe"] -= 0.05
-            w["mgr_tenure"] -= 0.05
-
-    # DGS10 > 4.5% → 经理任期 +8%
     if "DGS10" in macro_data:
         dgs10 = float(macro_data["DGS10"].iloc[-1]["value"])
-        if dgs10 > 4.5:
-            w["mgr_tenure"] += 0.08
-            w["fund_size"] -= 0.04
-            w["max_drawdown"] -= 0.04
-
-    # 美元指数上行（22日动量为正且涨幅>2%）→ 规模 +5%
     if "DTWEXBGS" in macro_data:
         dxy = macro_data["DTWEXBGS"]
         if len(dxy) >= 22:
             cur = float(dxy.iloc[-1]["value"])
             prev = float(dxy.iloc[-22]["value"])
-            if cur > prev * 1.02:
-                w["fund_size"] += 0.05
-                w["sharpe"] -= 0.05
+            dxy_mom = (cur - prev) / prev if prev else 0.0
 
-    # 归一化
+    if vix > 25 or dgs10 > 4.0:
+        w = {"sharpe": 0.200, "mgr_tenure": 0.200, "fund_size": 0.200, "max_drawdown": 0.200, "manager_importance": 0.200}
+    elif vix < 20 and dgs10 < 3.5 and dxy_mom < 0:
+        w = {"sharpe": 0.250, "mgr_tenure": 0.125, "fund_size": 0.125, "max_drawdown": 0.375, "manager_importance": 0.125}
+    else:
+        w = {"sharpe": 0.455, "mgr_tenure": 0.091, "fund_size": 0.091, "max_drawdown": 0.273, "manager_importance": 0.091}
+
+    # 主题型不应用场景权重
+    if fund_type_tag == "主题型":
+        w = {"sharpe": 0.33, "mgr_tenure": 0.08, "fund_size": 0.17, "max_drawdown": 0.08, "manager_importance": 0.33}
+
     total = sum(w.values())
     return {k: v / total for k, v in w.items()}
 
