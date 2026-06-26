@@ -16,6 +16,11 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from core.config import DATA_DIR, FUND_CODE_TO_NAME, RESULTS_DIR
+from core.db import (
+    init_db, insert_trade as db_insert_trade, load_trades, export_ledger_to_csv,
+    record_daily_snapshot, load_daily_snapshots, get_latest_snapshot,
+    record_daily_factors, load_daily_factors,
+)
 from core.utils import write_csv
 
 POSITIONS_DIR = DATA_DIR / "positions"
@@ -42,10 +47,6 @@ REDEMPTION_FEE_TABLE: list[tuple[int, float]] = [
 
 # ── 账本路径 ─────────────────────────────────────────────────────────────────
 
-def _ledger_path(fund_code: str) -> Path:
-    return POSITIONS_DIR / f"{fund_code}_ledger.csv"
-
-
 def _position_path(fund_code: str) -> Path:
     return POSITIONS_DIR / f"{fund_code}_position.csv"
 
@@ -53,23 +54,12 @@ def _position_path(fund_code: str) -> Path:
 # ── 账本读写 ─────────────────────────────────────────────────────────────────
 
 def load_ledger(fund_code: str) -> pd.DataFrame:
-    path = _ledger_path(fund_code)
-    if not path.exists():
-        return pd.DataFrame(columns=[
-            "date", "action", "amount", "nav", "shares", "fee", "fee_rate", "note"
-        ])
-    df = pd.read_csv(path)
-    df["date"] = pd.to_datetime(df["date"])
-    for col in ("amount", "nav", "shares", "fee", "fee_rate"):
-        if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
-    return df
+    return load_trades(fund_code)
 
 
 def save_ledger(fund_code: str, df: pd.DataFrame) -> None:
-    path = _ledger_path(fund_code)
-    df = df.sort_values("date").reset_index(drop=True)
-    df.to_csv(path, index=False, encoding="utf-8-sig")
+    # ponytail: DB 自动持久化，此函数仅用于 CSV 导出兼容
+    export_ledger_to_csv(fund_code)
 
 
 # ── 持仓计算 ─────────────────────────────────────────────────────────────────
@@ -259,19 +249,16 @@ def record_trade(
     fee: float,
     note: str = "",
 ) -> None:
-    ledger = load_ledger(fund_code)
-    new_row = pd.DataFrame([{
-        "date": pd.Timestamp(trade_date),
-        "action": action,
-        "amount": round(amount, 2),
-        "nav": round(nav, 6),
-        "shares": round(shares, 4),
-        "fee": round(fee, 4),
-        "fee_rate": 0.0,
-        "note": note,
-    }])
-    ledger = pd.concat([ledger, new_row], ignore_index=True)
-    save_ledger(fund_code, ledger)
+    db_insert_trade(
+        fund_code=fund_code,
+        trade_date=trade_date.isoformat(),
+        action=action,
+        amount=amount,
+        nav=nav,
+        shares=shares,
+        fee=fee,
+        note=note,
+    )
 
 
 # ── 输出 ─────────────────────────────────────────────────────────────────────
@@ -365,7 +352,205 @@ def run_t_strategy(
     save_t_recommendation(fund_code, signal)
     save_position_history(fund_code, ledger)
 
+    # 记录每日快照到 SQLite
+    _record_snapshot_from_signal(fund_code, signal)
+
     return signal
+
+
+def _record_snapshot_from_signal(fund_code: str, signal: dict[str, object]) -> None:
+    """从做T信号中提取数据，记录每日快照。"""
+    trade_date = str(signal.get("trade_date", date.today().isoformat()))
+    total_shares = float(signal.get("total_shares", 0))
+    total_cost = float(signal.get("total_cost", 0))
+    market_value = float(signal.get("current_value", 0))
+    nav = float(signal.get("current_nav", 0))
+    pnl = float(signal.get("unrealized_pnl", 0))
+    pnl_pct = float(signal.get("pnl_pct", 0))
+    execution_score = float(signal.get("execution_score", 50))
+    t_action = str(signal.get("t_action", "持有"))
+
+    # 计算累计收益率（成本 vs 市值）
+    cumulative_return_pct = (market_value / total_cost - 1) if total_cost > 0 else 0.0
+
+    # 从 DB 取前一天快照算日收益
+    prev = get_latest_snapshot(fund_code)
+    if prev and prev.get("snapshot_date"):
+        prev_date = str(prev["snapshot_date"])[:10]
+        if prev_date < trade_date:
+            prev_mv = float(prev.get("market_value", 0))
+            daily_pnl = market_value - prev_mv if prev_mv > 0 else 0.0
+            daily_return_pct = (market_value / prev_mv - 1) if prev_mv > 0 else 0.0
+        else:
+            daily_pnl = pnl
+            daily_return_pct = pnl_pct
+    else:
+        daily_pnl = pnl
+        daily_return_pct = pnl_pct
+
+    record_daily_snapshot(
+        fund_code=fund_code,
+        snapshot_date=trade_date,
+        nav=nav,
+        total_shares=total_shares,
+        total_cost=total_cost,
+        market_value=market_value,
+        daily_pnl=daily_pnl,
+        daily_return_pct=daily_return_pct,
+        cumulative_pnl=pnl,
+        cumulative_return_pct= cumulative_return_pct,
+        execution_score=execution_score,
+        t_action=t_action,
+    )
+
+
+# ── 投资建议 ──────────────────────────────────────────────────────────────────
+
+def generate_recommendation(fund_code: str, lookback_days: int = 14) -> dict[str, object]:
+    """基于近期 DB 快照数据生成投资建议。
+
+    分析维度：
+    1. 收益率趋势（近期日收益是改善还是恶化）
+    2. 评分走势（执行评分是上升还是下降）
+    3. 持仓成本变化（是否有持续加仓/减仓）
+    4. 当前盈亏状态
+    """
+    fund_name = FUND_CODE_TO_NAME.get(fund_code, fund_code)
+    snapshots = load_daily_snapshots(fund_code, days=lookback_days)
+
+    result: dict[str, object] = {
+        "fund_code": fund_code,
+        "fund_name": fund_name,
+        "suggestion": "",
+        "confidence": 0.0,
+        "reasons": [],
+    }
+
+    if snapshots.empty or len(snapshots) < 2:
+        result["suggestion"] = "数据不足，维持当前策略"
+        result["confidence"] = 0.3
+        result["reasons"] = ["快照数据不足2天，无法分析趋势"]
+        return result
+
+    latest = snapshots.iloc[-1]
+    reasons: list[str] = []
+
+    # 1. 收益率趋势
+    recent_returns = snapshots["daily_return_pct"].tail(7)
+    avg_return = float(recent_returns.mean()) if len(recent_returns) >= 3 else 0.0
+    return_trend = "改善" if avg_return > 0 else "恶化" if avg_return < -0.001 else "平稳"
+
+    # 2. 评分走势
+    recent_scores = snapshots["execution_score"].tail(7)
+    score_now = float(latest["execution_score"])
+    score_7d_ago = float(snapshots["execution_score"].iloc[max(0, len(snapshots) - 7)])
+    score_trend = "上升" if score_now > score_7d_ago + 3 else "下降" if score_now < score_7d_ago - 3 else "平稳"
+
+    # 3. 持仓成本变化
+    cost_now = float(latest["total_cost"])
+    cost_7d_ago = float(snapshots["total_cost"].iloc[max(0, len(snapshots) - 7)])
+    cost_change = cost_now - cost_7d_ago
+    if cost_change > 10:
+        cost_action = "持续加仓"
+    elif cost_change < -10:
+        cost_action = "持续减仓"
+    else:
+        cost_action = "仓位稳定"
+
+    # 4. 盈亏状态
+    pnl_pct = float(latest.get("cumulative_return_pct", 0))
+    market_value = float(latest["market_value"])
+    total_cost = float(latest["total_cost"])
+
+    # 综合判断
+    bullish_signals = 0
+    bearish_signals = 0
+
+    if return_trend == "改善":
+        bullish_signals += 1
+        reasons.append(f"近7日收益率趋势改善（均值{avg_return:+.2%}）")
+    elif return_trend == "恶化":
+        bearish_signals += 1
+        reasons.append(f"近7日收益率趋势恶化（均值{avg_return:+.2%}）")
+
+    if score_trend == "上升":
+        bullish_signals += 1
+        reasons.append(f"执行评分上升（{score_7d_ago:.0f}→{score_now:.0f}）")
+    elif score_trend == "下降":
+        bearish_signals += 1
+        reasons.append(f"执行评分下降（{score_7d_ago:.0f}→{score_now:.0f}）")
+
+    if pnl_pct < -0.05:
+        reasons.append(f"当前浮亏{pnl_pct:.1%}，注意风险")
+        bearish_signals += 1
+    elif pnl_pct > 0.05:
+        reasons.append(f"当前浮盈{pnl_pct:.1%}，可考虑部分止盈")
+        bullish_signals += 1
+
+    if cost_action == "持续加仓":
+        reasons.append(f"近7日净加仓{cost_change:+.0f}元")
+    elif cost_action == "持续减仓":
+        reasons.append(f"近7日净减仓{cost_change:+.0f}元")
+
+    # 生成建议
+    net_signal = bullish_signals - bearish_signals
+    if net_signal >= 2:
+        suggestion = "积极：市场信号向好，可适度增加投入"
+        confidence = 0.7
+    elif net_signal >= 1:
+        suggestion = "偏多：信号偏正面，维持或小幅加仓"
+        confidence = 0.6
+    elif net_signal <= -2:
+        suggestion = "防御：多重风险信号，建议减少投入或观望"
+        confidence = 0.7
+    elif net_signal <= -1:
+        suggestion = "偏空：信号偏负面，维持最低定投或暂停"
+        confidence = 0.6
+    else:
+        suggestion = "中性：信号混杂，维持当前策略"
+        confidence = 0.5
+
+    # 根据评分微调
+    if score_now < 30:
+        suggestion += "（评分极低，恐慌区间可能是加仓机会）"
+    elif score_now > 75:
+        suggestion += "（评分过高，注意估值风险）"
+
+    result["suggestion"] = suggestion
+    result["confidence"] = confidence
+    result["reasons"] = reasons
+    result["latest_score"] = score_now
+    result["latest_pnl_pct"] = pnl_pct
+    result["return_trend"] = return_trend
+    result["score_trend"] = score_trend
+    result["cost_action"] = cost_action
+    result["market_value"] = market_value
+    result["total_cost"] = total_cost
+    return result
+
+
+def print_recommendation(rec: dict[str, object]) -> None:
+    """打印投资建议。"""
+    fund_name = rec.get("fund_name", "")
+    fund_code = rec.get("fund_code", "")
+    print(f"\n{'='*50}")
+    print(f"投资建议 | {fund_name}（{fund_code}）")
+    print(f"{'='*50}")
+    print(f"  建议: {rec.get('suggestion', '')}")
+    print(f"  信心度: {rec.get('confidence', 0):.0%}")
+    print(f"{'─'*50}")
+    print(f"  最新评分: {rec.get('latest_score', 0):.1f}")
+    print(f"  累计盈亏: {rec.get('latest_pnl_pct', 0):+.2%}")
+    print(f"  收益趋势: {rec.get('return_trend', '未知')}")
+    print(f"  评分趋势: {rec.get('score_trend', '未知')}")
+    print(f"  仓位变化: {rec.get('cost_action', '未知')}")
+    print(f"  当前市值: {rec.get('market_value', 0):.2f} 元")
+    print(f"  持仓成本: {rec.get('total_cost', 0):.2f} 元")
+    print(f"{'─'*50}")
+    print(f"  分析依据:")
+    for r in rec.get("reasons", []):
+        print(f"    - {r}")
+    print(f"{'='*50}\n")
 
 
 def print_t_summary(signal: dict[str, object]) -> None:
@@ -402,13 +587,289 @@ def print_t_summary(signal: dict[str, object]) -> None:
     print(f"{'='*50}\n")
 
 
+# ── DCA 自动记账 ─────────────────────────────────────────────────────────────
+
+def record_dca_from_csv(
+    prefix: str | None = None,
+    fund_code: str | None = None,
+    output_prefix: str | None = None,
+    trade_date: date | None = None,
+) -> dict[str, object] | None:
+    """读取 daily_strategy 输出的 today_buy_amount.csv，记录DCA买入到账本。
+
+    前缀规则：daily_strategy 输出文件名是 {output_prefix}_{fund_code}_today_buy_amount.csv。
+    可以直接传 prefix，或传 output_prefix + fund_code 自动拼接。
+    """
+    if prefix is None:
+        if output_prefix and fund_code:
+            prefix = f"{output_prefix}_{fund_code}"
+        elif fund_code:
+            # 从已有文件中匹配
+            matches = list(RESULTS_DIR.glob(f"*_{fund_code}_today_buy_amount.csv"))
+            if matches:
+                csv_path = matches[0]
+                prefix = csv_path.name.replace("_today_buy_amount.csv", "")
+            else:
+                print(f"未找到 fund_code={fund_code} 的 today_buy_amount CSV")
+                return None
+        else:
+            print("需要 --prefix 或 --fund 参数")
+            return None
+
+    if prefix is not None:
+        csv_path = RESULTS_DIR / f"{prefix}_today_buy_amount.csv"
+    if not csv_path.exists():
+        print(f"未找到 {csv_path}，请先运行 daily_strategy.py")
+        return None
+
+    df = pd.read_csv(csv_path)
+    if df.empty:
+        print("CSV 为空，跳过")
+        return None
+
+    row = df.iloc[-1]  # 取最新一行
+    fund_code = str(row["fund_code"]).strip().zfill(6)
+    buy_amount = float(row["buy_amount"])
+    nav = float(row["nav"])
+    execution_score = float(row["execution_score"])
+    csv_date = str(row["date"]).strip()
+
+    if trade_date is None:
+        trade_date = date.fromisoformat(csv_date)
+
+    # 查重：同一天同基金是否已记过DCA
+    ledger = load_ledger(fund_code)
+    if not ledger.empty:
+        same_day = ledger[
+            (ledger["date"].dt.date == trade_date) & (ledger["note"].str.contains("DCA定投"))
+        ]
+        if not same_day.empty:
+            print(f"{fund_code} {trade_date} 已有DCA记录，跳过")
+            return None
+
+    if buy_amount <= 0:
+        print(f"{fund_code} {trade_date} 买入金额为 {buy_amount}，跳过记录")
+        return None
+
+    shares = buy_amount / nav if nav > 0 else 0.0
+
+    record_trade(
+        fund_code=fund_code,
+        trade_date=trade_date,
+        action="买入",
+        amount=buy_amount,
+        nav=nav,
+        shares=shares,
+        fee=0.0,  # DCA买入无手续费
+        note=f"DCA定投 评分{execution_score:.1f}",
+    )
+
+    print(f"已记录：{fund_code} {trade_date} DCA买入 {buy_amount:.0f}元 "
+          f"净值{nav:.4f} 份额{shares:.4f}")
+
+    return {
+        "fund_code": fund_code,
+        "trade_date": trade_date.isoformat(),
+        "action": "买入",
+        "amount": buy_amount,
+        "nav": nav,
+        "shares": shares,
+        "execution_score": execution_score,
+    }
+
+
+# ── 快照更新（从策略CSV） ────────────────────────────────────────────────────
+
+def snapshot_from_csv(fund_code: str | None = None) -> list[dict[str, object]]:
+    """从 daily_strategy 输出的 suggestion CSV 更新 DB 快照 + 因子。
+
+    只更新 nav / execution_score / market_value，不动 shares 和 cost。
+    同时写入每日因子评分和市场指标（判断牛熊市）。
+    每只基金只取最新修改的 CSV。
+    """
+    # 优先读 suggestion CSV（含全部因子），回退到 today_buy_amount
+    if fund_code:
+        suggestion_files = list(RESULTS_DIR.glob(f"*_{fund_code}_daily_suggestion.csv"))
+        buy_files = list(RESULTS_DIR.glob(f"*_{fund_code}_today_buy_amount.csv"))
+    else:
+        suggestion_files = list(RESULTS_DIR.glob("*_daily_suggestion.csv"))
+        buy_files = list(RESULTS_DIR.glob("*_today_buy_amount.csv"))
+
+    if not suggestion_files and not buy_files:
+        print("未找到策略 CSV，请先运行 daily_strategy.py")
+        return []
+
+    def _code_from_suggestion(p: Path) -> str:
+        return p.stem.replace("_daily_suggestion", "").split("_")[-1]
+
+    def _code_from_buy(p: Path) -> str:
+        return p.stem.replace("_today_buy_amount", "").split("_")[-1]
+
+    # 每只基金只保留最新 CSV
+    latest_suggestion: dict[str, Path] = {}
+    for p in suggestion_files:
+        c = _code_from_suggestion(p)
+        prev = latest_suggestion.get(c)
+        if prev is None or p.stat().st_mtime > prev.stat().st_mtime:
+            latest_suggestion[c] = p
+
+    latest_buy: dict[str, Path] = {}
+    for p in buy_files:
+        c = _code_from_buy(p)
+        prev = latest_buy.get(c)
+        if prev is None or p.stat().st_mtime > prev.stat().st_mtime:
+            latest_buy[c] = p
+
+    # 合并所有基金代码
+    all_codes = set(latest_suggestion.keys()) | set(latest_buy.keys())
+
+    # 因子列名映射
+    FACTOR_COLS = [
+        "fund_nav_score", "price_position_score", "trend_score", "kline_score",
+        "flow_score", "risk_appetite_score", "vix_risk_score", "credit_spread_score",
+        "valuation_rate_score", "real_rate_score", "currency_score",
+        "growth_relative_score", "market_width_score", "fund_premium_score",
+    ]
+    MARKET_COLS = ["usdcny", "vix_close", "hy_credit_spread", "sp500_close", "dxy_close", "us10y_real_yield"]
+
+    results: list[dict[str, object]] = []
+    for code in sorted(all_codes):
+        # 读取 suggestion CSV（有完整因子）
+        sug_path = latest_suggestion.get(code)
+        buy_path = latest_buy.get(code)
+
+        if sug_path is not None:
+            sug_df = pd.read_csv(sug_path)
+            if sug_df.empty:
+                continue
+            sug_row = sug_df.iloc[-1]
+            csv_date = str(sug_row["date"]).strip()[:10]
+            nav = float(sug_row["nav"])
+            score = float(sug_row["score"])
+            execution_score = float(sug_row.get("execution_score", score))
+            score_regime = str(sug_row.get("score_regime", "normal"))
+            factors = {col: sug_row.get(col) for col in FACTOR_COLS}
+            market = {col: sug_row.get(col) for col in MARKET_COLS}
+        else:
+            sug_row = None
+            factors = {}
+            market = {}
+
+        # 从 buy CSV 补充（如果 suggestion 没有）
+        if buy_path is not None:
+            buy_df = pd.read_csv(buy_path)
+            if buy_df.empty:
+                continue
+            buy_row = buy_df.iloc[-1]
+            if sug_row is None:
+                csv_date = str(buy_row["date"]).strip()[:10]
+                nav = float(buy_row["nav"])
+                score = float(buy_row["score"])
+                execution_score = float(buy_row.get("execution_score", score))
+                score_regime = "normal"
+            strategy = str(buy_row.get("strategy", ""))
+        else:
+            strategy = ""
+
+        # 读取已有快照，保留 shares / cost
+        prev = get_latest_snapshot(code)
+        if prev:
+            total_shares = float(prev.get("total_shares", 0))
+            total_cost = float(prev.get("total_cost", 0))
+            prev_date = str(prev.get("snapshot_date", ""))[:10]
+            prev_mv = float(prev.get("market_value", 0))
+        else:
+            ledger = load_ledger(code)
+            pos = calc_position(ledger)
+            total_shares = pos["total_shares"]
+            total_cost = pos["total_cost"]
+            prev_date = ""
+            prev_mv = 0.0
+
+        market_value = round(total_shares * nav, 2)
+        cumulative_pnl = round(market_value - total_cost, 2)
+        cumulative_return_pct = (market_value / total_cost - 1) if total_cost > 0 else 0.0
+
+        if prev_date and prev_date < csv_date and prev_mv > 0:
+            daily_pnl = round(market_value - prev_mv, 2)
+            daily_return_pct = (market_value / prev_mv - 1)
+        else:
+            daily_pnl = 0.0
+            daily_return_pct = 0.0
+
+        # 写快照
+        record_daily_snapshot(
+            fund_code=code,
+            snapshot_date=csv_date,
+            nav=nav,
+            total_shares=total_shares,
+            total_cost=total_cost,
+            market_value=market_value,
+            daily_pnl=daily_pnl,
+            daily_return_pct=daily_return_pct,
+            cumulative_pnl=cumulative_pnl,
+            cumulative_return_pct=cumulative_return_pct,
+            strategy=strategy,
+            execution_score=execution_score,
+            t_action="持有",
+        )
+
+        # 写因子
+        if factors:
+            record_daily_factors(
+                fund_code=code,
+                snapshot_date=csv_date,
+                score_regime=score_regime,
+                **factors,
+                **market,
+            )
+
+        fund_name = FUND_CODE_TO_NAME.get(code, code)
+        regime_label = {"normal": "震荡", "strong_bull": "牛市", "panic": "恐慌"}.get(score_regime, score_regime)
+        print(
+            f"  {fund_name}（{code}）: NAV {nav:.4f} | 评分 {execution_score:.1f} | "
+            f"市值 {market_value:.2f} | {regime_label}"
+        )
+        results.append({
+            "fund_code": code,
+            "fund_name": fund_name,
+            "snapshot_date": csv_date,
+            "nav": nav,
+            "execution_score": execution_score,
+            "market_value": market_value,
+            "total_shares": total_shares,
+            "score_regime": score_regime,
+        })
+
+    return results
+
+
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="QDII基金做T策略")
+    sub = p.add_subparsers(dest="command")
+
+    # 子命令：record-dca（自动记账）
+    dca = sub.add_parser("record-dca", help="从daily_strategy CSV记录DCA到账本")
+    dca.add_argument("--prefix", help="完整输出前缀，如 yfd_global_growth_c_012922")
+    dca.add_argument("--output-prefix", help="输出前缀（不含基金代码）")
+    dca.add_argument("--fund", help="基金代码")
+    dca.add_argument("--date", type=str, default=None, help="记账日期 YYYY-MM-DD（默认CSV日期）")
+
+    # 子命令：recommend（投资建议）
+    rec = sub.add_parser("recommend", help="基于近期数据生成投资建议")
+    rec.add_argument("--fund", default="021842", help="基金代码")
+    rec.add_argument("--days", type=int, default=14, help="回看天数（默认14天）")
+
+    # 子命令：snapshot（从策略CSV更新DB快照，不动持仓）
+    snap = sub.add_parser("snapshot", help="从daily_strategy CSV更新DB快照（只更新NAV和评分，不动持仓）")
+    snap.add_argument("--fund", default=None, help="基金代码（不指定则扫描全部）")
+
+    # 默认模式：做T策略
     p.add_argument("--fund", default="021842", help="基金代码")
-    p.add_argument("--score", type=float, required=True, help="当日执行评分")
-    p.add_argument("--nav", type=float, required=True, help="当日净值")
+    p.add_argument("--score", type=float, help="当日执行评分")
+    p.add_argument("--nav", type=float, help="当日净值")
     p.add_argument("--dca-amount", type=float, default=0.0, help="今日DCA已买入金额")
     p.add_argument("--date", type=str, default=None, help="交易日期 YYYY-MM-DD")
     p.add_argument("--execute", action="store_true", help="实际记录交易（默认dry-run）")
@@ -416,9 +877,43 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> None:
+    init_db()
+    from core.db import migrate_csv_to_db
+    migrate_csv_to_db()
     args = parse_args()
-    trade_date = date.fromisoformat(args.date) if args.date else date.today()
 
+    # 子命令：record-dca
+    if args.command == "record-dca":
+        trade_date = date.fromisoformat(args.date) if args.date else None
+        record_dca_from_csv(
+            prefix=getattr(args, "prefix", None),
+            fund_code=getattr(args, "fund", None),
+            output_prefix=getattr(args, "output_prefix", None),
+            trade_date=trade_date,
+        )
+        return
+
+    # 子命令：recommend
+    if args.command == "recommend":
+        rec = generate_recommendation(args.fund, lookback_days=args.days)
+        print_recommendation(rec)
+        return
+
+    # 子命令：snapshot
+    if args.command == "snapshot":
+        print("从策略 CSV 更新 DB 快照（只更新 NAV 和评分，不动持仓）...")
+        updated = snapshot_from_csv(fund_code=args.fund)
+        if updated:
+            print(f"\n已更新 {len(updated)} 只基金快照。")
+        return
+
+    # 默认：做T策略
+    if args.score is None or args.nav is None:
+        p = argparse.ArgumentParser()
+        p.print_help()
+        return
+
+    trade_date = date.fromisoformat(args.date) if args.date else date.today()
     signal = run_t_strategy(
         fund_code=args.fund,
         execution_score=args.score,
@@ -428,6 +923,10 @@ def main() -> None:
         dry_run=not args.execute,
     )
     print_t_summary(signal)
+
+    # 基于本地持仓数据生成投资建议
+    rec = generate_recommendation(args.fund)
+    print_recommendation(rec)
 
 
 if __name__ == "__main__":
