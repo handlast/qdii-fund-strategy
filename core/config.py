@@ -81,28 +81,32 @@ SCORE_COMPONENTS: tuple[str, ...] = (
     "growth_relative_score",
     "market_width_score",
     "fund_premium_score",
+    "ssf_sentiment_score",
+    "qdii_purity_score",
 )
 
 NORMAL_SCORE_WEIGHTS: dict[str, float] = {
     "fund_nav_score": 0.08,
-    "price_position_score": 0.12,
-    "trend_score": 0.12,
-    "kline_score": 0.09,
+    "price_position_score": 0.10,
+    "trend_score": 0.10,
+    "kline_score": 0.08,
     "flow_score": 0.06,
     "risk_appetite_score": 0.12,
-    "valuation_rate_score": 0.11,
+    "valuation_rate_score": 0.10,
     "real_rate_score": 0.08,
-    "currency_score": 0.10,
-    "growth_relative_score": 0.06,
+    "currency_score": 0.08,
+    "growth_relative_score": 0.05,
     "market_width_score": 0.04,
     "fund_premium_score": 0.02,
+    "ssf_sentiment_score": 0.05,
+    "qdii_purity_score": 0.04,
 }
 
 STRONG_BULL_SCORE_WEIGHTS: dict[str, float] = {
     "fund_nav_score": 0.06,
-    "price_position_score": 0.08,
-    "trend_score": 0.18,
-    "kline_score": 0.12,
+    "price_position_score": 0.07,
+    "trend_score": 0.15,
+    "kline_score": 0.09,
     "flow_score": 0.09,
     "risk_appetite_score": 0.07,
     "valuation_rate_score": 0.05,
@@ -111,23 +115,27 @@ STRONG_BULL_SCORE_WEIGHTS: dict[str, float] = {
     "growth_relative_score": 0.12,
     "market_width_score": 0.07,
     "fund_premium_score": 0.02,
+    "ssf_sentiment_score": 0.04,
+    "qdii_purity_score": 0.03,
 }
 
 PANIC_SCORE_WEIGHTS: dict[str, float] = {
     "fund_nav_score": 0.06,
-    "price_position_score": 0.12,
+    "price_position_score": 0.10,
     "trend_score": 0.02,
     "kline_score": 0.04,
     "flow_score": 0.03,
     "risk_appetite_score": 0.00,
     "vix_risk_score": 0.18,
     "credit_spread_score": 0.12,
-    "valuation_rate_score": 0.20,
+    "valuation_rate_score": 0.17,
     "real_rate_score": 0.10,
     "currency_score": 0.08,
     "growth_relative_score": 0.00,
     "market_width_score": 0.03,
     "fund_premium_score": 0.02,
+    "ssf_sentiment_score": 0.03,
+    "qdii_purity_score": 0.02,
 }
 
 VALUATION_ABSOLUTE_WEIGHT = 0.55
@@ -159,7 +167,7 @@ DEFAULT_PAUSE_CONFIRM_DAYS = 2
 DEFAULT_RESUME_THRESHOLD = 42.5
 DEFAULT_NORMAL_THRESHOLD = 47.5
 
-DEFAULT_ANTI_SMILE_GUARD = False
+DEFAULT_ANTI_SMILE_GUARD = True
 DEFAULT_ANTI_SMILE_MIN_DRAWDOWN = -0.08
 DEFAULT_ANTI_SMILE_TREND_THRESHOLD = 42.0
 DEFAULT_ANTI_SMILE_RESUME_TREND = 48.0
@@ -240,14 +248,19 @@ class ScreenerConfig:
     top_n: int = 20
     category_filter: str | None = None
     risk_free_rate: float = 0.02
-    w_sharpe: float = 0.25
-    w_calmar: float = 0.15
-    w_max_drawdown: float = 0.10
-    w_annualized_return: float = 0.15
+    w_sharpe: float = 0.18
+    w_calmar: float = 0.10
+    w_max_drawdown: float = 0.08
+    w_annualized_return: float = 0.10
     w_manager_tenure: float = 0.10
-    w_manager_best_return: float = 0.05
-    w_fund_size: float = 0.10
-    w_daily_limit: float = 0.10
+    w_manager_best_return: float = 0.06
+    w_return_consistency: float = 0.05
+    w_company_reputation: float = 0.05
+    w_fund_size: float = 0.08
+    w_daily_limit: float = 0.05
+    w_concentration: float = 0.05
+    w_fee: float = 0.05
+    w_age: float = 0.05
 
 
 # ── 缓存配置 ──────────────────────────────────────────────────────────────────

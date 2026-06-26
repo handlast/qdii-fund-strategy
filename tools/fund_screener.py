@@ -27,6 +27,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from core.config import ScreenerConfig, RESULTS_DIR
+from core.data_fetcher import fetch_fund_sector_concentration, fetch_fund_basic_info
 from core.utils import (
     calc_risk_metrics,
     fetch_fund_name_list,
@@ -57,6 +58,17 @@ def build_scores(df: pd.DataFrame, cfg: ScreenerConfig) -> pd.DataFrame:
     out["s_tenure"] = score_normalize(out["tenure_years"], 0.0, 10.0)
     out["s_best_ret"] = score_normalize(out["best_return_pct"], 0.0, 300.0)
 
+    # 回报一致性：最佳回报 / 从业年数，防"一个爆款吃十年"
+    consistency = out["best_return_pct"] / out["tenure_years"].clip(lower=0.5)
+    out["return_consistency"] = consistency
+    out["s_consistency"] = score_normalize(consistency, 0.0, 80.0)
+
+    # 公司声誉：已在 run_screener 中计算并合并
+    if "company_reputation" in out.columns:
+        out["s_company"] = score_normalize(out["company_reputation"], 0.0, 100.0)
+    else:
+        out["s_company"] = pd.Series(50.0, index=out.index)
+
     aum = out["aum_billion"]
     out["s_size"] = pd.Series(50.0, index=out.index)
     out.loc[aum.between(2, 50), "s_size"] = 100.0
@@ -68,6 +80,24 @@ def build_scores(df: pd.DataFrame, cfg: ScreenerConfig) -> pd.DataFrame:
     limit = out["daily_limit"]
     out["s_limit"] = score_normalize(limit.fillna(100), 10, 1000)
 
+    # 基本面：行业集中度（越分散越好）
+    if "top1_sector_pct" in out.columns:
+        out["s_concentration"] = score_normalize(out["top1_sector_pct"], 30, 70, invert=True)
+    else:
+        out["s_concentration"] = pd.Series(50.0, index=out.index)
+
+    # 基本面：总费率（越低越好）
+    if "total_fee" in out.columns:
+        out["s_fee"] = score_normalize(out["total_fee"], 0.5, 2.5, invert=True)
+    else:
+        out["s_fee"] = pd.Series(50.0, index=out.index)
+
+    # 基本面：基金年龄（越老越稳）
+    if "fund_age_years" in out.columns:
+        out["s_age"] = score_normalize(out["fund_age_years"], 1.0, 10.0)
+    else:
+        out["s_age"] = pd.Series(50.0, index=out.index)
+
     out["total_score"] = (
         out["s_sharpe"] * cfg.w_sharpe
         + out["s_calmar"] * cfg.w_calmar
@@ -75,8 +105,13 @@ def build_scores(df: pd.DataFrame, cfg: ScreenerConfig) -> pd.DataFrame:
         + out["s_ann_ret"] * cfg.w_annualized_return
         + out["s_tenure"] * cfg.w_manager_tenure
         + out["s_best_ret"] * cfg.w_manager_best_return
+        + out["s_consistency"] * cfg.w_return_consistency
+        + out["s_company"] * cfg.w_company_reputation
         + out["s_size"] * cfg.w_fund_size
         + out["s_limit"] * cfg.w_daily_limit
+        + out["s_concentration"] * cfg.w_concentration
+        + out["s_fee"] * cfg.w_fee
+        + out["s_age"] * cfg.w_age
     ).clip(0, 100)
 
     return out.sort_values("total_score", ascending=False).reset_index(drop=True)
@@ -129,6 +164,7 @@ def run_screener(cfg: ScreenerConfig) -> pd.DataFrame:
 
     print("3/5 获取基金经理数据...")
     manager_data = fetch_fund_manager_data()
+    company_reputation: dict[str, float] = {}
     if manager_data is not None:
         m_cols = list(manager_data.columns)
         m_rename = {}
@@ -152,6 +188,22 @@ def run_screener(cfg: ScreenerConfig) -> pd.DataFrame:
         manager_data["aum_billion"] = pd.to_numeric(manager_data["aum_billion"], errors="coerce")
         manager_data["best_return_pct"] = pd.to_numeric(manager_data["best_return_pct"], errors="coerce")
         manager_data["tenure_years"] = manager_data["tenure_days"] / 365.0
+
+        # 公司声誉：同一公司下基金数量 × 平均最佳回报
+        company_stats = (
+            manager_data.groupby("fund_company")
+            .agg(
+                company_fund_count=("fund_code", "nunique"),
+                company_avg_return=("best_return_pct", "mean"),
+            )
+            .dropna()
+        )
+        if not company_stats.empty:
+            # 数量分（0-50）+ 平均回报分（0-50），合计 0-100
+            count_score = score_normalize(company_stats["company_fund_count"], 1, 50)
+            ret_score = score_normalize(company_stats["company_avg_return"], 0, 100)
+            company_reputation = (count_score * 0.4 + ret_score * 0.6).to_dict()
+
         manager_agg = (
             manager_data.sort_values("tenure_years", ascending=False)
             .drop_duplicates("fund_code", keep="first")
@@ -161,6 +213,8 @@ def run_screener(cfg: ScreenerConfig) -> pd.DataFrame:
             on="fund_code",
             how="left",
         )
+        # 合并公司声誉分
+        merged["company_reputation"] = merged["fund_company"].map(company_reputation).fillna(50.0)
 
     print("4/5 获取申购状态...")
     # 逐只获取申购状态（有缓存，不会重复请求）
@@ -181,7 +235,44 @@ def run_screener(cfg: ScreenerConfig) -> pd.DataFrame:
         print(f"   排除暂停申购：{paused.sum()} 只")
         merged = merged[~paused].copy()
 
-    print(f"5/5 逐只计算风险指标（{len(merged)} 只）...")
+    print(f"5/7 获取基本面数据（{len(merged)} 只）...")
+    sector_rows: list[dict[str, object]] = []
+    basic_rows: list[dict[str, object]] = []
+    for i, code in enumerate(merged["fund_code"]):
+        if (i + 1) % 20 == 0 or i == len(merged) - 1:
+            print(f"   进度 {i + 1}/{len(merged)}")
+        try:
+            sec = fetch_fund_sector_concentration(code)
+            sec["fund_code"] = code
+            sector_rows.append(sec)
+        except Exception:
+            pass
+        try:
+            info = fetch_fund_basic_info(code)
+            info["fund_code"] = code
+            basic_rows.append(info)
+        except Exception:
+            pass
+
+    if sector_rows:
+        sector_df = pd.DataFrame(sector_rows)
+        merged = merged.merge(
+            sector_df[["fund_code", "top1_pct", "top3_pct", "sector_count", "top_sector"]],
+            on="fund_code", how="left",
+        )
+        merged = merged.rename(columns={"top1_pct": "top1_sector_pct", "top3_pct": "top3_sector_pct"})
+    if basic_rows:
+        basic_df = pd.DataFrame(basic_rows)
+        merged = merged.merge(
+            basic_df[["fund_code", "mgmt_fee", "custody_fee", "sales_fee", "inception_date"]],
+            on="fund_code", how="left",
+        )
+        merged["total_fee"] = (
+            merged["mgmt_fee"].fillna(1.2) + merged["custody_fee"].fillna(0.2) + merged["sales_fee"].fillna(0.0)
+        )
+        merged["fund_age_years"] = (pd.Timestamp.now() - pd.to_datetime(merged["inception_date"], errors="coerce")).dt.days / 365.0
+
+    print(f"6/7 逐只计算风险指标（{len(merged)} 只）...")
     risk_rows: list[dict[str, float]] = []
     codes = merged["fund_code"].tolist()
     total = len(codes)
@@ -200,12 +291,16 @@ def run_screener(cfg: ScreenerConfig) -> pd.DataFrame:
     result = merged.merge(risk_df, on="fund_code", how="left")
     result = result[result["sharpe"].notna() & result["max_drawdown"].notna()].copy()
     print(f"   有完整风险指标的基金：{len(result)} 只")
+    print(f"7/7 评分计算...")
 
     result = build_scores(result, cfg)
     display_cols = [
         "fund_code", "fund_name", "fund_type",
         "sharpe", "calmar", "max_drawdown", "annualized_return", "annualized_vol", "sortino",
-        "manager_name", "fund_company", "tenure_years", "aum_billion", "best_return_pct",
+        "manager_name", "fund_company", "tenure_years", "best_return_pct", "return_consistency",
+        "company_reputation", "aum_billion",
+        "top1_sector_pct", "top3_sector_pct", "top_sector", "sector_count",
+        "total_fee", "fund_age_years",
         "daily_limit", "min_purchase", "purchase_status",
         "return_1y", "return_3y", "total_score",
     ]
@@ -260,10 +355,19 @@ def main() -> None:
             f"Sharpe: {row.get('sharpe', 0):.2f}  |  Calmar: {row.get('calmar', 0):.2f}  |  "
             f"最大回撤: {dd_str}  |  年化收益: {ret_str}"
         )
+        cons_str = f"{row.get('return_consistency', 0):.1f}%/年" if pd.notna(row.get("return_consistency")) else "未知"
+        comp_str = f"{row.get('company_reputation', 0):.0f}" if pd.notna(row.get("company_reputation")) else "未知"
         print(
             f"     基金经理: {row.get('manager_name', '未知')}（{row.get('fund_company', '未知')}）  "
             f"任期: {tenor_str}  |  最佳回报: {row.get('best_return_pct', 0):.1f}%  |  "
-            f"规模: {aum_str}  |  日限额: {limit_str}元"
+            f"回报一致性: {cons_str}  |  公司声誉: {comp_str}"
+        )
+        sector_str = f"{row.get('top_sector', '未知')} {row.get('top1_sector_pct', 0):.0f}%" if pd.notna(row.get("top1_sector_pct")) else "未知"
+        fee_str = f"{row.get('total_fee', 0):.2f}%" if pd.notna(row.get("total_fee")) else "未知"
+        age_str = f"{row.get('fund_age_years', 0):.1f}年" if pd.notna(row.get("fund_age_years")) else "未知"
+        print(
+            f"     规模: {aum_str}  |  日限额: {limit_str}元  |  "
+            f"第一大行业: {sector_str}  |  总费率: {fee_str}  |  基金年龄: {age_str}"
         )
 
     out_path = RESULTS_DIR / "qdii_screener_result.csv"

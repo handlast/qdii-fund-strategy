@@ -431,20 +431,68 @@ async function loadChart() {
   ctx.fill();
 }
 
+let lastRecResults = null;
+
+function renderRecTabs(results) {
+  lastRecResults = results;
+  const tabs = document.getElementById('recTabs');
+  tabs.innerHTML = results.map((r, i) =>
+    `<div class="tab${i===0?' active':''}" onclick="showRec(${i})">${r.fund_code}</div>`
+  ).join('');
+  showRec(0);
+}
+
+function showRec(idx) {
+  if (!lastRecResults) return;
+  const r = lastRecResults[idx];
+  const rec = r.recommendation;
+  const regime = rec.score_regime || 'normal';
+  const regimeLabel = {panic:'恐慌',normal:'震荡',strong_bull:'强牛'}[regime]||regime;
+  const amt = rec.suggested_amount || 0;
+  document.querySelectorAll('#recTabs .tab').forEach((t,i) => t.classList.toggle('active', i===idx));
+  document.getElementById('recContent').innerHTML = `
+    <div class="recommendation">
+      <div class="suggestion">${rec.suggestion}</div>
+      <div style="font-size:13px;margin:8px 0;color:var(--muted)">
+        评分 ${fmt(rec.latest_score,1)} · 盈亏 ${fmtPct(rec.latest_pnl_pct)} ·
+        趋势 ${rec.return_trend||'--'} · 评分${rec.score_trend||'--'} · ${rec.cost_action||'--'}
+      </div>
+      <ul class="reasons">${(rec.reasons||[]).map(x=>`<li>${x}</li>`).join('')}</ul>
+      <div style="margin-top:12px;padding:12px;background:rgba(74,222,128,0.08);border:1px solid rgba(74,222,128,0.2);border-radius:8px">
+        <div style="font-size:14px;font-weight:600;color:var(--green)">建议今日定投 ¥${amt}</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:4px">
+          基准 ¥${rec.base_amount||'--'} × 市场${regimeLabel}(${regime_mult_label(regime)}) × 评分${fmt(rec.latest_score,0)}(${score_mult_label(rec.latest_score)})
+        </div>
+      </div>
+      <div style="margin-top:8px;font-size:12px;color:var(--muted)">
+        市值 ¥${fmtMoney(rec.market_value)} / 成本 ¥${fmtMoney(rec.total_cost)} · 置信度 ${fmt(rec.confidence*100,0)}%
+      </div>
+    </div>`;
+}
+function regime_mult_label(r) { return {panic:'×2.0',normal:'×1.0',strong_bull:'×0.3'}[r]||'×1.0'; }
+function score_mult_label(s) { return s<20?'×2.0':s<35?'×1.5':s<50?'×1.0':s<65?'×0.5':'×0'; }
+
 async function runDaily() {
   const btn = event.target;
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner"></span>运行中...';
   try {
     const data = await fetchJSON('/api/run/daily');
+    // 每日操作卡片
     const div = document.getElementById('dailyResult');
-    div.innerHTML = data.results.map(r => `
+    div.innerHTML = data.results.map(r => {
+      const rec = r.recommendation;
+      const amt = rec.suggested_amount || 0;
+      return `
       <div class="recommendation">
-        <div class="suggestion">${r.fund_name}（${r.fund_code}）: ${r.recommendation.suggestion}</div>
-        <div style="font-size:13px;margin:4px 0">评分: ${fmt(r.recommendation.latest_score,1)} | 盈亏: ${fmtPct(r.recommendation.latest_pnl_pct)} | 建议动作: ${r.signal.t_action||'持有'}</div>
-        <ul class="reasons">${(r.recommendation.reasons||[]).map(r=>`<li>${r}</li>`).join('')}</ul>
-      </div>
-    `).join('');
+        <div class="suggestion">${r.fund_name}（${r.fund_code}）: ${rec.suggestion}</div>
+        <div style="font-size:13px;margin:4px 0">评分: ${fmt(rec.latest_score,1)} | 盈亏: ${fmtPct(rec.latest_pnl_pct)} | 建议动作: ${r.signal.t_action||'持有'}</div>
+        <div style="font-size:14px;font-weight:600;color:var(--green);margin:6px 0">建议今日定投 ¥${amt}</div>
+        <ul class="reasons">${(rec.reasons||[]).map(x=>`<li>${x}</li>`).join('')}</ul>
+      </div>`;
+    }).join('');
+    // 投资建议卡片 — tabs
+    renderRecTabs(data.results);
   } catch(e) {
     document.getElementById('dailyResult').innerHTML = `<div class="recommendation" style="border-color:var(--red)"><div class="suggestion">运行失败: ${e.message}</div></div>`;
   }

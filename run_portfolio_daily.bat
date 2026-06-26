@@ -57,6 +57,9 @@ if not exist "%PORTFOLIO_RESULT%" (
     goto failed
 )
 
+echo Updating DB snapshots and factors...
+python "strategies\position_tracker.py" snapshot >> "%LOG_FILE%" 2>&1
+
 echo [%date% %time%] portfolio daily run done>> "%LOG_FILE%"
 echo Done. Log: %LOG_FILE%
 echo Result: %PORTFOLIO_RESULT%

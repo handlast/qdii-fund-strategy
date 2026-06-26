@@ -15,5 +15,10 @@ echo Running fund 021842...
 python "strategies\daily_strategy.py" --fund 021842 --fixed 20 --min-dynamic 10 --max-dynamic 20 --primary-strategy pause_dynamic --output-prefix guofu_global_tech %COMMON_ARGS%
 set "EXITCODE=%ERRORLEVEL%"
 
+if %EXITCODE% equ 0 (
+    echo Recording DCA to ledger...
+    python "strategies\position_tracker.py" record-dca --prefix guofu_global_tech_021842
+)
+
 popd
 exit /b %EXITCODE%

@@ -1,0 +1,447 @@
+{
+  "run_time": "2026-06-26T00:41:35.187855",
+  "extreme_periods_found": 10,
+  "extreme_periods": [
+    {
+      "start": "2024-08-06",
+      "end": "2024-08-07",
+      "peak_vix": 27.85,
+      "peak_dxy_mom": 0.0017202020791584616,
+      "avg_dgs10": 3.9299999999999997,
+      "avg_hy_spread": 3.62,
+      "days": 2
+    },
+    {
+      "start": "2024-12-18",
+      "end": "2024-12-18",
+      "peak_vix": 27.62,
+      "peak_dxy_mom": 0.005966041637769148,
+      "avg_dgs10": 4.5,
+      "avg_hy_spread": 2.73,
+      "days": 1
+    },
+    {
+      "start": "2025-04-07",
+      "end": "2025-04-09",
+      "peak_vix": 52.33,
+      "peak_dxy_mom": 0.007028021596839018,
+      "avg_dgs10": 4.25,
+      "avg_hy_spread": 4.516666666666667,
+      "days": 3
+    },
+    {
+      "start": "2025-10-16",
+      "end": "2025-10-16",
+      "peak_vix": 25.31,
+      "peak_dxy_mom": 0.00924522684009621,
+      "avg_dgs10": 3.99,
+      "avg_hy_spread": 3.04,
+      "days": 1
+    },
+    {
+      "start": "2025-11-20",
+      "end": "2025-11-20",
+      "peak_vix": 26.42,
+      "peak_dxy_mom": 0.008854186960966182,
+      "avg_dgs10": 4.1,
+      "avg_hy_spread": 3.17,
+      "days": 1
+    },
+    {
+      "start": "2026-03-06",
+      "end": "2026-03-09",
+      "peak_vix": 29.49,
+      "peak_dxy_mom": 0.01283816085250944,
+      "avg_dgs10": 4.135,
+      "avg_hy_spread": 3.16,
+      "days": 2
+    },
+    {
+      "start": "2026-03-12",
+      "end": "2026-03-13",
+      "peak_vix": 27.29,
+      "peak_dxy_mom": 0.025784196266898984,
+      "avg_dgs10": 4.275,
+      "avg_hy_spread": 3.2249999999999996,
+      "days": 2
+    },
+    {
+      "start": "2026-03-18",
+      "end": "2026-03-18",
+      "peak_vix": 25.09,
+      "peak_dxy_mom": 0.020436363760127474,
+      "avg_dgs10": 4.26,
+      "avg_hy_spread": 3.2,
+      "days": 1
+    },
+    {
+      "start": "2026-03-20",
+      "end": "2026-03-31",
+      "peak_vix": 31.05,
+      "peak_dxy_mom": 0.028674975106908862,
+      "avg_dgs10": 4.369999999999999,
+      "avg_hy_spread": 3.27,
+      "days": 8
+    },
+    {
+      "start": "2026-04-07",
+      "end": "2026-04-07",
+      "peak_vix": 25.78,
+      "peak_dxy_mom": 0.006286783369839677,
+      "avg_dgs10": 4.33,
+      "avg_hy_spread": 3.12,
+      "days": 1
+    }
+  ],
+  "dynamic_weights_tests": [
+    {
+      "period": "2024-08-06 ~ 2024-08-07",
+      "days": 2,
+      "vix": 27.71,
+      "dgs10": 3.9,
+      "peak_vix": 27.85,
+      "active_before": {
+        "sharpe": 0.17,
+        "mgr_tenure": 0.25,
+        "fund_size": 0.25,
+        "max_drawdown": 0.17,
+        "manager_importance": 0.17
+      },
+      "active_after": {
+        "sharpe": 0.119,
+        "mgr_tenure": 0.198,
+        "fund_size": 0.248,
+        "max_drawdown": 0.267,
+        "manager_importance": 0.168
+      },
+      "theme_after": {
+        "sharpe": 0.283,
+        "mgr_tenure": 0.03,
+        "fund_size": 0.172,
+        "max_drawdown": 0.182,
+        "manager_importance": 0.333
+      },
+      "dd_boost_active": 0.097,
+      "dd_boost_theme": 0.102,
+      "tenure_boost_active": -0.052,
+      "pass": true,
+      "failures": []
+    },
+    {
+      "period": "2024-12-18 ~ 2024-12-18",
+      "days": 1,
+      "vix": 27.62,
+      "dgs10": 4.5,
+      "peak_vix": 27.62,
+      "active_before": {
+        "sharpe": 0.17,
+        "mgr_tenure": 0.25,
+        "fund_size": 0.25,
+        "max_drawdown": 0.17,
+        "manager_importance": 0.17
+      },
+      "active_after": {
+        "sharpe": 0.119,
+        "mgr_tenure": 0.198,
+        "fund_size": 0.248,
+        "max_drawdown": 0.267,
+        "manager_importance": 0.168
+      },
+      "theme_after": {
+        "sharpe": 0.283,
+        "mgr_tenure": 0.03,
+        "fund_size": 0.172,
+        "max_drawdown": 0.182,
+        "manager_importance": 0.333
+      },
+      "dd_boost_active": 0.097,
+      "dd_boost_theme": 0.102,
+      "tenure_boost_active": -0.052,
+      "pass": true,
+      "failures": []
+    },
+    {
+      "period": "2025-04-07 ~ 2025-04-09",
+      "days": 3,
+      "vix": 46.98,
+      "dgs10": 4.15,
+      "peak_vix": 52.33,
+      "active_before": {
+        "sharpe": 0.17,
+        "mgr_tenure": 0.25,
+        "fund_size": 0.25,
+        "max_drawdown": 0.17,
+        "manager_importance": 0.17
+      },
+      "active_after": {
+        "sharpe": 0.119,
+        "mgr_tenure": 0.198,
+        "fund_size": 0.248,
+        "max_drawdown": 0.267,
+        "manager_importance": 0.168
+      },
+      "theme_after": {
+        "sharpe": 0.283,
+        "mgr_tenure": 0.03,
+        "fund_size": 0.172,
+        "max_drawdown": 0.182,
+        "manager_importance": 0.333
+      },
+      "dd_boost_active": 0.097,
+      "dd_boost_theme": 0.102,
+      "tenure_boost_active": -0.052,
+      "pass": true,
+      "failures": []
+    },
+    {
+      "period": "2025-10-16 ~ 2025-10-16",
+      "days": 1,
+      "vix": 25.31,
+      "dgs10": 3.99,
+      "peak_vix": 25.31,
+      "active_before": {
+        "sharpe": 0.17,
+        "mgr_tenure": 0.25,
+        "fund_size": 0.25,
+        "max_drawdown": 0.17,
+        "manager_importance": 0.17
+      },
+      "active_after": {
+        "sharpe": 0.119,
+        "mgr_tenure": 0.198,
+        "fund_size": 0.248,
+        "max_drawdown": 0.267,
+        "manager_importance": 0.168
+      },
+      "theme_after": {
+        "sharpe": 0.283,
+        "mgr_tenure": 0.03,
+        "fund_size": 0.172,
+        "max_drawdown": 0.182,
+        "manager_importance": 0.333
+      },
+      "dd_boost_active": 0.097,
+      "dd_boost_theme": 0.102,
+      "tenure_boost_active": -0.052,
+      "pass": true,
+      "failures": []
+    },
+    {
+      "period": "2025-11-20 ~ 2025-11-20",
+      "days": 1,
+      "vix": 26.42,
+      "dgs10": 4.1,
+      "peak_vix": 26.42,
+      "active_before": {
+        "sharpe": 0.17,
+        "mgr_tenure": 0.25,
+        "fund_size": 0.25,
+        "max_drawdown": 0.17,
+        "manager_importance": 0.17
+      },
+      "active_after": {
+        "sharpe": 0.119,
+        "mgr_tenure": 0.198,
+        "fund_size": 0.248,
+        "max_drawdown": 0.267,
+        "manager_importance": 0.168
+      },
+      "theme_after": {
+        "sharpe": 0.283,
+        "mgr_tenure": 0.03,
+        "fund_size": 0.172,
+        "max_drawdown": 0.182,
+        "manager_importance": 0.333
+      },
+      "dd_boost_active": 0.097,
+      "dd_boost_theme": 0.102,
+      "tenure_boost_active": -0.052,
+      "pass": true,
+      "failures": []
+    },
+    {
+      "period": "2026-03-06 ~ 2026-03-09",
+      "days": 2,
+      "vix": 29.49,
+      "dgs10": 4.15,
+      "peak_vix": 29.49,
+      "active_before": {
+        "sharpe": 0.17,
+        "mgr_tenure": 0.25,
+        "fund_size": 0.25,
+        "max_drawdown": 0.17,
+        "manager_importance": 0.17
+      },
+      "active_after": {
+        "sharpe": 0.119,
+        "mgr_tenure": 0.198,
+        "fund_size": 0.248,
+        "max_drawdown": 0.267,
+        "manager_importance": 0.168
+      },
+      "theme_after": {
+        "sharpe": 0.283,
+        "mgr_tenure": 0.03,
+        "fund_size": 0.172,
+        "max_drawdown": 0.182,
+        "manager_importance": 0.333
+      },
+      "dd_boost_active": 0.097,
+      "dd_boost_theme": 0.102,
+      "tenure_boost_active": -0.052,
+      "pass": true,
+      "failures": []
+    },
+    {
+      "period": "2026-03-12 ~ 2026-03-13",
+      "days": 2,
+      "vix": 27.29,
+      "dgs10": 4.27,
+      "peak_vix": 27.29,
+      "active_before": {
+        "sharpe": 0.17,
+        "mgr_tenure": 0.25,
+        "fund_size": 0.25,
+        "max_drawdown": 0.17,
+        "manager_importance": 0.17
+      },
+      "active_after": {
+        "sharpe": 0.119,
+        "mgr_tenure": 0.198,
+        "fund_size": 0.248,
+        "max_drawdown": 0.267,
+        "manager_importance": 0.168
+      },
+      "theme_after": {
+        "sharpe": 0.283,
+        "mgr_tenure": 0.03,
+        "fund_size": 0.172,
+        "max_drawdown": 0.182,
+        "manager_importance": 0.333
+      },
+      "dd_boost_active": 0.097,
+      "dd_boost_theme": 0.102,
+      "tenure_boost_active": -0.052,
+      "pass": true,
+      "failures": []
+    },
+    {
+      "period": "2026-03-18 ~ 2026-03-18",
+      "days": 1,
+      "vix": 25.09,
+      "dgs10": 4.26,
+      "peak_vix": 25.09,
+      "active_before": {
+        "sharpe": 0.17,
+        "mgr_tenure": 0.25,
+        "fund_size": 0.25,
+        "max_drawdown": 0.17,
+        "manager_importance": 0.17
+      },
+      "active_after": {
+        "sharpe": 0.119,
+        "mgr_tenure": 0.198,
+        "fund_size": 0.248,
+        "max_drawdown": 0.267,
+        "manager_importance": 0.168
+      },
+      "theme_after": {
+        "sharpe": 0.283,
+        "mgr_tenure": 0.03,
+        "fund_size": 0.172,
+        "max_drawdown": 0.182,
+        "manager_importance": 0.333
+      },
+      "dd_boost_active": 0.097,
+      "dd_boost_theme": 0.102,
+      "tenure_boost_active": -0.052,
+      "pass": true,
+      "failures": []
+    },
+    {
+      "period": "2026-03-20 ~ 2026-03-31",
+      "days": 8,
+      "vix": 26.78,
+      "dgs10": 4.39,
+      "peak_vix": 31.05,
+      "active_before": {
+        "sharpe": 0.17,
+        "mgr_tenure": 0.25,
+        "fund_size": 0.25,
+        "max_drawdown": 0.17,
+        "manager_importance": 0.17
+      },
+      "active_after": {
+        "sharpe": 0.119,
+        "mgr_tenure": 0.198,
+        "fund_size": 0.248,
+        "max_drawdown": 0.267,
+        "manager_importance": 0.168
+      },
+      "theme_after": {
+        "sharpe": 0.283,
+        "mgr_tenure": 0.03,
+        "fund_size": 0.172,
+        "max_drawdown": 0.182,
+        "manager_importance": 0.333
+      },
+      "dd_boost_active": 0.097,
+      "dd_boost_theme": 0.102,
+      "tenure_boost_active": -0.052,
+      "pass": true,
+      "failures": []
+    },
+    {
+      "period": "2026-04-07 ~ 2026-04-07",
+      "days": 1,
+      "vix": 25.78,
+      "dgs10": 4.33,
+      "peak_vix": 25.78,
+      "active_before": {
+        "sharpe": 0.17,
+        "mgr_tenure": 0.25,
+        "fund_size": 0.25,
+        "max_drawdown": 0.17,
+        "manager_importance": 0.17
+      },
+      "active_after": {
+        "sharpe": 0.119,
+        "mgr_tenure": 0.198,
+        "fund_size": 0.248,
+        "max_drawdown": 0.267,
+        "manager_importance": 0.168
+      },
+      "theme_after": {
+        "sharpe": 0.283,
+        "mgr_tenure": 0.03,
+        "fund_size": 0.172,
+        "max_drawdown": 0.182,
+        "manager_importance": 0.333
+      },
+      "dd_boost_active": 0.097,
+      "dd_boost_theme": 0.102,
+      "tenure_boost_active": -0.052,
+      "pass": true,
+      "failures": []
+    }
+  ],
+  "xly_fallback_test": {
+    "pass": true,
+    "offline_score": 2,
+    "matched": [
+      "亚马逊→Amazon",
+      "Tesla→Tesla"
+    ]
+  },
+  "pypfopt_degradation_test": {
+    "pass": true,
+    "equal_weight": 0.333,
+    "warning_printed": true,
+    "allocation": {
+      "000001": 3333.33,
+      "000002": 3333.33,
+      "000003": 3333.33
+    }
+  },
+  "overall": "PASS"
+}
