@@ -112,6 +112,9 @@ CREATE TABLE IF NOT EXISTS news_items (
     importance      INTEGER DEFAULT 0,
     rating          TEXT    DEFAULT '',
     broker          TEXT    DEFAULT '',
+    sentiment_score REAL    DEFAULT 0,
+    eps             REAL    DEFAULT 0,
+    pe              REAL    DEFAULT 0,
     created_at      TEXT    DEFAULT (datetime('now')),
     UNIQUE(news_date, source, title)
 )
@@ -121,6 +124,93 @@ NEWS_INDEX_DDL = """
 CREATE INDEX IF NOT EXISTS idx_news_date ON news_items(news_date)
 CREATE INDEX IF NOT EXISTS idx_news_source ON news_items(source)
 CREATE INDEX IF NOT EXISTS idx_news_sentiment ON news_items(sentiment)
+"""
+
+REPORT_SIGNALS_DDL = """
+CREATE TABLE IF NOT EXISTS report_signals (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    stock_code      TEXT    NOT NULL,
+    run_date        TEXT    NOT NULL,
+    pool            TEXT    DEFAULT '',
+    report_count    INTEGER DEFAULT 0,
+    cover_brokers   INTEGER DEFAULT 0,
+    recent_30d      INTEGER DEFAULT 0,
+    avg_signal      REAL    DEFAULT 0,
+    avg_rating      REAL    DEFAULT 0,
+    consensus       REAL    DEFAULT 0,
+    eps_latest      REAL    DEFAULT 0,
+    eps_revision    REAL    DEFAULT 0,
+    pe_latest       REAL    DEFAULT 0,
+    top_rating      TEXT    DEFAULT '',
+    top_broker      TEXT    DEFAULT '',
+    created_at      TEXT    DEFAULT (datetime('now')),
+    UNIQUE(stock_code, run_date)
+)
+"""
+
+REPORT_SIGNALS_INDEX_DDL = """
+CREATE INDEX IF NOT EXISTS idx_rs_code ON report_signals(stock_code)
+CREATE INDEX IF NOT EXISTS idx_rs_date ON report_signals(run_date)
+"""
+
+FUND_RATINGS_DDL = """
+CREATE TABLE IF NOT EXISTS fund_ratings (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    fund_code       TEXT    NOT NULL,
+    run_date        TEXT    NOT NULL,
+    fund_name       TEXT    DEFAULT '',
+    manager         TEXT    DEFAULT '',
+    company         TEXT    DEFAULT '',
+    rating_zs       INTEGER DEFAULT 0,
+    rating_sh       INTEGER DEFAULT 0,
+    rating_ja       INTEGER DEFAULT 0,
+    rating_ms       REAL    DEFAULT 0,
+    star5_count     INTEGER DEFAULT 0,
+    avg_rating      REAL    DEFAULT 0,
+    created_at      TEXT    DEFAULT (datetime('now')),
+    UNIQUE(fund_code, run_date)
+)
+"""
+
+FUND_RISK_DDL = """
+CREATE TABLE IF NOT EXISTS fund_risk_metrics (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    fund_code       TEXT    NOT NULL,
+    run_date        TEXT    NOT NULL,
+    sharpe_1y       REAL    DEFAULT 0,
+    sharpe_3y       REAL    DEFAULT 0,
+    max_drawdown_1y REAL    DEFAULT 0,
+    max_drawdown_3y REAL    DEFAULT 0,
+    volatility_1y   REAL    DEFAULT 0,
+    volatility_3y   REAL    DEFAULT 0,
+    risk_reward_peer_1y INTEGER DEFAULT 50,
+    risk_reward_peer_3y INTEGER DEFAULT 50,
+    rank_1m         INTEGER DEFAULT 0,
+    rank_1y         INTEGER DEFAULT 0,
+    return_1m       REAL    DEFAULT 0,
+    return_3m       REAL    DEFAULT 0,
+    return_6m       REAL    DEFAULT 0,
+    return_1y       REAL    DEFAULT 0,
+    return_ytd      REAL    DEFAULT 0,
+    created_at      TEXT    DEFAULT (datetime('now')),
+    UNIQUE(fund_code, run_date)
+)
+"""
+
+FUND_MANAGERS_DDL = """
+CREATE TABLE IF NOT EXISTS fund_managers (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    manager_name    TEXT    NOT NULL,
+    run_date        TEXT    NOT NULL,
+    company         TEXT    DEFAULT '',
+    fund_codes      TEXT    DEFAULT '',
+    fund_names      TEXT    DEFAULT '',
+    tenure_days     INTEGER DEFAULT 0,
+    total_aum       REAL    DEFAULT 0,
+    best_return     REAL    DEFAULT 0,
+    created_at      TEXT    DEFAULT (datetime('now')),
+    UNIQUE(manager_name, run_date)
+)
 """
 
 
@@ -144,6 +234,14 @@ def init_db() -> None:
             ddl = ddl.strip()
             if ddl:
                 conn.execute(ddl)
+        conn.execute(REPORT_SIGNALS_DDL)
+        for ddl in REPORT_SIGNALS_INDEX_DDL.strip().split("\n"):
+            ddl = ddl.strip()
+            if ddl:
+                conn.execute(ddl)
+        conn.execute(FUND_RATINGS_DDL)
+        conn.execute(FUND_RISK_DDL)
+        conn.execute(FUND_MANAGERS_DDL)
         # 迁移：新增列（已存在则忽略）
         for alter in (
             "ALTER TABLE daily_factors ADD COLUMN ssf_sentiment_score REAL DEFAULT 50",
@@ -151,6 +249,9 @@ def init_db() -> None:
             "ALTER TABLE daily_factors ADD COLUMN resonance_score REAL DEFAULT 0",
             "ALTER TABLE daily_factors ADD COLUMN xly_overlap_count INTEGER DEFAULT 0",
             "ALTER TABLE daily_factors ADD COLUMN ssf_overlap_count INTEGER DEFAULT 0",
+            "ALTER TABLE news_items ADD COLUMN sentiment_score REAL DEFAULT 0",
+            "ALTER TABLE news_items ADD COLUMN eps REAL DEFAULT 0",
+            "ALTER TABLE news_items ADD COLUMN pe REAL DEFAULT 0",
         ):
             try:
                 conn.execute(alter)
@@ -453,6 +554,9 @@ def insert_news_item(
     importance: int = 0,
     rating: str = "",
     broker: str = "",
+    sentiment_score: float = 0.0,
+    eps: float = 0.0,
+    pe: float = 0.0,
 ) -> bool:
     """插入新闻条目。重复则跳过。"""
     with get_connection() as conn:
@@ -460,11 +564,12 @@ def insert_news_item(
             conn.execute(
                 "INSERT INTO news_items "
                 "(news_date, source, tag, title, url, sentiment, bullish_count, bearish_count, "
-                "sectors, stock_codes, importance, rating, broker) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "sectors, stock_codes, importance, rating, broker, sentiment_score, eps, pe) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (str(news_date), str(source), str(tag), str(title[:200]), str(url),
                  int(sentiment), int(bullish_count), int(bearish_count),
-                 str(sectors), str(stock_codes), int(importance), str(rating), str(broker)),
+                 str(sectors), str(stock_codes), int(importance), str(rating), str(broker),
+                 float(sentiment_score), float(eps), float(pe)),
             )
             return True
         except sqlite3.IntegrityError:
@@ -503,6 +608,9 @@ def insert_news_batch(items: list[dict]) -> int:
             importance=it.get("importance", 0),
             rating=it.get("rating", ""),
             broker=it.get("broker", ""),
+            sentiment_score=it.get("sentiment_score", 0.0),
+            eps=it.get("eps", 0.0),
+            pe=it.get("pe", 0.0),
         ):
             count += 1
     return count
@@ -603,3 +711,322 @@ def load_news_aggregate(news_date: str) -> dict:
             "report_count": report_count,
             "report_stocks": report_stocks,
         }
+
+
+# ── 研报信号快照 ──────────────────────────────────────────────────────────────
+
+def insert_report_signal(
+    stock_code: str,
+    run_date: str,
+    pool: str = "",
+    report_count: int = 0,
+    cover_brokers: int = 0,
+    recent_30d: int = 0,
+    avg_signal: float = 0.0,
+    avg_rating: float = 0.0,
+    consensus: float = 0.0,
+    eps_latest: float = 0.0,
+    eps_revision: float = 0.0,
+    pe_latest: float = 0.0,
+    top_rating: str = "",
+    top_broker: str = "",
+) -> bool:
+    """插入研报信号快照。同日同股更新。"""
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO report_signals "
+            "(stock_code, run_date, pool, report_count, cover_brokers, recent_30d, "
+            "avg_signal, avg_rating, consensus, eps_latest, eps_revision, pe_latest, "
+            "top_rating, top_broker) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(stock_code, run_date) DO UPDATE SET "
+            "pool=excluded.pool, report_count=excluded.report_count, "
+            "cover_brokers=excluded.cover_brokers, recent_30d=excluded.recent_30d, "
+            "avg_signal=excluded.avg_signal, avg_rating=excluded.avg_rating, "
+            "consensus=excluded.consensus, eps_latest=excluded.eps_latest, "
+            "eps_revision=excluded.eps_revision, pe_latest=excluded.pe_latest, "
+            "top_rating=excluded.top_rating, top_broker=excluded.top_broker",
+            (str(stock_code), str(run_date), str(pool),
+             int(report_count), int(cover_brokers), int(recent_30d),
+             round(float(avg_signal), 4), round(float(avg_rating), 4),
+             round(float(consensus), 4), round(float(eps_latest), 2),
+             round(float(eps_revision), 2), round(float(pe_latest), 2),
+             str(top_rating), str(top_broker)),
+        )
+    return True
+
+
+def insert_report_signals_batch(signals: list[dict], run_date: str, pool: str = "") -> int:
+    """批量插入研报信号。"""
+    count = 0
+    for s in signals:
+        insert_report_signal(
+            stock_code=s["code"],
+            run_date=run_date,
+            pool=pool,
+            report_count=s.get("report_count", 0),
+            cover_brokers=s.get("cover_brokers", 0),
+            recent_30d=s.get("recent_30d", 0),
+            avg_signal=s.get("avg_signal", 0),
+            avg_rating=s.get("avg_rating", 0),
+            consensus=s.get("consensus", 0),
+            eps_latest=s.get("eps_latest", 0),
+            eps_revision=s.get("eps_revision_pct", 0),
+            pe_latest=s.get("pe_latest", 0),
+            top_rating=s.get("top_rating", ""),
+            top_broker=s.get("top_broker", ""),
+        )
+        count += 1
+    return count
+
+
+def load_signal_changes(stock_code: str, limit: int = 5) -> list[dict]:
+    """读取单只股票最近N次信号快照（按日期倒序）。"""
+    if not DB_PATH.exists():
+        return []
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM report_signals WHERE stock_code = ? "
+            "ORDER BY run_date DESC LIMIT ?",
+            (stock_code, limit),
+        ).fetchall()
+        cols = [d[0] for d in conn.execute(
+            "SELECT * FROM report_signals LIMIT 1"
+        ).description] if rows else []
+    return [dict(zip(cols, r)) for r in rows]
+
+
+def load_signal_diff(pool: str, run_date: str) -> list[dict]:
+    """对比本次run与上次run的信号变化。返回有变化的股票。"""
+    if not DB_PATH.exists():
+        return []
+    with get_connection() as conn:
+        # 找上次run日期
+        prev = conn.execute(
+            "SELECT DISTINCT run_date FROM report_signals "
+            "WHERE pool = ? AND run_date < ? ORDER BY run_date DESC LIMIT 1",
+            (pool, run_date),
+        ).fetchone()
+        if not prev:
+            return []
+        prev_date = prev[0]
+        # 对比
+        rows = conn.execute(
+            "SELECT curr.stock_code, "
+            "curr.avg_signal as curr_signal, prev.avg_signal as prev_signal, "
+            "curr.consensus as curr_consensus, prev.consensus as prev_consensus, "
+            "curr.eps_latest as curr_eps, prev.eps_latest as prev_eps, "
+            "curr.eps_revision as curr_rev, prev.eps_revision as prev_rev, "
+            "curr.top_rating as curr_rating, prev.top_rating as prev_rating "
+            "FROM report_signals curr "
+            "JOIN report_signals prev ON curr.stock_code = prev.stock_code "
+            "WHERE curr.run_date = ? AND prev.run_date = ? AND curr.pool = ? "
+            "ORDER BY (curr.avg_signal - prev.avg_signal) DESC",
+            (run_date, prev_date, pool),
+        ).fetchall()
+    cols = ["stock_code", "curr_signal", "prev_signal",
+            "curr_consensus", "prev_consensus",
+            "curr_eps", "prev_eps", "curr_rev", "prev_rev",
+            "curr_rating", "prev_rating"]
+    results = []
+    for r in rows:
+        d = dict(zip(cols, r))
+        d["signal_delta"] = round(d["curr_signal"] - d["prev_signal"], 4)
+        d["consensus_delta"] = round(d["curr_consensus"] - d["prev_consensus"], 4)
+        d["eps_delta"] = round(d["curr_eps"] - d["prev_eps"], 2) if d["curr_eps"] and d["prev_eps"] else 0
+        results.append(d)
+    return sorted(results, key=lambda x: x["signal_delta"], reverse=True)
+
+
+# ── 基金评级 ────────────────────────────────────────────────────────────────
+
+def insert_fund_rating(
+    fund_code: str,
+    run_date: str,
+    fund_name: str = "",
+    manager: str = "",
+    company: str = "",
+    rating_zs: int = 0,
+    rating_sh: int = 0,
+    rating_ja: int = 0,
+    rating_ms: float = 0.0,
+    star5_count: int = 0,
+    avg_rating: float = 0.0,
+) -> bool:
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO fund_ratings "
+            "(fund_code, run_date, fund_name, manager, company, "
+            "rating_zs, rating_sh, rating_ja, rating_ms, star5_count, avg_rating) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(fund_code, run_date) DO UPDATE SET "
+            "fund_name=excluded.fund_name, manager=excluded.manager, company=excluded.company, "
+            "rating_zs=excluded.rating_zs, rating_sh=excluded.rating_sh, "
+            "rating_ja=excluded.rating_ja, rating_ms=excluded.rating_ms, "
+            "star5_count=excluded.star5_count, avg_rating=excluded.avg_rating",
+            (str(fund_code), str(run_date), str(fund_name), str(manager), str(company),
+             int(rating_zs), int(rating_sh), int(rating_ja), float(rating_ms),
+             int(star5_count), round(float(avg_rating), 2)),
+        )
+    return True
+
+
+def insert_fund_ratings_batch(items: list[dict], run_date: str) -> int:
+    count = 0
+    for it in items:
+        insert_fund_rating(
+            fund_code=it["fund_code"],
+            run_date=run_date,
+            fund_name=it.get("fund_name", ""),
+            manager=it.get("manager", ""),
+            company=it.get("company", ""),
+            rating_zs=it.get("rating_zs", 0),
+            rating_sh=it.get("rating_sh", 0),
+            rating_ja=it.get("rating_ja", 0),
+            rating_ms=it.get("rating_ms", 0),
+            star5_count=it.get("star5_count", 0),
+            avg_rating=it.get("avg_rating", 0),
+        )
+        count += 1
+    return count
+
+
+def load_fund_ratings(fund_code: str = "", days: int = 30) -> pd.DataFrame:
+    if not DB_PATH.exists():
+        return pd.DataFrame()
+    with get_connection() as conn:
+        if fund_code:
+            return pd.read_sql_query(
+                "SELECT * FROM fund_ratings WHERE fund_code = ? ORDER BY run_date DESC LIMIT ?",
+                conn, params=(fund_code, days),
+            )
+        return pd.read_sql_query(
+            "SELECT * FROM fund_ratings ORDER BY run_date DESC LIMIT ?",
+            conn, params=(days * 20,),
+        )
+
+
+# ── 基金风险指标 ────────────────────────────────────────────────────────────
+
+def insert_fund_risk_metrics(
+    fund_code: str,
+    run_date: str,
+    sharpe_1y: float = 0.0,
+    sharpe_3y: float = 0.0,
+    max_drawdown_1y: float = 0.0,
+    max_drawdown_3y: float = 0.0,
+    volatility_1y: float = 0.0,
+    volatility_3y: float = 0.0,
+    risk_reward_peer_1y: int = 50,
+    risk_reward_peer_3y: int = 50,
+    rank_1m: int = 0,
+    rank_1y: int = 0,
+    return_1m: float = 0.0,
+    return_3m: float = 0.0,
+    return_6m: float = 0.0,
+    return_1y: float = 0.0,
+    return_ytd: float = 0.0,
+) -> bool:
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO fund_risk_metrics "
+            "(fund_code, run_date, sharpe_1y, sharpe_3y, max_drawdown_1y, max_drawdown_3y, "
+            "volatility_1y, volatility_3y, risk_reward_peer_1y, risk_reward_peer_3y, "
+            "rank_1m, rank_1y, return_1m, return_3m, return_6m, return_1y, return_ytd) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(fund_code, run_date) DO UPDATE SET "
+            "sharpe_1y=excluded.sharpe_1y, sharpe_3y=excluded.sharpe_3y, "
+            "max_drawdown_1y=excluded.max_drawdown_1y, max_drawdown_3y=excluded.max_drawdown_3y, "
+            "volatility_1y=excluded.volatility_1y, volatility_3y=excluded.volatility_3y, "
+            "risk_reward_peer_1y=excluded.risk_reward_peer_1y, "
+            "risk_reward_peer_3y=excluded.risk_reward_peer_3y, "
+            "rank_1m=excluded.rank_1m, rank_1y=excluded.rank_1y, "
+            "return_1m=excluded.return_1m, return_3m=excluded.return_3m, "
+            "return_6m=excluded.return_6m, return_1y=excluded.return_1y, return_ytd=excluded.return_ytd",
+            (str(fund_code), str(run_date),
+             round(float(sharpe_1y), 4), round(float(sharpe_3y), 4),
+             round(float(max_drawdown_1y), 4), round(float(max_drawdown_3y), 4),
+             round(float(volatility_1y), 4), round(float(volatility_3y), 4),
+             int(risk_reward_peer_1y), int(risk_reward_peer_3y),
+             int(rank_1m), int(rank_1y),
+             round(float(return_1m), 4), round(float(return_3m), 4),
+             round(float(return_6m), 4), round(float(return_1y), 4),
+             round(float(return_ytd), 4)),
+        )
+    return True
+
+
+def load_fund_risk_metrics(fund_code: str = "", days: int = 30) -> pd.DataFrame:
+    if not DB_PATH.exists():
+        return pd.DataFrame()
+    with get_connection() as conn:
+        if fund_code:
+            return pd.read_sql_query(
+                "SELECT * FROM fund_risk_metrics WHERE fund_code = ? ORDER BY run_date DESC LIMIT ?",
+                conn, params=(fund_code, days),
+            )
+        return pd.read_sql_query(
+            "SELECT * FROM fund_risk_metrics ORDER BY run_date DESC LIMIT ?",
+            conn, params=(days * 20,),
+        )
+
+
+# ── 基金经理 ────────────────────────────────────────────────────────────────
+
+def insert_fund_manager(
+    manager_name: str,
+    run_date: str,
+    company: str = "",
+    fund_codes: str = "",
+    fund_names: str = "",
+    tenure_days: int = 0,
+    total_aum: float = 0.0,
+    best_return: float = 0.0,
+) -> bool:
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO fund_managers "
+            "(manager_name, run_date, company, fund_codes, fund_names, "
+            "tenure_days, total_aum, best_return) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(manager_name, run_date) DO UPDATE SET "
+            "company=excluded.company, fund_codes=excluded.fund_codes, "
+            "fund_names=excluded.fund_names, tenure_days=excluded.tenure_days, "
+            "total_aum=excluded.total_aum, best_return=excluded.best_return",
+            (str(manager_name), str(run_date), str(company),
+             str(fund_codes), str(fund_names),
+             int(tenure_days), round(float(total_aum), 2), round(float(best_return), 2)),
+        )
+    return True
+
+
+def insert_fund_managers_batch(items: list[dict], run_date: str) -> int:
+    count = 0
+    for it in items:
+        insert_fund_manager(
+            manager_name=it["manager_name"],
+            run_date=run_date,
+            company=it.get("company", ""),
+            fund_codes=it.get("fund_codes", ""),
+            fund_names=it.get("fund_names", ""),
+            tenure_days=it.get("tenure_days", 0),
+            total_aum=it.get("total_aum", 0),
+            best_return=it.get("best_return", 0),
+        )
+        count += 1
+    return count
+
+
+def load_fund_managers(manager_name: str = "", days: int = 30) -> pd.DataFrame:
+    if not DB_PATH.exists():
+        return pd.DataFrame()
+    with get_connection() as conn:
+        if manager_name:
+            return pd.read_sql_query(
+                "SELECT * FROM fund_managers WHERE manager_name = ? ORDER BY run_date DESC LIMIT ?",
+                conn, params=(manager_name, days),
+            )
+        return pd.read_sql_query(
+            "SELECT * FROM fund_managers ORDER BY run_date DESC LIMIT ?",
+            conn, params=(days * 100,),
+        )

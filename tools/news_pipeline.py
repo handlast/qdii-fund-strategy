@@ -138,6 +138,7 @@ def fetch_daily_weibo() -> list[dict]:
                 "source": "微博舆情",
                 "stock_name": name,
                 "sentiment_score": round(rate, 3),
+                "sentiment": 1 if rate > 0.1 else (-1 if rate < -0.1 else 0),
                 "sectors": [],
                 "stock_codes": [],
                 "bullish_count": 0,
@@ -184,8 +185,8 @@ def _get_fund_holdings_codes() -> list[str]:
     return codes[:30]
 
 
-def fetch_daily_reports(stock_codes: list[str] | None = None, max_per_stock: int = 20) -> list[dict]:
-    """拉取个股研报。每只股票取最近 max_per_stock 条。"""
+def fetch_daily_reports(stock_codes: list[str] | None = None, max_per_stock: int = 300) -> list[dict]:
+    """拉取个股研报。优先取有盈利预测+最近发布的权威报告。"""
     if not stock_codes:
         stock_codes = _get_fund_holdings_codes()
     if not stock_codes:
@@ -196,7 +197,12 @@ def fetch_daily_reports(stock_codes: list[str] | None = None, max_per_stock: int
     for code in stock_codes:
         try:
             df = ak.stock_research_report_em(symbol=code)
-            # 取最近 N 条（API 按时间倒序）
+            if df is None or df.empty:
+                continue
+            # 标记有盈利预测的行（EPS列 index=7）
+            df["_has_forecast"] = df.iloc[:, 7].notna().astype(int)
+            # 排序：有预测优先，再按日期倒序
+            df = df.sort_values(["_has_forecast", df.columns[14]], ascending=[False, False])
             recent = df.head(max_per_stock)
             for _, row in recent.iterrows():
                 title = str(row.iloc[3])
@@ -204,12 +210,17 @@ def fetch_daily_reports(stock_codes: list[str] | None = None, max_per_stock: int
                 broker = str(row.iloc[5])
                 pub_date = str(row.iloc[14])
                 pdf_url = str(row.iloc[15])
+                eps = float(row.iloc[7]) if pd.notna(row.iloc[7]) else 0
+                pe = float(row.iloc[8]) if pd.notna(row.iloc[8]) else 0
                 sig = _extract_signals(title)
                 # 评级信号加分
                 if any(k in rating for k in ("买入", "强烈推荐", "增持")):
                     sig["sentiment"] = int(sig.get("sentiment", 0)) + 2
                 elif any(k in rating for k in ("减持", "卖出")):
                     sig["sentiment"] = int(sig.get("sentiment", 0)) - 2
+                # 有EPS预测额外加分
+                if eps > 0:
+                    sig["sentiment"] = int(sig.get("sentiment", 0)) + 1
                 items.append({
                     "source": "个股研报",
                     "stock_code": code,
@@ -218,10 +229,13 @@ def fetch_daily_reports(stock_codes: list[str] | None = None, max_per_stock: int
                     "broker": broker,
                     "date": pub_date,
                     "pdf_url": pdf_url,
+                    "eps": eps,
+                    "pe": pe,
                     **sig,
                 })
-        except Exception:
-            pass
+            print(f"    {code}: 拉取{len(recent)}条(有预测{recent['_has_forecast'].sum()}条)")
+        except Exception as e:
+            print(f"    {code}: 失败 {e}")
     return items
 
 

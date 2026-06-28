@@ -23,6 +23,7 @@ from core.config import FUNDS, FUND_CODE_TO_NAME, DATA_DIR, RESULTS_DIR
 from core.db import (
     init_db, load_all_trades, load_daily_snapshots, load_all_snapshots,
     get_latest_snapshot, get_connection, DB_PATH,
+    load_fund_ratings, load_fund_risk_metrics, load_fund_managers,
 )
 
 PORT = 8899
@@ -247,6 +248,58 @@ def api_run_news() -> dict:
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             run_daily()
+        return {"ok": True, "output": buf.getvalue()}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+def api_analytics() -> dict:
+    """基金分析数据面板：评级 + 风险指标 + 经理 + 宏观因子。"""
+    init_db()
+    codes = [str(f["code"]).zfill(6) for f in FUNDS]
+
+    ratings = load_fund_ratings(days=7)
+    risk = load_fund_risk_metrics(days=7)
+    managers = load_fund_managers(days=7)
+
+    # 按持仓过滤
+    if not ratings.empty:
+        ratings = ratings[ratings["fund_code"].isin(codes)]
+    if not risk.empty:
+        risk = risk[risk["fund_code"].isin(codes)]
+
+    def _df_to_records(df):
+        if df.empty:
+            return []
+        for col in df.select_dtypes(include=["float64"]).columns:
+            df[col] = df[col].round(2)
+        return df.to_dict(orient="records")
+
+    # 中国宏观因子
+    macro = {}
+    try:
+        from tools.macro_factors import fetch_all_macro, pe_cycle_signal
+        macro = fetch_all_macro()
+        macro["pe_signal"] = pe_cycle_signal(macro.get("pe_pctile_10y", 0.5))
+    except Exception:
+        pass
+
+    return {
+        "ratings": _df_to_records(ratings),
+        "risk": _df_to_records(risk),
+        "managers": _df_to_records(managers),
+        "macro": macro,
+    }
+
+
+def api_run_analytics() -> dict:
+    """运行 fund_analytics fetch_all，返回结果摘要。"""
+    from tools.fund_analytics import fetch_all
+    try:
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            fetch_all()
         return {"ok": True, "output": buf.getvalue()}
     except Exception as e:
         return {"ok": False, "error": str(e)}
@@ -517,6 +570,19 @@ HTML = r"""<!DOCTYPE html>
     </div>
   </div>
 
+  <!-- 基金分析 -->
+  <div class="card full-width">
+    <h2>基金分析（评级 / 风险 / 经理）</h2>
+    <div class="btn-group" style="margin-bottom:12px">
+      <button class="btn primary" onclick="runAnalytics()">拉取分析数据</button>
+    </div>
+    <div id="analyticsStatus" style="font-size:12px;color:var(--muted);margin-bottom:8px"></div>
+    <div id="analyticsMacro"></div>
+    <div id="analyticsRatings"></div>
+    <div id="analyticsRisk"></div>
+    <div id="analyticsManagers"></div>
+  </div>
+
   <!-- 系统状态 -->
   <div class="card full-width">
     <h2>系统状态</h2>
@@ -779,7 +845,7 @@ async function refreshData() {
   try {
     await fetchJSON('/api/refresh-nav');
   } catch(e) { /* 忽略刷新失败 */ }
-  await Promise.all([loadPositions(), loadTrades(), loadSystem(), loadChart(), loadSmartMoney(), loadNews()]);
+  await Promise.all([loadPositions(), loadTrades(), loadSystem(), loadChart(), loadSmartMoney(), loadNews(), loadAnalytics()]);
   btn.disabled = false;
   btn.textContent = '刷新数据';
 }
@@ -791,6 +857,7 @@ fetchJSON('/api/refresh-nav').catch(()=>{}).then(() => {
   loadSystem();
   loadChart();
   loadSmartMoney();
+  loadAnalytics();
 });
 window.addEventListener('resize', loadChart);
 
@@ -888,6 +955,117 @@ async function runNewsDaily() {
   setTimeout(() => { btn.disabled = false; btn.textContent = '拉取今日新闻'; }, 3000);
 }
 
+async function loadAnalytics() {
+  try {
+    const data = await fetchJSON('/api/analytics');
+    // 评级
+    const rDiv = document.getElementById('analyticsRatings');
+    if (data.ratings.length) {
+      rDiv.innerHTML = '<h3 style="font-size:13px;color:var(--accent);margin-bottom:8px">评级</h3>' +
+        '<table><thead><tr><th>基金</th><th>经理</th><th>招商</th><th>上海</th><th>济安</th><th>晨星</th><th>均值</th><th>5星家数</th></tr></thead><tbody>' +
+        data.ratings.map(r => `<tr>
+          <td>${r.fund_name||''}(${r.fund_code})</td>
+          <td style="font-size:12px">${r.manager||''}</td>
+          <td>${r.rating_zs||'-'}</td><td>${r.rating_sh||'-'}</td>
+          <td>${r.rating_ja||'-'}</td><td>${r.rating_ms||'-'}</td>
+          <td style="color:var(--accent)">${r.avg_rating||'-'}</td>
+          <td>${r.star5_count||'-'}</td>
+        </tr>`).join('') +
+        '</tbody></table>';
+    } else {
+      rDiv.innerHTML = '<div style="color:var(--muted);font-size:13px">暂无评级数据</div>';
+    }
+    // 风险
+    const kDiv = document.getElementById('analyticsRisk');
+    if (data.risk.length) {
+      kDiv.innerHTML = '<h3 style="font-size:13px;color:var(--accent);margin:12px 0 8px">风险指标</h3>' +
+        '<table><thead><tr><th>基金</th><th>夏普1Y</th><th>回撤1Y</th><th>波动1Y</th><th>收益1M</th><th>收益1Y</th><th>收益YTD</th><th>排名1Y</th></tr></thead><tbody>' +
+        data.risk.map(r => `<tr>
+          <td>${r.fund_code}</td>
+          <td>${r.sharpe_1y||'-'}</td>
+          <td class="negative">${r.max_drawdown_1y?r.max_drawdown_1y+'%':'-'}</td>
+          <td>${r.volatility_1y?r.volatility_1y+'%':'-'}</td>
+          <td class="${(r.return_1m||0)>=0?'positive':'negative'}">${r.return_1m?r.return_1m+'%':'-'}</td>
+          <td class="${(r.return_1y||0)>=0?'positive':'negative'}">${r.return_1y?r.return_1y+'%':'-'}</td>
+          <td class="${(r.return_ytd||0)>=0?'positive':'negative'}">${r.return_ytd?r.return_ytd+'%':'-'}</td>
+          <td>${r.rank_1y?r.rank_1y+'/165':'-'}</td>
+        </tr>`).join('') +
+        '</tbody></table>';
+    } else {
+      kDiv.innerHTML = '<div style="color:var(--muted);font-size:13px;margin-top:8px">暂无风险数据</div>';
+    }
+    // 经理
+    const mDiv = document.getElementById('analyticsManagers');
+    if (data.managers.length) {
+      mDiv.innerHTML = '<h3 style="font-size:13px;color:var(--accent);margin:12px 0 8px">基金经理</h3>' +
+        '<table><thead><tr><th>经理</th><th>公司</th><th>从业天数</th><th>规模(亿)</th><th>最佳回报</th></tr></thead><tbody>' +
+        data.managers.map(m => `<tr>
+          <td>${m.manager_name}</td>
+          <td style="font-size:12px">${m.company||''}</td>
+          <td>${m.tenure_days||'-'}</td>
+          <td>${m.total_aum||'-'}</td>
+          <td class="positive">${m.best_return?m.best_return+'%':'-'}</td>
+        </tr>`).join('') +
+        '</tbody></table>';
+    } else {
+      mDiv.innerHTML = '<div style="color:var(--muted);font-size:13px;margin-top:8px">暂无经理数据</div>';
+    }
+    // 宏观因子
+    const mDiv = document.getElementById('analyticsMacro');
+    const m = data.macro || {};
+    const pe = m.china_pe || {};
+    const pmi = m.china_pmi || {};
+    const cpi = m.china_cpi || {};
+    const ppi = m.china_ppi || {};
+    const m2 = m.china_m2 || {};
+    const shrz = m.china_shrz || {};
+    if (pe.middle_pe_ttm || pmi.manufacturing_pmi) {
+      const pctile = m.pe_pctile_10y || 0.5;
+      const signal = m.pe_signal || '--';
+      const creditSignal = m.credit_signal || '--';
+      const signalColors = {'低估':'var(--green)','偏低':'var(--green)','中性':'var(--muted)','偏高':'var(--yellow)','高估':'var(--red)'};
+      const creditColors = {'宽信用':'var(--green)','偏宽':'var(--green)','中性':'var(--muted)','偏紧':'var(--yellow)','紧信用':'var(--red)'};
+      mDiv.innerHTML = '<h3 style="font-size:13px;color:var(--accent);margin-bottom:8px">中国宏观</h3>' +
+        '<div class="stat-row">' +
+        `<div class="stat"><div class="label">A股PE(TTM)</div><div class="value" style="font-size:16px">${pe.middle_pe_ttm||'--'}</div></div>` +
+        `<div class="stat"><div class="label">10年分位</div><div class="value" style="font-size:16px;color:${signalColors[signal]||'var(--muted)'}">${(pctile*100).toFixed(0)}% ${signal}</div></div>` +
+        `<div class="stat"><div class="label">制造业PMI</div><div class="value" style="font-size:16px">${pmi.manufacturing_pmi||'--'}</div></div>` +
+        `<div class="stat"><div class="label">CPI同比</div><div class="value" style="font-size:16px">${cpi.cpi_yoy?cpi.cpi_yoy+'%':'--'}</div></div>` +
+        '</div>' +
+        '<div class="stat-row">' +
+        `<div class="stat"><div class="label">PPI同比</div><div class="value" style="font-size:16px">${ppi.ppi_yoy!=null?ppi.ppi_yoy+'%':'--'}</div></div>` +
+        `<div class="stat"><div class="label">M2同比</div><div class="value" style="font-size:16px">${m2.m2_yoy?m2.m2_yoy+'%':'--'}</div></div>` +
+        `<div class="stat"><div class="label">社融增量</div><div class="value" style="font-size:16px">${shrz.shrz_total?(shrz.shrz_total/10000).toFixed(1)+'万亿':'--'}</div></div>` +
+        `<div class="stat"><div class="label">信用周期</div><div class="value" style="font-size:16px;color:${creditColors[creditSignal]||'var(--muted)'}">${creditSignal}</div></div>` +
+        '</div>';
+    }
+
+    document.getElementById('analyticsStatus').textContent =
+      `评级${data.ratings.length}条 · 风险${data.risk.length}条 · 经理${data.managers.length}条`;
+  } catch(e) {
+    document.getElementById('analyticsStatus').textContent = '加载失败: ' + e.message;
+  }
+}
+
+async function runAnalytics() {
+  const btn = event.target;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>拉取中...';
+  try {
+    const r = await fetchJSON('/api/analytics/run');
+    if (r.ok) {
+      document.getElementById('analyticsStatus').textContent = '拉取完成';
+      loadAnalytics();
+    } else {
+      document.getElementById('analyticsStatus').textContent = '失败: ' + r.error;
+    }
+  } catch(e) {
+    document.getElementById('analyticsStatus').textContent = '失败: ' + e.message;
+  }
+  btn.disabled = false;
+  btn.textContent = '拉取分析数据';
+}
+
 async function acceptAction(fundCode, btn) {
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner"></span>写入中...';
@@ -948,6 +1126,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._respond_json(api_news())
             elif path == "/api/news/run":
                 self._respond_json(api_run_news())
+            elif path == "/api/analytics":
+                self._respond_json(api_analytics())
+            elif path == "/api/analytics/run":
+                self._respond_json(api_run_analytics())
             elif path == "/api/system":
                 self._respond_json(api_system_status())
             elif path == "/api/run/daily":

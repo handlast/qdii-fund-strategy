@@ -83,10 +83,11 @@ SCORE_COMPONENTS: tuple[str, ...] = (
     "fund_premium_score",
     "ssf_sentiment_score",
     "qdii_purity_score",
+    "resonance_score",
 )
 
 NORMAL_SCORE_WEIGHTS: dict[str, float] = {
-    "fund_nav_score": 0.08,
+    "fund_nav_score": 0.06,
     "price_position_score": 0.10,
     "trend_score": 0.10,
     "kline_score": 0.08,
@@ -99,11 +100,12 @@ NORMAL_SCORE_WEIGHTS: dict[str, float] = {
     "market_width_score": 0.04,
     "fund_premium_score": 0.02,
     "ssf_sentiment_score": 0.05,
-    "qdii_purity_score": 0.04,
+    "qdii_purity_score": 0.02,
+    "resonance_score": 0.04,
 }
 
 STRONG_BULL_SCORE_WEIGHTS: dict[str, float] = {
-    "fund_nav_score": 0.06,
+    "fund_nav_score": 0.04,
     "price_position_score": 0.07,
     "trend_score": 0.15,
     "kline_score": 0.09,
@@ -117,6 +119,7 @@ STRONG_BULL_SCORE_WEIGHTS: dict[str, float] = {
     "fund_premium_score": 0.02,
     "ssf_sentiment_score": 0.04,
     "qdii_purity_score": 0.03,
+    "resonance_score": 0.02,
 }
 
 PANIC_SCORE_WEIGHTS: dict[str, float] = {
@@ -132,10 +135,11 @@ PANIC_SCORE_WEIGHTS: dict[str, float] = {
     "real_rate_score": 0.10,
     "currency_score": 0.08,
     "growth_relative_score": 0.00,
-    "market_width_score": 0.03,
+    "market_width_score": 0.01,
     "fund_premium_score": 0.02,
     "ssf_sentiment_score": 0.03,
     "qdii_purity_score": 0.02,
+    "resonance_score": 0.06,
 }
 
 VALUATION_ABSOLUTE_WEIGHT = 0.55
@@ -252,6 +256,7 @@ class ScreenerConfig:
     min_history_years: float = 3.0
     top_n: int = 20
     category_filter: str | None = None
+    theme_filter: str | None = None
     risk_free_rate: float = 0.02
     w_sharpe: float = 0.18
     w_calmar: float = 0.10

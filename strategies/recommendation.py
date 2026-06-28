@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from core.config import FUND_CODE_TO_NAME, DEFAULT_DAILY_PURCHASE_LIMIT_OVERRIDES
-from core.db import load_daily_snapshots, load_daily_factors
+from core.db import load_daily_snapshots, load_daily_factors, load_fund_risk_metrics, get_connection
+from tools.macro_factors import fetch_china_pe, pe_cycle_signal, fetch_all_macro, ppi_cycle_signal, credit_cycle_signal
 
 
 def generate_recommendation(fund_code: str, lookback_days: int = 14) -> dict[str, object]:
@@ -150,6 +151,86 @@ def generate_recommendation(fund_code: str, lookback_days: int = 14) -> dict[str
     min_amount = {"012922": 10.0, "021842": 10.0}.get(fund_code, 10.0)
     if 0 < suggested < min_amount:
         suggested = min_amount
+
+    # 短期动量微调：雪球1M排名差→打折，避免追涨杀跌
+    risk = load_fund_risk_metrics(days=30)
+    if not risk.empty:
+        fund_risk = risk[risk["fund_code"] == fund_code.zfill(6)]
+        if not fund_risk.empty:
+            latest_risk = fund_risk.sort_values("run_date").iloc[-1]
+            rank_1m = int(latest_risk.get("rank_1m", 0))
+            if rank_1m > 0:
+                if rank_1m > 120:  # 排名后 25%
+                    suggested = round(suggested * 0.8, 0)
+                    reasons.append(f"1M排名{rank_1m}/165偏后，建议金额×0.8")
+                elif rank_1m <= 30:  # 排名前 18%
+                    reasons.append(f"1M排名{rank_1m}/165靠前，维持金额不加（防追涨）")
+
+    # A股估值周期微调：PE分位高→保守，低→积极
+    try:
+        pe_data = fetch_china_pe()
+        pe_pctile = pe_data.get("pe_pctile_10y", 0.5)
+        pe_signal = pe_cycle_signal(pe_pctile)
+        if pe_pctile > 0.80:
+            suggested = round(suggested * 0.8, 0)
+            reasons.append(f"A股PE分位{pe_pctile:.0%}（{pe_signal}），建议×0.8")
+        elif pe_pctile < 0.20:
+            suggested = round(suggested * 1.2, 0)
+            reasons.append(f"A股PE分位{pe_pctile:.0%}（{pe_signal}），建议×1.2")
+        elif pe_pctile < 0.35:
+            reasons.append(f"A股PE分位{pe_pctile:.0%}（{pe_signal}），估值偏低有利")
+    except Exception:
+        pass
+
+    # 信用周期微调：宽信用→积极，紧信用→保守
+    try:
+        macro = fetch_all_macro()
+        m2 = macro.get("china_m2", {})
+        shrz = macro.get("china_shrz", {})
+        m2_yoy = m2.get("m2_yoy", 0) if m2 else 0
+        shrz_total = shrz.get("shrz_total", 0) if shrz else 0
+        credit = credit_cycle_signal(m2_yoy, shrz_total)
+        if credit == "宽信用":
+            suggested = round(suggested * 1.1, 0)
+            reasons.append(f"信用周期{credit}（M2 {m2_yoy:.1f}%），建议×1.1")
+        elif credit == "紧信用":
+            suggested = round(suggested * 0.9, 0)
+            reasons.append(f"信用周期{credit}（M2 {m2_yoy:.1f}%），建议×0.9")
+        elif credit != "中性":
+            reasons.append(f"信用周期{credit}（M2 {m2_yoy:.1f}%）")
+
+        ppi = macro.get("china_ppi", {})
+        if ppi:
+            ppi_yoy = ppi.get("ppi_yoy", 0)
+            ppi_sig = ppi_cycle_signal(ppi_yoy)
+            if ppi_sig in ("强通胀", "通缩"):
+                suggested = round(suggested * 0.9, 0)
+                reasons.append(f"PPI {ppi_yoy:.1f}%（{ppi_sig}），建议×0.9")
+            elif ppi_sig != "中性":
+                reasons.append(f"PPI {ppi_yoy:.1f}%（{ppi_sig}）")
+    except Exception:
+        pass
+
+    # 新闻情绪微调：近7天舆情偏空→保守，偏多→积极
+    try:
+        conn = get_connection()
+        rows = conn.execute(
+            "SELECT AVG(sentiment_score), COUNT(*) FROM news_items "
+            "WHERE news_date >= date('now', '-7 days') AND sentiment_score != 0"
+        ).fetchone()
+        conn.close()
+        if rows and rows[1] >= 5:
+            avg_sentiment = float(rows[0] or 0)
+            news_count = int(rows[1])
+            if avg_sentiment < -0.15:
+                suggested = round(suggested * 0.9, 0)
+                reasons.append(f"近{news_count}条新闻情绪偏空（{avg_sentiment:.2f}），建议×0.9")
+            elif avg_sentiment > 0.15:
+                suggested = round(suggested * 1.05, 0)
+                reasons.append(f"近{news_count}条新闻情绪偏多（{avg_sentiment:.2f}），建议×1.05")
+    except Exception:
+        pass
+
     result["suggested_amount"] = suggested
     result["score_regime"] = regime
     result["base_amount"] = base_amount

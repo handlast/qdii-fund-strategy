@@ -664,8 +664,26 @@ def conservative_parameter_grid(
     return combos
 
 
-def prepare_scored_for_config(nav_with_market: pd.DataFrame, cfg: BacktestConfig) -> pd.DataFrame:
+def prepare_scored_for_config(nav_with_market: pd.DataFrame, cfg: BacktestConfig, fund_code: str | None = None) -> pd.DataFrame:
     indicators = compute_indicators(nav_with_market, cfg.rolling_percentile_window, cfg.drawdown_window)
+
+    # 加载共振评分（已算好存在 daily_factors 中）
+    if fund_code:
+        try:
+            from core.db import load_daily_factors
+            factors = load_daily_factors(fund_code, days=len(indicators) + 30)
+            if not factors.empty and "resonance_score" in factors.columns:
+                factors = factors[["snapshot_date", "resonance_score"]].copy()
+                factors["date"] = pd.to_datetime(factors["snapshot_date"])
+                factors = factors.drop_duplicates("date", keep="last")
+                indicators["date"] = pd.to_datetime(indicators["date"])
+                indicators = indicators.merge(
+                    factors[["date", "resonance_score"]], on="date", how="left"
+                )
+                indicators["resonance_score"] = indicators["resonance_score"].fillna(50.0)
+        except Exception:
+            pass
+
     scored = compute_score(indicators)
     scored["execution_score"] = build_execution_score(scored, cfg)
     anti_smile_guard = build_anti_smile_guard(scored, cfg)
@@ -797,7 +815,7 @@ def run_parameter_optimization(
         pause_confirm_days=pause_confirm_days,
     ):
         opt_cfg = replace(cfg, **params)
-        scored = prepare_scored_for_config(nav_with_market, opt_cfg)
+        scored = prepare_scored_for_config(nav_with_market, opt_cfg, fund_code=cfg.fund_code)
         scored = filter_date_range(scored, cfg.start, cfg.end)
         train_df, validation_df, holdout_df = split_train_validation_holdout(
             scored,
@@ -894,7 +912,7 @@ def build_holdout_comparison(
 
     rows = []
     for config_label, cfg in (("未寻优基线", base_cfg), ("验证集最优", optimized_cfg)):
-        scored = prepare_scored_for_config(nav_with_market, cfg)
+        scored = prepare_scored_for_config(nav_with_market, cfg, fund_code=cfg.fund_code)
         scored = filter_date_range(scored, cfg.start, cfg.end)
         scored_dates = pd.to_datetime(scored["date"], errors="coerce")
         holdout_mask = (scored_dates >= holdout_start) & (scored_dates <= holdout_end)
@@ -1754,7 +1772,7 @@ def main() -> None:
             print(f"未参与寻优对比已保存到：{holdout_path}")
         print(f"寻优结果已保存到：{optimization_path}")
 
-    scored = prepare_scored_for_config(nav_df, cfg)
+    scored = prepare_scored_for_config(nav_df, cfg, fund_code=cfg.fund_code)
     scored = filter_date_range(scored, cfg.start, cfg.end)
     summary, daily = run_backtest(scored, cfg)
     latest_recommendation_path = save_outputs(scored, summary, daily, cfg, purchase_status)

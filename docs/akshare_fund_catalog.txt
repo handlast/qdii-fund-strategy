@@ -1,0 +1,307 @@
+AKShare 基金相关接口目录 (共101个)
+生成日期: 2026-06-27
+================================================================================
+
+amac_fund_abs
+  -> 中国证券投资基金业协会-信息公示-基金产品公示-资产支持专项计划公示信息
+
+amac_fund_account_info
+  -> 中国证券投资基金业协会-信息公示-基金产品公示-基金公司及子公司集合资管产品公示
+
+amac_fund_info
+  -> 中国证券投资基金业协会-信息公示-基金产品-私募基金管理人基金产品
+
+amac_fund_sub_info
+  -> 中国证券投资基金业协会-信息公示-基金产品公示-证券公司私募投资基金
+
+amac_person_fund_org_list
+  -> 中国证券投资基金业协会-信息公示-从业人员信息-基金从业人员资格注册信息
+
+fund_announcement_dividend_em
+  -> 东方财富网站-天天基金网-基金档案-基金公告-分红配送
+
+fund_announcement_personnel_em
+  -> 东方财富网站-天天基金网-基金档案-基金公告-人事调整
+
+fund_announcement_report_em
+  -> 东方财富网站-天天基金网-基金档案-基金公告-定期报告
+
+fund_aum_em
+  -> 东方财富-基金-基金公司排名列表
+
+fund_aum_hist_em
+  -> 东方财富-基金-基金公司历年管理规模排行列表
+
+fund_aum_trend_em
+  -> 东方财富-基金-基金市场管理规模走势图
+
+fund_balance_position_lg
+  -> 乐咕乐股-基金仓位-平衡混合型基金仓位
+
+fund_cf_em
+  -> 天天基金网-基金数据-分红送配-基金拆分
+
+fund_etf_category_sina
+  -> 新浪财经-基金列表
+
+fund_etf_category_ths
+  -> 同花顺理财-基金数据-每日净值-实时行情
+
+fund_etf_dividend_sina
+  -> 新浪财经-基金-ETF 基金-累计分红
+
+fund_etf_fund_daily_em
+  -> 东方财富网-天天基金网-基金数据-场内交易基金
+
+fund_etf_fund_info_em
+  -> 东方财富网站-天天基金网-基金数据-场内交易基金-历史净值明细
+
+fund_etf_hist_em
+  -> 东方财富-ETF行情
+
+fund_etf_hist_min_em
+  -> 东方财富-ETF 行情
+
+fund_etf_hist_sina
+  -> 新浪财经-基金-ETF 基金-日行情数据
+
+fund_etf_scale_sse
+  -> 上海证券交易所-产品-基金产品-ETF产品-ETF产品列表-基金规模
+
+fund_etf_scale_szse
+  -> 深圳证券交易所-基金产品-基金列表-ETF基金份额
+
+fund_etf_spot_em
+  -> 东方财富-ETF 实时行情
+
+fund_etf_spot_ths
+  -> 同花顺理财-基金数据-每日净值-ETF-实时行情
+
+fund_exchange_rank_em
+  -> 东方财富网-数据中心-场内交易基金排行
+
+fund_fee_em
+  -> 天天基金-基金档案-购买信息
+
+fund_fh_em
+  -> 天天基金网-基金数据-分红送配-基金分红
+
+fund_fh_rank_em
+  -> 天天基金网-基金数据-分红送配-基金分红排行
+
+fund_financial_fund_daily_em
+  -> 东方财富网站-天天基金网-基金数据-理财型基金收益
+
+fund_financial_fund_info_em
+  -> 东方财富网站-天天基金网-基金数据-理财型基金收益-历史净值明细
+
+fund_graded_fund_daily_em
+  -> 东方财富网站-天天基金网-基金数据-分级基金净值
+
+fund_graded_fund_info_em
+  -> 东方财富网站-天天基金网-基金数据-分级基金净值-历史净值明细
+
+fund_hk_fund_hist_em
+  -> 东方财富网-天天基金网-基金数据-香港基金-历史净值明细(分红送配详情)
+
+fund_hk_rank_em
+  -> 东方财富网-数据中心-香港基金排行
+
+fund_hold_structure_em
+  -> 天天基金网-基金数据-规模份额-持有人结构
+
+fund_individual_achievement_xq
+  -> 雪球基金-基金业绩
+
+fund_individual_analysis_xq
+  -> 雪球基金-基金数据分析
+
+fund_individual_basic_info_xq
+  -> 雪球基金-基金详情
+
+fund_individual_detail_hold_xq
+  -> 雪球基金-持仓
+
+fund_individual_detail_info_xq
+  -> 雪球基金-交易规则
+
+fund_individual_profit_probability_xq
+  -> 雪球基金-盈利概率-历史任意时点买入，持有满 X 年，盈利概率 Y%
+
+fund_info_index_em
+  -> 东方财富网站-天天基金网-基金数据-基金信息-指数型
+
+fund_info_ths
+  -> 同花顺-基金数据-基金基本信息
+
+fund_lcx_rank_em
+  -> 东方财富网-数据中心-理财基金排行
+
+fund_linghuo_position_lg
+  -> 乐咕乐股-基金仓位-灵活配置型基金仓位
+
+fund_lof_hist_em
+  -> 东方财富-LOF 行情
+
+fund_lof_hist_min_em
+  -> 东方财富-LOF 分时行情
+
+fund_lof_spot_em
+  -> 东方财富-LOF 实时行情
+
+fund_manager_em
+  -> 天天基金网-基金数据-基金经理大全
+
+fund_money_fund_daily_em
+  -> 东方财富网-天天基金网-基金数据-货币型基金收益
+
+fund_money_fund_info_em
+  -> 东方财富网-天天基金网-基金数据-货币型基金收益-历史净值数据
+
+fund_money_rank_em
+  -> 东方财富网-数据中心-货币型基金排行
+
+fund_name_em
+  -> 东方财富网站-天天基金网-基金数据-所有基金的名称和类型
+
+fund_new_found_em
+  -> 基金数据-新发基金-新成立基金
+
+fund_new_found_ths
+  -> 同花顺-基金数据-新发基金
+
+fund_open_fund_daily_em
+  -> 东方财富网-天天基金网-基金数据-开放式基金净值
+
+fund_open_fund_info_em
+  -> 东方财富网-天天基金网-基金数据-开放式基金净值
+
+fund_open_fund_rank_em
+  -> 东方财富网-数据中心-开放基金排行
+
+fund_overview_em
+  -> 天天基金-基金档案-基本概况
+
+fund_portfolio_bond_hold_em
+  -> 天天基金网-基金档案-投资组合-债券持仓
+
+fund_portfolio_change_em
+  -> 天天基金网-基金档案-投资组合-重大变动
+
+fund_portfolio_hold_em
+  -> 天天基金网-基金档案-投资组合-基金持仓
+
+fund_portfolio_industry_allocation_em
+  -> 天天基金网-基金档案-投资组合-行业配置
+
+fund_purchase_em
+  -> 东方财富网站-天天基金网-基金数据-基金申购状态
+
+fund_rating_all
+  -> 天天基金网-基金评级-基金评级总汇
+
+fund_rating_ja
+  -> 天天基金网-基金评级-济安金信评级
+
+fund_rating_sh
+  -> 天天基金网-基金评级-上海证券评级
+
+fund_rating_zs
+  -> 天天基金网-基金评级-招商证券评级
+
+fund_report_asset_allocation_cninfo
+  -> 巨潮资讯-数据中心-专题统计-基金报表-基金资产配置
+
+fund_report_industry_allocation_cninfo
+  -> 巨潮资讯-数据中心-专题统计-基金报表-基金行业配置
+
+fund_report_stock_cninfo
+  -> 巨潮资讯-数据中心-专题统计-基金报表-基金重仓股
+
+fund_scale_change_em
+  -> 天天基金网-基金数据-规模份额-规模变动
+
+fund_scale_close_sina
+  -> 新浪财经-基金数据中心-基金规模-封闭式基金
+
+fund_scale_daily_szse
+  -> 深圳证券交易所-基金产品-基金规模-日频数据
+
+fund_scale_open_sina
+  -> 新浪财经-基金数据中心-基金规模-开放式基金
+
+fund_scale_structured_sina
+  -> 新浪财经-基金数据中心-基金规模-分级子基金
+
+fund_stock_position_lg
+  -> 乐咕乐股-基金仓位-股票型基金仓位
+
+fund_value_estimation_em
+  -> 东方财富网-数据中心-净值估算
+
+get_qhkc_fund_bs
+  -> 奇货可查-资金-净持仓分布
+
+get_qhkc_fund_money_change
+  -> 奇货可查-资金-成交额分布
+
+get_qhkc_fund_position
+  -> 奇货可查-资金-总持仓分布
+
+index_hist_fund_sw
+  -> 申万宏源研究-申万指数-指数发布-基金指数-历史行情
+
+index_realtime_fund_sw
+  -> 申万宏源研究-申万指数-指数发布-基金指数-实时行情
+
+stock_concept_fund_flow_hist
+  -> 东方财富网-数据中心-资金流向-概念资金流-概念历史资金流
+
+stock_fund_flow_big_deal
+  -> 同花顺-数据中心-资金流向-大单追踪
+
+stock_fund_flow_concept
+  -> 同花顺-数据中心-资金流向-概念资金流
+
+stock_fund_flow_individual
+  -> 同花顺-数据中心-资金流向-个股资金流
+
+stock_fund_flow_industry
+  -> 同花顺-数据中心-资金流向-行业资金流
+
+stock_fund_stock_holder
+  -> 新浪财经-股本股东-基金持股
+
+stock_hsgt_fund_flow_summary_em
+  -> 东方财富网-数据中心-资金流向-沪深港通资金流向
+
+stock_hsgt_fund_min_em
+  -> 东方财富-数据中心-沪深港通-市场概括-分时数据
+
+stock_individual_fund_flow
+  -> 东方财富网-数据中心-资金流向-个股
+
+stock_individual_fund_flow_rank
+  -> 东方财富网-数据中心-资金流向-排名
+
+stock_main_fund_flow
+  -> 东方财富网-数据中心-资金流向-主力净流入排名
+
+stock_market_fund_flow
+  -> 东方财富网-数据中心-资金流向-大盘
+
+stock_report_fund_hold
+  -> 东方财富网-数据中心-主力数据-基金持仓
+
+stock_report_fund_hold_detail
+  -> 东方财富网-数据中心-主力数据-基金持仓-明细
+
+stock_sector_fund_flow_hist
+  -> 东方财富网-数据中心-资金流向-行业资金流-行业历史资金流
+
+stock_sector_fund_flow_rank
+  -> 东方财富网-数据中心-资金流向-板块资金流-排名
+
+stock_sector_fund_flow_summary
+  -> 东方财富网-数据中心-资金流向-行业资金流-xx行业个股资金流
+
