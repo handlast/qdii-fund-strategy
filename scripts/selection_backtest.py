@@ -1,16 +1,15 @@
-"""选基回测：按 synthesis 权重打分选 Top-K，walk-forward 验证实际收益。
+"""选基回测：按 synthesis 权重打分选 Top-K，walk-forward 验证实际收益（消除存活偏差版）。
 
 用法：
-    python scripts/selection_backtest.py                  # 默认 50只, Top5, 月度换仓
-    python scripts/selection_backtest.py --sample 80 --top 10
+    python scripts/selection_backtest.py                  # 默认全部本地基金, Top5, 月度换仓
+    python scripts/selection_backtest.py --top 10 --rebal 21
+    python scripts/selection_backtest.py --min-nav 252    # 最少252天NAV历史
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
-import time
-from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +19,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
 from core.utils import calc_risk_metrics
+from scripts._backtest_common import NAV_DIR
 
 # ── 因子体系（与 optimize_weights.py 一致）────────────────────────────────
 
@@ -49,71 +49,31 @@ SYNTHESIS_WEIGHTS = {
 }
 
 
-# ── 数据拉取 ──────────────────────────────────────────────────────────────
-
-def fetch_universe(sample_size: int = 50, seed: int = 42) -> list[str]:
-    """拉取 QDII 基金宇宙。"""
-    import akshare as ak
-    rng = np.random.RandomState(seed)
-
-    print("[1/4] 拉取基金列表...")
-    df = ak.fund_open_fund_rank_em(symbol="全部")
-    df.columns = [
-        "rank", "code", "name", "date", "nav", "acc_nav",
-        "daily_chg", "chg_1w", "chg_1m", "chg_3m", "chg_6m",
-        "chg_1y", "chg_2y", "chg_3y", "chg_ytd", "chg_since", "fee", "fee_rate",
-    ]
-    qdii = df[df["name"].astype(str).str.contains(
-        "全球|QDII|海外|美国|纳斯达克|标普|亚太|欧洲|日本|印度|科技互联", na=False
-    )].copy()
-
-    # 去重（A/C 份额取 C）
-    seen: dict[str, str] = {}
-    for _, row in qdii.iterrows():
-        code = str(row["code"]).zfill(6)
-        name = str(row["name"]).replace("A", "").replace("C", "").replace("（", "(").split("(")[0].strip()
-        if name not in seen or code > seen[name]:
-            seen[name] = code
-
-    all_codes = list(seen.values())
-    n = min(sample_size, len(all_codes))
-    sampled = rng.choice(all_codes, size=n, replace=False).tolist()
-    print(f"  QDII 总量 {len(all_codes)}，抽样 {len(sampled)} 只")
-    return sampled
+# ── 数据加载（本地NAV，消除存活偏差）──────────────────────────────────────────
 
 
-def fetch_nav(code: str, years: int = 4) -> pd.DataFrame | None:
-    """拉取单只基金净值历史。"""
-    import akshare as ak
-    try:
-        df = ak.fund_open_fund_info_em(symbol=code, indicator="单位净值走势", period="成立来")
-        if df is None or df.empty:
-            return None
-        df.columns = ["date", "nav", "daily_return_pct"]
-        df["date"] = pd.to_datetime(df["date"])
-        df["nav"] = pd.to_numeric(df["nav"], errors="coerce")
-        df = df.dropna(subset=["nav"]).sort_values("date").reset_index(drop=True)
-        cutoff = datetime.now() - timedelta(days=years * 365)
-        df = df[df["date"] >= cutoff].reset_index(drop=True)
-        if len(df) < 120:
-            return None
-        return df
-    except Exception:
-        return None
+def load_local_universe(min_nav_days: int = 252) -> dict[str, pd.DataFrame]:
+    """从本地NAV目录加载基金数据（消除存活偏差）。
 
+    不依赖在线API，不随机抽样。所有有足够历史数据的基金都参与回测。
 
-def fetch_all_nav(codes: list[str]) -> dict[str, pd.DataFrame]:
-    """批量拉取净值。"""
-    print(f"[2/4] 拉取 {len(codes)} 只基金净值...")
+    Args:
+        min_nav_days: 最少NAV天数。
+
+    Returns:
+        {code: DataFrame(date, nav)} 字典。
+    """
+    print(f"[1/3] 加载本地NAV数据 (min_days={min_nav_days})...")
     data: dict[str, pd.DataFrame] = {}
-    for i, code in enumerate(codes):
-        df = fetch_nav(code)
-        if df is not None:
-            data[code] = df
-        if (i + 1) % 10 == 0:
-            print(f"  {i+1}/{len(codes)} 完成 ({len(data)} 有效)")
-        time.sleep(0.3)
-    print(f"  有效基金: {len(data)}/{len(codes)}")
+    for f in NAV_DIR.glob("*.csv"):
+        code = f.stem
+        try:
+            df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
+            if len(df) >= min_nav_days:
+                data[code] = df[["date", "nav"]].reset_index(drop=True)
+        except Exception:
+            continue
+    print(f"  有效基金: {len(data)}")
     return data
 
 
@@ -198,6 +158,7 @@ def run_selection_backtest(
     top_k: int = 5,
     rebal_days: int = 21,
     lookback_days: int = 252,
+    cost_bps: float = 20.0,
 ) -> pd.DataFrame:
     """Walk-forward 选基回测。
 
@@ -206,7 +167,12 @@ def run_selection_backtest(
     2. Z-Score 归一化
     3. 按 synthesis 权重打分
     4. 选 Top-K，等权持有
-    5. 记录未来 rebal_days 天的组合收益
+    5. 扣除交易成本（换仓部分）
+    6. 记录未来 rebal_days 天的组合收益
+
+    Args:
+        cost_bps: 每次换仓的单边交易成本（基点），默认20bps=0.2%。
+                  包含申购费+赎回费，网上申购通常0.1-0.15%，赎回0-0.5%。
     """
     # 找所有基金的公共日期范围
     all_dates: set[pd.Timestamp] = set()
@@ -222,9 +188,12 @@ def run_selection_backtest(
     start_idx = lookback_days
     rebal_indices = list(range(start_idx, len(common_dates) - rebal_days, rebal_days))
 
-    print(f"[3/4] 选基回测: {len(rebal_indices)} 个换仓日, Top-{top_k}, {rebal_days}天换仓")
+    print(f"[3/4] 选基回测: {len(rebal_indices)} 个换仓日, Top-{top_k}, {rebal_days}天换仓, 成本={cost_bps}bps")
 
+    cost_rate = cost_bps / 10000  # 基点转比例
     records: list[dict] = []
+    prev_selected: set[str] = set()
+
     for rebal_idx in rebal_indices:
         eval_date = common_dates[rebal_idx]
         future_date = common_dates[min(rebal_idx + rebal_days, len(common_dates) - 1)]
@@ -254,10 +223,19 @@ def run_selection_backtest(
 
         # Top-K 选基
         selected = [code for code, _ in ranked[:top_k]]
+        selected_set = set(selected)
         selected_returns = [forward_returns.get(code, 0.0) for code in selected]
         portfolio_return = np.mean(selected_returns) if selected_returns else 0.0
 
-        # 基准：全部基金等权
+        # 交易成本：新买入的基金扣申购费，卖出的基金扣赎回费
+        new_buys = selected_set - prev_selected
+        sells = prev_selected - selected_set
+        n_trades = len(new_buys) + len(sells)
+        # 成本按组合比例分摊（等权，每只1/top_k）
+        trade_cost = n_trades * (1.0 / top_k) * cost_rate * 100  # 转为百分比
+        portfolio_return -= trade_cost
+
+        # 基准：全部基金等权（无交易成本）
         all_returns = list(forward_returns.values())
         benchmark_return = np.mean(all_returns) if all_returns else 0.0
 
@@ -273,8 +251,12 @@ def run_selection_backtest(
             "bottom_return": bottom_return,
             "excess_return": portfolio_return - benchmark_return,
             "n_funds": len(raw_factors),
+            "n_trades": n_trades,
+            "trade_cost": round(trade_cost, 3),
             "selected": ",".join(selected),
         })
+
+        prev_selected = selected_set
 
     return pd.DataFrame(records)
 
@@ -403,30 +385,26 @@ def print_report(bt: pd.DataFrame, random_df: pd.DataFrame) -> None:
 # ── 主入口 ────────────────────────────────────────────────────────────────
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="选基回测")
-    parser.add_argument("--sample", type=int, default=50, help="基金抽样数")
+    parser = argparse.ArgumentParser(description="选基回测（消除存活偏差版）")
     parser.add_argument("--top", type=int, default=5, help="每期选几只")
     parser.add_argument("--rebal", type=int, default=21, help="换仓间隔天数")
-    parser.add_argument("--years", type=int, default=4, help="净值历史年数")
+    parser.add_argument("--min-nav", type=int, default=252, help="最少NAV天数")
     parser.add_argument("--random-trials", type=int, default=100, help="随机基线次数")
     args = parser.parse_args()
 
-    # 1. 拉取基金宇宙
-    codes = fetch_universe(args.sample)
-
-    # 2. 拉取净值
-    funds_data = fetch_all_nav(codes)
+    # 1. 加载本地NAV数据（消除存活偏差）
+    funds_data = load_local_universe(args.min_nav)
     if len(funds_data) < args.top + 5:
         print(f"有效基金太少 ({len(funds_data)})，无法回测")
         return
 
-    # 3. 选基回测
+    # 2. 选基回测
     bt = run_selection_backtest(funds_data, args.top, args.rebal)
 
-    # 4. 随机基线
+    # 3. 随机基线
     random_df = run_random_baseline(funds_data, args.top, args.rebal, n_trials=args.random_trials)
 
-    # 5. 报告
+    # 4. 报告
     print_report(bt, random_df)
 
     # 保存

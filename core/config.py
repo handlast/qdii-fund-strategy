@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 
 # ── 路径 ──────────────────────────────────────────────────────────────────────
@@ -279,3 +282,94 @@ CACHE_DIR = DATA_DIR / "cache"
 CACHE_TTL_HOURS = 4          # 批量接口缓存有效期
 CACHE_TTL_NAV_HOURS = 24     # 单只基金净值缓存有效期
 API_CALL_DELAY_SEC = 1.5     # 连续 API 调用间隔（秒）
+
+
+# ── YAML配置加载 ──────────────────────────────────────────────────────────────
+
+YAML_CONFIG_FILE = ROOT / "config" / "strategy_weights.yaml"
+
+
+def load_yaml_weights(regime: str = "normal") -> dict[str, float]:
+    """从YAML加载评分权重，fallback到Python默认值。"""
+    try:
+        import yaml
+    except ImportError:
+        # 没有PyYAML，用Python默认值
+        defaults = {"normal": NORMAL_SCORE_WEIGHTS, "strong_bull": STRONG_BULL_SCORE_WEIGHTS, "panic": PANIC_SCORE_WEIGHTS}
+        return dict(defaults.get(regime, NORMAL_SCORE_WEIGHTS))
+
+    if not YAML_CONFIG_FILE.exists():
+        defaults = {"normal": NORMAL_SCORE_WEIGHTS, "strong_bull": STRONG_BULL_SCORE_WEIGHTS, "panic": PANIC_SCORE_WEIGHTS}
+        return dict(defaults.get(regime, NORMAL_SCORE_WEIGHTS))
+
+    try:
+        with open(YAML_CONFIG_FILE, encoding="utf-8") as f:
+            cfg = yaml.safe_load(f)
+        if regime in cfg and isinstance(cfg[regime], dict):
+            return dict(cfg[regime])
+    except Exception as e:
+        log.warning("YAML权重加载失败，使用默认值: %s", e)
+
+    defaults = {"normal": NORMAL_SCORE_WEIGHTS, "strong_bull": STRONG_BULL_SCORE_WEIGHTS, "panic": PANIC_SCORE_WEIGHTS}
+    return dict(defaults.get(regime, NORMAL_SCORE_WEIGHTS))
+
+
+def load_yaml_regime_thresholds() -> dict[str, object]:
+    """从YAML加载市场状态阈值，fallback到Python默认值。"""
+    defaults = {
+        "panic_enter_drawdown": PANIC_ENTER_DRAWDOWN,
+        "panic_exit_drawdown": PANIC_EXIT_DRAWDOWN,
+        "panic_enter_vix": PANIC_ENTER_VIX,
+        "panic_exit_vix": PANIC_EXIT_VIX,
+        "strong_bull_enter_vix": STRONG_BULL_ENTER_VIX,
+        "strong_bull_exit_vix": STRONG_BULL_EXIT_VIX,
+    }
+    try:
+        import yaml
+    except ImportError:
+        return defaults
+
+    if not YAML_CONFIG_FILE.exists():
+        return defaults
+
+    try:
+        with open(YAML_CONFIG_FILE, encoding="utf-8") as f:
+            cfg = yaml.safe_load(f)
+        r = cfg.get("regime", {})
+        return {
+            "panic_enter_drawdown": r.get("panic", {}).get("enter_drawdown", defaults["panic_enter_drawdown"]),
+            "panic_exit_drawdown": r.get("panic", {}).get("exit_drawdown", defaults["panic_exit_drawdown"]),
+            "panic_enter_vix": r.get("panic", {}).get("enter_vix", defaults["panic_enter_vix"]),
+            "panic_exit_vix": r.get("panic", {}).get("exit_vix", defaults["panic_exit_vix"]),
+            "strong_bull_enter_vix": r.get("strong_bull", {}).get("enter_vix", defaults["strong_bull_enter_vix"]),
+            "strong_bull_exit_vix": r.get("strong_bull", {}).get("exit_vix", defaults["strong_bull_exit_vix"]),
+        }
+    except Exception as e:
+        log.warning("YAML regime阈值加载失败，使用默认值: %s", e)
+        return defaults
+
+
+def load_yaml_policy_config() -> dict[str, float]:
+    """从YAML加载政策信号参数。"""
+    defaults = {
+        "political_weight": 2.0,
+        "fake_keyword_penalty": 0.5,
+        "report_discount": 0.3,
+        "main_force_threshold": 0.6,
+    }
+    try:
+        import yaml
+    except ImportError:
+        return defaults
+
+    if not YAML_CONFIG_FILE.exists():
+        return defaults
+
+    try:
+        with open(YAML_CONFIG_FILE, encoding="utf-8") as f:
+            cfg = yaml.safe_load(f)
+        p = cfg.get("policy", {})
+        return {k: p.get(k, v) for k, v in defaults.items()}
+    except Exception as e:
+        log.warning("YAML政策配置加载失败，使用默认值: %s", e)
+        return defaults

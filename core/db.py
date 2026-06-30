@@ -489,7 +489,7 @@ def record_daily_factors(
             "market_width_score, fund_premium_score, ssf_sentiment_score, qdii_purity_score, "
             "resonance_score, xly_overlap_count, ssf_overlap_count, "
             "usdcny, vix_close, hy_credit_spread, sp500_close, dxy_close, us10y_real_yield) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(fund_code, snapshot_date) DO UPDATE SET "
             "score_regime=excluded.score_regime, "
             "fund_nav_score=excluded.fund_nav_score, price_position_score=excluded.price_position_score, "

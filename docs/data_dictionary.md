@@ -1,7 +1,7 @@
 # 数据字典
 
 > LLM 读此文件即可理解所有数据结构，无需追代码。
-> 更新日期：2026-06-28
+> 更新日期：2026-06-29
 
 ---
 
@@ -9,28 +9,47 @@
 
 ```
 data/
-├── positions.db          # SQLite 主库（交易/快照/因子/新闻/研报/基金评级/风险指标/经理）
-├── positions/            # CSV 备份（每只基金一个ledger+一个position）
-├── historical/           # 历史回测数据
-│   ├── nav/              # 1979只基金NAV时序（每只一个CSV）
-│   ├── regimes.csv       # 宏观regime分类（月频）
-│   ├── funds_universe.csv # 基金池（code, name, type）
-│   ├── managers.csv      # 基金经理原始数据（从东方财富拉取）
-│   ├── benchmark_sp500.csv # 标普500基准（月频close）
-│   ├── xq_factors.csv    # 雪球API因子缓存
-│   ├── extra_factors.csv # 额外因子（经理从业时间/规模/最佳回报/评级/费率）
-│   └── factor_panels.pkl # 预计算因子面板（12因子×1920基金×284月）
-├── cache/                # API响应缓存（可再生）
-├── news/                 # 新闻数据
-│   ├── daily/            # 日频新闻JSON
-│   └── weekly/           # 周频新闻JSON
-├── reports/              # 研报数据
-│   └── batch/            # 批量研报JSON
-├── docs/                 # API文档/目录
-├── vix_history.csv       # VIX历史（日频OHLC）
-├── sp500_valuation_auto.csv # 标普500估值（月频PE/CAPE）
-├── sp500_breadth.csv     # 标普500市场宽度（日频）
-└── shiller_ie_data.xls   # Shiller IE数据（CAPE原始源）
+├── positions.db              # SQLite 主库（交易/快照/因子/新闻/研报/基金评级/风险指标/经理）
+├── positions/                # CSV 备份（每只基金一个ledger+一个position）
+├── historical/               # 历史回测数据
+│   ├── nav/                  # 1979只基金NAV时序（每只一个CSV）
+│   ├── regimes.csv           # 宏观regime分类（月频）
+│   ├── funds_universe.csv    # 基金池（code, name, type）
+│   ├── managers.csv          # 基金经理原始数据（从东方财富拉取）
+│   ├── benchmark_sp500.csv   # 标普500基准（月频close）
+│   ├── xq_factors.csv        # 雪球API因子缓存
+│   ├── extra_factors.csv     # 额外因子（经理从业时间/规模/最佳回报/评级/费率）
+│   └── factor_panels.pkl     # 预计算因子面板（12因子×1920基金×284月）
+├── cache/                    # API响应缓存（可再生）
+├── news/                     # 新闻与政策信号
+│   ├── raw/                  # CCTV新闻原始数据（180天，全文）
+│   ├── daily/                # 日频新闻JSON
+│   ├── weekly/               # 周频新闻JSON
+│   ├── fundamental/          # 基本面信号（业绩报表/预告/公告）
+│   └── sentiment/            # 情绪面信号（CLS快讯+微博）
+├── reports/                  # 研报数据
+│   ├── raw/                  # 原始研报明细（每只股票一个CSV，含publishDate）
+│   ├── raw_json/             # 每日研报原始JSON（东方财富API，172天）
+│   ├── fund_holdings.csv     # 基金持仓快照（季报Top-10重仓股+占比）
+│   └── stock_signals.csv     # 股票研报信号聚合（最新快照）
+├── market/                   # 行情数据
+│   ├── stock/                # 个股K线（679只研报覆盖股，180天）
+│   └── index/                # 指数K线（上证/沪深300/创业板）
+├── factor/                   # 因子数据（按频率分层）
+│   ├── daily/                # 日频因子
+│   │   ├── *.json            # 政策因子（LLM评分raw + 每日聚合分）
+│   │   ├── report_heat/      # 研报热力因子
+│   │   ├── report_momentum/  # 评级动量因子
+│   │   ├── sector_density/   # 行业密度因子
+│   │   └── market/           # 市场行情因子
+│   ├── weekly/               # 周频因子：7d/14d滚动窗口 + momentum
+│   ├── monthly/              # 月频因子：最近4周平均
+│   └── ic/                   # IC测试结果
+├── docs/                     # API文档/目录
+├── vix_history.csv           # VIX历史（日频OHLC）
+├── sp500_valuation_auto.csv  # 标普500估值（月频PE/CAPE）
+├── sp500_breadth.csv         # 标普500市场宽度（日频）
+└── shiller_ie_data.xls       # Shiller IE数据（CAPE原始源）
 ```
 
 ---
@@ -351,7 +370,82 @@ regime分类逻辑：基于标普500动量+VIX+利率综合判断。
 
 ---
 
-## 十、预计算因子面板 (`historical/factor_panels.pkl`)
+## 十、政策因子数据 (`factor/daily/`, `factor/weekly/`, `factor/monthly/`)
+
+### 10.1 日频因子 (`factor/daily/*.json`)
+
+LLM评分raw + 每日聚合分。文件名：`YYYY-MM-DD.json`
+
+| 字段 | 类型 | 含义 |
+|------|------|------|
+| date | str | 日期 |
+| fetched_at | str | 拉取时间 |
+| item_count | int | 新闻条数 |
+| aggregate | dict | 聚合指标（见下表） |
+| llm_provider | str | LLM提供者（ollama/openai） |
+| llm_model | str | 模型名称 |
+| vote_rounds | int | 投票轮数（3） |
+| items | list | 每条新闻的LLM评分详情 |
+
+**aggregate 字段：**
+
+| 字段 | 类型 | 含义 |
+|------|------|------|
+| policy_total_score | float | 所有真政策score×direction之和 |
+| policy_composite_score | float | 加duration/speed权重后的综合分 |
+| policy_real_count | int | 真政策数量 |
+| policy_fake_count | int | 假信号数量 |
+| active_sectors | str | 活跃行业汇总 |
+
+**items 每条新闻字段（LLM评分后）：**
+
+| 字段 | 类型 | 含义 |
+|------|------|------|
+| classification | str | confirmed_real / confirmed_fake / crossval_rejected |
+| adjusted_score | float | -10~10，多数票中位数 |
+| direction | str | positive / negative / neutral |
+| classify_reason | str | LLM理由 |
+| sectors | list[str] | 影响行业（申万一级） |
+| duration | str | short / medium / long（持续性） |
+| duration_score | float | 1~10 |
+| duration_weight | float | 0.1~1.0 |
+| speed | str | fast / medium / slow（见效速度） |
+| speed_score | float | 1~10 |
+| speed_weight | float | 0.1~1.0 |
+
+### 10.2 周频因子 (`factor/weekly/*.json`)
+
+7d/14d滚动窗口 + momentum。文件名：`YYYY-MM-DD.json`
+
+| 字段 | 类型 | 含义 |
+|------|------|------|
+| date | str | 日期 |
+| score_7d | float | 最近7天policy_total_score均值 |
+| composite_7d | float | 最近7天policy_composite_score均值 |
+| real_7d | float | 最近7天真政策数均值 |
+| score_14d | float | 最近14天policy_total_score均值 |
+| composite_14d | float | 最近14天policy_composite_score均值 |
+| real_14d | float | 最近14天真政策数均值 |
+| momentum | float | score_7d - score_14d（政策加速度） |
+| active_sectors | str | 活跃行业汇总 |
+
+### 10.3 月频因子 (`factor/monthly/*.json`)
+
+滚动28天窗口。文件名：`YYYY-MM-DD.json`
+
+| 字段 | 类型 | 含义 |
+|------|------|------|
+| date | str | 日期 |
+| score_28d | float | 最近28天score_7d均值 |
+| composite_28d | float | 最近28天composite_7d均值 |
+| real_28d | float | 最近28天真政策数均值 |
+| momentum_28d | float | 最近28天动量均值 |
+| days_used | int | 窗口内实际天数 |
+| active_sectors | str | 活跃行业汇总 |
+
+---
+
+## 十一、预计算因子面板 (`historical/factor_panels.pkl`)
 
 pickle格式，用于IC回测加速。
 
@@ -379,7 +473,7 @@ pickle格式，用于IC回测加速。
 
 ---
 
-## 十一、结果文件 (`results/weight_optimization.json`)
+## 十二、结果文件 (`results/weight_optimization.json`)
 
 因子权重优化引擎输出。
 
@@ -395,7 +489,7 @@ pickle格式，用于IC回测加速。
 
 ---
 
-## 十二、CSV备份 (`positions/`)
+## 十三、CSV备份 (`positions/`)
 
 每只基金两个文件：
 - `{code}_ledger.csv`: 交易流水（列同trades表）
@@ -403,7 +497,176 @@ pickle格式，用于IC回测加速。
 
 ---
 
-## 十三、因子方向约定
+## 十四、研报因子体系
+
+### 13.1 原始研报明细 (`reports/raw/*.csv`)
+
+每只股票一个文件，文件名=股票代码（如 `600519.csv`）。用于月度回溯计算。
+
+| 列名 | 类型 | 含义 | 计算方式 |
+|------|------|------|----------|
+| code | str | 股票代码 | - |
+| pub_date | date | 研报发布日期 | API字段 `publishDate` |
+| rating_score | float | 评级分（1-3） | 买入=3, 增持=2, 中性=1, 其他=0 |
+| signal_score | float | 综合信号分 | `(rating_score + keyword_score×0.5) × broker_weight × recency` |
+| broker | str | 券商名称 | API字段 `orgSName` |
+| broker_weight | float | 券商权威度 | 头部券商=1.2, 其他=1.0 |
+| keyword_score | float | 标题关键词情绪 | 看多词数 - 看空词数 |
+| recency | float | 时效衰减系数 | ≤30天=1.0, ≤90天=0.7, ≤180天=0.4, >180天=0.2 |
+| eps | float | 每股收益预测 | API字段 `predictThisYearEps` 或 `predictNextYearEps` |
+
+**时效衰减逻辑**：`recency` 基于研报发布日距"当前"的天数。月度回溯时，"当前"=月末日期（非真实今天），避免前视偏差。
+
+### 13.2 股票研报信号聚合 (`reports/stock_signals.csv`)
+
+每只股票一行，聚合该股票所有研报的信号。
+
+| 列名 | 类型 | 含义 | 计算方式 |
+|------|------|------|----------|
+| code | str | 股票代码 | - |
+| report_count | int | 研报总数 | 去重计数 |
+| cover_brokers | int | 覆盖券商数 | `unique(broker)` |
+| recent_30d | int | 近30天研报数 | `count(days_old ≤ 30)` |
+| avg_signal | float | 平均信号分 | `mean(signal_score)` |
+| avg_rating | float | 平均评级分 | `mean(rating_score)` |
+| consensus | float | 评级共识 | `avg_rating × (1 + 0.1 × min(cover_brokers, 10))` |
+| eps_latest | float | 最新EPS | 最近一份研报的EPS |
+| eps_revision_pct | float | EPS修订趋势(%) | `(最近EPS - 前一份EPS) / 前一份EPS × 100` |
+| pe_latest | float | 最新PE | 最近一份研报的PE |
+| top_rating | str | 最高频评级 | 众数评级 |
+| top_broker | str | 最新研报券商 | 最近一份研报的券商 |
+
+### 13.3 基金持仓快照 (`reports/fund_holdings.csv`)
+
+基金季报披露的重仓股持仓。
+
+| 列名 | 类型 | 含义 | 来源 |
+|------|------|------|------|
+| fund_code | str | 基金代码 | ak.fund_portfolio_hold_em |
+| stock_code | str | 股票代码 | 同上，col1 |
+| stock_name | str | 股票名称 | 同上，col2 |
+| weight_pct | float | 占净值比(%) | 同上，col3 |
+
+**更新频率**：季报披露后手动更新。季报滞后约1个月（Q1数据4月底出，Q2数据7月底出）。
+
+### 13.4 基金研报因子 — 静态快照 (`historical/fund_report_factors.csv`)
+
+每只基金一行，用最新研报信号×当前持仓权重计算。用于无月度数据时的fallback。
+
+| 列名 | 类型 | 含义 | 计算方式 |
+|------|------|------|----------|
+| fund_code | str | 基金代码 | - |
+| report_avg_signal | float | 加权平均研报信号 | `Σ(weight_i × avg_signal_i)` |
+| report_avg_rating | float | 加权平均评级 | `Σ(weight_i × avg_rating_i)` |
+| report_consensus | float | 加权评级共识 | `Σ(weight_i × consensus_i)` |
+| report_eps_revision_pct | float | 加权EPS修订趋势 | `Σ(weight_i × eps_revision_pct_i)` |
+| report_cover_brokers | float | 加权覆盖券商数 | `Σ(weight_i × cover_brokers_i)` |
+| report_recent_30d | float | 加权近30天研报数 | `Σ(weight_i × recent_30d_i)` |
+| report_report_count | float | 加权研报总数 | `Σ(weight_i × report_count_i)` |
+| report_composite | float | 综合研报分 | `avg_signal × (1 + consensus/10) × (1 + min(cover_brokers,10)/10)` |
+
+**加权方式**：`weight_i = 持仓占比 / 总占比`（归一化到1）。只有A股（0/3/6开头，6位）参与计算。
+
+### 13.5 基金研报因子 — 月度动态 (`historical/fund_report_factors_monthly.csv`)
+
+每月每基金一行。用截至该月末的研报×季报持仓计算。用于滚动窗口回测。
+
+| 列名 | 类型 | 含义 |
+|------|------|------|
+| month | str | 月份（YYYY-MM） |
+| fund_code | str | 基金代码 |
+| report_avg_signal ~ report_composite | float | 同13.4，但用截至该月的研报信号 |
+
+**回溯逻辑**：
+1. 每月末：只取 `pub_date ≤ 月末` 的研报
+2. 重新计算每只股票的信号（recency基于月末而非今天）
+3. 按持仓权重加权到基金层面
+4. 持仓用最近的季报快照（季度间不变）
+
+**覆盖范围**：2020-01 ~ 2026-05，77个月，66只基金/月。
+
+### 14.6 批量研报原始数据 (`reports/raw_json/*.json`)
+
+按日期存储，文件名=`YYYY-MM-DD.json`。160只持仓股×180天。
+
+| 字段 | 类型 | 含义 |
+|------|------|------|
+| stock_code | str | 股票代码 |
+| title | str | 研报标题 |
+| rating | str | 评级（买入/增持/中性/减持/卖出） |
+| broker | str | 券商名称 |
+| date | str | 发布日期 |
+| pdf_url | str | PDF链接 |
+| eps | float | 当年EPS预测（无=0） |
+| pe | float | 当年PE预测（无=0） |
+| eps_next | float | 次年EPS预测 |
+| pe_next | float | 次年PE预测 |
+| eps_2y | float | 后年EPS预测 |
+| pe_2y | float | 后年PE预测 |
+| industry | str | 行业分类（东方财富） |
+
+### 14.7 每日研报热力因子 (`factor/daily/report_heat/*.json`)
+
+| 字段 | 类型 | 含义 | 因子方向 |
+|------|------|------|----------|
+| report_count | int | 当日研报总数 | ↑ 机构关注度 |
+| bull_count | int | 看多研报数 | ↑ |
+| bear_count | int | 看空研报数 | ↓ |
+| bull_ratio | float | 看多占比 | ↑ 评级共识 |
+| eps_mean | float | 平均EPS预测 | ↑ 盈利预期 |
+| pe_mean | float | 平均PE预测 | ↓ 估值过高 |
+| unique_stocks | int | 覆盖股票数 | ↑ 覆盖广度 |
+| unique_brokers | int | 参与券商数 | ↑ 机构参与度 |
+| top_sectors | dict | 行业Top5计数 | 结构性信号 |
+| consensus_score | float | 共识度=bull_ratio×ln(count+1) | ↑ 综合共识 |
+
+### 14.8 行业研报密度因子 (`factor/daily/sector_density/*.json`)
+
+按日期×行业聚合。每日N个行业条目。
+
+| 字段 | 类型 | 含义 | 因子方向 |
+|------|------|------|----------|
+| sector | str | 行业名称 | - |
+| report_count | int | 该行业当日研报数 | ↑ 行业热度 |
+| bull_count | int | 看多数 | ↑ |
+| bear_count | int | 看空数 | ↓ |
+| bull_ratio | float | 看多占比 | ↑ |
+| eps_mean | float | 行业平均EPS | ↑ |
+| pe_mean | float | 行业平均PE | ↓ |
+| stock_count | int | 覆盖股票数 | ↑ |
+| heat_7d | float | 近7天研报数占全市场比例 | ↑ 关注度趋势 |
+| momentum | float | 近7天report_count线性回归斜率 | ↑ 研报加速 |
+| eps_revision | float | eps_mean_today - eps_mean_7d_avg | ↑ 盈利上修 |
+| rotation_signal | int | 连续出现在Top5行业的天数 | ↑ 轮动持续性 |
+| breadth | float | stock_count / 该行业最大stock_count | ↑ 覆盖深度 |
+| eps_upgrade_rate | float | EPS上调股票数 / 覆盖股票数 | ↑ 盈利修正方向 |
+| new_coverage_count | int | 该行业当日首次出现的股票数 | ↑ 机构新关注 |
+| broker_concentration | float | Top3券商研报数 / 该行业总研报数 | ↑ 共识强度 |
+| report_share_chg | float | 该行业研报占比 - 7日前占比 | ↑ 关注度迁移 |
+
+### 14.9 市场行情因子 (`factor/daily/market/*.json`)
+
+来源：akshare A股日K线 + 指数行情（沪深300）
+
+| 字段 | 类型 | 含义 | 因子方向 |
+|------|------|------|----------|
+| momentum_5d | float | 沪深300 5日收益率 | ↑ 短期趋势 |
+| momentum_20d | float | 沪深300 20日收益率 | ↑ 中期趋势 |
+| volatility_20d | float | 沪深300 20日年化波动率 | ↓ 风险 |
+| volume_chg | float | 沪深300 成交量/7日均量 | ↑ 资金活跃 |
+| max_drawdown_20d | float | 沪深300 20日最大回撤 | ↓ 风险 |
+| advance_ratio | float | 上涨股票占比 | ↑ 市场情绪 |
+| pct_chg_mean | float | 全市场平均涨跌幅 | ↑ 市场收益 |
+| limit_up_count | int | 涨停股票数 | ↑ 极端情绪 |
+| limit_down_count | int | 跌停股票数 | ↓ 极端恐慌 |
+| high_turnover_count | int | 高换手(>5%)股票数 | ↑ 资金活跃 |
+| pct_above_ma20 | float | 收盘价>20日均线的股票占比 | ↑ 市场宽度 |
+| volume_price_div | float | 上涨股均量/下跌股均量 | ↑ 资金方向 |
+| market_rsi | float | 市场级14日RSI（各股均值） | ↓ 超买/↑ 超卖 |
+
+---
+
+## 十五、因子方向约定
 
 所有因子的"方向"指：**值越大 = 越好（越值得持有）**。
 

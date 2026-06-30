@@ -144,7 +144,7 @@ def get_index_stocks(index_name: str = "hs300", date_str: str = "") -> pd.DataFr
 
 def holdings_analysis() -> None:
     """分析持仓基金重仓股的基本面数据。"""
-    from tools.news_pipeline import _get_fund_holdings_codes
+    from tools.news_fetch import _get_fund_holdings_codes
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
 

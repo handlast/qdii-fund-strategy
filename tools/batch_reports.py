@@ -52,7 +52,7 @@ def _get_stock_pool(name: str) -> list[str]:
         df = ak.index_stock_cons(symbol="000905")
         return df.iloc[:, 0].astype(str).tolist()
     elif name == "holdings":
-        from tools.news_pipeline import _get_fund_holdings_codes
+        from tools.news_fetch import _get_fund_holdings_codes
         return _get_fund_holdings_codes()
     elif name == "custom":
         return []

@@ -241,8 +241,8 @@ def api_news() -> dict:
 
 
 def api_run_news() -> dict:
-    """运行 news_pipeline daily，返回结果摘要。"""
-    from tools.news_pipeline import run_daily
+    """运行 news_fetch daily，返回结果摘要。"""
+    from tools.news_fetch import run_daily
     try:
         import io, contextlib
         buf = io.StringIO()

@@ -1,6 +1,9 @@
-# Data cache
-data/
-results/
+# Data — 选择性跟踪（git 就是版本管理）
+data/historical/
+data/cache/
+data/market/
+data/docs/
+data/positions/
 
 # Local libraries
 _libs/

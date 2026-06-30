@@ -1,12 +1,21 @@
-"""alphalens标准IC测试：对20个因子做逐月截面IC分析。"""
+"""全因子IC分析：NAV因子 + 经理/评级/雪球/研报因子。
 
-import io
-import pickle
+用法：
+    python scripts/alphalens_ic.py
+    python scripts/alphalens_ic.py --pool policy
+"""
+
+from __future__ import annotations
+
+import logging
 import sys
-import time
+import warnings
 from pathlib import Path
 
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+sys.stdout.reconfigure(encoding="utf-8")
+warnings.filterwarnings("ignore")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+log = logging.getLogger(__name__)
 
 import numpy as np
 import pandas as pd
@@ -15,255 +24,387 @@ from scipy.stats import spearmanr
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
+from core.factor_utils import FACTOR_DIRECTION, compute_nav_factors, load_universe
+
 DATA_DIR = _ROOT / "data" / "historical"
 NAV_DIR = DATA_DIR / "nav"
 
-# 因子计算参数
-LOOKBACK_DAYS = 252  # 用于计算因子的历史窗口
-FORWARD_DAYS = 20    # 前向收益天数（约1个月）
-MIN_FUNCS_PER_DATE = 50  # 每个截面最少基金数
 
-# NAV因子列表
-NAV_FACTORS = [
-    "sharpe", "sortino", "calmar", "max_drawdown", "volatility",
-    "annualized_return", "total_return", "return_consistency",
-    "momentum_1m", "momentum_3m", "risk_reward", "years",
-]
+# ── 静态因子加载 ──────────────────────────────────────────────────────────
 
-
-def load_all_nav(min_days: int = 504) -> dict[str, pd.DataFrame]:
-    """加载所有NAV数据。"""
-    data = {}
-    for f in NAV_DIR.glob("*.csv"):
-        code = f.stem
-        df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
-        if len(df) >= min_days:
-            data[code] = df
-    return data
+def load_extra_factors() -> pd.DataFrame:
+    """经理/费率因子（静态）。"""
+    p = DATA_DIR / "extra_factors.csv"
+    if not p.exists():
+        return pd.DataFrame()
+    df = pd.read_csv(p)
+    df["fund_code"] = df["fund_code"].astype(str).str.zfill(6)
+    return df.set_index("fund_code")
 
 
-def build_nav_wide(nav_data: dict[str, pd.DataFrame]) -> pd.DataFrame:
-    """构建宽表：date index × fund_code columns → NAV。"""
-    frames = {}
-    for code, df in nav_data.items():
-        s = df.set_index("date")["nav"]
-        frames[code] = s
-    wide = pd.DataFrame(frames)
-    wide = wide.sort_index()
-    # 前向填充（基金净值每个交易日都有，但日期可能不完全对齐）
-    wide = wide.ffill()
-    return wide
+def load_xq_factors() -> pd.DataFrame:
+    """雪球评分因子（静态）。"""
+    p = DATA_DIR / "xq_factors.csv"
+    if not p.exists():
+        return pd.DataFrame()
+    df = pd.read_csv(p)
+    df["code"] = df["code"].astype(str).str.zfill(6)
+    return df.set_index("code")
 
 
-def compute_nav_factors(nav_df: pd.DataFrame, as_of_idx: int) -> dict[str, float]:
-    """在指定位置计算NAV因子。"""
-    if as_of_idx < LOOKBACK_DAYS:
-        return {}
-    nav = nav_df["nav"].values[:as_of_idx + 1]
-    n = len(nav)
-    if n < 60:
-        return {}
+def load_report_factors_monthly() -> pd.DataFrame:
+    """研报因子（月频）。"""
+    p = DATA_DIR / "fund_report_factors_monthly.csv"
+    if not p.exists():
+        return pd.DataFrame()
+    df = pd.read_csv(p)
+    df["fund_code"] = df["fund_code"].astype(str).str.zfill(6)
+    df["month"] = pd.to_datetime(df["month"])
+    return df
 
-    dr = np.diff(nav) / nav[:-1]
-    years = n / 252
-    ann_ret = (nav[-1] / nav[0]) ** (1 / years) - 1 if years > 0 else 0
-    ann_vol = float(np.std(dr, ddof=1) * np.sqrt(252))
-    sharpe = (ann_ret - 0.02) / ann_vol if ann_vol > 0 else 0
 
-    cm = np.maximum.accumulate(nav)
-    dd = (nav - cm) / cm
-    max_dd = float(np.min(dd))
-    calmar = ann_ret / abs(max_dd) if abs(max_dd) > 1e-8 else 0
+# ── IC计算 ────────────────────────────────────────────────────────────────
 
-    ds = dr[dr < 0]
-    ds_std = float(np.std(ds, ddof=1) * np.sqrt(252)) if len(ds) > 10 else ann_vol
-    sortino = (ann_ret - 0.02) / ds_std if ds_std > 0 else 0
+def compute_cross_section_ic(
+    factor_values: dict[str, float],
+    nav_wide: pd.DataFrame,
+    dt: pd.Timestamp,
+    forward_days: int,
+    min_obs: int = 30,
+) -> float | None:
+    """单截面Spearman IC。"""
+    dt_idx = nav_wide.index.get_loc(dt)
+    if dt_idx + forward_days >= len(nav_wide):
+        return None
 
-    mom1 = float(nav[-1] / nav[-20] - 1) if n >= 20 else 0
-    mom3 = float(nav[-1] / nav[-60] - 1) if n >= 60 else 0
-    rr = ann_ret / abs(max_dd) if abs(max_dd) > 1e-8 else 0
+    fwd = nav_wide.iloc[dt_idx + forward_days]
+    cur = nav_wide.iloc[dt_idx]
 
+    common = [c for c in factor_values
+              if c in nav_wide.columns
+              and pd.notna(fwd.get(c)) and pd.notna(cur.get(c))
+              and cur[c] > 0 and pd.notna(factor_values[c])]
+    if len(common) < min_obs:
+        return None
+
+    vals = [factor_values[c] for c in common]
+    rets = [fwd[c] / cur[c] - 1 for c in common]
+
+    ic, _ = spearmanr(vals, rets)
+    return ic if not np.isnan(ic) else None
+
+
+def run_factor_ic(
+    name: str,
+    direction: int,
+    panels: dict[pd.Timestamp, dict[str, float]],
+    nav_wide: pd.DataFrame,
+    forward_days: int = 20,
+) -> dict | None:
+    """因子IC分析。"""
+    ics = []
+    for dt in sorted(panels.keys()):
+        ic = compute_cross_section_ic(panels[dt], nav_wide, dt, forward_days)
+        if ic is not None:
+            ics.append(ic * direction)
+
+    if len(ics) < 5:
+        return None
+
+    arr = np.array(ics)
     return {
-        "sharpe": sharpe, "sortino": sortino, "calmar": calmar,
-        "max_drawdown": max_dd, "volatility": ann_vol,
-        "annualized_return": ann_ret, "total_return": nav[-1] / nav[0] - 1,
-        "return_consistency": float(np.std(dr)),
-        "momentum_1m": mom1, "momentum_3m": mom3,
-        "risk_reward": rr, "years": years,
+        "factor": name,
+        "direction": "+" if direction > 0 else "-",
+        "mean_ic": float(arr.mean()),
+        "ic_std": float(arr.std()),
+        "icir": float(arr.mean() / arr.std()) if arr.std() > 1e-10 else 0,
+        "positive_pct": float((arr > 0).mean()),
+        "n_periods": len(ics),
+        "max_ic": float(np.max(arr)),
+        "min_ic": float(np.min(arr)),
     }
 
 
-def build_monthly_dates(wide: pd.DataFrame) -> list[pd.Timestamp]:
-    """取每月最后一个交易日。"""
-    dates = wide.index
-    monthly = dates.to_period("M").unique()
-    result = []
-    for period in monthly:
-        mask = dates.to_period("M") == period
-        if mask.any():
-            result.append(dates[mask][-1])
-    return result
-
-
-def run_single_factor_ic(
-    factor_name: str,
-    factor_values: dict[pd.Timestamp, dict[str, float]],
+def compute_quantile_returns(
+    panels: dict[pd.Timestamp, dict[str, float]],
     nav_wide: pd.DataFrame,
-    forward_days: int = FORWARD_DAYS,
-) -> dict:
-    """单因子IC分析。"""
-    dates = sorted(factor_values.keys())
-    ics = []
-    date_ics = []
-
-    for dt in dates:
-        fv = factor_values[dt]
-        if len(fv) < MIN_FUNCS_PER_DATE:
+    direction: int,
+    forward_days: int = 20,
+    n_q: int = 5,
+) -> pd.DataFrame | None:
+    """分组收益。"""
+    rows = []
+    for dt in sorted(panels.keys()):
+        fv = panels[dt]
+        if len(fv) < 50:
             continue
-
-        # 前向收益
         dt_idx = nav_wide.index.get_loc(dt)
         if dt_idx + forward_days >= len(nav_wide):
             continue
 
-        fwd_prices = nav_wide.iloc[dt_idx + forward_days]
-        cur_prices = nav_wide.iloc[dt_idx]
+        fwd = nav_wide.iloc[dt_idx + forward_days]
+        cur = nav_wide.iloc[dt_idx]
 
-        common = [c for c in fv if c in nav_wide.columns]
-        common = [c for c in common if pd.notna(fwd_prices.get(c)) and pd.notna(cur_prices.get(c))]
-        common = [c for c in common if cur_prices[c] > 0]
-
-        if len(common) < MIN_FUNCS_PER_DATE:
+        common = [c for c in fv if c in nav_wide.columns and pd.notna(fwd.get(c)) and pd.notna(cur.get(c)) and cur[c] > 0 and pd.notna(fv[c])]
+        if len(common) < 50:
             continue
 
-        vals = [fv[c] for c in common]
-        rets = [(fwd_prices[c] / cur_prices[c] - 1) for c in common]
+        vals = pd.Series({c: fv[c] for c in common})
+        rets = pd.Series({c: fwd[c] / cur[c] - 1 for c in common}) * direction
 
-        ic, pval = spearmanr(vals, rets)
-        if np.isnan(ic):
+        try:
+            groups = pd.qcut(vals, n_q, labels=False, duplicates="drop")
+        except Exception:
             continue
 
-        ics.append(ic)
-        date_ics.append({"date": dt, "ic": ic, "pval": pval, "n": len(common)})
+        for g in range(n_q):
+            mask = groups == g
+            if mask.sum() > 0:
+                rows.append({"date": dt, "q": g + 1, "ret": float(rets[mask].mean()), "n": int(mask.sum())})
 
-    if len(ics) < 5:
-        return {"factor": factor_name, "avg_ic": np.nan, "stability": 0, "n_periods": 0}
+    if not rows:
+        return None
 
-    avg_ic = float(np.mean(ics))
-    stability = sum(1 for x in ics if x > 0) / len(ics)
-    ic_std = float(np.std(ics))
-    ir = avg_ic / ic_std if ic_std > 0 else 0  # Information Ratio
+    df = pd.DataFrame(rows)
+    return df.groupby("q")["ret"].agg(["mean", "std", "count"]).reset_index()
 
-    return {
-        "factor": factor_name,
-        "avg_ic": avg_ic,
-        "ic_std": ic_std,
-        "ir": ir,
-        "stability": stability,
-        "n_periods": len(ics),
-        "max_ic": float(np.max(ics)),
-        "min_ic": float(np.min(ics)),
-        "date_ics": date_ics,
-    }
 
+# ── 主函数 ────────────────────────────────────────────────────────────────
 
 def main() -> None:
-    print("加载NAV数据...")
-    nav_data = load_all_nav(min_days=504)
-    print(f"  基金: {len(nav_data)}")
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--pool", default="all", choices=["policy", "qdii", "all"])
+    parser.add_argument("--forward", type=int, default=20)
+    parser.add_argument("--min-days", type=int, default=252)
+    args = parser.parse_args()
 
-    print("构建宽表...")
-    nav_wide = build_nav_wide(nav_data)
-    print(f"  日期范围: {nav_wide.index[0].date()} ~ {nav_wide.index[-1].date()}")
-    print(f"  交易日: {len(nav_wide)}, 基金列: {len(nav_wide.columns)}")
+    log.info("Loading universe...")
+    universe = load_universe()
+    if args.pool == "all":
+        pool_codes = list(universe.keys())
+    else:
+        pool_codes = [c for c, p in universe.items() if p == args.pool]
+    log.info(f"  Pool: {args.pool}, funds: {len(pool_codes)}")
 
-    # 取月末日期
-    monthly_dates = build_monthly_dates(nav_wide)
-    # 只用有足够历史的日期（需要LOOKBACK_DAYS天历史）
-    start_date = nav_wide.index[LOOKBACK_DAYS]
-    monthly_dates = [d for d in monthly_dates if d >= start_date]
-    print(f"  月末截面: {len(monthly_dates)} 个 (从 {monthly_dates[0].date()} 开始)")
+    # NAV data
+    nav_data = {}
+    for code in pool_codes:
+        f = NAV_DIR / f"{code}.csv"
+        if f.exists():
+            df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
+            if len(df) >= args.min_days:
+                nav_data[code] = df
+    log.info(f"  Valid NAV: {len(nav_data)}")
 
-    # 预计算所有因子
-    print("\n预计算因子...")
-    factor_panels: dict[str, dict[pd.Timestamp, dict[str, float]]] = {f: {} for f in NAV_FACTORS}
+    # NAV wide
+    frames = {c: df.set_index("date")["nav"] for c, df in nav_data.items()}
+    nav_wide = pd.DataFrame(frames).sort_index().ffill()
+
+    # Monthly dates
+    dates = nav_wide.index
+    monthly = dates.to_period("M").unique()
+    monthly_dates = []
+    for period in monthly:
+        mask = dates.to_period("M") == period
+        if mask.any():
+            monthly_dates.append(dates[mask][-1])
+    start = nav_wide.index[args.min_days] if args.min_days < len(nav_wide) else nav_wide.index[0]
+    monthly_dates = [d for d in monthly_dates if d >= start]
+    log.info(f"  Date range: {nav_wide.index[0].date()} ~ {nav_wide.index[-1].date()}")
+    log.info(f"  Monthly slices: {len(monthly_dates)}")
+
+    # ── 1. NAV factors ──
+    log.info("\nComputing NAV factors (30)...")
+    nav_panels: dict[str, dict[pd.Timestamp, dict[str, float]]] = {f: {} for f in FACTOR_DIRECTION}
 
     for di, dt in enumerate(monthly_dates):
-        dt_idx = nav_wide.index.get_loc(dt)
         for code, df in nav_data.items():
-            # 找到该日期在df中的位置
-            code_dates = df["date"]
-            mask = code_dates <= dt
+            mask = df["date"] <= dt
             if mask.sum() < 60:
                 continue
-            as_of_idx = int(mask.sum()) - 1
-            factors = compute_nav_factors(df, as_of_idx)
+            as_of = int(mask.sum()) - 1
+            nav_arr = df["nav"].values[:as_of + 1].astype(float)
+            factors = compute_nav_factors(nav_arr, min_nav=60)
             for fname, val in factors.items():
-                if fname in factor_panels:
-                    factor_panels[fname].setdefault(dt, {})[code] = val
+                if fname in nav_panels:
+                    nav_panels[fname].setdefault(dt, {})[code] = val
+        if (di + 1) % 36 == 0:
+            log.info(f"  {di+1}/{len(monthly_dates)}")
 
-        if (di + 1) % 24 == 0:
-            print(f"  {di+1}/{len(monthly_dates)} 截面")
+    # ── 2. Static factors (extra + xq) ──
+    log.info("Loading static factors...")
+    extra = load_extra_factors()
+    xq = load_xq_factors()
 
-    # 保存因子面板供 final_selection.py 使用
-    cache_file = DATA_DIR / "factor_panels.pkl"
-    with open(cache_file, "wb") as f:
-        pickle.dump({"factor_panels": factor_panels, "nav_wide": nav_wide, "monthly_dates": monthly_dates}, f)
-    print(f"  因子面板已缓存: {cache_file}")
+    extra_factor_names = ["manager_tenure_days", "manager_aum", "manager_best_return", "avg_rating", "star5_count", "fee_rate"]
+    xq_factor_names = ["risk_reward_peer_1y", "risk_resist_peer_1y", "sharpe_xq_1y",
+                        "risk_reward_peer_3y", "rank_pct_3m", "rank_pct_1y", "profit_prob_1y", "profit_prob_3y"]
 
-    # 逐因子跑IC
-    print(f"\n{'='*80}")
-    print(f"单因子IC测试 ({len(NAV_FACTORS)} 个因子, {len(monthly_dates)} 个截面)")
-    print(f"{'='*80}")
-    print(f"{'因子':<25s} {'IC均值':>8s} {'IC标准差':>8s} {'IR':>6s} {'稳定':>5s} {'期数':>4s} {'判断':>4s}")
+    static_panels: dict[str, dict[pd.Timestamp, dict[str, float]]] = {}
+    for fname in extra_factor_names:
+        if fname not in extra.columns:
+            continue
+        panels = {}
+        for dt in monthly_dates:
+            vals = {}
+            for code in nav_data:
+                if code in extra.index:
+                    v = extra.loc[code, fname]
+                    if pd.notna(v):
+                        vals[code] = float(v)
+            if vals:
+                panels[dt] = vals
+        static_panels[fname] = panels
+
+    for fname in xq_factor_names:
+        if fname not in xq.columns:
+            continue
+        panels = {}
+        for dt in monthly_dates:
+            vals = {}
+            for code in nav_data:
+                if code in xq.index:
+                    v = xq.loc[code, fname]
+                    if pd.notna(v):
+                        vals[code] = float(v)
+            if vals:
+                panels[dt] = vals
+        static_panels[fname] = panels
+
+    log.info(f"  Extra factors: {len([f for f in extra_factor_names if f in static_panels])}")
+    log.info(f"  XQ factors: {len([f for f in xq_factor_names if f in static_panels])}")
+
+    # ── 3. Report factors (monthly) ──
+    log.info("Loading report factors...")
+    report = load_report_factors_monthly()
+    report_factor_names = ["report_avg_signal", "report_avg_rating", "report_consensus",
+                           "report_eps_revision_pct", "report_cover_brokers",
+                           "report_recent_30d", "report_report_count", "report_composite"]
+
+    report_panels: dict[str, dict[pd.Timestamp, dict[str, float]]] = {}
+    if not report.empty:
+        for fname in report_factor_names:
+            if fname not in report.columns:
+                continue
+            panels = {}
+            for dt in monthly_dates:
+                # Find the closest month <= dt
+                month_str = dt.strftime("%Y-%m")
+                sub = report[report["month"] <= dt]
+                if sub.empty:
+                    continue
+                latest_month = sub["month"].max()
+                latest = sub[sub["month"] == latest_month]
+
+                vals = {}
+                for _, row in latest.iterrows():
+                    code = row["fund_code"]
+                    if code in nav_data and pd.notna(row[fname]):
+                        vals[code] = float(row[fname])
+                if vals:
+                    panels[dt] = vals
+            report_panels[fname] = panels
+        log.info(f"  Report factors: {len(report_panels)}")
+    else:
+        log.info("  Report factors: 0 (file not found)")
+
+    # ── 4. Run IC analysis ──
+    all_panels = {**nav_panels, **static_panels, **report_panels}
+    direction_map = {**FACTOR_DIRECTION}
+    # Static factors: positive direction by default
+    for f in extra_factor_names + xq_factor_names + report_factor_names:
+        if f not in direction_map:
+            direction_map[f] = 1
+    # fee_rate and some xq factors are "lower is better"
+    direction_map["fee_rate"] = -1
+    direction_map["rank_pct_3m"] = -1  # lower rank percentile = better
+    direction_map["rank_pct_1y"] = -1
+
+    log.info(f"\n{'='*80}")
+    log.info(f"  Factor IC Analysis -- {args.pool} pool -- forward {args.forward}d")
+    log.info(f"{'='*80}")
 
     results = []
-    for fname in NAV_FACTORS:
-        r = run_single_factor_ic(fname, factor_panels[fname], nav_wide)
-        if np.isnan(r["avg_ic"]):
-            print(f"{fname:<25s} {'N/A':>8s} {'':>8s} {'':>6s} {'':>5s} {r['n_periods']:>4d}  跳过")
+    for fname, panels in all_panels.items():
+        direction = direction_map.get(fname, 1)
+        r = run_factor_ic(fname, direction, panels, nav_wide, args.forward)
+        if r:
+            results.append(r)
+
+    results.sort(key=lambda x: x["mean_ic"], reverse=True)
+
+    log.info(f"\n  {'Factor':<28s} {'Dir':>3s} {'IC':>8s} {'ICIR':>7s} {'>0%':>6s} {'N':>4s} {'Grade':>5s}")
+    log.info(f"  {'-'*65}")
+    for r in results:
+        grade = "A" if r["mean_ic"] > 0.04 and r["positive_pct"] > 0.6 else (
+            "B" if r["mean_ic"] > 0.03 else ("C" if r["mean_ic"] > 0.02 else (
+            "D" if r["mean_ic"] > 0.01 else "F")))
+        log.info(f"  {r['factor']:<28s} {r['direction']:>3s} {r['mean_ic']:>+8.4f} {r['icir']:>+7.2f} "
+              f"{r['positive_pct']:>5.0%} {r['n_periods']:>4d} {grade:>5s}")
+
+    # ── 5. Quantile returns for top factors ──
+    log.info(f"\n{'='*80}")
+    log.info(f"  Quantile Returns -- Top 8 Factors")
+    log.info(f"{'='*80}")
+
+    for r in results[:8]:
+        fname = r["factor"]
+        direction = direction_map.get(fname, 1)
+        panels = all_panels[fname]
+        qr = compute_quantile_returns(panels, nav_wide, direction, args.forward)
+        if qr is None:
             continue
 
-        tag = "***" if r["avg_ic"] > 0.03 and r["stability"] > 0.6 else (
-            "**" if r["avg_ic"] > 0.02 else ("*" if r["avg_ic"] > 0.01 else ""))
-        useful = "✓" if r["avg_ic"] > 0.03 and r["stability"] > 0.5 else (
-            "?" if r["avg_ic"] > 0.01 else "✗")
+        log.info(f"\n  {fname} (dir={r['direction']})")
+        log.info(f"    {'Q':>3s} {'MeanRet':>10s} {'Std':>8s} {'N':>6s}")
+        for _, q in qr.iterrows():
+            log.info(f"    Q{int(q['q']):>2d} {q['mean']:>+10.4f} {q['std']:>8.4f} {int(q['count']):>6d}")
 
-        results.append(r)
-        print(f"{fname:<25s} {r['avg_ic']:>8.4f} {r['ic_std']:>8.4f} {r['ir']:>6.2f} "
-              f"{r['stability']:>4.0%} {r['n_periods']:>4d} {useful} {tag}")
+        q5 = qr.iloc[-1]["mean"]
+        q1 = qr.iloc[0]["mean"]
+        spread = q5 - q1
+        mono = all(qr.iloc[i]["mean"] <= qr.iloc[i+1]["mean"] for i in range(len(qr)-1))
+        log.info(f"    Spread(Q5-Q1): {spread:+.4f}  Mono: {'YES' if mono else 'NO'}")
 
-    # 排名
-    results.sort(key=lambda x: x["avg_ic"], reverse=True)
-    print(f"\n{'='*80}")
-    print(f"因子排名")
-    print(f"{'='*80}")
-    for i, r in enumerate(results, 1):
-        useful = "✓" if r["avg_ic"] > 0.03 and r["stability"] > 0.5 else (
-            "?" if r["avg_ic"] > 0.01 else "✗")
-        print(f"{i:2d}. {r['factor']:<25s} IC={r['avg_ic']:.4f} IR={r['ir']:.2f} 稳定={r['stability']:.0%} -> {useful}")
+    # ── 6. Save ──
+    output_dir = _ROOT / "results"
+    output_dir.mkdir(exist_ok=True)
 
-    # 保存结果
-    out_dir = _ROOT / "results"
-    out_dir.mkdir(exist_ok=True)
+    df_out = pd.DataFrame(results)
+    df_out.to_csv(output_dir / "alphalens_ic_full.csv", index=False)
+    log.info(f"\n  Saved: results/alphalens_ic_full.csv ({len(results)} factors)")
 
-    # 汇总表
-    summary = [{
-        "factor": r["factor"], "avg_ic": round(r["avg_ic"], 5),
-        "ic_std": round(r["ic_std"], 5), "ir": round(r["ir"], 3),
-        "stability": round(r["stability"], 3), "n_periods": r["n_periods"],
-    } for r in results]
-    pd.DataFrame(summary).to_csv(out_dir / "alphalens_ic_summary.csv", index=False)
+    # ── 7. Factor correlation matrix (top 15) ──
+    top_names = [r["factor"] for r in results[:15]]
+    log.info(f"\n{'='*80}")
+    log.info(f"  Factor Correlation Matrix (Top 15)")
+    log.info(f"{'='*80}")
 
-    # 逐期IC明细
-    all_date_ics = []
-    for r in results:
-        for di in r.get("date_ics", []):
-            all_date_ics.append({"factor": r["factor"], **di})
-    if all_date_ics:
-        pd.DataFrame(all_date_ics).to_csv(out_dir / "alphalens_ic_detail.csv", index=False)
+    # Build merged factor dataframe
+    merged_rows = []
+    for dt in monthly_dates:
+        for code in nav_data:
+            row = {"date": dt, "code": code}
+            for fname in top_names:
+                panels = all_panels.get(fname, {})
+                if dt in panels and code in panels[dt]:
+                    row[fname] = panels[dt][code]
+            merged_rows.append(row)
 
-    print(f"\n结果已保存到 results/alphalens_ic_summary.csv 和 results/alphalens_ic_detail.csv")
+    if merged_rows:
+        mdf = pd.DataFrame(merged_rows).set_index(["date", "code"])
+        corr = mdf[top_names].corr(method="spearman")
+
+        abbrevs = {f: f[:8] for f in top_names}
+        header = f"  {'':>18s}" + "".join(f" {abbrevs[f]:>8s}" for f in top_names[:10])
+        log.info("\n%s", header)
+        for f1 in top_names[:10]:
+            row = f"  {f1:<18s}"
+            for f2 in top_names[:10]:
+                c = corr.loc[f1, f2] if f1 in corr.index and f2 in corr.columns else 0
+                row += f" {c:>+8.2f}"
+            log.info("%s", row)
 
 
 if __name__ == "__main__":

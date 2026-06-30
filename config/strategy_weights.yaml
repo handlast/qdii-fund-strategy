@@ -1,0 +1,115 @@
+# 策略权重配置 — 修改此文件即可调整评分，无需改代码
+# 三套权重对应三种市场状态：normal / strong_bull / panic
+# 权重总和应为 1.0（代码不强制校验，但偏离太多会影响评分含义）
+
+normal:
+  fund_nav_score: 0.06
+  price_position_score: 0.10
+  trend_score: 0.10
+  kline_score: 0.08
+  flow_score: 0.06
+  risk_appetite_score: 0.12
+  valuation_rate_score: 0.10
+  real_rate_score: 0.08
+  currency_score: 0.08
+  growth_relative_score: 0.05
+  market_width_score: 0.04
+  fund_premium_score: 0.02
+  ssf_sentiment_score: 0.05
+  qdii_purity_score: 0.02
+  resonance_score: 0.04
+
+strong_bull:
+  fund_nav_score: 0.04
+  price_position_score: 0.07
+  trend_score: 0.15
+  kline_score: 0.09
+  flow_score: 0.09
+  risk_appetite_score: 0.07
+  valuation_rate_score: 0.05
+  real_rate_score: 0.06
+  currency_score: 0.08
+  growth_relative_score: 0.12
+  market_width_score: 0.07
+  fund_premium_score: 0.02
+  ssf_sentiment_score: 0.04
+  qdii_purity_score: 0.03
+  resonance_score: 0.02
+
+panic:
+  fund_nav_score: 0.06
+  price_position_score: 0.10
+  trend_score: 0.02
+  kline_score: 0.04
+  flow_score: 0.03
+  risk_appetite_score: 0.00
+  vix_risk_score: 0.18
+  credit_spread_score: 0.12
+  valuation_rate_score: 0.17
+  real_rate_score: 0.10
+  currency_score: 0.08
+  growth_relative_score: 0.00
+  market_width_score: 0.01
+  fund_premium_score: 0.02
+  ssf_sentiment_score: 0.03
+  qdii_purity_score: 0.02
+  resonance_score: 0.06
+
+# 市场状态判定阈值（带滞回）
+regime:
+  panic:
+    enter_drawdown: -0.15
+    exit_drawdown: -0.10
+    enter_vix: 30.0
+    exit_vix: 25.0
+    enter_credit_spread: 6.0
+    exit_credit_spread: 5.0
+  strong_bull:
+    enter_drawdown: -0.05
+    exit_drawdown: -0.08
+    enter_ma200_deviation: 0.08
+    exit_ma200_deviation: 0.05
+    enter_vix: 25.0
+    exit_vix: 27.0
+  dxy_shock:
+    threshold_3d: 0.03
+    threshold_5d: 0.05
+
+# 定投策略参数
+dca:
+  pause_threshold: 37.5
+  pause_confirm_days: 2
+  resume_threshold: 42.5
+  normal_threshold: 47.5
+  anti_smile:
+    enabled: true
+    min_drawdown: -0.08
+    trend_threshold: 42.0
+    resume_trend: 48.0
+    action: min
+
+# 选基参数
+screener:
+  min_history_years: 3.0
+  top_n: 20
+  weights:
+    sharpe: 0.18
+    calmar: 0.10
+    max_drawdown: 0.08
+    annualized_return: 0.10
+    manager_tenure: 0.10
+    manager_best_return: 0.06
+    return_consistency: 0.05
+    company_reputation: 0.05
+    fund_size: 0.08
+    daily_limit: 0.05
+    concentration: 0.05
+    fee: 0.05
+    age: 0.05
+
+# 政策信号参数
+policy:
+  political_weight: 2.0       # 高层政治信号权重
+  fake_keyword_penalty: 0.5   # 假政策词惩罚系数
+  report_discount: 0.3        # 研报信号打折系数
+  main_force_threshold: 0.6   # 主力入场排除阈值
