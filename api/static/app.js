@@ -62,6 +62,7 @@ const _tabLoaders = {
   policy: () => { loadPolicyBatch(); loadLlmScores(); loadCorrelation(); loadPolicyRadar(); },
   ga: () => { loadGaResult(); loadGaFactors(); },
   wf: () => { loadWfResult(); },
+  unified: () => {},
   daily: () => { loadDailyResult(); },
   rolling: () => { loadRollingResult(); },
   engine: () => { loadEngineFundList(); },
@@ -1726,8 +1727,8 @@ function drawGpFactorTable(expressions) {
   if (cnt) cnt.textContent = `(${(expressions || []).length} 个)`;
 }
 
-// GP 因子注册
-function gpRegister(idx) {
+// GP 因子注册（含IC计算+缓存）
+async function gpRegister(idx) {
   const exprs = gaData.allExpressions || (window._lastGaResult?.result?.top_expressions) || [];
   const expr = exprs[idx];
   if (!expr) return;
@@ -1735,14 +1736,33 @@ function gpRegister(idx) {
   const name = prompt(`因子名称:`, defaultName);
   if (!name) return;
   const direction = confirm('因子方向：\n确定 = 正向(越大越好)\n取消 = 反向(越小越好)') ? 1 : -1;
-  fetch(API + '/api/gp_register', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ expression: expr.expression, name, direction, oos_ic: expr.avg_oos_ic || 0 }),
-  }).then(r => r.json()).then(d => {
-    if (d.ok) alert(`因子 "${name}" 已注册！`);
-    else alert('注册失败: ' + (d.error || 'unknown'));
-  }).catch(e => alert('注册失败: ' + e));
+
+  // 找到按钮并显示loading
+  const rows = document.querySelectorAll('.gp-compact-tbl tbody tr');
+  const row = rows[idx];
+  const regBtn = row?.querySelector('.btn-gp-reg');
+  const statusEl = document.getElementById(`gp-ic-st-${idx}`);
+  if (regBtn) { regBtn.disabled = true; regBtn.textContent = '注册中...'; }
+
+  try {
+    const r = await fetch(API + '/api/gp_register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expression: expr.expression, name, direction, oos_ic: expr.avg_oos_ic || 0 }),
+    });
+    const d = await r.json();
+    if (d.ok) {
+      const icStr = d.ic_mean !== undefined ? ` IC=${d.ic_mean.toFixed(4)} (${d.n_months}月)` : '';
+      if (statusEl) statusEl.innerHTML = `<span style="color:var(--green)">&#x2713; 已注册</span>`;
+      alert(`因子 "${name}" 已注册并缓存！${icStr}\n${d.n_funds}基金 × ${d.n_dates}月截面`);
+    } else {
+      alert('注册失败: ' + (d.error || 'unknown'));
+      if (regBtn) { regBtn.disabled = false; regBtn.textContent = '注册为因子'; }
+    }
+  } catch (e) {
+    alert('注册失败: ' + e);
+    if (regBtn) { regBtn.disabled = false; regBtn.textContent = '注册为因子'; }
+  }
 }
 
 async function loadGaResult() {
@@ -3955,6 +3975,109 @@ function renderCombineResult(d) {
       grid: { left: 50, right: 20, top: 20, bottom: 30 },
     });
   }
+}
+
+// ── 统一回测 ──────────────────────────────────────────────────────────────
+
+async function runUnifiedBt() {
+  const status = document.getElementById('ubt-status');
+  const btn = document.getElementById('ubtRunBtn');
+  status.textContent = '回测中...';
+  btn.disabled = true;
+  const body = {
+    mode: document.getElementById('ubt-mode').value,
+    start: document.getElementById('ubt-start').value,
+    end: document.getElementById('ubt-end').value,
+    top_k: parseInt(document.getElementById('ubt-top').value) || 5,
+    cost_bps: parseFloat(document.getElementById('ubt-cost').value) || 20,
+    min_confidence: parseFloat(document.getElementById('ubt-conf').value) || 0,
+  };
+  try {
+    const d = await fetchJson2(API + '/api/backtest/unified', body);
+    if (!d || !d.ok) { status.textContent = '错误: ' + (d && d.error || '请求失败'); return; }
+    if (!d.months || !d.months.length) { status.textContent = '无结果（日期范围无数据）'; return; }
+    status.textContent = `完成 (${d.summary.n_months}月)`;
+    drawUnifiedKpi(d.summary);
+    drawUnifiedNav(d.months);
+    drawUnifiedExcess(d.months);
+    renderUnifiedFundTable(d.months);
+  } catch (e) {
+    status.textContent = '请求失败: ' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function drawUnifiedKpi(s) {
+  document.getElementById('ubtKpi').innerHTML = [
+    { label: '累计收益', value: pct(s.cum_return), cls: cls(s.cum_return) },
+    { label: '年化收益', value: pct(s.ann_return), cls: cls(s.ann_return) },
+    { label: '基准累计', value: pct(s.benchmark_cum), cls: cls(s.benchmark_cum) },
+    { label: '超额累计', value: pct(s.excess_cum), cls: cls(s.excess_cum) },
+    { label: '月度胜率', value: pct(s.win_rate) },
+    { label: '超额最大回撤', value: pct(s.max_excess_dd), cls: 'neg' },
+    { label: '月数', value: s.n_months },
+  ].map(k => `<div class="kpi-item"><div class="label">${k.label}</div><div class="value ${k.cls || ''}">${k.value}</div></div>`).join('');
+}
+
+function drawUnifiedNav(months) {
+  const mLabels = months.map(m => m.month);
+  const sCum = [], bCum = [];
+  let sProd = 1, bProd = 1;
+  for (const m of months) {
+    sProd *= (1 + m.strategy_return);
+    bProd *= (1 + m.benchmark_return);
+    sCum.push(+((sProd - 1) * 100).toFixed(2));
+    bCum.push(+((bProd - 1) * 100).toFixed(2));
+  }
+  updateChart('chartUbtNav', {
+    tooltip: { trigger: 'axis', formatter: ps => ps.map(p => `${p.seriesName}: ${p.value}%`).join('<br/>') },
+    legend: { data: ['策略', '基准'], textStyle: { color: '#8b949e' } },
+    xAxis: { type: 'category', data: mLabels, axisLabel: { color: '#8b949e' } },
+    yAxis: { type: 'value', name: '累计收益%', axisLabel: { color: '#8b949e' } },
+    series: [
+      { name: '策略', type: 'line', data: sCum, lineStyle: { color: '#58a6ff', width: 2 }, symbol: 'circle', symbolSize: 6 },
+      { name: '基准', type: 'line', data: bCum, lineStyle: { color: '#8b949e', width: 1, type: 'dashed' }, symbol: 'diamond', symbolSize: 4 },
+    ],
+    grid: { left: 50, right: 20, top: 40, bottom: 30 },
+  });
+}
+
+function drawUnifiedExcess(months) {
+  const mLabels = months.map(m => m.month);
+  const excess = months.map(m => +((m.excess_return) * 100).toFixed(2));
+  updateChart('chartUbtExcess', {
+    tooltip: { trigger: 'axis', formatter: ps => ps.map(p => `${p.seriesName}: ${p.value}%`).join('<br/>') },
+    xAxis: { type: 'category', data: mLabels, axisLabel: { color: '#8b949e' } },
+    yAxis: { type: 'value', name: '超额%', axisLabel: { color: '#8b949e' } },
+    series: [{
+      type: 'bar', name: '超额收益', data: excess.map(v => ({
+        value: v, itemStyle: { color: v >= 0 ? '#3fb950' : '#f85149' },
+      })),
+    }],
+    grid: { left: 50, right: 20, top: 20, bottom: 30 },
+  });
+}
+
+function renderUnifiedFundTable(months) {
+  const tbody = document.querySelector('#ubtFundTable tbody');
+  if (!tbody) return;
+  const rows = [];
+  for (const m of months) {
+    for (const f of m.funds || []) {
+      rows.push(`<tr>
+        <td>${m.month}</td>
+        <td>${f.code}</td>
+        <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${f.name}</td>
+        <td>${f.sector || ''}</td>
+        <td>${fmt(f.quality_score, 3)}</td>
+        <td>${(f.position_pct * 100).toFixed(0)}%</td>
+        <td class="${f.forward_return >= 0 ? 'pos' : 'neg'}">${f.forward_return >= 0 ? '+' : ''}${f.forward_return.toFixed(2)}%</td>
+        <td style="font-size:11px;color:var(--text2);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${f.top_holdings || ''}</td>
+      </tr>`);
+    }
+  }
+  tbody.innerHTML = rows.join('');
 }
 
 // ── 启动 ────────────────────────────────────────────────────────────────────

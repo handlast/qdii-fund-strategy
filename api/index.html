@@ -115,6 +115,7 @@
     <div class="tab" data-tab="policy">政策因子</div>
     <div class="tab" data-tab="ga">GA 因子挖掘</div>
     <div class="tab" data-tab="wf">Walk-Forward</div>
+    <div class="tab" data-tab="unified">统一回测</div>
     <div class="tab" data-tab="ic">IC 测试</div>
     <div class="tab" data-tab="daily">每日信号</div>
     <div class="tab" data-tab="rolling">滚动 IC</div>
@@ -447,6 +448,40 @@
     <div class="card" style="margin-top:16px"><h3>窗口稳定性热力图</h3><div class="chart" id="chart-wf-heatmap"></div></div>
     <!-- 每窗口策略 vs 基准 -->
     <div class="card" style="margin-top:16px"><h3>每窗口策略 vs 基准收益</h3><div class="chart" id="chart-wf-window-cmp"></div></div>
+  </div>
+
+  <!-- 统一回测 -->
+  <div class="section" id="sec-unified">
+    <div class="card" style="margin-bottom:16px">
+      <h3>统一回测</h3>
+      <div style="display:flex;gap:12px;align:end;flex-wrap:wrap;margin-bottom:12px">
+        <div><label style="font-size:12px;color:var(--text2);display:block">模式</label>
+          <select id="ubt-mode">
+            <option value="pipeline">pipeline（行业选基）</option>
+            <option value="selection">selection（全池选基）</option>
+            <option value="policy_pool">policy_pool（政策池）</option>
+            <option value="factor_ic">factor_ic（ICIR因子选基）</option>
+          </select>
+        </div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">开始日期</label><input id="ubt-start" class="search-input" style="width:120px" value="2025-12-31"></div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">结束日期</label><input id="ubt-end" class="search-input" style="width:120px" value="2026-06-30"></div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">Top-K</label><input id="ubt-top" class="search-input" style="width:60px" value="5"></div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">成本(bps)</label><input id="ubt-cost" class="search-input" style="width:60px" value="20"></div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">最低置信度</label><input id="ubt-conf" class="search-input" style="width:60px" value="0"></div>
+        <button class="btn btn-run" id="ubtRunBtn" onclick="runUnifiedBt()">运行回测</button>
+        <span id="ubt-status" style="font-size:12px;color:var(--text2)"></span>
+      </div>
+    </div>
+    <div class="kpi" id="ubtKpi"></div>
+    <div class="grid grid-2" style="margin-top:16px">
+      <div class="card"><h3>累计收益（策略 vs 基准）</h3><div class="chart" id="chartUbtNav"></div></div>
+      <div class="card"><h3>逐月超额收益</h3><div class="chart" id="chartUbtExcess"></div></div>
+    </div>
+    <div class="card" style="margin-top:16px"><h3>基金明细</h3>
+      <div style="max-height:500px;overflow:auto"><table id="ubtFundTable"><thead><tr>
+        <th>月份</th><th>代码</th><th>名称</th><th>行业</th><th>质量分</th><th>仓位</th><th>涨幅</th><th>重仓股</th>
+      </tr></thead><tbody></tbody></table></div>
+    </div>
   </div>
 
   <!-- IC 测试 -->

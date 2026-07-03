@@ -262,11 +262,90 @@ async def api_ga_save(body: dict):
     return {"ok": True, "file": str(out_file)}
 
 
+def _compute_gp_factor_array(
+    expression: str, max_funds: int = 100,
+) -> tuple[np.ndarray, list[str], list[str], list[float]]:
+    """计算 GP 表达式在所有基金×月度日期上的因子值。
+
+    Returns: (2D array [funds×dates], fund_codes, date_strs, ic_series)
+    """
+    import math
+    from core.gp_parser import build_compute_fn
+    from core.factor_utils import load_nav_data
+    from core.ic_engine import build_monthly_dates
+    from scipy.stats import spearmanr
+
+    compute_fn = build_compute_fn(expression)
+    nav_data = load_nav_data(min_len=60, max_funds=max_funds)
+    if len(nav_data) < 10:
+        raise ValueError(f"insufficient funds: {len(nav_data)}")
+
+    frames = {c: df.set_index("date")["nav"] for c, df in nav_data.items()}
+    nav_wide = pd.DataFrame(frames).sort_index().ffill()
+    monthly_dates = build_monthly_dates(nav_wide, min_nav=252)
+
+    fund_codes = sorted(nav_data.keys())
+    date_strs = [str(dt) for dt in monthly_dates]
+    n_funds = len(fund_codes)
+    n_dates = len(date_strs)
+
+    from scripts.optimize_weights import compute_nav_factors as _compute_factors
+
+    arr = np.full((n_funds, n_dates), np.nan, dtype=np.float64)
+    ic_series: list[float] = []
+
+    for j, dt in enumerate(monthly_dates):
+        factor_vals: dict[str, float] = {}
+        for code in fund_codes:
+            metrics = _compute_factors(nav_data[code], dt)
+            if not metrics:
+                continue
+            try:
+                val = compute_fn(metrics)
+                if math.isfinite(val):
+                    factor_vals[code] = val
+            except Exception:
+                continue
+
+        # 填入数组
+        for code, val in factor_vals.items():
+            i = fund_codes.index(code)
+            arr[i, j] = val
+
+        # 计算截面IC（前瞻20日收益）
+        if len(factor_vals) < 30:
+            continue
+        future_dates = nav_wide.index[nav_wide.index > dt]
+        if len(future_dates) < 20:
+            continue
+        fwd_dt = future_dates[19]
+        common = [
+            c for c in factor_vals
+            if c in nav_wide.columns
+            and pd.notna(nav_wide.loc[fwd_dt, c])
+            and pd.notna(nav_wide.loc[dt, c])
+            and nav_wide.loc[dt, c] > 0
+        ]
+        if len(common) < 30:
+            continue
+        vals = np.array([factor_vals[c] for c in common])
+        rets = np.array([nav_wide.loc[fwd_dt, c] / nav_wide.loc[dt, c] - 1 for c in common])
+        if np.std(vals) < 1e-10:
+            continue
+        ic, _ = spearmanr(vals, rets)
+        if np.isfinite(ic):
+            ic_series.append(float(ic))
+
+    return arr, fund_codes, date_strs, ic_series
+
+
 @app.post("/api/gp_register")
 async def api_gp_register(body: dict):
-    """注册 GP 进化表达式为新因子。"""
+    """注册 GP 进化表达式为新因子：计算因子值→缓存→注册。"""
+    import numpy as np
     from core.factor_registry import save_gp_factor, reset_registry
     from core.gp_parser import extract_factor_names
+    from core.factor_cache import _safe_filename, CACHE_DIR, INDEX_PATH
 
     expression = body.get("expression", "").strip()
     name = body.get("name", "").strip()
@@ -284,16 +363,57 @@ async def api_gp_register(body: dict):
     except (ValueError, TypeError):
         return _error("direction/oos_ic must be numeric", 400)
 
-    # 验证表达式可解析
     try:
         factors = extract_factor_names(expression)
     except Exception as e:
         return _error(f"invalid expression: {e}", 400)
 
-    save_gp_factor(name, expression, direction, oos_ic)
-    reset_registry()  # 刷新单例缓存
+    # 计算因子值 + IC
+    try:
+        max_funds = int(body.get("max_funds", 100))
+    except (ValueError, TypeError):
+        max_funds = 100
 
-    return {"ok": True, "name": name, "expression": expression, "factors": factors}
+    try:
+        arr, fund_codes, date_strs, ic_series = _compute_gp_factor_array(expression, max_funds)
+    except Exception as e:
+        return _error(f"factor computation failed: {e}", 500)
+
+    # 保存到缓存
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    safe_name = _safe_filename(name)
+    np.save(CACHE_DIR / f"{safe_name}.npy", arr)
+
+    # 更新 index
+    import json
+    index: dict = {"funds": [], "dates": [], "factors": {}, "built_at": 0}
+    if INDEX_PATH.exists():
+        try:
+            index = json.loads(INDEX_PATH.read_text("utf-8"))
+        except Exception:
+            pass
+    index["funds"] = fund_codes
+    index["dates"] = date_strs
+    index["factors"][name] = {"source": "gp", "direction": direction, "expression": expression}
+    index["built_at"] = time.time()
+    INDEX_PATH.write_text(json.dumps(index, ensure_ascii=False, indent=2), "utf-8")
+
+    # 注册到因子注册表
+    save_gp_factor(name, expression, direction, oos_ic)
+    reset_registry()
+
+    # 计算IC统计
+    import numpy as np
+    ic_mean = float(np.mean(ic_series)) if ic_series else 0.0
+    ic_std = float(np.std(ic_series)) if ic_series else 0.0
+    ic_p = float(np.mean([1 for x in ic_series if x > 0])) / max(len(ic_series), 1) if ic_series else 0
+
+    return {
+        "ok": True, "name": name, "expression": expression, "factors": factors,
+        "ic_mean": round(ic_mean, 6), "ic_std": round(ic_std, 6),
+        "ic_positive_pct": round(ic_p, 4), "n_months": len(ic_series),
+        "n_funds": len(fund_codes), "n_dates": len(date_strs),
+    }
 
 
 @app.post("/api/ic_test")
@@ -2540,6 +2660,122 @@ def api_backtest_run(body: dict):
     except Exception as e:
         log.exception("backtest run failed")
         return _error(f"backtest failed: {e}", 500)
+
+
+@app.post("/api/backtest/unified")
+def api_backtest_unified(body: dict):
+    """统一回测框架（core/backtest/）。
+
+    body: {
+        "mode": "pipeline",          // pipeline | selection | policy_pool | factor_ic
+        "start": "2025-12-31",
+        "end": "2026-06-30",
+        "top_k": 5,
+        "cost_bps": 20,
+        "min_confidence": 0.0,
+        "factor_weights": {...}      // 仅 factor_ic 模式
+    }
+    """
+    mode = body.get("mode", "pipeline")
+    if mode not in ("pipeline", "selection", "policy_pool", "factor_ic"):
+        return _error(f"invalid mode: {mode}", 400)
+
+    start = body.get("start", "2025-12-31")
+    end = body.get("end", "2026-06-30")
+    top_k = int(body.get("top_k", 5))
+    cost_bps = float(body.get("cost_bps", 20))
+    min_confidence = float(body.get("min_confidence", 0.0))
+
+    try:
+        from core.backtest import (
+            BacktestConfig, BacktestData, run_backtest,
+            apply_regime, score_factors, score_quality,
+            select_by_sector, select_universe,
+        )
+
+        if mode == "factor_ic":
+            fw = body.get("factor_weights") or {
+                "recovery_speed": 1.70, "tail_ratio": 1.24, "skewness": 1.04,
+                "gain_loss_ratio": 0.91, "max_dd_duration": 0.90, "mom_12m": 0.89,
+                "ann_ret": 0.84, "consistency": 0.82, "calmar": 0.78, "sortino": 0.77,
+            }
+            config = BacktestConfig(
+                name="ICIR因子选基", date_range=(start, end), top_k=top_k,
+                cost_bps=cost_bps, select_fn=select_universe,
+                score_fn=score_factors, position_fn=apply_regime,
+                score_kwargs={"factor_weights": fw},
+            )
+        elif mode == "selection":
+            config = BacktestConfig(
+                name="纯选基", date_range=(start, end), top_k=top_k,
+                cost_bps=cost_bps, select_fn=select_universe,
+                score_fn=score_quality, position_fn=apply_regime,
+            )
+        else:
+            # pipeline / policy_pool
+            config = BacktestConfig(
+                name="红利因子" if mode == "pipeline" else "政策池",
+                date_range=(start, end), top_k=top_k, cost_bps=cost_bps,
+                min_confidence=min_confidence, select_fn=select_by_sector,
+                score_fn=score_quality, position_fn=apply_regime,
+            )
+
+        data = BacktestData.load(config.date_range, config.min_confidence)
+        results = run_backtest(config, data)
+
+        if not results:
+            return {"ok": True, "config": {"mode": mode, "start": start, "end": end, "top_k": top_k},
+                    "summary": {}, "months": []}
+
+        import numpy as _np
+
+        s_rets = [r.strategy_return for r in results]
+        b_rets = [r.benchmark_return for r in results]
+        excess = [s - b for s, b in zip(s_rets, b_rets)]
+        s_cum = float(_np.prod([1 + r for r in s_rets]) - 1)
+        b_cum = float(_np.prod([1 + r for r in b_rets]) - 1)
+        n_months = len(results)
+        s_ann = float((1 + s_cum) ** (12 / max(n_months, 1)) - 1)
+        win_rate = float(sum(1 for e in excess if e > 0) / max(len(excess), 1))
+        excess_cum = _np.cumprod([1 + e for e in excess])
+        peak = _np.maximum.accumulate(excess_cum)
+        dd = (excess_cum - peak) / peak
+        max_excess_dd = float(_np.min(dd))
+
+        months = []
+        for r in results:
+            funds = []
+            for f in r.selected_funds:
+                funds.append({
+                    "code": f.code, "name": f.name, "sector": f.sector,
+                    "quality_score": f.quality_score, "position_pct": f.position_pct,
+                    "forward_return": f.forward_return, "top_holdings": f.top_holdings,
+                })
+            months.append({
+                "month": r.month,
+                "strategy_return": round(r.strategy_return, 6),
+                "benchmark_return": round(r.benchmark_return, 6),
+                "excess_return": round(r.strategy_return - r.benchmark_return, 6),
+                "regime": r.regime, "n_candidates": r.n_candidates,
+                "n_selected": len(r.selected_funds), "funds": funds,
+            })
+
+        return {
+            "ok": True,
+            "config": {"mode": mode, "name": config.name, "start": start, "end": end,
+                       "top_k": top_k, "cost_bps": cost_bps, "min_confidence": min_confidence},
+            "summary": {
+                "cum_return": round(s_cum, 4), "ann_return": round(s_ann, 4),
+                "benchmark_cum": round(b_cum, 4), "excess_cum": round(s_cum - b_cum, 4),
+                "win_rate": round(win_rate, 4), "max_excess_dd": round(max_excess_dd, 4),
+                "n_months": n_months,
+            },
+            "months": months,
+        }
+
+    except Exception as e:
+        log.exception("unified backtest failed")
+        return _error(f"unified backtest failed: {e}", 500)
 
 
 # ── 任务管理 ──────────────────────────────────────────────────────────────────
