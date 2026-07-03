@@ -7,6 +7,7 @@ const cls = (v) => (v == null || isNaN(v)) ? '' : v >= 0 ? 'pos' : 'neg';
 
 // ponytail: 禁用 inside dataZoom 的滚轮，改用 DOM 层拦截 Ctrl+wheel
 const DZ_INSIDE = { type: 'inside', zoomOnMouseWheel: false, moveOnMouseWheel: false };
+const DZ_SLIDER = { type: 'slider', height: 20, bottom: 8, borderColor: 'transparent', backgroundColor: '#161b22', fillerColor: 'rgba(88,166,255,.15)', handleStyle: { color: '#58a6ff' } };
 
 async function fetchJson(url) {
   try {
@@ -32,7 +33,7 @@ function getChart(id) {
 
 function updateChart(id, option) {
   const c = getChart(id);
-  if (c) c.setOption(option, true);
+  if (c) { c.clear(); c.setOption(option); }
 }
 
 // ponytail: Ctrl+wheel 缩放图表，普通滚轮正常滚动页面
@@ -46,7 +47,7 @@ document.addEventListener('wheel', (e) => {
   const opt = chart.getOption();
   const dz = opt.dataZoom && opt.dataZoom[0];
   if (!dz) return;
-  const delta = e.deltaY > 0 ? 3 : -3;
+  const delta = e.deltaY > 0 ? 8 : -8;
   chart.dispatchAction({ type: 'dataZoom', start: Math.max(0, (dz.start || 0) + delta), end: Math.min(100, (dz.end || 100) - delta) });
 }, { capture: true, passive: false });
 
@@ -54,13 +55,29 @@ window.addEventListener('resize', () => {
   Object.values(charts).forEach(c => c && c.resize());
 });
 
-// tab 切换后 resize
+// tab 切换后 resize + 懒加载
+const _tabLoaded = {};
+const _tabLoaders = {
+  factors: () => { loadCombineFactors(); },
+  policy: () => { loadPolicyBatch(); loadLlmScores(); loadCorrelation(); loadPolicyRadar(); },
+  ga: () => { loadGaResult(); loadGaFactors(); },
+  wf: () => { loadWfResult(); },
+  daily: () => { loadDailyResult(); },
+  rolling: () => { loadRollingResult(); },
+  engine: () => { loadEngineFundList(); },
+};
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
   document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
   document.querySelectorAll('.section').forEach(x => x.classList.remove('active'));
   t.classList.add('active');
-  document.getElementById('sec-' + t.dataset.tab).classList.add('active');
+  const tabName = t.dataset.tab;
+  document.getElementById('sec-' + tabName).classList.add('active');
   setTimeout(() => Object.values(charts).forEach(c => c && c.resize()), 50);
+  // 懒加载：首次打开时加载
+  if (!_tabLoaded[tabName] && _tabLoaders[tabName]) {
+    _tabLoaded[tabName] = true;
+    _tabLoaders[tabName]();
+  }
 }));
 
 // ── 降采样 ──────────────────────────────────────────────────────────────────
@@ -177,7 +194,7 @@ function renderFactorTable() {
     const comp = r.computation || '';
     const compShort = comp.length > 50 ? comp.slice(0, 48) + '..' : comp;
     return `<tr>
-      <td title="${r.id}">${name.slice(0, 36)}</td>
+      <td title="${r.id}" data-factor="${r.id}" style="cursor:pointer;color:var(--accent)">${name.slice(0, 36)}</td>
       <td>${r.source || '-'}</td>
       <td>${r.category || '-'}</td>
       <td title="${comp}">${compShort}</td>
@@ -243,7 +260,7 @@ function renderFactorTableWithSig(sigResults) {
       sigCell = `<span style="color:${color}">${icon}</span> <span style="color:var(--text2);font-size:11px">p=${pv} adj=${adjP}</span>`;
     }
     return `<tr>
-      <td title="${r.id}">${name.slice(0, 36)}</td>
+      <td title="${r.id}" data-factor="${r.id}" style="cursor:pointer;color:var(--accent)">${name.slice(0, 36)}</td>
       <td>${r.source || '-'}</td>
       <td>${r.category || '-'}</td>
       <td title="${comp}">${compShort}</td>
@@ -425,6 +442,11 @@ async function runBacktest() {
     initial_cash: parseFloat(document.getElementById('bt-cash').value) || 100000,
     strategy: document.getElementById('bt-strategy').value,
   };
+  // 因子驱动策略：收集选中的因子和权重
+  if (body.strategy === 'factor') {
+    const sel = collectBtFactorWeights();
+    if (sel.factors.length) { body.factors = sel.factors; body.weights = sel.weights; }
+  }
   try {
     const r = await fetch(API + '/api/backtest/run', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -496,74 +518,151 @@ function drawBacktestTrades(trades) {
   }).join('');
 }
 
-// ── 政策因子 ────────────────────────────────────────────────────────────────
+// ── 回测因子选择器 ──────────────────────────────────────────────────────────
 
-async function loadPolicy() {
-  try {
-  const days = document.getElementById('policyRange').value;
-  const end = new Date();
-  const start = new Date(end.getTime() - days * 86400000);
-  const toStr = d => d.toISOString().slice(0, 10);
-  const data = await fetchJson(`${API}/api/daily_factor_range?start=${toStr(start)}&end=${toStr(end)}`);
-  if (!data) return;
-  const rows = data.data || [];
-  if (!rows.length) return;
+let _btFactors = []; // [{name, source, direction, mean_ic}]
+const _btUnchecked = new Set(); // 跟踪未选中的因子
+const _btWeights = new Map(); // 因子名→权重，跨 re-render 保留
 
-  updateChart('chartPolicy', {
-    tooltip: { trigger: 'axis' },
-    legend: { data: ['政策总分', '综合分', '条目数'], textStyle: { color: '#8b949e' } },
-    xAxis: { type: 'category', data: rows.map(r => r.date), axisLabel: { color: '#8b949e' } },
-    yAxis: [
-      { type: 'value', name: '分数', axisLabel: { color: '#8b949e' } },
-      { type: 'value', name: '条目', axisLabel: { color: '#8b949e' } },
-    ],
-    series: [
-      { name: '政策总分', type: 'line', data: rows.map(r => r.policy_total_score), symbol: 'none', lineStyle: { color: '#58a6ff', width: 2 }, smooth: 0.1 },
-      { name: '综合分', type: 'line', data: rows.map(r => r.policy_composite_score), symbol: 'none', lineStyle: { color: '#3fb950', width: 2 }, smooth: 0.1 },
-      { name: '条目数', type: 'bar', yAxisIndex: 1, data: rows.map(r => r.item_count), itemStyle: { color: 'rgba(210,153,34,.3)' }, barMaxWidth: 4 },
-    ],
-    dataZoom: [DZ_INSIDE],
-    grid: { left: 60, right: 60, bottom: 40, top: 40 },
-  });
-
-  // 最新一天详情
-  const latest = rows[rows.length - 1];
-  if (!latest) return;
-  document.getElementById('policyDate').textContent = latest.date;
-  const detail = await fetchJson(`${API}/api/daily_factor/${latest.date}`);
-  if (!detail || detail.error) return;
-  const keys = Object.keys(detail).filter(k => typeof detail[k] === 'number' && !isNaN(detail[k]));
-  if (!keys.length) return;
-
-  updateChart('chartPolicyDetail', {
-    tooltip: {},
-    xAxis: { type: 'category', data: keys, axisLabel: { color: '#8b949e', rotate: 30, fontSize: 10 } },
-    yAxis: { type: 'value', axisLabel: { color: '#8b949e' } },
-    series: [{ type: 'bar', data: keys.map(k => +detail[k].toFixed(2)), itemStyle: { color: '#58a6ff' } }],
-    grid: { left: 60, right: 20, bottom: 100 },
-  });
-  } catch (e) { console.error('loadPolicy:', e); }
+/**
+ * 从 /api/ic/factors 加载因子列表，填充来源下拉，首次渲染因子面板。
+ * @async
+ */
+async function loadBacktestFactors() {
+  const data = await fetchJson(API + '/api/ic/factors');
+  if (!data || !data.factors) return;
+  _btFactors = Object.values(data.factors).map(f => ({
+    name: f.name, source: f.source, direction: f.direction,
+    mean_ic: f.mean_ic, icir: f.icir, ic_status: f.ic_status,
+  }));
+  // 填充来源下拉
+  const sources = [...new Set(_btFactors.map(f => f.source))].sort();
+  const sel = document.getElementById('btFactorSource');
+  if (sel) {
+    sel.innerHTML = '<option value="">全部来源</option>' +
+      sources.map(s => `<option value="${s}">${s}</option>`).join('');
+  }
+  renderBtFactors();
 }
 
-document.getElementById('policyRange').addEventListener('change', loadPolicy);
+/**
+ * 渲染回测因子列表（带勾选框+权重输入）。
+ * 会先将当前 DOM 状态（勾选+权重）同步到 _btUnchecked/_btWeights 缓存，
+ * 再按搜索/来源筛选后重新渲染，权重从缓存恢复（未缓存则默认 1/n）。
+ */
+function renderBtFactors() {
+  const container = document.getElementById('btFactorList');
+  if (!container) return;
+  // 先同步当前勾选状态 + 权重到缓存
+  container.querySelectorAll('input[type=checkbox]').forEach(cb => {
+    if (cb.checked) _btUnchecked.delete(cb.dataset.fname);
+    else _btUnchecked.add(cb.dataset.fname);
+  });
+  container.querySelectorAll('input[data-wfname]').forEach(inp => {
+    const v = parseFloat(inp.value);
+    if (!isNaN(v)) _btWeights.set(inp.dataset.wfname, v);
+  });
+  const search = (document.getElementById('btFactorSearch')?.value || '').toLowerCase();
+  const srcFilter = document.getElementById('btFactorSource')?.value || '';
+  const filtered = _btFactors.filter(f => {
+    if (srcFilter && f.source !== srcFilter) return false;
+    if (search && !f.name.toLowerCase().includes(search)) return false;
+    return true;
+  });
+  const n = _btFactors.length || 1;
+  container.innerHTML = filtered.map(f => {
+    const checked = !_btUnchecked.has(f.name);
+    const w = _btWeights.get(f.name) ?? (1 / n);
+    return `<label style="display:flex;align-items:center;gap:6px;padding:3px 6px;font-size:12px;cursor:pointer;border-bottom:1px solid var(--border)" data-fname="${f.name}">
+      <input type="checkbox" data-fname="${f.name}" ${checked ? 'checked' : ''} onchange="updateBtFactorCount()">
+      <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${f.name}">${f.name}</span>
+      <span style="color:var(--text2);font-size:10px;white-space:nowrap">${f.source}</span>
+      <input type="number" step="0.01" style="width:60px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:3px;padding:2px 4px;font-size:11px" data-wfname="${f.name}" value="${w.toFixed(3)}" title="权重">
+    </label>`;
+  }).join('');
+  updateBtFactorCount();
+}
 
-// ── 行业信号热力图 ─────────────────────────────────────────────────────────
+function filterBtFactors() { renderBtFactors(); }
 
-async function loadHeatmap() {
+function updateBtFactorCount() {
+  const checks = document.querySelectorAll('#btFactorList input[type=checkbox]:checked');
+  const el = document.getElementById('btFactorCount');
+  if (el) el.textContent = `已选 ${checks.length} 个因子`;
+}
+
+/**
+ * 收集当前勾选的因子名和对应权重，供回测请求使用。
+ * @returns {{ factors: string[], weights: number[] }}
+ */
+function collectBtFactorWeights() {
+  const checks = document.querySelectorAll('#btFactorList input[type=checkbox]:checked');
+  const factors = [], weights = [];
+  checks.forEach(cb => {
+    const name = cb.dataset.fname;
+    const wInput = document.querySelector(`input[data-wfname="${name}"]`);
+    factors.push(name);
+    weights.push(parseFloat(wInput?.value) || 0);
+  });
+  return { factors, weights };
+}
+
+function setBtEqualWeight() {
+  const checks = document.querySelectorAll('#btFactorList input[type=checkbox]:checked');
+  const n = checks.length || 1;
+  checks.forEach(cb => {
+    const wInput = document.querySelector(`input[data-wfname="${cb.dataset.fname}"]`);
+    if (wInput) wInput.value = (1 / n).toFixed(3);
+  });
+}
+
+function selectBtAllFactors() {
+  _btUnchecked.clear();
+  document.querySelectorAll('#btFactorList input[type=checkbox]').forEach(cb => cb.checked = true);
+  updateBtFactorCount();
+}
+
+function clearBtFactors() {
+  _btFactors.forEach(f => _btUnchecked.add(f.name));
+  document.querySelectorAll('#btFactorList input[type=checkbox]').forEach(cb => cb.checked = false);
+  updateBtFactorCount();
+}
+
+// 策略切换时显示/隐藏因子面板
+document.getElementById('bt-strategy')?.addEventListener('change', function() {
+  const panel = document.getElementById('btFactorPanel');
+  if (panel) panel.style.display = this.value === 'factor' ? '' : 'none';
+});
+
+// ── 政策因子 ────────────────────────────────────────────────────────────────
+
+// ── 政策信号热力图 ─────────────────────────────────────────────────────────
+
+/**
+ * 渲染热力图 + 绑定点击→行业分析
+ * @param {{dates:string[], sectors:string[], matrix:number[][]}} hm
+ */
+function _renderHeatmap(hm) {
+  if (!hm || !Array.isArray(hm.dates) || !hm.dates.length) {
+    console.warn('[heatmap] empty data'); return;
+  }
+  if (!Array.isArray(hm.matrix) || !hm.matrix.length) {
+    console.warn('[heatmap] empty matrix'); return;
+  }
+
   try {
-    const days = document.getElementById('heatmapRange').value;
-    const d = await fetchJson(`${API}/api/policy/heatmap?days=${days}`);
-    if (!d || !d.dates || !d.dates.length) return;
-
-    const { dates, sectors, matrix } = d;
-    const maxVal = matrix.length ? Math.max(...matrix.map(m => m[2])) : 1;
+    const { dates, sectors, matrix } = hm;
+    const maxVal = Math.max(...matrix.map(m => m[2] || 0), 1);
 
     updateChart('chartHeatmap', {
       tooltip: {
+        confine: true,
         formatter: p => {
           if (!p.data) return '';
           const [di, si, val] = p.data;
-          return `${dates[di]}<br>${sectors[si]}: ${val}`;
+          const d = dates[di] ?? '?';
+          const s = sectors[si] ?? '?';
+          return `${d}<br>${s}: ${val}`;
         },
       },
       xAxis: {
@@ -577,46 +676,103 @@ async function loadHeatmap() {
       visualMap: {
         min: 0, max: maxVal, calculable: true,
         orient: 'horizontal', left: 'center', bottom: 0,
-        inRange: { color: ['#161b22', '#0d419d', '#58a6ff', '#3fb950', '#d29922', '#f85149'] },
+        inRange: { color: ['#161b22', '#0d419d', '#58a6ff', '#d29922', '#f85149'] },
         textStyle: { color: '#8b949e' },
       },
       series: [{
         type: 'heatmap', data: matrix,
         emphasis: { itemStyle: { shadowBlur: 6, shadowColor: 'rgba(0,0,0,0.5)' } },
+        progressive: 1000,
+        progressiveThreshold: 3000,
       }],
-      grid: { left: 80, right: 20, bottom: 60, top: 10 },
-      dataZoom: [DZ_INSIDE],
+      grid: { left: 100, right: 30, bottom: 60, top: 10 },
+      dataZoom: [DZ_INSIDE, DZ_SLIDER],
     });
-  } catch (e) { console.error('loadHeatmap:', e); }
+
+    // 点击行业 → 加载收益对比
+    const chart = getChart('chartHeatmap');
+    if (chart) {
+      chart.off('click');
+      chart.on('click', params => {
+        if (params.componentType !== 'series' || !params.data) return;
+        const sectorName = sectors[params.data[1]];
+        if (sectorName) loadSectorAnalysis(sectorName);
+      });
+    }
+  } catch (e) { console.error('[heatmap] render error:', e); }
 }
 
-document.getElementById('heatmapRange').addEventListener('change', loadHeatmap);
+/**
+ * 渲染研报覆盖密度堆叠柱状图 + 点击联动
+ * @param {{dates:string[], sectors:string[], counts:Object<string,number[]>}} sent
+ */
+function _renderReportCount(sent) {
+  if (!sent || !Array.isArray(sent.dates) || !sent.dates.length) {
+    console.warn('[reportCount] empty data'); return;
+  }
+  if (!Array.isArray(sent.sectors) || !sent.sectors.length) {
+    console.warn('[reportCount] no sectors'); return;
+  }
 
-// ── 政策事件时间线 ─────────────────────────────────────────────────────────
-
-async function loadEvents() {
   try {
-    const days = document.getElementById('eventsRange').value;
-    const d = await fetchJson(`${API}/api/policy/events?days=${days}`);
-    if (!d || !d.events || !d.events.length) return;
+    const palette = ['#58a6ff','#3fb950','#d29922','#f85149','#bc8cff','#79c0ff','#56d364','#e3b341','#ff7b72','#d2a8ff','#a5d6ff','#7ee787'];
+    updateChart('chartReportCount', {
+      tooltip: { trigger: 'axis', confine: true },
+      legend: { data: sent.sectors, textStyle: { color: '#8b949e', fontSize: 10 }, top: 0, type: 'scroll' },
+      xAxis: { type: 'category', data: sent.dates, axisLabel: { color: '#8b949e', fontSize: 9, rotate: 45 } },
+      yAxis: { type: 'value', name: '研报数', axisLabel: { color: '#8b949e' }, nameTextStyle: { color: '#8b949e' } },
+      series: sent.sectors.map((sec, i) => ({
+        name: sec, type: 'bar', stack: 'total', barMaxWidth: 6,
+        itemStyle: { color: palette[i % palette.length] },
+        data: sent.counts[sec] || [],
+      })),
+      grid: { left: 50, right: 20, bottom: 60, top: 40 },
+      dataZoom: [DZ_INSIDE, DZ_SLIDER],
+    });
 
-    const events = d.events;
+    // 点击行业 → 加载收益对比
+    const chart = getChart('chartReportCount');
+    if (chart) {
+      chart.off('click');
+      chart.on('click', params => {
+        if (params.seriesName && sent.sectors.includes(params.seriesName)) {
+          loadSectorAnalysis(params.seriesName);
+        }
+      });
+    }
+  } catch (e) { console.error('[reportCount] render error:', e); }
+}
+
+/**
+ * 渲染政策事件散点图
+ * @param {{events:{date:string,score:number,direction:string,title:string,sectors:string[]}[]}} ev
+ */
+function _renderEvents(ev) {
+  if (!ev || !Array.isArray(ev.events) || !ev.events.length) {
+    console.warn('[events] empty data'); return;
+  }
+
+  try {
     // 按日期分组，取每天最高分事件
     const byDate = {};
-    events.forEach(ev => {
-      if (!byDate[ev.date] || Math.abs(ev.score) > Math.abs(byDate[ev.date].score)) {
-        byDate[ev.date] = ev;
+    ev.events.forEach(e => {
+      if (!e || !e.date) return;
+      if (!byDate[e.date] || Math.abs(e.score ?? 0) > Math.abs(byDate[e.date].score ?? 0)) {
+        byDate[e.date] = e;
       }
     });
     const sorted = Object.values(byDate).sort((a, b) => a.date.localeCompare(b.date));
+    if (!sorted.length) { console.warn('[events] no valid events after dedup'); return; }
 
     updateChart('chartEvents', {
       tooltip: {
+        confine: true,
         formatter: p => {
-          const ev = sorted[p.dataIndex];
-          if (!ev) return '';
-          const dir = ev.direction === 'positive' ? '&#x25B2;' : ev.direction === 'negative' ? '&#x25BC;' : '&#x25CF;';
-          return `${ev.date} ${dir}<br>分数: ${ev.score}<br>${ev.title}<br>行业: ${ev.sectors.join(', ') || '-'}`;
+          const e = sorted[p.dataIndex];
+          if (!e) return '';
+          const dir = e.direction === 'positive' ? '&#x25B2;' : e.direction === 'negative' ? '&#x25BC;' : '&#x25CF;';
+          const sectors = Array.isArray(e.sectors) ? e.sectors.join(', ') : '-';
+          return `${e.date} ${dir}<br>分数: ${e.score}<br>${e.title}<br>行业: ${sectors}`;
         },
       },
       xAxis: {
@@ -625,8 +781,8 @@ async function loadEvents() {
       },
       yAxis: { type: 'value', name: '信号分数', axisLabel: { color: '#8b949e' } },
       series: [{
-        type: 'scatter', symbolSize: (val, params) => Math.max(8, Math.abs(sorted[params.dataIndex].score) * 4),
-        data: sorted.map((e, i) => ({
+        type: 'scatter', symbolSize: (val, params) => Math.max(8, Math.abs((sorted[params.dataIndex]?.score || 0)) * 4),
+        data: sorted.map(e => ({
           value: e.score,
           itemStyle: { color: e.direction === 'positive' ? '#3fb950' : e.direction === 'negative' ? '#f85149' : '#d29922' },
         })),
@@ -634,20 +790,203 @@ async function loadEvents() {
       grid: { left: 60, right: 20, bottom: 80, top: 20 },
       dataZoom: [DZ_INSIDE],
     });
-  } catch (e) { console.error('loadEvents:', e); }
+  } catch (e) { console.error('[events] render error:', e); }
 }
 
-document.getElementById('eventsRange').addEventListener('change', loadEvents);
+// ── 批量加载政策数据 ─────────────────────────────────────────────────────────
+
+async function loadPolicyBatch() {
+  try {
+    const el = document.getElementById('heatmapRange');
+    const days = el ? el.value : 180;
+    const d = await fetchJson(`${API}/api/policy/batch?days=${days}`);
+    if (!d) { console.warn('[policyBatch] null response'); return; }
+
+    _renderHeatmap(d.heatmap);
+    _renderReportCount(d.sentiment);
+    _renderEvents(d.events);
+    _linkPolicyCharts();
+  } catch (e) { console.error('[policyBatch] error:', e); }
+}
+
+// 联动政策区域所有图表的 dataZoom
+let _linkingZoom = false;
+function _linkPolicyCharts() {
+  const ids = ['chartHeatmap', 'chartReportCount', 'chartEvents'];
+  const chartInstances = ids.map(id => getChart(id)).filter(Boolean);
+  if (chartInstances.length < 2) return;
+
+  // 解除旧监听
+  chartInstances.forEach(c => c.off('dataZoom'));
+
+  // 联动（防递归）
+  chartInstances.forEach((c, i) => {
+    c.on('dataZoom', () => {
+      if (_linkingZoom) return;
+      _linkingZoom = true;
+      const opt = c.getOption();
+      const dz = opt.dataZoom[0];
+      chartInstances.forEach((other, j) => {
+        if (i === j) return;
+        other.dispatchAction({ type: 'dataZoom', start: dz.start, end: dz.end });
+      });
+      _linkingZoom = false;
+    });
+  });
+}
+
+// 范围选择器同步：改任一个 → 同步其余行业视图的 range
+function _syncSectorRange(val) {
+  for (const id of ['heatmapRange', 'reportCountRange', 'eventsRange']) {
+    const el = document.getElementById(id);
+    if (el && el.value !== val) { el.value = val; }
+  }
+}
+
+// 绑定范围选择器事件（带空值防护）
+function _bindPolicyRangeListeners() {
+  const ids = ['heatmapRange', 'reportCountRange', 'eventsRange'];
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (!el) { console.warn(`[policy] range element #${id} not found`); continue; }
+    el.addEventListener('change', e => { _syncSectorRange(e.target.value); loadPolicyBatch(); });
+  }
+}
+_bindPolicyRangeListeners();
+
+// ── 行业收益对比 ─────────────────────────────────────────────────────────
+function closeSectorAnalysis() {
+  const card = document.getElementById('sectorAnalysisCard');
+  if (card) card.style.display = 'none';
+  setTimeout(() => {
+    charts['chartHeatmap']?.resize();
+    charts['chartReportCount']?.resize();
+    charts['chartEvents']?.resize();
+  }, 50);
+}
+
+/**
+ * 前值填充：srcMap 里有的日期用值，没有的沿用上一个有效值
+ */
+function _fillForward(dates, srcMap) {
+  let last = null;
+  return dates.map(dt => {
+    if (srcMap[dt] != null) last = srcMap[dt];
+    return last;
+  });
+}
+
+/**
+ * 20日滚动均值 + min-max 归一化到目标范围
+ */
+function _normalizeSignal(dates, sigMap, targetMin, targetRange) {
+  const WIN = 20;
+  const rawSig = dates.map(dt => sigMap[dt] ?? 0);
+  const sigMa = rawSig.map((_, i) => {
+    const s = Math.max(0, i - WIN + 1);
+    const slice = rawSig.slice(s, i + 1);
+    return +(slice.reduce((a, b) => a + b, 0) / slice.length).toFixed(2);
+  });
+  const sigMin = Math.min(...sigMa);
+  const sigMax = Math.max(...sigMa);
+  const sigRange = sigMax - sigMin || 1;
+  return sigMa.map(v => +((v - sigMin) / sigRange * targetRange + targetMin).toFixed(2));
+}
+
+/**
+ * 点击热力图行业后调用：拉取该行业的信号+基金均值收益+指数收益，
+ * 渲染双轴对比图（左轴累计收益%，右轴信号累积）。
+ */
+async function loadSectorAnalysis(sector) {
+  if (!sector || typeof sector !== 'string') {
+    console.warn('[sectorAnalysis] invalid sector:', sector); return;
+  }
+
+  try {
+    const days = document.getElementById('heatmapRange')?.value ?? 180;
+    const url = `${API}/api/policy/sector_analysis?sector=${encodeURIComponent(sector)}&days=${days}`;
+    const d = await fetchJson(url);
+    if (!d || d.error) { console.warn('[sectorAnalysis] no data:', d?.error || 'null'); return; }
+
+    // 显示卡片
+    const card = document.getElementById('sectorAnalysisCard');
+    if (!card) { console.error('[sectorAnalysis] #sectorAnalysisCard not found'); return; }
+    card.style.display = '';
+    const title = document.getElementById('sectorAnalysisTitle');
+    if (title) title.textContent = `${sector} — 收益对比(${d.sector_fund_count || 0}只行业基金)`;
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+    // 以基金日期为基准轴
+    const fundArr = Array.isArray(d.fund_avg_return) ? d.fund_avg_return : [];
+    const dates = fundArr.map(r => r.date);
+    if (!dates.length) { console.warn('[sectorAnalysis] empty fund_avg_return'); return; }
+
+    // 构建映射
+    const sigMap = Object.fromEntries((d.sector_signal || []).map(r => [r.date, r.value]));
+    const fundMap = Object.fromEntries(fundArr.map(r => [r.date, r.ret]));
+    const sectorFundMap = Object.fromEntries((d.sector_fund_avg_return || []).map(r => [r.date, r.ret]));
+    const indexMaps = {};
+    for (const [name, arr] of Object.entries(d.index_returns || {})) {
+      if (Array.isArray(arr)) indexMaps[name] = Object.fromEntries(arr.map(r => [r.date, r.ret]));
+    }
+
+    // 各序列
+    const fundSeries = _fillForward(dates, fundMap);
+    const sectorFundSeries = _fillForward(dates, sectorFundMap);
+    const sectorFundLabel = `${sector}基金均值(${d.sector_fund_count || 0}只)`;
+
+    // 计算收益范围（用于信号归一化目标）
+    const allRetVals = [...fundSeries, ...sectorFundSeries, ...Object.values(indexMaps).map(m => _fillForward(dates, m))].flat().filter(v => v != null);
+    const retMin = allRetVals.length ? Math.min(...allRetVals) : -10;
+    const retMax = allRetVals.length ? Math.max(...allRetVals) : 10;
+    const retRange = retMax - retMin || 1;
+    const sigNorm = _normalizeSignal(dates, sigMap, retMin, retRange);
+
+    const INDEX_COLORS = { '沪深300': '#d29922', '上证指数': '#f85149', '深证成指': '#a371f7', '创业板指': '#3fb950' };
+    const series = [
+      { name: '全市场基金均值%', type: 'line', data: fundSeries, symbol: 'none', lineStyle: { color: '#58a6ff', width: 2.5 } },
+      { name: sectorFundLabel, type: 'line', data: sectorFundSeries, symbol: 'none', lineStyle: { color: '#f0883e', width: 2.5 } },
+      { name: `${sector}信号(20日均,归一化)`, type: 'line', data: sigNorm, symbol: 'none', lineStyle: { color: '#8b949e', width: 1.5, type: 'dashed' } },
+    ];
+    for (const [name, idxMap] of Object.entries(indexMaps)) {
+      series.push({ name, type: 'line', data: _fillForward(dates, idxMap), symbol: 'none', lineStyle: { color: INDEX_COLORS[name] || '#666', width: 1.5 } });
+    }
+
+    // 渲染（requestAnimationFrame 确保容器有尺寸）
+    const chartDom = document.getElementById('chartSectorAnalysis');
+    if (!chartDom) { console.error('[sectorAnalysis] #chartSectorAnalysis not found'); return; }
+    requestAnimationFrame(() => {
+      try {
+        const old = echarts.getInstanceByDom(chartDom);
+        if (old) old.dispose();
+        const chart = echarts.init(chartDom);
+        charts['chartSectorAnalysis'] = chart;
+        chart.setOption({
+          tooltip: { trigger: 'axis', confine: true },
+          legend: { data: series.map(s => s.name), textStyle: { color: '#8b949e' }, top: 0 },
+          xAxis: { type: 'category', data: dates, axisLabel: { color: '#8b949e', fontSize: 10, rotate: 30 } },
+          yAxis: { type: 'value', name: '累计收益%', axisLabel: { color: '#8b949e' } },
+          series,
+          dataZoom: [
+            { type: 'inside', zoomOnMouseWheel: true, moveOnMouseWheel: false },
+            { type: 'slider', height: 20, bottom: 8, borderColor: 'transparent', backgroundColor: '#161b22', fillerColor: 'rgba(88,166,255,.15)', handleStyle: { color: '#58a6ff' } },
+          ],
+          grid: { left: 60, right: 60, bottom: 50, top: 40 },
+        });
+      } catch (e) { console.error('[sectorAnalysis] render error:', e); }
+    });
+  } catch (e) { console.error('[sectorAnalysis] fetch error:', e); }
+}
 
 // ── LLM评分分布 ────────────────────────────────────────────────────────────
 
-async function loadLlmScores() {
-  try {
-    const days = document.getElementById('llmRange').value;
-    const d = await fetchJson(`${API}/api/policy/llm_scores?days=${days}`);
-    if (!d) return;
+/**
+ * 渲染LLM评分：左饼图（分布）+ 右折线（趋势）
+ */
+function _renderLlmScores(d) {
+  if (!d) { console.warn('[llmScores] null data'); return; }
 
-    // 左图：评分分布饼图
+  try {
     const dist = d.total_distribution || {};
     const distData = Object.entries(dist)
       .sort((a, b) => Number(a[0]) - Number(b[0]))
@@ -657,10 +996,8 @@ async function loadLlmScores() {
         itemStyle: { color: Number(k) > 0 ? '#3fb950' : Number(k) < 0 ? '#f85149' : '#8b949e' },
       }));
 
-    // 右图（同容器下部）：趋势折线
-    const rows = d.data || [];
+    const rows = Array.isArray(d.data) ? d.data : [];
 
-    // 用一个容器放两个子图：饼图 + 趋势
     updateChart('chartLlmScores', {
       tooltip: { trigger: 'item' },
       title: [
@@ -687,36 +1024,50 @@ async function loadLlmScores() {
       ],
       dataZoom: [{ ...DZ_INSIDE, xAxisIndex: [0], bottom: 5 }],
     });
-  } catch (e) { console.error('loadLlmScores:', e); }
+  } catch (e) { console.error('[llmScores] render error:', e); }
 }
 
-document.getElementById('llmRange').addEventListener('change', loadLlmScores);
+async function loadLlmScores() {
+  try {
+    const el = document.getElementById('llmRange');
+    const days = el ? el.value : 90;
+    const d = await fetchJson(`${API}/api/policy/llm_scores?days=${days}`);
+    _renderLlmScores(d);
+  } catch (e) { console.error('[llmScores] fetch error:', e); }
+}
+
+(function _bindLlmRange() {
+  const el = document.getElementById('llmRange');
+  if (el) el.addEventListener('change', loadLlmScores);
+  else console.warn('[llmScores] #llmRange not found');
+})();
 
 // ── 信号与NAV关联 ──────────────────────────────────────────────────────────
 
 let corrFundCode = '';
 
-async function loadCorrelation() {
-  try {
-    const params = new URLSearchParams({ days: '365' });
-    if (corrFundCode) params.set('fund_code', corrFundCode);
-    const d = await fetchJson(`${API}/api/policy/nav_correlation?${params}`);
-    if (!d || !d.data || !d.data.length) return;
+/**
+ * 渲染关联图：双Y轴 左=政策总分 右=NAV
+ */
+function _renderCorrelation(d) {
+  if (!d || !Array.isArray(d.data) || !d.data.length) {
+    console.warn('[correlation] empty data'); return;
+  }
 
+  try {
     const rows = d.data;
     const corr = d.correlation;
     const label = document.getElementById('corrLabel');
-    if (corr) {
-      label.innerHTML = `Spearman: <b style="color:${corr.spearman >= 0 ? '#3fb950' : '#f85149'}">${corr.spearman}</b> (p=${corr.p_value})`;
-    } else {
+    if (label && corr) {
+      const color = corr.spearman >= 0 ? '#3fb950' : '#f85149';
+      label.innerHTML = `Spearman: <b style="color:${color}">${corr.spearman}</b> (p=${corr.p_value})`;
+    } else if (label) {
       label.textContent = '';
     }
 
-    // 双Y轴：左=政策总分，右=NAV
     const dates = rows.map(r => r.date);
-    // NAV 归一化到起始=100
-    const navBase = rows[0].nav || 1;
-    const navNorm = rows.map(r => (r.nav / navBase * 100).toFixed(2));
+    const navBase = rows[0]?.nav || 1;
+    const navNorm = rows.map(r => ((r.nav || 0) / navBase * 100).toFixed(2));
 
     updateChart('chartCorrelation', {
       tooltip: { trigger: 'axis' },
@@ -733,19 +1084,29 @@ async function loadCorrelation() {
       dataZoom: [DZ_INSIDE],
       grid: { left: 60, right: 60, bottom: 40, top: 40 },
     });
-  } catch (e) { console.error('loadCorrelation:', e); }
+  } catch (e) { console.error('[correlation] render error:', e); }
+}
+
+async function loadCorrelation() {
+  try {
+    const params = new URLSearchParams({ days: '365' });
+    if (corrFundCode) params.set('fund_code', corrFundCode);
+    const d = await fetchJson(`${API}/api/policy/nav_correlation?${params}`);
+    _renderCorrelation(d);
+  } catch (e) { console.error('[correlation] fetch error:', e); }
 }
 
 // NAV 搜索框复用
-(function initCorrSearch() {
+(function _initCorrSearch() {
   const input = document.getElementById('corrNavSearch');
   const dd = document.getElementById('corrNavDropdown');
-  if (!input || !dd) return;
+  if (!input || !dd) { console.warn('[correlation] search elements not found'); return; }
 
   input.addEventListener('focus', () => {
-    if (navItems.length) dd.classList.add('show');
+    if (typeof navItems !== 'undefined' && navItems.length) dd.classList.add('show');
   });
   input.addEventListener('input', () => {
+    if (typeof navItems === 'undefined') return;
     const q = input.value.trim().toLowerCase();
     dd.innerHTML = navItems
       .filter(it => !q || it.code.includes(q) || (it.name || '').toLowerCase().includes(q))
@@ -758,7 +1119,7 @@ async function loadCorrelation() {
     const opt = e.target.closest('.opt');
     if (!opt) return;
     corrFundCode = opt.dataset.code;
-    input.value = corrFundCode + ' ' + (navNameMap[corrFundCode] || '');
+    input.value = corrFundCode + ' ' + ((typeof navNameMap !== 'undefined' && navNameMap[corrFundCode]) || '');
     dd.classList.remove('show');
     loadCorrelation();
   });
@@ -851,9 +1212,10 @@ const taskLogs = {};  // task_id → log lines array
 
 function initWs() {
   if (ws && ws.readyState === WebSocket.OPEN) return;
+  if (ws && ws.readyState === WebSocket.CONNECTING) return;  // already connecting, _pendingMsg will fire on open
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(`${proto}//${location.host}/ws/task`);
-  ws.onopen = () => console.log('ws connected');
+  ws.onopen = () => { console.log('ws connected'); if (ws._pendingMsg) { ws.send(ws._pendingMsg); ws._pendingMsg = null; } };
   ws.onclose = () => setTimeout(initWs, 3000);
   ws.onmessage = (e) => {
     try { handleWsMsg(JSON.parse(e.data)); } catch (err) { console.error('ws parse error:', err); }
@@ -1440,23 +1802,169 @@ async function loadGaResult() {
   }
 }
 
-// 加载因子来源列表，填充GA筛选下拉框
-function loadFactorSources() {
-  fetchJson(API + '/api/factor_sources').then(d => {
-    const sel = document.getElementById('ga-arg-source');
-    if (!sel || !d?.sources) return;
-    // 保留"全部来源"选项，追加各来源
-    for (const s of d.sources) {
-      const opt = document.createElement('option');
-      opt.value = s.name;
-      opt.textContent = `${s.name} (${s.count})`;
-      sel.appendChild(opt);
-    }
+// GA因子分组选择面板
+let _gaFactors = [];  // [{name, source, ic_status, mean_ic, ...}]
+let _gaFactorSelected = new Set();  // 选中的因子名，空=全部
+
+function loadGaFactors() {
+  fetchJson(API + '/api/ic/factors').then(d => {
+    if (!d?.factors) return;
+    _gaFactors = Object.values(d.factors);
+    _gaFactors.sort((a, b) => {
+      const sa = a.source || '', sb = b.source || '';
+      if (sa !== sb) return sa.localeCompare(sb);
+      return (a.name || '').localeCompare(b.name || '');
+    });
+    renderGaFactorGroups(_gaFactors);
+    updateGaFactorBtn();
   }).catch(() => {});
 }
 
+function renderGaFactorGroups(factors) {
+  const groups = {};
+  for (const f of factors) {
+    const src = f.source || 'other';
+    if (!groups[src]) groups[src] = [];
+    groups[src].push(f);
+  }
+  const container = document.getElementById('ga-factor-groups');
+  if (!container) return;
+  let html = '';
+  for (const [src, list] of Object.entries(groups)) {
+    const passed = list.filter(f => f.ic_status === 'pass').length;
+    html += `<div class="ga-fg-src" data-source="${src}">`;
+    html += `<div style="display:flex;align-items:center;gap:6px;padding:3px 0;cursor:pointer;user-select:none" onclick="toggleGaSrcGroup(this)">`;
+    html += `<span style="font-size:10px;color:var(--text2);transition:transform 0.15s" class="ga-fg-arrow">&#9654;</span>`;
+    html += `<strong style="font-size:12px;color:var(--text)">${src}</strong>`;
+    html += `<span style="font-size:11px;color:var(--text2)">(${list.length}, IC pass: ${passed})</span>`;
+    html += `</div>`;
+    html += `<div class="ga-fg-items" style="display:none;padding-left:16px">`;
+    for (const f of list) {
+      const icIcon = f.ic_status === 'pass' ? '<span style="color:var(--green)" title="IC通过">&#10003;</span>' :
+                     f.ic_status === 'fail' ? '<span style="color:var(--red)" title="IC未通过">&#10007;</span>' :
+                     '<span style="color:var(--text2)" title="未检验">-</span>';
+      const icStr = f.mean_ic != null ? fmt(f.mean_ic) : '-';
+      const checked = _gaFactorSelected.size === 0 || _gaFactorSelected.has(f.name) ? 'checked' : '';
+      html += `<label class="ga-fg-item" data-name="${f.name}" data-source="${src}" style="display:flex;align-items:center;gap:4px;padding:1px 0;font-size:11px;cursor:pointer">`;
+      html += `<input type="checkbox" ${checked} onchange="gaFactorToggle('${f.name}', this.checked)" style="margin:0">`;
+      html += `<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${f.name}">${f.name}</span>`;
+      html += `<span style="color:var(--text2)">${icIcon} ${icStr}</span>`;
+      html += `</label>`;
+    }
+    html += `</div></div>`;
+  }
+  container.innerHTML = html;
+}
+
+function toggleGaSrcGroup(headerEl) {
+  const items = headerEl.nextElementSibling;
+  const arrow = headerEl.querySelector('.ga-fg-arrow');
+  if (items.style.display === 'none') {
+    items.style.display = 'block';
+    if (arrow) arrow.style.transform = 'rotate(90deg)';
+  } else {
+    items.style.display = 'none';
+    if (arrow) arrow.style.transform = '';
+  }
+}
+
+function toggleGaFactorPanel() {
+  const panel = document.getElementById('ga-factor-panel');
+  if (!panel) return;
+  const vis = panel.style.display === 'none';
+  panel.style.display = vis ? 'block' : 'none';
+  if (vis) document.getElementById('ga-factor-search')?.focus();
+}
+
+// 点击面板外部关闭
+document.addEventListener('click', e => {
+  const sel = document.getElementById('ga-factor-selector');
+  if (sel && !sel.contains(e.target)) {
+    const panel = document.getElementById('ga-factor-panel');
+    if (panel) panel.style.display = 'none';
+  }
+});
+
+function gaFactorToggle(name, checked) {
+  // ponytail: DOM checkboxes are source of truth; _gaFactorSelected only for bulk ops
+  _gaFactorSelected.clear();
+  updateGaFactorBtn();
+}
+
+function updateGaFactorBtn() {
+  const btn = document.getElementById('ga-factor-btn');
+  const cntEl = document.getElementById('ga-factor-count');
+  if (!btn) return;
+  // 统计实际勾选数
+  const total = _gaFactors.length;
+  const checked = document.querySelectorAll('.ga-fg-item input:checked').length;
+  if (checked >= total || checked === 0) {
+    btn.innerHTML = `全部因子 <span id="ga-factor-count" style="color:var(--text2)">(${total})</span>`;
+    _gaFactorSelected.clear();
+  } else {
+    btn.innerHTML = `已选 ${checked}/${total} <span id="ga-factor-count" style="color:var(--text2)"></span>`;
+  }
+}
+
+function gaFactorSelectAll() {
+  document.querySelectorAll('.ga-fg-item input').forEach(cb => cb.checked = true);
+  _gaFactorSelected.clear();
+  updateGaFactorBtn();
+}
+
+function gaFactorSelectNone() {
+  document.querySelectorAll('.ga-fg-item input').forEach(cb => cb.checked = false);
+  _gaFactorSelected.clear();
+  updateGaFactorBtn();
+}
+
+function gaFactorSelectPassed() {
+  let hasPass = false;
+  document.querySelectorAll('.ga-fg-item').forEach(el => {
+    const f = _gaFactors.find(x => x.name === el.dataset.name);
+    const isPass = f?.ic_status === 'pass';
+    el.querySelector('input').checked = isPass;
+    if (isPass) hasPass = true;
+  });
+  if (!hasPass) gaFactorSelectAll();  // 没有pass因子，回退全部
+  _gaFactorSelected.clear();
+  updateGaFactorBtn();
+}
+
+function gaFactorSearch(q) {
+  q = (q || '').toLowerCase();
+  document.querySelectorAll('.ga-fg-item').forEach(el => {
+    const name = (el.dataset.name || '').toLowerCase();
+    el.style.display = !q || name.includes(q) ? '' : 'none';
+  });
+  // 展开有匹配项的分组
+  if (q) {
+    document.querySelectorAll('.ga-fg-src').forEach(g => {
+      const hasVisible = g.querySelector('.ga-fg-item:not([style*="display: none"])');
+      if (hasVisible) {
+        const items = g.querySelector('.ga-fg-items');
+        const arrow = g.querySelector('.ga-fg-arrow');
+        if (items) items.style.display = 'block';
+        if (arrow) arrow.style.transform = 'rotate(90deg)';
+      }
+    });
+  }
+}
+
+function getSelectedGaFactors() {
+  // 返回选中的因子名数组，空=全部（不限制）
+  const total = _gaFactors.length;
+  const checked = document.querySelectorAll('.ga-fg-item input:checked').length;
+  if (checked >= total || checked === 0) return [];
+  const names = [];
+  document.querySelectorAll('.ga-fg-item input:checked').forEach(cb => {
+    const n = cb.closest('.ga-fg-item')?.dataset.name;
+    if (n) names.push(n);
+  });
+  return names;
+}
+
 function gaRun() {
-  initWs();
   const logEl = document.getElementById('log-factor_mine');
   if (logEl) { logEl.innerHTML = ''; logEl.style.display = 'none'; }
   updateProgress('factor_mine', 0);
@@ -1472,19 +1980,28 @@ function gaRun() {
   const args = [];
   const topn = document.getElementById('ga-arg-topn')?.value;
   const gen = document.getElementById('ga-arg-gen')?.value;
-  const src = document.getElementById('ga-arg-source')?.value;
   const funds = document.getElementById('ga-arg-funds')?.value;
   const mode = document.getElementById('ga-arg-mode')?.value || 'weight';
-  if (funds && parseInt(funds) < 30) { appendLog(activeTask || 'factor_mine', '错误: 基金数最少30（IC计算需要）'); return; }
+  const selectedFactors = getSelectedGaFactors();
+  if (funds && parseInt(funds) < 30) { appendLog('factor_mine', '错误: 基金数最少30（IC计算需要）'); if (gaBtn) gaBtn.disabled = false; setStatus('factor_mine', 'idle'); return; }
   if (topn) args.push('--top-n', topn);
   if (gen) args.push('--gen', gen);
-  if (src) args.push('--source', src);
   if (funds) args.push('--max-funds', funds);
+  if (mode !== 'gp' && selectedFactors.length > 0) {
+    args.push('--factors', selectedFactors.join(','));
+    appendLog('factor_mine', `已选 ${selectedFactors.length} 个因子`);
+  }
 
   const taskName = mode === 'gp' ? 'gp_evolve' : 'factor_mine';
   window._pendingTaskName = taskName;
   window._uiTaskName = 'factor_mine';  // GP模式复用factor_mine的UI元素
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ action: 'start', task: taskName, args }));
+  const payload = JSON.stringify({ action: 'start', task: taskName, args });
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(payload);
+  } else {
+    initWs();
+    ws._pendingMsg = payload;
+  }
 }
 
 function handleWsMsg(msg) {
@@ -1647,6 +2164,22 @@ function handleWsMsg(msg) {
       if (dailyBtn) dailyBtn.disabled = false;
     } else if (taskName === 'register') {
       loadFactors();
+    } else if (taskName === 'ic_test') {
+      loadIcTestFactors();
+      loadIcTestResults();
+      const icBtn = document.getElementById('icTestRunBtn');
+      if (icBtn) icBtn.disabled = false;
+      const progressEl = document.getElementById('icTestProgress');
+      if (progressEl) progressEl.textContent = '检验完成';
+    } else if (taskName === 'alphalens') {
+      loadIcResult();
+      loadIcTestFactors();
+    } else if (taskName === 'factor_eval') {
+      loadFactorEvalResults();
+      const evalBtn = document.getElementById('evalRunBtn');
+      if (evalBtn) evalBtn.disabled = false;
+      const prog = document.getElementById('evalProgress');
+      if (prog) prog.textContent = '评价完成';
     }
   }
 
@@ -1654,6 +2187,14 @@ function handleWsMsg(msg) {
     const uiName = (taskName === 'gp_evolve') ? 'factor_mine' : taskName;
     setStatus(uiName || tid, 'error');
     appendLog(uiName || tid, '[ERROR] ' + msg.msg);
+    // 恢复按钮
+    const btnMap = { ic_full: 'icRunBtn', ic_rolling: 'rollingRunBtn', factor_eval: 'evalRunBtn', ic_test: 'icTestRunBtn' };
+    const btnId = btnMap[uiName];
+    if (btnId) { const b = document.getElementById(btnId); if (b) b.disabled = false; }
+    if (uiName === 'factor_eval') {
+      const prog = document.getElementById('evalProgress');
+      if (prog) prog.textContent = '出错: ' + msg.msg;
+    }
   }
 }
 
@@ -1743,7 +2284,8 @@ async function runTask(taskName) {
   }
 
   window._pendingTaskName = taskName;
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ action: 'start', task: taskName, args: args }));
+  const payload = JSON.stringify({ action: 'start', task: taskName, args: args });
+  if (ws && ws.readyState === WebSocket.OPEN) { ws.send(payload); } else { initWs(); ws._pendingMsg = payload; }
 }
 
 async function loadWalkforwardResult() {
@@ -2004,7 +2546,8 @@ function wfRun() {
   if (pool && pool !== 'all') args.push('--pool', pool);
 
   window._pendingTaskName = 'walkforward';
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ action: 'start', task: 'walkforward', args }));
+  const payload = JSON.stringify({ action: 'start', task: 'walkforward', args });
+  if (ws && ws.readyState === WebSocket.OPEN) { ws.send(payload); } else { initWs(); ws._pendingMsg = payload; }
 }
 
 // ── 每日信号独立页面 ────────────────────────────────────────────────────────
@@ -2101,7 +2644,8 @@ function dailyRun() {
   if (fund) args.push('--fund', fund);
 
   window._pendingTaskName = 'daily_signal';
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ action: 'start', task: 'daily_signal', args }));
+  const payload = JSON.stringify({ action: 'start', task: 'daily_signal', args });
+  if (ws && ws.readyState === WebSocket.OPEN) { ws.send(payload); } else { initWs(); ws._pendingMsg = payload; }
 }
 
 // ── 基金深度分析（NAV+买卖点 / 评分 / 持仓 / 分布）───────────────────────────
@@ -2417,7 +2961,8 @@ function icRun() {
   const args = [];
 
   window._pendingTaskName = 'ic_full';
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ action: 'start', task: 'ic_full', args }));
+  const payload = JSON.stringify({ action: 'start', task: 'ic_full', args });
+  if (ws && ws.readyState === WebSocket.OPEN) { ws.send(payload); } else { initWs(); ws._pendingMsg = payload; }
 }
 
 // ── IC 显著性检验 + 因子库同步 ──────────────────────────────────────────────
@@ -2506,6 +3051,8 @@ async function runIcTest() {
   const progressEl = document.getElementById('icTestProgress');
   if (btn) btn.disabled = true;
   if (progressEl) progressEl.textContent = `正在检验 ${factorNames.length} 个因子...`;
+  updateProgress('ic_test', 0);
+  setStatus('ic_test', 'running');
 
   const method = document.getElementById('icTestMethod')?.value || 'newey_west';
   const alpha = parseFloat(document.getElementById('icTestAlpha')?.value || '0.10');
@@ -2519,31 +3066,56 @@ async function runIcTest() {
     const d = await r.json();
     if (!d.ok) {
       if (progressEl) progressEl.textContent = d.error || '检验失败';
+      setStatus('ic_test', 'error');
+      if (btn) btn.disabled = false;
       return;
     }
-    if (progressEl) progressEl.textContent = `完成: ${d.passed} 通过 / ${d.failed} 未通过 (共 ${d.tested})`;
-    renderIcTestResults(d.results);
-    // 同步因子库状态
-    await loadIcTestFactors();
+    // WebSocket 会推送进度，这里只记录 task_id
+    window._icTestTaskId = d.task_id;
+    if (progressEl) progressEl.textContent = '检验已启动，WebSocket 推送进度...';
   } catch (e) {
     if (progressEl) progressEl.textContent = '请求失败: ' + e.message;
+    setStatus('ic_test', 'error');
+    if (btn) btn.disabled = false;
   }
-  if (btn) btn.disabled = false;
 }
 
-function renderIcTestResults(results) {
+async function loadIcTestResults() {
+  try {
+    const [d, icData] = await Promise.all([
+      fetchJson(API + '/api/ic/test_results'),
+      fetchJson(API + '/api/ic?source=all'),
+    ]);
+    const icResults = icData?.results || {};
+    if (d && d.ok && d.results) {
+      renderIcTestResults(d.results, icResults);
+    }
+  } catch (e) { console.error('loadIcTestResults:', e); }
+}
+
+function renderIcTestResults(results, icAllResults) {
   const entries = Object.entries(results).sort((a, b) => (b[1].mean_ic || 0) - (a[1].mean_ic || 0));
   const cntEl = document.getElementById('icTestResultCount');
   if (cntEl) cntEl.textContent = `(${entries.length} 个)`;
+  // 更新表头增加 ICIR / Pearson IC / IC正率
+  const thead = document.querySelector('#icTestResultTable thead tr');
+  if (thead) thead.innerHTML = '<th>因子名</th><th>IC均值</th><th>ICIR</th><th>Pearson IC</th><th>IC正率</th><th>t值</th><th>p值</th><th>adj_p</th><th>FDR</th><th>判定</th>';
   const tbody = document.querySelector('#icTestResultTable tbody');
   if (!tbody) return;
   tbody.innerHTML = entries.map(([name, r]) => {
     const pass = r.verdict === 'pass';
     const verdictColor = pass ? 'var(--green)' : 'var(--red)';
     const verdictText = pass ? 'PASS' : 'FAIL';
+    const ic = icAllResults[name] || {};
+    const icir = ic.spearman_icir ?? r.icir ?? null;
+    const pearsonIc = ic.pearson_ic ?? null;
+    const posPct = ic.spearman_pos_pct ?? r.positive_pct ?? null;
     return `<tr>
-      <td title="${name}">${name.length > 30 ? name.slice(0, 28) + '..' : name}</td>
+      <td title="${name}" class="factor-name-click" data-factor="${name}" style="cursor:pointer;color:var(--accent)">${name.length > 30 ? name.slice(0, 28) + '..' : name}</td>
       <td class="${cls(r.mean_ic)}">${fmt(r.mean_ic)}</td>
+      <td>${fmt(icir, 2)}</td>
+      <td class="${cls(pearsonIc)}">${fmt(pearsonIc)}</td>
+      <td>${pct(posPct)}</td>
       <td>${fmt(r.t_stat, 2)}</td>
       <td>${typeof r.p_value === 'number' ? r.p_value.toFixed(4) : '-'}</td>
       <td>${typeof r.adjusted_p === 'number' ? r.adjusted_p.toFixed(4) : '-'}</td>
@@ -2701,7 +3273,8 @@ function rollingRun() {
   if (win) args.push('--window', win);
   if (fwd) args.push('--forward', fwd);
   window._pendingTaskName = 'ic_rolling';
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ action: 'start', task: 'ic_rolling', args }));
+  const payload = JSON.stringify({ action: 'start', task: 'ic_rolling', args });
+  if (ws && ws.readyState === WebSocket.OPEN) { ws.send(payload); } else { initWs(); ws._pendingMsg = payload; }
 }
 
 // ── 因子缓存管理 ──────────────────────────────────────────────────────────
@@ -2760,10 +3333,20 @@ async function startCacheBuild() {
       body: JSON.stringify({ max_funds: maxFunds, sources })
     });
     const d = await r.json();
-    if (d.ok) { msg.textContent = `完成: ${d.n_factors}因子 ${d.n_dates}截面 ${d.elapsed}`; loadCacheStatus(); }
-    else { msg.textContent = '构建失败: ' + (d.error || '未知错误'); }
-  } catch { msg.textContent = '请求失败'; }
-  btn.disabled = false; btn.textContent = '开始构建';
+    if (!d.ok) { msg.textContent = '构建失败: ' + (d.error || '未知错误'); btn.disabled = false; btn.textContent = '开始构建'; return; }
+    // 轮询进度
+    const poll = setInterval(async () => {
+      try {
+        const p = await fetchJson(API + '/api/factor_cache/build_progress');
+        if (p) { msg.textContent = p.msg || '构建中...'; }
+        if (p && (p.status === 'done' || p.status === 'error')) {
+          clearInterval(poll);
+          btn.disabled = false; btn.textContent = '开始构建';
+          if (p.status === 'done') loadCacheStatus();
+        }
+      } catch { clearInterval(poll); btn.disabled = false; btn.textContent = '开始构建'; }
+    }, 1500);
+  } catch { msg.textContent = '请求失败'; btn.disabled = false; btn.textContent = '开始构建'; }
 }
 
 async function clearCache() {
@@ -2852,26 +3435,538 @@ function drawCompareTrades(tableId, trades) {
   ).join('');
 }
 
+// ── 因子评价（alphalens风格） ───────────────────────────────────────────────
+
+async function loadFactorEvalResults() {
+  try {
+    const d = await fetchJson(API + '/api/ic/eval_results');
+    if (!d || !d.ok || !d.results) return;
+    const mode = d.mode || window._evalMode || 'full';
+    if (mode === 'full' || mode === 'multi_period') {
+      if (d.results) renderMultiPeriodIC(d.results, d.periods || [1,5,20]);
+    }
+    if (mode === 'full' || mode === 'quantile') {
+      if (d.results) renderQuantileReturns(d.results, d.quantiles || 5);
+    }
+    if (mode === 'full' || mode === 'group') {
+      if (d.results) renderGroupIC(d.results, d.groups || []);
+    }
+    const prog = document.getElementById('evalProgress');
+    if (prog) prog.textContent = `${d.n_factors || 0} 因子, 缓存=${d.using_cache}`;
+  } catch (e) { console.error('loadFactorEvalResults:', e); }
+}
+
+async function runFactorEval() {
+  initWs();
+  const mode = document.getElementById('evalMode').value;
+  const periods = document.getElementById('evalPeriods').value;
+  const quantiles = parseInt(document.getElementById('evalQuantiles').value) || 5;
+  const prog = document.getElementById('evalProgress');
+
+  if (!periods) { prog.textContent = '请输入前瞻期'; return; }
+
+  const logEl = document.getElementById('log-factor_eval');
+  if (logEl) { logEl.innerHTML = ''; logEl.style.display = 'none'; }
+  updateProgress('factor_eval', 0);
+  setStatus('factor_eval', 'running');
+
+  // 隐藏所有结果卡片
+  document.getElementById('evalMultiPeriodCard').style.display = 'none';
+  document.getElementById('evalQuantileCard').style.display = 'none';
+  document.getElementById('evalGroupCard').style.display = 'none';
+
+  const btn = document.getElementById('evalRunBtn');
+  if (btn) btn.disabled = true;
+  prog.textContent = '已启动，WebSocket 推送进度...';
+
+  const args = ['--mode', mode, '--periods', periods, '--quantiles', String(quantiles)];
+  window._pendingTaskName = 'factor_eval';
+  window._evalMode = mode;
+  const payload = JSON.stringify({ action: 'start', task: 'factor_eval', args });
+  if (ws && ws.readyState === WebSocket.OPEN) { ws.send(payload); } else { initWs(); ws._pendingMsg = payload; }
+}
+
+async function fetchJson2(url, body) {
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return r.json();
+}
+
+function renderMultiPeriodIC(results, periods) {
+  const card = document.getElementById('evalMultiPeriodCard');
+  card.style.display = '';
+  const tbody = document.querySelector('#evalMpTable tbody');
+  const rows = [];
+
+  for (const [fname, data] of Object.entries(results)) {
+    if (!data) continue;
+    const vals = periods.map(p => data[p] || {});
+    rows.push({
+      name: fname,
+      ics: vals.map(v => v.mean_ic || 0),
+      sigs: vals.map(v => v.significant || ''),
+    });
+  }
+
+  rows.sort((a, b) => Math.abs(b.ics[0]) - Math.abs(a.ics[0]));
+  document.getElementById('evalMpCount').textContent = `(${rows.length})`;
+
+  tbody.innerHTML = rows.map(r =>
+    `<tr><td>${r.name}</td>${r.ics.map((v, i) =>
+      `<td class="${v >= 0 ? 'pos' : 'neg'}">${(v >= 0 ? '+' : '') + v.toFixed(4)}</td>`
+    ).join('')}${r.sigs.map(s =>
+      `<td style="text-align:center">${s ? '<span style="color:#f85149">' + s + '</span>' : '-'}</td>`
+    ).join('')}</tr>`
+  ).join('');
+
+  // 柱状图：每个period一个bar
+  const top = rows.slice(0, 20);
+  updateChart('chart-mp-bar', {
+    tooltip: { trigger: 'axis' },
+    legend: { data: periods.map(p => p + 'D') },
+    xAxis: { type: 'category', data: top.map(r => r.name), axisLabel: { rotate: 45, fontSize: 10 } },
+    yAxis: { type: 'value', name: 'IC' },
+    series: periods.map((p, i) => ({
+      name: p + 'D', type: 'bar',
+      data: top.map(r => r.ics[i] != null ? +r.ics[i].toFixed(4) : 0),
+    })),
+    grid: { left: 60, right: 20, top: 40, bottom: 80 },
+  });
+}
+
+function renderQuantileReturns(results, quantiles) {
+  const card = document.getElementById('evalQuantileCard');
+  card.style.display = '';
+  const tbody = document.querySelector('#evalQrTable tbody');
+  const rows = [];
+
+  for (const [fname, data] of Object.entries(results)) {
+    if (!data || !data.mean_by_quantile) continue;
+    const qr = data.mean_by_quantile;
+    const qVals = [];
+    for (let q = 1; q <= quantiles; q++) qVals.push(qr[q] || 0);
+    rows.push({
+      name: fname,
+      qVals,
+      longShort: data.long_short || 0,
+      monotonicity: data.monotonicity || 0,
+      nPeriods: data.n_periods || 0,
+    });
+  }
+
+  rows.sort((a, b) => Math.abs(b.longShort) - Math.abs(a.longShort));
+  document.getElementById('evalQrCount').textContent = `(${rows.length})`;
+
+  tbody.innerHTML = rows.map(r =>
+    `<tr><td>${r.name}</td>${r.qVals.map(v =>
+      `<td class="${v >= 0 ? 'pos' : 'neg'}">${pct(v)}</td>`
+    ).join('')}<td class="${r.longShort >= 0 ? 'pos' : 'neg'}">${pct(r.longShort)}</td><td>${fmt(r.monotonicity, 2)}</td><td>${r.nPeriods}</td></tr>`
+  ).join('');
+
+  // Top因子分位柱状图
+  const top = rows.slice(0, 10);
+  const qNames = [];
+  for (let q = 1; q <= quantiles; q++) qNames.push('Q' + q);
+  updateChart('chart-qr-bar', {
+    tooltip: { trigger: 'axis' },
+    legend: { data: top.map(r => r.name.slice(0, 20)) },
+    xAxis: { type: 'category', data: qNames },
+    yAxis: { type: 'value', name: '收益率', axisLabel: { formatter: v => (v * 100).toFixed(1) + '%' } },
+    series: top.map(r => ({
+      name: r.name.slice(0, 20), type: 'bar',
+      data: r.qVals.map(v => +v.toFixed(6)),
+    })),
+    grid: { left: 60, right: 20, top: 40, bottom: 30 },
+  });
+
+  // 多空收益分布
+  const lsSorted = [...rows].sort((a, b) => b.longShort - a.longShort).slice(0, 30);
+  updateChart('chart-qr-ls', {
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'category', data: lsSorted.map(r => r.name), axisLabel: { rotate: 45, fontSize: 10 } },
+    yAxis: { type: 'value', name: '多空收益', axisLabel: { formatter: v => (v * 100).toFixed(1) + '%' } },
+    series: [{ type: 'bar', data: lsSorted.map(r => ({ value: +r.longShort.toFixed(6), itemStyle: { color: r.longShort >= 0 ? '#3fb950' : '#f85149' } })) }],
+    grid: { left: 60, right: 20, top: 20, bottom: 80 },
+  });
+}
+
+function renderGroupIC(results, groups) {
+  const card = document.getElementById('evalGroupCard');
+  card.style.display = '';
+  const tbody = document.querySelector('#evalGiTable tbody');
+  const rows = [];
+
+  // 收集所有组名
+  const allGroups = new Set(groups);
+  for (const data of Object.values(results)) {
+    if (data) Object.keys(data).forEach(g => allGroups.add(g));
+  }
+  const gList = [...allGroups].sort();
+
+  for (const [fname, data] of Object.entries(results)) {
+    if (!data) continue;
+    rows.push({ name: fname, groupIcs: gList.map(g => data[g]?.mean_ic || 0) });
+  }
+
+  rows.sort((a, b) => {
+    const amax = Math.max(...a.groupIcs.map(Math.abs));
+    const bmax = Math.max(...b.groupIcs.map(Math.abs));
+    return bmax - amax;
+  });
+  document.getElementById('evalGiCount').textContent = `(${rows.length})`;
+
+  tbody.innerHTML = rows.map(r =>
+    `<tr><td>${r.name}</td><td>${r.groupIcs.map((v, i) =>
+      `<span style="margin-right:8px"><b>${gList[i]}</b>: <span class="${v >= 0 ? 'pos' : 'neg'}">${(v >= 0 ? '+' : '') + v.toFixed(4)}</span></span>`
+    ).join('')}</td></tr>`
+  ).join('');
+
+  // 热力图
+  const hmData = [];
+  const top = rows.slice(0, 30);
+  top.forEach((r, yi) => {
+    r.groupIcs.forEach((v, xi) => {
+      hmData.push([xi, yi, +v.toFixed(4)]);
+    });
+  });
+
+  updateChart('chart-gi-heatmap', {
+    tooltip: { formatter: p => `${top[p.data[1]].name} / ${gList[p.data[0]]}<br>IC: ${p.data[2]}` },
+    xAxis: { type: 'category', data: gList },
+    yAxis: { type: 'category', data: top.map(r => r.name), axisLabel: { fontSize: 10 } },
+    visualMap: { min: -0.1, max: 0.1, calculable: true, orient: 'horizontal', left: 'center', bottom: 0,
+      inRange: { color: ['#f85149', '#161b22', '#3fb950'] } },
+    series: [{ type: 'heatmap', data: hmData, label: { show: true, fontSize: 10, formatter: p => p.data[2].toFixed(3) } }],
+    grid: { left: 120, right: 20, top: 10, bottom: 60 },
+  });
+}
+
+// ── 政策五维雷达图 ─────────────────────────────────────────────────────────
+
+const POLICY_DIMS = [
+  { key: 'policy_fund_scale', label: '资金规模' },
+  { key: 'policy_landing_speed', label: '落地速度' },
+  { key: 'policy_duration', label: '持续时间' },
+  { key: 'policy_certainty', label: '确定性' },
+  { key: 'policy_surprise', label: '意外程度' },
+];
+
+async function loadPolicyRadar() {
+  try {
+    const rangeSel = document.getElementById('radarTrendRange');
+    const days = rangeSel ? parseInt(rangeSel.value) || 90 : 90;
+    const d = await fetchJson(API + '/api/daily_factor_range?start=' + dateOffset(days) + '&end=' + todayStr());
+    if (!d || !d.data) return;
+
+    const items = d.data.filter(it => POLICY_DIMS.some(dim => (it[dim.key] || 0) > 0));
+    if (!items.length) return;
+
+    // 最近有数据的一天做雷达图
+    const latest = items[items.length - 1];
+    drawPolicyRadar(latest);
+    drawPolicyRadarTrend(items);
+  } catch (e) { console.error('loadPolicyRadar:', e); }
+}
+
+function dateOffset(days) {
+  const d = new Date(); d.setDate(d.getDate() - days);
+  return d.toISOString().slice(0, 10);
+}
+function todayStr() { return new Date().toISOString().slice(0, 10); }
+
+function drawPolicyRadar(item) {
+  const dateEl = document.getElementById('policyRadarDate');
+  if (dateEl) dateEl.textContent = item.date || '';
+  // 读当天详细数据（含维度分数）
+  fetchJson(API + '/api/daily_factor/' + item.date).then(detail => {
+    if (!detail) return;
+    const values = POLICY_DIMS.map(dim => detail[dim.key] || 0);
+    updateChart('chartPolicyRadar', {
+      tooltip: {},
+      radar: {
+        indicator: POLICY_DIMS.map(dim => ({ name: dim.label, max: 10 })),
+        shape: 'polygon',
+        axisName: { color: '#c9d1d9' },
+        splitArea: { areaStyle: { color: ['rgba(88,166,255,.05)', 'rgba(88,166,255,.1)'] } },
+        splitLine: { lineStyle: { color: '#30363d' } },
+        axisLine: { lineStyle: { color: '#30363d' } },
+      },
+      series: [{
+        type: 'radar',
+        data: [{
+          value: values,
+          name: '五维评分',
+          areaStyle: { color: 'rgba(88,166,255,.25)' },
+          lineStyle: { color: '#58a6ff' },
+          itemStyle: { color: '#58a6ff' },
+        }],
+        label: { show: true, color: '#c9d1d9', fontSize: 12, formatter: p => p.value },
+      }],
+    });
+  }).catch(e => console.error('drawPolicyRadar:', e));
+}
+
+function drawPolicyRadarTrend(items) {
+  const dates = items.map(it => it.date);
+  updateChart('chartPolicyRadarTrend', {
+    tooltip: { trigger: 'axis' },
+    legend: { data: POLICY_DIMS.map(d => d.label), textStyle: { color: '#8b949e' }, bottom: 0 },
+    xAxis: { type: 'category', data: dates, axisLabel: { color: '#8b949e', fontSize: 10, rotate: 30 } },
+    yAxis: { type: 'value', name: '评分', axisLabel: { color: '#8b949e' } },
+    series: POLICY_DIMS.map((dim, i) => ({
+      name: dim.label, type: 'line', stack: 'total', areaStyle: { opacity: 0.3 },
+      data: items.map(it => it[dim.key] || 0),
+      lineStyle: { width: 1 },
+    })),
+    dataZoom: [DZ_INSIDE],
+    grid: { left: 50, right: 20, top: 20, bottom: 60 },
+  });
+}
+
+document.getElementById('radarTrendRange')?.addEventListener('change', loadPolicyRadar);
+
+// ── 因子详情弹窗 ──────────────────────────────────────────────────────────
+
+async function showFactorDetail(factorName) {
+  const modal = document.getElementById('factorDetailModal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+  document.getElementById('factorDetailTitle').textContent = factorName;
+  document.getElementById('factorDetailMeta').innerHTML = '加载中...';
+  updateChart('chartFactorDetailIc', {});
+
+  try {
+    const d = await fetchJson(API + '/api/ic/detail?factor=' + encodeURIComponent(factorName));
+    if (!d || d.error) {
+      document.getElementById('factorDetailMeta').innerHTML = `<span style="color:var(--red)">${d?.error || '加载失败'}</span>`;
+      return;
+    }
+    document.getElementById('factorDetailMeta').innerHTML = [
+      `<b>来源:</b> ${d.source || '-'}`,
+      `<b>方向:</b> ${d.direction > 0 ? '&#x25B2;' : '&#x25BC;'}`,
+      `<b>ICIR:</b> ${fmt(d.spearman_icir, 2)}`,
+      `<b>Pearson IC:</b> ${fmt(d.pearson_ic)}`,
+      `<b>IC正率:</b> ${pct(d.spearman_pos_pct)}`,
+      `<b>期数:</b> ${d.n_periods || '-'}`,
+    ].join('&nbsp;&nbsp;|&nbsp;&nbsp;');
+
+    // 多方法 IC 对比柱状图
+    const icMethods = d.ic_methods || {};
+    const methodNames = Object.keys(icMethods);
+    if (methodNames.length) {
+      updateChart('chartFactorDetailIc', {
+        tooltip: { trigger: 'axis' },
+        legend: { data: ['IC', 'ICIR'], textStyle: { color: '#8b949e' }, bottom: 0 },
+        xAxis: { type: 'category', data: methodNames, axisLabel: { color: '#8b949e' } },
+        yAxis: { type: 'value', axisLabel: { color: '#8b949e' } },
+        series: [
+          { name: 'IC', type: 'bar', data: methodNames.map(m => ({ value: +(icMethods[m].ic || 0).toFixed(4), itemStyle: { color: '#58a6ff' } })) },
+          { name: 'ICIR', type: 'bar', data: methodNames.map(m => ({ value: +(icMethods[m].icir || 0).toFixed(4), itemStyle: { color: '#3fb950' } })) },
+        ],
+        grid: { left: 50, right: 20, top: 20, bottom: 40 },
+      });
+    }
+  } catch (e) {
+    document.getElementById('factorDetailMeta').innerHTML = `<span style="color:var(--red)">请求失败: ${e.message}</span>`;
+  }
+}
+
+// 事件委托：点击因子名弹出详情
+document.querySelector('#icTestResultTable tbody')?.addEventListener('click', e => {
+  const td = e.target.closest('.factor-name-click');
+  if (td) showFactorDetail(td.dataset.factor);
+});
+document.querySelector('#factorTable tbody')?.addEventListener('click', e => {
+  const td = e.target.closest('td[data-factor]');
+  if (td) showFactorDetail(td.dataset.factor);
+});
+
+// ── 相关性矩阵热力图 ──────────────────────────────────────────────────────
+
+async function loadCorrelationMatrix() {
+  const card = document.getElementById('corrMatrixCard');
+  if (!card) return;
+  card.style.display = '';
+  const infoEl = document.getElementById('corrMatrixInfo');
+  if (infoEl) infoEl.textContent = '加载中...';
+
+  try {
+    const d = await fetchJson(API + '/api/factor/correlation?max_factors=50');
+    if (!d || d.error) {
+      if (infoEl) infoEl.textContent = d?.error || '加载失败';
+      return;
+    }
+    const { factors, matrix } = d;
+    if (infoEl) infoEl.textContent = `(${factors.length} 因子)`;
+
+    const hmData = [];
+    for (let i = 0; i < factors.length; i++) {
+      for (let j = 0; j < factors.length; j++) {
+        const v = matrix[i][j];
+        if (v !== 0 || i === j) hmData.push([j, i, v]);
+      }
+    }
+
+    const shortNames = factors.map(f => f.length > 16 ? f.slice(0, 14) + '..' : f);
+    updateChart('chartCorrMatrix', {
+      tooltip: { formatter: p => `${factors[p.data[1]]} × ${factors[p.data[0]]}<br>相关系数: ${p.data[2]}` },
+      xAxis: { type: 'category', data: shortNames, axisLabel: { rotate: 90, fontSize: 9, color: '#8b949e' } },
+      yAxis: { type: 'category', data: shortNames, axisLabel: { fontSize: 9, color: '#8b949e' } },
+      visualMap: {
+        min: -1, max: 1, calculable: true, orient: 'horizontal', left: 'center', bottom: 0,
+        inRange: { color: ['#f85149', '#161b22', '#3fb950'] },
+        textStyle: { color: '#8b949e' },
+      },
+      series: [{
+        type: 'heatmap', data: hmData,
+        label: { show: factors.length <= 30, fontSize: 8, formatter: p => p.data[2].toFixed(2) },
+        emphasis: { itemStyle: { shadowBlur: 10, shadowColor: 'rgba(0,0,0,0.5)' } },
+      }],
+      grid: { left: 120, right: 20, top: 10, bottom: 120 },
+    });
+  } catch (e) {
+    if (infoEl) infoEl.textContent = '请求失败';
+  }
+}
+
+// ── 因子组合 ──────────────────────────────────────────────────────────────
+
+let combineFactors = {};  // {name: {ic, source}}
+
+async function loadCombineFactors() {
+  const d = await fetchJson(API + '/api/ic?source=all');
+  if (!d) return;
+  const results = d.results || {};
+  combineFactors = {};
+  for (const [name, v] of Object.entries(results)) {
+    combineFactors[name] = {
+      ic: v.spearman_ic || v.mean_ic || 0,
+      source: v.source || '-',
+    };
+  }
+  renderCombineFactorTable();
+}
+
+function renderCombineFactorTable() {
+  const tbody = document.querySelector('#combineFactorTable tbody');
+  if (!tbody) return;
+  const entries = Object.entries(combineFactors).sort((a, b) => Math.abs(b[1].ic) - Math.abs(a[1].ic));
+  tbody.innerHTML = entries.map(([name, f]) => {
+    const checked = window._combineSelected?.has(name) ? 'checked' : '';
+    return `<tr>
+      <td><input type="checkbox" data-cfactor="${name}" ${checked}></td>
+      <td title="${name}">${name.length > 30 ? name.slice(0, 28) + '..' : name}</td>
+      <td class="${cls(f.ic)}">${fmt(f.ic)}</td>
+      <td>${f.source}</td>
+    </tr>`;
+  }).join('');
+}
+
+window._combineSelected = new Set();
+
+document.querySelector('#combineFactorTable tbody')?.addEventListener('change', e => {
+  if (e.target.type !== 'checkbox') return;
+  const name = e.target.dataset.cfactor;
+  if (!name) return;
+  if (e.target.checked) window._combineSelected.add(name); else window._combineSelected.delete(name);
+});
+
+document.getElementById('combineSelectAll')?.addEventListener('change', function () {
+  const boxes = document.querySelectorAll('#combineFactorTable tbody input[type=checkbox]');
+  boxes.forEach(cb => {
+    cb.checked = this.checked;
+    const name = cb.dataset.cfactor;
+    if (name) { if (this.checked) window._combineSelected.add(name); else window._combineSelected.delete(name); }
+  });
+});
+
+function combineSelectDefault() {
+  window._combineSelected = new Set();
+  for (const [name, f] of Object.entries(combineFactors)) {
+    if (Math.abs(f.ic) > 0.03) window._combineSelected.add(name);
+  }
+  renderCombineFactorTable();
+}
+function combineSelectAll() {
+  window._combineSelected = new Set(Object.keys(combineFactors));
+  renderCombineFactorTable();
+}
+function combineClearAll() {
+  window._combineSelected = new Set();
+  renderCombineFactorTable();
+}
+
+async function runCombine() {
+  const names = [...window._combineSelected];
+  if (names.length < 2) {
+    document.getElementById('combineStatus').textContent = '请至少选择2个因子';
+    return;
+  }
+  const btn = document.getElementById('combineBtn');
+  const statusEl = document.getElementById('combineStatus');
+  if (btn) btn.disabled = true;
+  if (statusEl) statusEl.textContent = '计算中...';
+
+  const method = document.getElementById('combineMethod')?.value || 'equal';
+  try {
+    const d = await fetchJson2(API + '/api/factor/combine', { factor_names: names, method });
+    if (!d || !d.ok) {
+      if (statusEl) statusEl.textContent = d.error || '组合失败';
+      if (btn) btn.disabled = false;
+      return;
+    }
+    if (statusEl) statusEl.textContent = `${d.method} | ${d.factors.length} 因子 | ${d.n_periods} 期`;
+    renderCombineResult(d);
+  } catch (e) {
+    if (statusEl) statusEl.textContent = '请求失败: ' + e.message;
+  }
+  if (btn) btn.disabled = false;
+}
+
+function renderCombineResult(d) {
+  const resultDiv = document.getElementById('combineResult');
+  if (resultDiv) resultDiv.style.display = '';
+
+  const kpiEl = document.getElementById('combineKpi');
+  if (kpiEl) {
+    kpiEl.innerHTML = [
+      { label: '组合IC', value: fmt(d.mean_ic), cls: cls(d.mean_ic) },
+      { label: 'ICIR', value: fmt(d.icir, 2) },
+      { label: 'IC正率', value: pct(d.positive_pct) },
+      { label: '年化收益', value: pct(d.annual_return), cls: cls(d.annual_return) },
+      { label: '最大回撤', value: pct(d.max_drawdown), cls: 'neg' },
+    ].map(k => `<div class="kpi-item"><div class="label">${k.label}</div><div class="value ${k.cls || ''}">${k.value}</div></div>`).join('');
+  }
+
+  // 组合IC序列图
+  const ics = d.combo_ic_series || [];
+  if (ics.length) {
+    updateChart('chartCombineIc', {
+      tooltip: { trigger: 'axis' },
+      xAxis: { type: 'category', data: ics.map((_, i) => i + 1), axisLabel: { color: '#8b949e' } },
+      yAxis: { type: 'value', name: 'IC', axisLabel: { color: '#8b949e' } },
+      series: [
+        { type: 'bar', data: ics.map(v => ({ value: +v.toFixed(4), itemStyle: { color: v >= 0 ? '#3fb950' : '#f85149' } })) },
+        { type: 'line', data: ics.map(() => d.mean_ic), lineStyle: { color: '#d29922', type: 'dashed' }, symbol: 'none', name: '均值' },
+      ],
+      grid: { left: 50, right: 20, top: 20, bottom: 30 },
+    });
+  }
+}
+
 // ── 启动 ────────────────────────────────────────────────────────────────────
 
 loadOverview();
+loadBacktestFactors();
 loadFactors();
 loadNavList();
-loadFactorSources();
-loadPolicy();
-loadHeatmap();
-loadEvents();
-loadLlmScores();
-loadCorrelation();
-loadGaResult();
-loadWfResult();
-loadDailyResult();
 loadIcResult();
 loadIcTestFactors();
-loadRollingResult();
-loadEngineFundList();
 loadCacheStatus();
 initWs();
+// 其余 tab 首次打开时懒加载（见 _tabLoaders）
 
-// 策略对比按钮 — 显式绑定（保险，防止 inline onclick 因缓存/失效）
-document.getElementById('btnCompareRun')?.addEventListener('click', runCompare);
+// ponytail: onclick="runCompare()" already in HTML, removed duplicate addEventListener

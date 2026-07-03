@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QDII 因子仪表盘</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+<!-- KaTeX: 国内CDN + 自动fallback -->
+<link rel="stylesheet" href="https://cdn.bootcdn.net/ajax/libs/KaTeX/0.16.11/katex.min.css" id="katex-css-link">
+<script src="https://cdn.bootcdn.net/ajax/libs/KaTeX/0.16.11/katex.min.js"
+  onerror="this.onerror=null;var s=document.createElement('script');s.src='https://lib.baomitu.com/KaTeX/0.16.11/katex.min.js';document.head.appendChild(s)"></script>
+<style>
+  :root {
+    --bg: #0d1117; --card: #161b22; --border: #30363d;
+    --text: #c9d1d9; --text2: #8b949e; --accent: #58a6ff;
+    --green: #3fb950; --red: #f85149; --yellow: #d29922;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, 'Segoe UI', sans-serif; }
+  .header { padding: 16px 24px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 16px; }
+  .header h1 { font-size: 18px; font-weight: 600; }
+  .tabs { display: flex; gap: 4px; }
+  .tab { padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--text2); }
+  .tab.active { background: var(--accent); color: #fff; }
+  .tab:hover { background: var(--border); }
+  .content { padding: 20px 24px; }
+  .grid { display: grid; gap: 16px; }
+  .grid-2 { grid-template-columns: 1fr 1fr; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+  .card h3 { font-size: 14px; color: var(--accent); margin-bottom: 12px; }
+  .chart { width: 100%; height: 420px; }
+  .chart-lg { width: 100%; height: 560px; }
+  .chart-xl { width: 100%; height: 700px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; padding: 8px; color: var(--text2); border-bottom: 1px solid var(--border); }
+  td { padding: 8px; border-bottom: 1px solid var(--border); }
+  .pos { color: var(--green); } .neg { color: var(--red); }
+  .kpi { display: flex; gap: 16px; margin-bottom: 16px; }
+  .kpi-item { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px 20px; flex: 1; }
+  .kpi-item .label { font-size: 12px; color: var(--text2); margin-bottom: 4px; }
+  .kpi-item .value { font-size: 24px; font-weight: 700; }
+  select, .search-input { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 13px; }
+  .search-wrap { position: relative; display: inline-block; }
+  .search-input { width: 320px; outline: none; }
+  .search-input:focus { border-color: var(--accent); }
+  .search-dropdown { position: absolute; top: 100%; left: 0; min-width: 320px; max-width: 520px; max-height: 300px; overflow-y: auto; background: var(--card); border: 1px solid var(--border); border-radius: 0 0 6px 6px; z-index: 100; display: none; }
+  .search-dropdown.show { display: block; }
+  .search-dropdown .opt { padding: 6px 10px; cursor: pointer; font-size: 13px; }
+  .search-dropdown .opt:hover, .search-dropdown .opt.hl { background: var(--border); }
+  .search-dropdown .opt .match { color: var(--accent); font-weight: 600; }
+  .section { display: none; } .section.active { display: block; }
+  /* 策略引擎 */
+  .task-card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 12px; }
+  .task-header { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+  .task-header h4 { font-size: 14px; color: var(--accent); flex: 1; }
+  .task-desc { font-size: 12px; color: var(--text2); margin-bottom: 8px; }
+  .task-args { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; }
+  .task-args input, .task-args select { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; font-size: 12px; width: 120px; }
+  .btn { padding: 6px 16px; border-radius: 6px; border: none; cursor: pointer; font-size: 13px; font-weight: 500; }
+  .btn-sm { font-size: 11px; padding: 2px 8px; }
+  .btn-warn { background: var(--yellow); color: #000; }
+  .btn-warn:hover { opacity: 0.85; }
+  .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 999; display: flex; align-items: center; justify-content: center; }
+  .modal-box { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 20px; min-width: 340px; max-width: 440px; }
+  .modal-box h4 { margin-bottom: 12px; }
+  .modal-box label { font-size: 13px; display: flex; align-items: center; gap: 6px; margin-bottom: 4px; cursor: pointer; }
+  .modal-box input[type="number"] { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; font-size: 13px; width: 80px; }
+  .modal-actions { margin-top: 14px; display: flex; gap: 8px; justify-content: flex-end; }
+  .btn-run { background: var(--accent); color: #fff; }
+  .btn-run:hover { opacity: 0.85; }
+  .btn-run:disabled { opacity: 0.4; cursor: not-allowed; }
+  .status-badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; }
+  .status-pending { background: var(--border); color: var(--text2); }
+  .status-running { background: rgba(88,166,255,.15); color: var(--accent); }
+  .status-done { background: rgba(63,185,80,.15); color: var(--green); }
+  .status-error { background: rgba(248,81,73,.15); color: var(--red); }
+  .progress-bar { height: 4px; background: var(--border); border-radius: 2px; margin: 8px 0; overflow: hidden; }
+  .progress-fill { height: 100%; background: var(--accent); border-radius: 2px; transition: width 0.3s; width: 0%; }
+  .log-terminal { background: #000; color: #3fb950; font-family: 'Cascadia Code', 'Consolas', monospace; font-size: 11px;
+    padding: 10px; border-radius: 6px; max-height: 280px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; line-height: 1.5; }
+  .log-terminal .log-line { display: block; }
+  .task-result { margin-top: 8px; }
+  .task-result .chart { height: 300px; }
+  /* KaTeX 暗色适配 — !important 压过 CDN 默认黑色 */
+  .katex, .katex * { color: #e6edf3 !important; }
+  .katex .mop, .katex .mop * { color: #58a6ff !important; }
+  .katex .text, .katex .text * { color: #3fb950 !important; }
+  .katex .katex-error { color: #f85149 !important; }
+  .katex .katex-html { overflow-x: auto; overflow-y: hidden; }
+  /* GP compact list */
+  .gp-compact-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .gp-compact-tbl th { text-align: left; padding: 6px 8px; color: var(--text2); border-bottom: 1px solid var(--border); font-size: 12px; }
+  .gp-compact-tbl td { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .gp-compact-tbl .gp-idx { color: var(--text2); font-size: 12px; width: 30px; text-align: center; }
+  .gp-compact-tbl .gp-formula { font-size: 14px; line-height: 1.6; overflow-x: auto; max-width: 420px; }
+  .gp-compact-tbl .gp-ic { font-weight: 600; white-space: nowrap; }
+  .gp-compact-tbl .gp-meta { color: var(--text2); font-size: 12px; white-space: nowrap; }
+  .gp-compact-tbl .gp-actions { white-space: nowrap; }
+  .gp-compact-tbl .btn-gp-ic { font-size: 11px; padding: 2px 8px; }
+  .gp-compact-tbl .btn-gp-reg { font-size: 11px; padding: 2px 8px; }
+  .gp-ic-status { font-size: 13px; margin-left: 4px; position: relative; }
+  .gp-ic-status .gp-ic-tip { display: none; position: absolute; bottom: 100%; left: 0; background: var(--card); border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; font-size: 11px; white-space: nowrap; z-index: 10; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+  .gp-ic-status:hover .gp-ic-tip { display: block; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>QDII 因子仪表盘</h1>
+  <div class="tabs">
+    <div class="tab active" data-tab="overview">总览</div>
+    <div class="tab" data-tab="factors">因子库</div>
+    <div class="tab" data-tab="nav">NAV 曲线</div>
+    <div class="tab" data-tab="backtest">回测</div>
+    <div class="tab" data-tab="policy">政策因子</div>
+    <div class="tab" data-tab="ga">GA 因子挖掘</div>
+    <div class="tab" data-tab="wf">Walk-Forward</div>
+    <div class="tab" data-tab="ic">IC 测试</div>
+    <div class="tab" data-tab="daily">每日信号</div>
+    <div class="tab" data-tab="rolling">滚动 IC</div>
+    <div class="tab" data-tab="engine">策略引擎</div>
+    <div class="tab" data-tab="eval">因子评价</div>
+    <div class="tab" data-tab="compare">策略对比</div>
+  </div>
+</div>
+
+<div class="content">
+  <!-- 总览 -->
+  <div class="section active" id="sec-overview">
+    <div class="kpi" id="kpiRow"></div>
+    <div class="grid grid-2">
+      <div class="card"><h3>因子 IC Top 20</h3><div class="chart" id="chartIcTop"></div></div>
+      <div class="card"><h3>IC 分布</h3><div class="chart" id="chartIcDist"></div></div>
+    </div>
+  </div>
+
+  <!-- 因子库 -->
+  <div class="section" id="sec-factors">
+    <div class="card">
+      <h3 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">因子注册表 <span id="factorCount" style="color:var(--text2)"></span> <button class="btn" id="factor-batch-test" onclick="factorBatchTest()" style="font-size:12px;padding:2px 10px">一键检测</button> <span id="factor-batch-progress" style="color:var(--text2);font-size:12px"></span> <span id="cacheStatus" style="color:var(--text2);font-size:12px;margin-left:8px"></span> <button class="btn btn-sm" onclick="openCacheModal()" style="font-size:11px;padding:2px 8px">更新缓存</button> <button class="btn btn-sm btn-warn" onclick="clearCache()" style="font-size:11px;padding:2px 8px">清空缓存</button> <button class="btn btn-sm" onclick="loadCorrelationMatrix()" style="font-size:11px;padding:2px 8px;background:var(--border);color:var(--text)">相关性矩阵</button></h3>
+      <div style="margin-bottom:12px">
+        <label for="factorSource" style="font-size:12px;color:#8b949e;margin-right:4px">数据源</label><select id="factorSource"><option value="all">全部来源</option></select>
+        <label for="factorSort" style="font-size:12px;color:#8b949e;margin-right:4px">排序</label><select id="factorSort"><option value="ic">按 |IC|</option><option value="icir">按 |ICIR|</option></select>
+      </div>
+      <div style="max-height:600px;overflow:auto"><table id="factorTable"><thead><tr>
+        <th>因子</th><th>来源</th><th>类别</th><th>计算</th><th>IC</th><th>ICIR</th><th>正IC%</th><th>方向</th>
+      </tr></thead><tbody></tbody></table></div>
+    </div>
+    <!-- 相关性矩阵 -->
+    <div class="card" id="corrMatrixCard" style="display:none;margin-top:16px">
+      <h3>因子相关性矩阵 <span id="corrMatrixInfo" style="color:var(--text2);font-size:12px;margin-left:8px"></span>
+        <button class="btn btn-sm" onclick="document.getElementById('corrMatrixCard').style.display='none'" style="margin-left:8px;font-size:11px">关闭</button>
+      </h3>
+      <div class="chart-xl" id="chartCorrMatrix"></div>
+    </div>
+    <!-- 组合功能 -->
+    <div class="card" style="margin-top:16px">
+      <h3>因子组合</h3>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+        <button class="btn btn-sm" onclick="combineSelectDefault()" style="font-size:11px;background:var(--border);color:var(--text)">默认选|IC|&gt;0.03</button>
+        <button class="btn btn-sm" onclick="combineSelectAll()" style="font-size:11px;background:var(--border);color:var(--text)">全选</button>
+        <button class="btn btn-sm" onclick="combineClearAll()" style="font-size:11px;background:var(--border);color:var(--text)">清空</button>
+        <select id="combineMethod" style="font-size:12px">
+          <option value="equal">等权</option><option value="ic">IC加权</option><option value="cvxpy">CVXPY优化</option>
+        </select>
+        <button class="btn btn-run" id="combineBtn" onclick="runCombine()">运行组合</button>
+        <span id="combineStatus" style="color:var(--text2);font-size:12px"></span>
+      </div>
+      <div style="max-height:300px;overflow:auto;border:1px solid var(--border);border-radius:4px">
+        <table id="combineFactorTable"><thead><tr>
+          <th style="width:28px"><input type="checkbox" id="combineSelectAll" title="全选/取消"></th>
+          <th>因子</th><th>IC</th><th>来源</th>
+        </tr></thead><tbody></tbody></table>
+      </div>
+      <div id="combineResult" style="display:none;margin-top:12px">
+        <div class="kpi" id="combineKpi"></div>
+        <div class="card"><h3>组合IC序列</h3><div class="chart" id="chartCombineIc"></div></div>
+      </div>
+    </div>
+    <!-- 因子详情弹窗 -->
+    <div class="modal-overlay" id="factorDetailModal" style="display:none" onclick="if(event.target===this)this.style.display='none'">
+      <div class="modal-box" style="min-width:600px;max-width:800px">
+        <h4 id="factorDetailTitle">因子详情</h4>
+        <div id="factorDetailMeta" style="margin-bottom:12px;font-size:13px;color:var(--text2)"></div>
+        <div class="chart" id="chartFactorDetailIc" style="height:300px"></div>
+        <div class="modal-actions"><button class="btn" onclick="document.getElementById('factorDetailModal').style.display='none'">关闭</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- NAV -->
+  <div class="section" id="sec-nav">
+    <div class="card">
+      <h3>基金净值曲线
+        <span class="search-wrap" style="margin-left:12px">
+          <input class="search-input" id="navSearch" placeholder="输入基金代码..." autocomplete="off">
+          <div class="search-dropdown" id="navDropdown"></div>
+        </span>
+        <span id="navCodeLabel" style="color:var(--text2);margin-left:8px;font-size:12px"></span>
+        <label for="navDays" style="font-size:12px;color:#8b949e;margin-right:4px;margin-left:12px">天数</label><select id="navDays" style="margin-left:4px">
+          <option value="90">三月</option><option value="180">半年</option>
+          <option value="365" selected>一年</option><option value="730">两年</option>
+          <option value="1825">五年</option>
+        </select>
+      </h3>
+      <div class="chart-lg" id="chartNav"></div>
+    </div>
+    <div class="grid grid-2" style="margin-top:16px">
+      <div class="card"><h3>滚动30日收益率</h3><div class="chart" id="chartNavDist"></div></div>
+      <div class="card"><h3>回撤曲线</h3><div class="chart" id="chartDrawdown"></div></div>
+    </div>
+  </div>
+
+  <!-- 回测 -->
+  <div class="section" id="sec-backtest">
+    <div class="card" style="margin-bottom:16px">
+      <h3>单基金回测</h3>
+      <div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin-bottom:12px">
+        <div><label style="font-size:12px;color:var(--text2);display:block">基金代码</label><input id="bt-fund" class="search-input" style="width:140px" placeholder="如 050025" value="050025"></div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">开始日期</label><input id="bt-start" class="search-input" style="width:120px" value="2025-01-01"></div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">结束日期</label><input id="bt-end" class="search-input" style="width:120px" value="2026-06-30"></div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">策略</label>
+          <select id="bt-strategy"><option value="factor">因子驱动</option><option value="score">评分驱动(做T)</option></select>
+        </div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">初始资金</label><input id="bt-cash" class="search-input" style="width:100px" value="100000"></div>
+        <button class="btn btn-run" id="btRunBtn" onclick="runBacktest()">运行回测</button>
+        <span id="bt-status" style="font-size:12px;color:var(--text2)"></span>
+      </div>
+      <!-- 因子选择器（仅因子驱动策略显示） -->
+      <div id="btFactorPanel" style="margin-top:12px">
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
+          <input id="btFactorSearch" class="search-input" style="width:200px" placeholder="搜索因子..." oninput="filterBtFactors()">
+          <select id="btFactorSource" onchange="filterBtFactors()" style="font-size:12px"><option value="">全部来源</option></select>
+          <button class="btn btn-sm" onclick="setBtEqualWeight()" style="font-size:11px;background:var(--border);color:var(--text)">等权</button>
+          <button class="btn btn-sm" onclick="selectBtAllFactors()" style="font-size:11px;background:var(--border);color:var(--text)">全选</button>
+          <button class="btn btn-sm" onclick="clearBtFactors()" style="font-size:11px;background:var(--border);color:var(--text)">清空</button>
+          <span id="btFactorCount" style="font-size:11px;color:var(--text2)"></span>
+        </div>
+        <div id="btFactorList" style="max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:4px"></div>
+      </div>
+    </div>
+    <div class="kpi" id="btKpi"></div>
+    <div class="card" style="margin-bottom:16px"><h3>NAV 曲线</h3><div class="chart-lg" id="chartBtNav"></div></div>
+    <div class="card"><h3>交易记录 <span id="btTradeCount" style="color:var(--text2)"></span></h3>
+      <div style="max-height:400px;overflow:auto"><table id="btTrades"><thead><tr>
+        <th>日期</th><th>操作</th><th>金额</th><th>NAV</th><th>原因</th>
+      </tr></thead><tbody></tbody></table></div>
+    </div>
+  </div>
+
+  <!-- 政策因子 -->
+  <div class="section" id="sec-policy">
+    <!-- 五维雷达图 + 趋势 -->
+    <div class="grid grid-2" style="margin-bottom:16px">
+      <div class="card">
+        <h3>政策五维评分 <span id="policyRadarDate" style="color:var(--text2);font-size:12px;margin-left:8px"></span></h3>
+        <div class="chart" id="chartPolicyRadar"></div>
+      </div>
+      <div class="card">
+        <h3>五维趋势
+          <label for="radarTrendRange" style="font-size:12px;color:#8b949e;margin-right:4px;margin-left:12px">范围</label>
+          <select id="radarTrendRange" style="margin-left:4px">
+            <option value="30">近1月</option><option value="90" selected>近3月</option><option value="180">近半年</option>
+          </select>
+        </h3>
+        <div class="chart" id="chartPolicyRadarTrend"></div>
+      </div>
+    </div>
+    <div id="eventsRow">
+    <!-- 热力图 全宽 -->
+    <div class="card" style="margin-top:16px">
+      <h3>政策信号热力图
+        <label for="heatmapRange" style="font-size:12px;color:#8b949e;margin-right:4px;margin-left:12px">范围</label><select id="heatmapRange" style="margin-left:4px">
+          <option value="90">近3月</option><option value="180" selected>近半年</option><option value="365">近一年</option><option value="730">近两年</option><option value="1095">近三年</option><option value="1825">近五年</option><option value="3650">全部</option>
+        </select>
+      </h3>
+      <div class="chart-xl" id="chartHeatmap"></div>
+    </div>
+    <!-- 事件 + 覆盖密度 并排 -->
+    <div class="grid grid-2" style="margin-top:16px">
+      <div class="card">
+        <h3>政策事件时间线
+          <label for="eventsRange" style="font-size:12px;color:#8b949e;margin-right:4px;margin-left:12px">范围</label><select id="eventsRange" style="margin-left:4px">
+            <option value="90">近3月</option><option value="180" selected>近半年</option><option value="365">近一年</option><option value="730">近两年</option><option value="1095">近三年</option><option value="1825">近五年</option><option value="3650">全部</option>
+          </select>
+        </h3>
+        <div class="chart-lg" id="chartEvents"></div>
+      </div>
+      <div class="card">
+        <h3>研报覆盖密度
+          <label for="reportCountRange" style="font-size:12px;color:#8b949e;margin-right:4px;margin-left:12px">范围</label><select id="reportCountRange" style="margin-left:4px">
+            <option value="90">近3月</option><option value="180" selected>近半年</option><option value="365">近一年</option><option value="730">近两年</option><option value="1095">近三年</option><option value="1825">近五年</option><option value="3650">全部</option>
+          </select>
+        </h3>
+        <div class="chart-lg" id="chartReportCount"></div>
+      </div>
+    </div>
+    <!-- 行业收益对比（点击热力图后显示） -->
+    <div class="card" id="sectorAnalysisCard" style="display:none;margin-top:16px">
+      <h3><span id="sectorAnalysisTitle">行业收益对比</span>
+        <button class="btn btn-sm" onclick="closeSectorAnalysis()" style="margin-left:8px;font-size:11px">关闭</button>
+      </h3>
+      <div id="chartSectorAnalysis" style="width:100%;height:480px"></div>
+    </div>
+    </div>
+    <div class="grid grid-2" style="margin-top:16px">
+      <div class="card">
+        <h3>LLM评分分布
+          <label for="llmRange" style="font-size:12px;color:#8b949e;margin-right:4px;margin-left:12px">范围</label><select id="llmRange" style="margin-left:4px">
+            <option value="30">近1月</option><option value="90" selected>近3月</option><option value="180">近半年</option>
+          </select>
+        </h3>
+        <div class="chart" id="chartLlmScores"></div>
+      </div>
+      <div class="card">
+        <h3>信号与NAV关联
+          <span class="search-wrap" style="margin-left:12px">
+            <input class="search-input" id="corrNavSearch" placeholder="基金代码（空=全部均值）" autocomplete="off" style="width:200px">
+            <div class="search-dropdown" id="corrNavDropdown"></div>
+          </span>
+          <span id="corrLabel" style="color:var(--text2);margin-left:8px;font-size:12px"></span>
+        </h3>
+        <div class="chart" id="chartCorrelation"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- GA 因子挖掘 -->
+  <div class="section" id="sec-ga">
+    <div class="kpi" id="gaKpi"></div>
+    <!-- 结果输出窗口 -->
+    <div class="card" style="margin-bottom:16px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h3>结果输出</h3>
+        <button class="btn" onclick="copyGaResult()" style="font-size:12px;padding:4px 12px">复制结果</button>
+      </div>
+      <pre id="ga-result-output" style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:12px;font-size:13px;max-height:300px;overflow:auto;white-space:pre-wrap;word-break:break-all;color:var(--text)">等待运行...</pre>
+    </div>
+    <div class="grid grid-2">
+      <!-- 左：控制面板 -->
+      <div class="card">
+        <h3>GA 运行</h3>
+        <div class="task-args" style="flex-wrap:wrap">
+          <input id="ga-arg-topn" placeholder="top-n (默认15)" title="取前N个因子" style="width:100px">
+          <input id="ga-arg-gen" placeholder="代数 (默认40)" title="GA迭代代数" style="width:100px">
+          <input id="ga-arg-funds" placeholder="基金数 (默认200,最少30)" title="最大基金数量,最少30" style="width:130px">
+          <div id="ga-factor-selector" style="position:relative;display:inline-block">
+            <button class="btn" id="ga-factor-btn" onclick="toggleGaFactorPanel()" style="font-size:12px;padding:3px 10px;min-width:120px;text-align:left">
+              全部因子 <span id="ga-factor-count" style="color:var(--text2)"></span>
+            </button>
+            <div id="ga-factor-panel" style="display:none;position:absolute;top:100%;left:0;z-index:100;background:var(--card);border:1px solid var(--border);border-radius:6px;padding:8px;min-width:320px;max-height:360px;overflow-y:auto;box-shadow:0 4px 12px rgba(0,0,0,0.3)">
+              <div style="display:flex;justify-content:space-between;margin-bottom:6px;gap:4px">
+                <button class="btn" onclick="gaFactorSelectAll()" style="font-size:11px;padding:1px 6px">全选</button>
+                <button class="btn" onclick="gaFactorSelectNone()" style="font-size:11px;padding:1px 6px">清空</button>
+                <button class="btn" onclick="gaFactorSelectPassed()" style="font-size:11px;padding:1px 6px">仅IC通过</button>
+                <input id="ga-factor-search" placeholder="搜索..." oninput="gaFactorSearch(this.value)" style="flex:1;font-size:11px;padding:1px 4px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:3px">
+              </div>
+              <div id="ga-factor-groups"></div>
+            </div>
+          </div>
+          <select id="ga-arg-mode" title="挖掘模式">
+            <option value="weight">权重GA</option>
+            <option value="gp">GP进化</option>
+          </select>
+          <button class="btn btn-run" id="gaRunBtn" onclick="gaRun()">运行</button>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" id="pb-factor_mine"></div></div>
+        <div class="log-terminal" id="log-factor_mine" style="display:none;max-height:200px"></div>
+      </div>
+      <!-- 右：选中因子表格 -->
+      <div class="card">
+        <h3>选中因子 <span id="gaFactorCount" style="color:var(--text2)"></span></h3>
+        <div style="max-height:320px;overflow:auto">
+          <table id="gaFactorTable"><thead><tr>
+            <th>因子</th><th>权重</th><th>IC</th><th>来源</th>
+          </tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </div>
+    <!-- 三图 -->
+    <div class="grid grid-2" style="margin-top:16px">
+      <div class="card"><h3>Fitness 进化</h3><div class="chart" id="chart-ga-fitness"></div></div>
+      <div class="card"><h3>因子权重</h3><div class="chart" id="chart-ga-weights"></div></div>
+    </div>
+    <div class="card" style="margin-top:16px"><h3>Walk-Forward OOS IC</h3><div class="chart" id="chart-ga-oos"></div></div>
+    <!-- 历史结果明细 -->
+    <div class="card" style="margin-top:16px"><h3>窗口明细</h3>
+      <div style="max-height:300px;overflow:auto">
+        <table id="gaWindowTable"><thead><tr>
+          <th>#</th><th>训练</th><th>测试</th><th>OOS IC</th><th>Fitness</th>
+        </tr></thead><tbody></tbody></table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Walk-Forward 回测 -->
+  <div class="section" id="sec-wf">
+    <div class="kpi" id="wfKpi2"></div>
+    <div class="grid grid-2">
+      <!-- 左：控制面板 -->
+      <div class="card">
+        <h3>Walk-Forward 运行</h3>
+        <div class="task-args" style="flex-wrap:wrap">
+          <input id="wf-arg-train" placeholder="训练月 (默认12)" title="训练窗口月数" style="width:100px">
+          <input id="wf-arg-test" placeholder="测试月 (默认3)" title="测试窗口月数" style="width:100px">
+          <input id="wf-arg-top" placeholder="Top-K (默认10)" title="选基数量" style="width:100px">
+          <select id="wf-arg-scheme" title="权重方案">
+            <option value="all">全部方案</option>
+            <option value="equal">equal</option>
+            <option value="ic">ic</option>
+            <option value="icir">icir</option>
+            <option value="dynamic">dynamic</option>
+          </select>
+          <select id="wf-arg-pool" title="基金池">
+            <option value="all">全部基金</option>
+            <option value="qdii">QDII</option>
+            <option value="a_share">A股</option>
+          </select>
+          <button class="btn btn-run" id="wfRunBtn" onclick="wfRun()">运行</button>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" id="pb-wf"></div></div>
+        <div class="log-terminal" id="log-wf" style="display:none;max-height:200px"></div>
+      </div>
+      <!-- 右：方案对比表 -->
+      <div class="card">
+        <h3>方案对比 <span id="wfSchemeCount" style="color:var(--text2)"></span></h3>
+        <div style="max-height:320px;overflow:auto">
+          <table id="wfSchemeTable"><thead><tr>
+            <th>方案</th><th>年化</th><th>Sharpe</th><th>回撤</th><th>胜率</th><th>Alpha</th>
+          </tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </div>
+    <!-- 权益曲线 -->
+    <div class="card" style="margin-top:16px"><h3>累计收益曲线</h3><div class="chart" id="chart-wf-equity2"></div></div>
+    <!-- 逐期柱状图 -->
+    <div class="card" style="margin-top:16px"><h3>逐期收益</h3><div class="chart" id="chart-wf-periods"></div></div>
+    <!-- 周期明细 -->
+    <div class="card" style="margin-top:16px"><h3>周期明细</h3>
+      <div style="max-height:300px;overflow:auto">
+        <table id="wfPeriodTable"><thead><tr>
+          <th>#</th><th>训练期</th><th>测试期</th><th>基准收益</th><th>基金数</th>
+        </tr></thead><tbody></tbody></table>
+      </div>
+    </div>
+    <!-- 窗口稳定性热力图 -->
+    <div class="card" style="margin-top:16px"><h3>窗口稳定性热力图</h3><div class="chart" id="chart-wf-heatmap"></div></div>
+    <!-- 每窗口策略 vs 基准 -->
+    <div class="card" style="margin-top:16px"><h3>每窗口策略 vs 基准收益</h3><div class="chart" id="chart-wf-window-cmp"></div></div>
+  </div>
+
+  <!-- IC 测试 -->
+  <div class="section" id="sec-ic">
+    <div class="kpi" id="icKpi"></div>
+    <div class="grid grid-2">
+      <!-- 左：参数面板 -->
+      <div class="card">
+        <h3>IC 全量测试</h3>
+        <div class="task-args" style="flex-wrap:wrap">
+          <select id="ic-arg-source" title="因子来源">
+            <option value="all">全部来源</option>
+            <option value="nav">nav</option>
+            <option value="tsfresh">tsfresh</option>
+          </select>
+          <button class="btn btn-run" id="icRunBtn" onclick="icRun()">运行</button>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" id="pb-ic_full"></div></div>
+        <div class="log-terminal" id="log-ic_full" style="display:none;max-height:200px"></div>
+      </div>
+      <!-- 右：IC 排行表格 -->
+      <div class="card">
+        <h3>IC 排行 <span id="icFactorCount" style="color:var(--text2)"></span></h3>
+        <div style="max-height:400px;overflow:auto">
+          <table id="icRankTable"><thead><tr>
+            <th data-sort="name" style="cursor:pointer">因子名</th>
+            <th data-sort="ic" style="cursor:pointer">IC ▼</th>
+            <th data-sort="icir" style="cursor:pointer">ICIR</th>
+            <th data-sort="positive_pct" style="cursor:pointer">正IC占比</th>
+            <th>方向</th>
+            <th>来源</th>
+          </tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </div>
+    <!-- 图表 -->
+    <div class="card" style="margin-top:16px"><h3>IC Top 20</h3><div class="chart" id="chart-ic-top"></div></div>
+    <div class="card" style="margin-top:16px"><h3>IC 分布</h3><div class="chart" id="chart-ic-dist"></div></div>
+
+    <!-- IC 显著性检验 + 因子库同步 -->
+    <div class="grid grid-2" style="margin-top:16px">
+      <div class="card">
+        <h3>IC 显著性检验 <span id="icTestStatusCounts" style="color:var(--text2);font-size:12px;margin-left:8px"></span></h3>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+          <input id="icTestSearch" class="search-input" placeholder="搜索因子名..." autocomplete="off" style="flex:1;min-width:160px;width:auto;font-size:12px">
+          <select id="icTestSourceFilter" style="font-size:12px">
+            <option value="all">全部来源</option>
+          </select>
+          <select id="icTestStatusFilter" style="font-size:12px">
+            <option value="all">全部状态</option>
+            <option value="untested">未测试</option>
+            <option value="pass">通过</option>
+            <option value="fail">未通过</option>
+          </select>
+        </div>
+        <div style="max-height:260px;overflow:auto;border:1px solid var(--border);border-radius:4px">
+          <table id="icTestFactorTable"><thead><tr>
+            <th style="width:28px"><input type="checkbox" id="icTestSelectAll" title="全选/取消"></th>
+            <th>因子名</th><th>来源</th><th>状态</th>
+          </tr></thead><tbody></tbody></table>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+          <span id="icTestSelectedCount" style="color:var(--text2);font-size:12px">已选 0</span>
+          <button class="btn btn-run" id="icTestRunBtn" onclick="runIcTest()">运行检验</button>
+          <select id="icTestMethod" style="font-size:12px">
+            <option value="newey_west">Newey-West</option>
+            <option value="naive">朴素</option>
+            <option value="permutation">置换</option>
+          </select>
+          <label style="font-size:12px;color:var(--text2)">alpha</label>
+          <input id="icTestAlpha" class="search-input" value="0.10" style="width:50px;font-size:12px">
+        </div>
+        <div id="icTestProgress" style="color:var(--text2);font-size:12px;margin-top:4px"></div>
+        <div class="progress-bar"><div class="progress-fill" id="pb-ic_test"></div></div>
+        <div class="log-terminal" id="log-ic_test" style="display:none;max-height:200px"></div>
+      </div>
+      <div class="card">
+        <h3>检验结果 <span id="icTestResultCount" style="color:var(--text2);font-size:12px"></span></h3>
+        <div style="max-height:400px;overflow:auto">
+          <table id="icTestResultTable"><thead><tr>
+            <th>因子名</th><th>IC均值</th><th>t值</th><th>p值</th><th>adj_p</th><th>FDR</th><th>判定</th>
+          </tr></thead><tbody></tbody></table>
+        </div>
+        <div class="card" style="margin-top:12px"><h3>检验结果分布</h3><div class="chart" id="chart-ic-test-result"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 每日信号 -->
+  <div class="section" id="sec-daily">
+    <div class="kpi" id="dailyKpi"></div>
+    <div class="grid grid-2">
+      <!-- 左：控制面板 -->
+      <div class="card">
+        <h3>每日信号运行</h3>
+        <div class="task-args" style="flex-wrap:wrap">
+          <label for="daily-arg-fund" style="font-size:12px;color:#8b949e;margin-right:4px">基金</label><select id="daily-arg-fund"><option value="">全部基金</option></select>
+          <button class="btn btn-run" id="dailyRunBtn" onclick="dailyRun()">运行</button>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" id="pb-daily_signal"></div></div>
+        <div class="log-terminal" id="log-daily_signal" style="display:none;max-height:200px"></div>
+      </div>
+      <!-- 右：信号表格 -->
+      <div class="card">
+        <h3>最新信号 <span id="dailySignalCount" style="color:var(--text2)"></span></h3>
+        <div style="max-height:320px;overflow:auto">
+          <table id="dailySignalTable"><thead><tr>
+            <th>基金代码</th><th>基金名称</th><th>信号</th><th>得分</th><th>执行评分</th><th>持仓状态</th>
+          </tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </div>
+    <!-- 基金深度分析 -->
+    <div class="card" style="margin-top:16px">
+      <h3>基金深度分析
+        <label for="daily-detail-fund" style="font-size:12px;color:#8b949e;margin-left:12px;margin-right:4px">基金</label>
+        <select id="daily-detail-fund" onchange="loadDailyDetail()" style="font-size:12px;padding:2px 6px"></select>
+        <span id="daily-detail-status" style="color:var(--text2);font-size:12px;margin-left:8px"></span>
+      </h3>
+    </div>
+    <!-- NAV + 买卖标记 -->
+    <div class="card" style="margin-top:16px"><h3>NAV 曲线 + 买卖点</h3><div class="chart-lg" id="chart-daily-nav"></div></div>
+    <!-- 评分 + 持仓 -->
+    <div class="grid grid-2" style="margin-top:16px">
+      <div class="card"><h3>评分时间线</h3><div class="chart" id="chart-daily-score"></div></div>
+      <div class="card"><h3>持仓收益曲线</h3><div class="chart" id="chart-daily-pnl"></div></div>
+    </div>
+    <!-- 评分分布 + 每日信号历史 -->
+    <div class="grid grid-2" style="margin-top:16px">
+      <div class="card"><h3>评分分布</h3><div class="chart" id="chart-daily-score-dist"></div></div>
+      <div class="card"><h3>信号历史</h3><div class="chart" id="chart-daily-history"></div></div>
+    </div>
+  </div>
+
+  <!-- 滚动 IC 审计 -->
+  <div class="section" id="sec-rolling">
+    <div class="kpi" id="rollingKpi"></div>
+    <div class="grid grid-2">
+      <!-- 左：控制面板 -->
+      <div class="card">
+        <h3>滚动 IC 运行</h3>
+        <div class="task-args" style="flex-wrap:wrap">
+          <input id="rolling-arg-window" placeholder="窗口 (默认12)" title="滚动窗口大小" style="width:100px">
+          <input id="rolling-arg-forward" placeholder="前瞻 (默认20)" title="前瞻天数" style="width:100px">
+          <button class="btn btn-run" id="rollingRunBtn" onclick="rollingRun()">运行</button>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" id="pb-ic_rolling"></div></div>
+        <div class="log-terminal" id="log-ic_rolling" style="display:none;max-height:200px"></div>
+      </div>
+      <!-- 右：因子稳定性表格 -->
+      <div class="card">
+        <h3>因子稳定性 <span id="rollingFactorCount" style="color:var(--text2)"></span></h3>
+        <div style="max-height:400px;overflow:auto">
+          <table id="rollingTable"><thead><tr>
+            <th>因子</th><th>平均IC</th><th>IC标准差</th><th>稳定期占比</th><th>趋势</th>
+          </tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </div>
+    <!-- 热力图 -->
+    <div class="card" style="margin-top:16px"><h3>滚动IC热力图</h3><div class="chart" id="chart-rolling-heatmap"></div></div>
+    <!-- 折线图 -->
+    <div class="card" style="margin-top:16px"><h3>Top因子滚动IC</h3><div class="chart" id="chart-rolling-lines"></div></div>
+  </div>
+
+  <!-- 因子评价 -->
+  <div class="section" id="sec-eval">
+    <div class="card" style="margin-bottom:16px">
+      <h3>因子评价（alphalens风格）</h3>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+        <button class="btn btn-run" id="evalRunBtn" onclick="runFactorEval()">运行评价</button>
+        <select id="evalMode" style="font-size:12px">
+          <option value="multi_period">多期IC</option>
+          <option value="quantile">分位收益</option>
+          <option value="group">分组IC</option>
+          <option value="full">综合评价</option>
+        </select>
+        <label style="font-size:12px;color:var(--text2)">前瞻期</label>
+        <input id="evalPeriods" class="search-input" value="1,5,20" style="width:80px;font-size:12px">
+        <label style="font-size:12px;color:var(--text2)">分位数</label>
+        <input id="evalQuantiles" class="search-input" value="5" style="width:40px;font-size:12px">
+      </div>
+      <div id="evalProgress" style="color:var(--text2);font-size:12px;margin-bottom:8px"></div>
+      <div class="progress-bar"><div class="progress-fill" id="pb-factor_eval"></div></div>
+      <div class="log-terminal" id="log-factor_eval" style="display:none;max-height:200px"></div>
+    </div>
+    <!-- 多期IC表 -->
+    <div class="card" id="evalMultiPeriodCard" style="display:none;margin-bottom:16px">
+      <h3>多期前瞻IC <span id="evalMpCount" style="color:var(--text2);font-size:12px"></span></h3>
+      <div style="max-height:400px;overflow:auto">
+        <table id="evalMpTable"><thead><tr>
+          <th>因子</th><th>1D IC</th><th>5D IC</th><th>20D IC</th><th>1D 显著</th><th>5D 显著</th><th>20D 显著</th>
+        </tr></thead><tbody></tbody></table>
+      </div>
+      <div class="chart" id="chart-mp-bar" style="margin-top:12px"></div>
+    </div>
+    <!-- 分位收益 -->
+    <div class="card" id="evalQuantileCard" style="display:none;margin-bottom:16px">
+      <h3>分位收益分析 <span id="evalQrCount" style="color:var(--text2);font-size:12px"></span></h3>
+      <div style="max-height:400px;overflow:auto">
+        <table id="evalQrTable"><thead><tr>
+          <th>因子</th><th>Q1</th><th>Q2</th><th>Q3</th><th>Q4</th><th>Q5</th><th>多空</th><th>单调性</th><th>期数</th>
+        </tr></thead><tbody></tbody></table>
+      </div>
+      <div class="grid grid-2" style="margin-top:12px">
+        <div class="card"><h3>Top因子分位收益</h3><div class="chart" id="chart-qr-bar"></div></div>
+        <div class="card"><h3>多空收益分布</h3><div class="chart" id="chart-qr-ls"></div></div>
+      </div>
+    </div>
+    <!-- 分组IC -->
+    <div class="card" id="evalGroupCard" style="display:none;margin-bottom:16px">
+      <h3>分组IC <span id="evalGiCount" style="color:var(--text2);font-size:12px"></span></h3>
+      <div style="max-height:400px;overflow:auto">
+        <table id="evalGiTable"><thead><tr>
+          <th>因子</th><th>各组IC</th>
+        </tr></thead><tbody></tbody></table>
+      </div>
+      <div class="chart" id="chart-gi-heatmap" style="margin-top:12px"></div>
+    </div>
+  </div>
+
+  <!-- 策略引擎 -->
+  <div class="section" id="sec-engine">
+    <div class="grid grid-2" style="margin-bottom:16px">
+      <div class="task-card" id="task-daily_signal">
+        <div class="task-header">
+          <h4>每日信号</h4>
+          <span class="status-badge status-pending" id="st-daily_signal">空闲</span>
+        </div>
+        <div class="task-desc">运行每日策略引擎 → <a href="#" onclick="document.querySelector('[data-tab=daily]').click();return false" style="color:var(--accent)">前往专用页面</a></div>
+      </div>
+
+      <div class="task-card" id="task-ic_full">
+        <div class="task-header">
+          <h4>IC 全量测试</h4>
+          <span class="status-badge status-pending" id="st-ic_full">空闲</span>
+        </div>
+        <div class="task-desc">跨截面 IC 分析 → <a href="#" onclick="document.querySelector('[data-tab=ic]').click();return false" style="color:var(--accent)">前往专用页面</a></div>
+      </div>
+
+      <div class="task-card" id="task-walkforward">
+        <div class="task-header">
+          <h4>Walk-Forward 回测</h4>
+          <span class="status-badge status-pending" id="st-walkforward">空闲</span>
+        </div>
+        <div class="task-desc">滚动窗口选基回测 → <a href="#" onclick="document.querySelector('[data-tab=wf]').click();return false" style="color:var(--accent)">前往专用页面</a></div>
+      </div>
+
+      <div class="task-card" id="task-factor_mine">
+        <div class="task-header">
+          <h4>GA 因子挖掘</h4>
+          <span class="status-badge status-pending" id="st-factor_mine">空闲</span>
+        </div>
+        <div class="task-desc">遗传算法优化因子组合权重 → <a href="#" onclick="document.querySelector('[data-tab=ga]').click();return false" style="color:var(--accent)">前往专用页面</a></div>
+      </div>
+
+      <div class="task-card" id="task-ic_rolling">
+        <div class="task-header">
+          <h4>滚动 IC 审计</h4>
+          <span class="status-badge status-pending" id="st-ic_rolling">空闲</span>
+        </div>
+        <div class="task-desc">滚动窗口 IC 稳定性检验 → <a href="#" onclick="document.querySelector('[data-tab=rolling]').click();return false" style="color:var(--accent)">前往专用页面</a></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 策略对比 -->
+  <div class="section" id="sec-compare">
+    <div class="card" style="margin-bottom:16px">
+      <h3>策略对比</h3>
+      <div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin-bottom:12px">
+        <div><label style="font-size:12px;color:var(--text2);display:block">基金代码</label><input id="cmp-fund" class="search-input" style="width:140px" placeholder="如 050025" value="050025"></div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">开始日期</label><input id="cmp-start" class="search-input" style="width:120px" value="2025-01-01"></div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">结束日期</label><input id="cmp-end" class="search-input" style="width:120px" value="2026-06-30"></div>
+        <button class="btn btn-run" id="btnCompareRun" onclick="runCompare()">运行对比</button>
+        <span id="cmp-status" style="font-size:12px;color:var(--text2)"></span>
+      </div>
+    </div>
+    <div class="kpi" id="cmpKpi"></div>
+    <div class="card" style="margin-bottom:16px"><h3>NAV 曲线对比</h3><div class="chart-lg" id="chartCompareNav"></div></div>
+    <div class="grid grid-2">
+      <div class="card"><h3>策略A 交易记录</h3><div style="max-height:320px;overflow-y:auto"><table id="cmpTradesA"><thead><tr><th>日期</th><th>操作</th><th>金额</th><th>原因</th></tr></thead><tbody></tbody></table></div></div>
+      <div class="card"><h3>策略B 交易记录</h3><div style="max-height:320px;overflow-y:auto"><table id="cmpTradesB"><thead><tr><th>日期</th><th>操作</th><th>金额</th><th>原因</th></tr></thead><tbody></tbody></table></div></div>
+    </div>
+  </div>
+</div>
+
+<script src="/static/app.js?v=2"></script>
+</body>
+</html>

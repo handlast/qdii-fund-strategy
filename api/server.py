@@ -1,0 +1,2642 @@
+"""FastAPI demo — 因子库 + NAV + 回测 + 策略引擎 可视化前端。
+
+启动: uvicorn api.server:app --reload --port 8900
+访问: http://localhost:8900
+"""
+from __future__ import annotations
+
+import csv
+import json
+import logging
+import re
+import time
+from datetime import date as dt_date, timedelta
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+# orjson 加速 JSON 序列化（~10x faster than stdlib json）
+try:
+    import orjson
+
+    class OrjsonResponse(JSONResponse):
+        def render(self, content) -> bytes:
+            return orjson.dumps(content, option=orjson.OPT_NON_STR_KEYS | orjson.OPT_SERIALIZE_NUMPY)
+except ImportError:
+    OrjsonResponse = JSONResponse
+
+log = logging.getLogger("api")
+
+from api.tasks import (
+    TASK_REGISTRY,
+    get_all_tasks,
+    get_task,
+    start_task,
+    poll_messages,
+)
+
+_ROOT = Path(__file__).resolve().parent.parent
+DATA = _ROOT / "data"
+
+app = FastAPI(title="QDII 因子仪表盘", default_response_class=OrjsonResponse)
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+# ── 静态文件 ──────────────────────────────────────────────────────────────────
+_static_dir = Path(__file__).parent / "static"
+if _static_dir.is_dir():
+    app.mount("/static", StaticFiles(directory=str(_static_dir)), name="static")
+
+# ── 内存缓存 ─────────────────────────────────────────────────────────────────
+
+_cache: dict[str, tuple[float, Any]] = {}
+TTL = 300  # 5 分钟
+MAX_CACHE_ENTRIES = 50
+
+
+def _cached(key: str, loader) -> Any:
+    entry = _cache.get(key)
+    if entry and time.time() - entry[0] < TTL:
+        return entry[1]
+    # 清理过期条目
+    now = time.time()
+    expired = [k for k, (ts, _) in _cache.items() if now - ts >= TTL]
+    for k in expired:
+        del _cache[k]
+    # 超过上限时清理最旧条目
+    if len(_cache) >= MAX_CACHE_ENTRIES:
+        oldest = min(_cache.items(), key=lambda x: x[1][0])[0]
+        del _cache[oldest]
+    try:
+        val = loader()
+    except Exception:
+        log.exception("cache loader failed for %s", key)
+        return {}
+    _cache[key] = (now, val)
+    return val
+
+
+def _read_json(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return {}
+
+
+def _error(msg: str, status: int = 404) -> JSONResponse:
+    return JSONResponse({"error": msg}, status_code=status)
+
+
+# ponytail: simple regex guard, no full sanitiser library
+_SAFE_SEGMENT = re.compile(r'^[A-Za-z0-9_\-]+$')
+_SAFE_UNICODE = re.compile(r'^[^/\\\.]+$')  # 只排除路径遍历字符
+
+
+def _safe_segment(val: str) -> bool:
+    """Reject path traversal attempts in URL segments."""
+    return bool(_SAFE_SEGMENT.match(val))
+
+
+# ── API ──────────────────────────────────────────────────────────────────────
+
+@app.get("/api/factors")
+def api_factors():
+    """因子注册表（registered_factors 含 nav/composite/tsfresh/custom 来源）。"""
+    return _cached("factors", lambda: _read_json(DATA / "factor" / "registered_factors.json"))
+
+
+@app.get("/api/factor_sources")
+def api_factor_sources():
+    """因子来源列表（供GA筛选下拉框用）。"""
+    from core.factor_registry import get_registry
+    reg = get_registry()
+    counts: dict[str, int] = {}
+    for f in reg.values():
+        counts[f.source] = counts.get(f.source, 0) + 1
+    sources = [{"name": k, "count": v} for k, v in sorted(counts.items(), key=lambda x: -x[1])]
+    return {"total": len(reg), "sources": sources}
+
+
+@app.get("/api/ic")
+def api_ic(source: str = "all"):
+    """IC 结果。source=all 用全源文件，否则用 tsfresh。"""
+    def load():
+        if source == "all":
+            ic_dir = DATA / "factor" / "ic"
+            if not ic_dir.exists():
+                return {}
+            files = sorted(ic_dir.glob("ic_all_sources_*.json"))
+            p = files[-1] if files else ic_dir / "ic_results.json"
+        else:
+            p = DATA / "factor" / "tsfresh" / "tsfresh_ic_all.json"
+        return _read_json(p)
+    return _cached(f"ic_{source}", load)
+
+
+@app.get("/api/nav/{code}")
+def api_nav(code: str, days: int = Query(default=365, ge=30, le=3650)):
+    """指定基金 NAV 历史（最近 N 天）。"""
+    if not _safe_segment(code):
+        return _error("invalid code", 400)
+    p = DATA / "historical" / "nav" / f"{code}.csv"
+    if not p.exists():
+        return _error(f"NAV not found: {code}")
+    try:
+        rows: list[dict[str, str]] = []
+        with open(p, encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                rows.append(row)
+    except Exception:
+        log.exception("failed to read NAV %s", code)
+        return _error(f"NAV read error: {code}", 500)
+    if not rows:
+        return _error(f"NAV empty: {code}")
+    return {"code": code, "count": len(rows[-days:]), "data": rows[-days:]}
+
+
+@app.get("/api/nav_list")
+def api_nav_list():
+    """所有可用 NAV 基金代码列表（含名称）。"""
+    nav_dir = DATA / "historical" / "nav"
+    if not nav_dir.exists():
+        return {"count": 0, "codes": []}
+    names = _cached("fund_names", lambda: _read_json(DATA / "fund_names.json"))
+    codes = sorted(f.stem for f in nav_dir.glob("*.csv"))
+    items = [{"code": c, "name": names.get(c, "")} for c in codes]
+    return {"count": len(codes), "items": items}
+
+
+@app.get("/api/walkforward")
+def api_walkforward():
+    """Walk-forward 回测结果。"""
+    p = DATA / "factor" / "walkforward" / "walkforward_results.json"
+    if not p.parent.exists():
+        return {}
+    return _cached("walkforward", lambda: _read_json(p))
+
+
+@app.get("/api/ic_rolling")
+def api_ic_rolling():
+    """滚动IC审计结果（含窗口明细）。"""
+    ic_dir = DATA / "factor" / "ic"
+    if not ic_dir.exists():
+        return {}
+
+    def load():
+        try:
+            candidates = sorted(ic_dir.glob("ic_rolling_*.json"))
+        except Exception:
+            log.exception("glob ic_rolling failed")
+            return {}
+        candidates = [c for c in candidates if "_windows" not in c.name]
+        if not candidates:
+            return {}
+        main = _read_json(candidates[-1])
+        stem = candidates[-1].stem
+        win_file = ic_dir / f"{stem}_windows.json"
+        win = _read_json(win_file)
+        main["windows_data"] = win.get("windows", {})
+        return main
+
+    return _cached("ic_rolling", load)
+
+
+@app.get("/api/ga_result")
+def api_ga_result(mode: str = ""):
+    """GA/GP 因子挖掘最新结果。mode=gp 只返回GP，mode=ga 只返回GA，空=取最新。"""
+    ic_dir = DATA / "factor" / "ic"
+    if not ic_dir.exists():
+        return {}
+    try:
+        ga_files = sorted(ic_dir.glob("ga_combine_*.json"), reverse=True)
+        gp_files = sorted(ic_dir.glob("gp_evolve_*.json"), reverse=True)
+    except Exception:
+        log.exception("glob ga/gp result failed")
+        return {}
+    if mode == "gp":
+        pool = gp_files
+    elif mode == "ga":
+        pool = ga_files
+    else:
+        pool = ga_files + gp_files
+    if not pool:
+        return {}
+    # 优先选有数据的（n_windows > 0），再按时间排
+    def _score(p: Path) -> tuple:
+        d = _read_json(p)
+        nw = d.get("result", {}).get("n_windows", 0) or d.get("n_windows", 0)
+        return (1 if nw > 0 else 0, p.stat().st_mtime)
+    latest = max(pool, key=_score)
+    return _cached(f"ga_result_{mode}", lambda: _read_json(latest))
+
+
+@app.post("/api/ga_save")
+async def api_ga_save(body: dict):
+    """保存 GA/GP 结果到磁盘（流式结果持久化）。"""
+    mode = body.get("mode", "")
+    result = body.get("result")
+    if not result or not isinstance(result, dict):
+        return _error("result is required", 400)
+    ic_dir = DATA / "factor" / "ic"
+    ic_dir.mkdir(parents=True, exist_ok=True)
+    prefix = "gp_evolve" if mode == "gp" else "ga_combine"
+    out_file = ic_dir / f"{prefix}_{dt_date.today()}.json"
+    out_data = {
+        "date": str(dt_date.today()),
+        "mode": mode,
+        "params": body.get("params", {}),
+        "result": result,
+    }
+    out_file.write_text(json.dumps(out_data, ensure_ascii=False, indent=2), encoding="utf-8")
+    _cache.pop("ga_result", None)
+    _cache.pop("ga_result_gp", None)
+    _cache.pop("ga_result_ga", None)
+    return {"ok": True, "file": str(out_file)}
+
+
+@app.post("/api/gp_register")
+async def api_gp_register(body: dict):
+    """注册 GP 进化表达式为新因子。"""
+    from core.factor_registry import save_gp_factor, reset_registry
+    from core.gp_parser import extract_factor_names
+
+    expression = body.get("expression", "").strip()
+    name = body.get("name", "").strip()
+
+    if not expression:
+        return _error("expression is required", 400)
+    if not name or len(name) > 64:
+        return _error("name is required (max 64 chars)", 400)
+    if not _safe_segment(name):
+        return _error("name must be alphanumeric/underscore", 400)
+
+    try:
+        direction = 1 if int(body.get("direction", 1)) >= 0 else -1
+        oos_ic = float(body.get("oos_ic", 0))
+    except (ValueError, TypeError):
+        return _error("direction/oos_ic must be numeric", 400)
+
+    # 验证表达式可解析
+    try:
+        factors = extract_factor_names(expression)
+    except Exception as e:
+        return _error(f"invalid expression: {e}", 400)
+
+    save_gp_factor(name, expression, direction, oos_ic)
+    reset_registry()  # 刷新单例缓存
+
+    return {"ok": True, "name": name, "expression": expression, "factors": factors}
+
+
+@app.post("/api/ic_test")
+async def api_ic_test(body: dict):
+    """IC 显著性检验（Newey-West + BH-FDR）。
+
+    body: {
+        "expressions": [
+            {"name": "expr1", "ics": [0.01, -0.02, 0.03, ...]},
+            {"name": "expr2", "ics": [0.05, 0.02, ...]}
+        ],
+        "method": "newey_west",  // optional: newey_west | naive | permutation
+        "alpha": 0.05  // optional: FDR 水平
+    }
+    """
+    from core.ic_significance import batch_test_factors
+
+    expressions = body.get("expressions", [])
+    if not expressions or not isinstance(expressions, list):
+        return _error("expressions is required (list of {name, ics})", 400)
+
+    method = body.get("method", "newey_west")
+    try:
+        alpha = float(body.get("alpha", 0.05))
+    except (ValueError, TypeError):
+        return _error("alpha must be numeric", 400)
+
+    factor_ics: dict[str, list[float]] = {}
+    for expr in expressions:
+        name = expr.get("name", "")
+        ics = expr.get("ics", [])
+        if name and isinstance(ics, list) and len(ics) >= 3:
+            factor_ics[name] = [float(x) for x in ics if x is not None]
+
+    if not factor_ics:
+        return _error("no valid expressions (need name + >=3 IC values each)", 400)
+
+    try:
+        results = batch_test_factors(factor_ics, method=method, alpha=alpha)
+    except Exception as e:
+        log.exception("ic_test failed")
+        return _error(f"IC test failed: {e}", 500)
+
+    return {"ok": True, "method": method, "alpha": alpha, "results": results}
+
+
+@app.get("/api/ga_ic_test")
+def api_ga_ic_test(mode: str = "gp", alpha: float = 0.05, method: str = "newey_west"):
+    """GP/GA 表达式 IC 显著性检验（读取已保存的 per-window IC）。
+
+    Returns: {results: {expression: {significant, p_value, adjusted_p, ...}}}
+    """
+    from core.ic_significance import batch_test_factors
+
+    ic_dir = DATA / "factor" / "ic"
+    if not ic_dir.exists():
+        return _error("no IC data")
+
+    try:
+        files = sorted(ic_dir.glob(f"{'gp_evolve' if mode == 'gp' else 'ga_combine'}_*.json"), reverse=True)
+    except Exception:
+        return _error("glob failed", 500)
+
+    if not files:
+        return _error("no GP/GA results found")
+
+    data = _read_json(files[0])
+    result = data.get("result", {})
+    top_expressions = result.get("top_expressions", [])
+
+    if not top_expressions:
+        return {"ok": True, "results": {}, "message": "no top expressions available"}
+
+    # 从 top_expressions[].ics 提取 per-window IC series
+    factor_ics: dict[str, list[float]] = {}
+    for expr_info in top_expressions:
+        expr = expr_info.get("expression", "")
+        ics = expr_info.get("ics", [])
+        if expr and len(ics) >= 3:
+            factor_ics[expr] = [float(x) for x in ics if x is not None]
+
+    if not factor_ics:
+        return {"ok": True, "results": {}, "message": "no IC series found (need >=3 windows per expression)"}
+
+    try:
+        results = batch_test_factors(factor_ics, method=method, alpha=alpha)
+    except Exception as e:
+        log.exception("ga_ic_test failed")
+        return _error(f"IC test failed: {e}", 500)
+
+    return {"ok": True, "method": method, "alpha": alpha, "results": results}
+
+
+@app.post("/api/gp_ic_test")
+async def api_gp_ic_test(body: dict):
+    """GP 表达式 IC 显著性检验 — 从头计算截面 IC。
+
+    body: {
+        "expression": "add(mom_1m, sqrt(volatility))",
+        "method": "newey_west",  // optional
+        "alpha": 0.05,           // optional
+        "max_funds": 100,        // optional
+        "forward_days": 20       // optional
+    }
+    """
+    import math
+    from core.gp_parser import build_compute_fn, extract_factor_names
+    from core.ic_significance import test_factor_ic
+    from scipy.stats import spearmanr
+
+    expression = body.get("expression", "").strip()
+    if not expression:
+        return _error("expression is required", 400)
+
+    method = body.get("method", "newey_west")
+    try:
+        alpha = float(body.get("alpha", 0.05))
+        max_funds = int(body.get("max_funds", 100))
+        forward_days = int(body.get("forward_days", 20))
+        n_factors_tested = int(body.get("n_factors_tested", 20))
+    except (ValueError, TypeError):
+        return _error("alpha/max_funds/forward_days/n_factors_tested must be numeric", 400)
+
+    # 解析表达式
+    try:
+        compute_fn = build_compute_fn(expression)
+        factor_names = extract_factor_names(expression)
+    except Exception as e:
+        return _error(f"invalid expression: {e}", 400)
+
+    # 加载 NAV 数据
+    from core.factor_utils import load_nav_data
+    nav_data = load_nav_data(min_len=60, max_funds=max_funds)
+    if len(nav_data) < 10:
+        return _error(f"insufficient funds: {len(nav_data)}", 400)
+
+    # 构建 NAV 宽表
+    all_nav: dict[str, dict] = {}
+    for code, df in nav_data.items():
+        for _, row in df.iterrows():
+            dt = row["date"]
+            if dt not in all_nav:
+                all_nav[dt] = {}
+            all_nav[dt][code] = row["nav"]
+    nav_wide = pd.DataFrame(all_nav).T.sort_index()
+
+    # 计算原始因子值（复用 optimize_weights 的逻辑）
+    from scripts.optimize_weights import compute_nav_factors as _compute_factors
+
+    # 月度采样日期（每 20 个交易日）
+    eval_dates = nav_wide.index[252::20]
+    if len(eval_dates) < 5:
+        return _error(f"insufficient eval dates: {len(eval_dates)}", 400)
+
+    # 计算截面 IC 序列
+    ics: list[float] = []
+    for dt in eval_dates:
+        # 每只基金的因子值
+        factor_vals: dict[str, float] = {}
+        for code in nav_data:
+            if code not in nav_wide.columns:
+                continue
+            metrics = _compute_factors(nav_data[code], dt)
+            if not metrics:
+                continue
+            # 评估 GP 表达式
+            try:
+                val = compute_fn(metrics)
+                if math.isfinite(val):
+                    factor_vals[code] = val
+            except Exception:
+                continue
+
+        if len(factor_vals) < 30:
+            continue
+
+        # 前瞻收益
+        future_dates = nav_wide.index[nav_wide.index > dt]
+        if len(future_dates) < forward_days:
+            continue
+        fwd_dt = future_dates[forward_days - 1]
+
+        common = [
+            c for c in factor_vals
+            if c in nav_wide.columns
+            and pd.notna(nav_wide.loc[fwd_dt, c])
+            and pd.notna(nav_wide.loc[dt, c])
+            and nav_wide.loc[dt, c] > 0
+        ]
+        if len(common) < 30:
+            continue
+
+        vals = np.array([factor_vals[c] for c in common])
+        rets = np.array([nav_wide.loc[fwd_dt, c] / nav_wide.loc[dt, c] - 1 for c in common])
+
+        if np.std(vals) < 1e-10:
+            continue
+
+        ic, _ = spearmanr(vals, rets)
+        if np.isfinite(ic):
+            ics.append(float(ic))
+
+    if len(ics) < 5:
+        return _error(f"insufficient IC observations: {len(ics)}", 400)
+
+    from core.ic_significance import bootstrap_ic_ci, deflated_sharpe_ratio, harvey_threshold_test
+
+    n_factors_tested = int(body.get("n_factors_tested", 20))
+
+    # 显著性检验
+    nw_result = test_factor_ic(ics, method=method, alpha=alpha)
+
+    # Bootstrap CI
+    boot = bootstrap_ic_ci(ics)
+
+    # Harvey t>3.0 threshold
+    harvey = harvey_threshold_test(ics, n_factors_tested=n_factors_tested)
+
+    # Deflated SR
+    arr = np.array(ics)
+    sr = float(arr.mean() / arr.std()) if arr.std() > 1e-10 else 0.0
+    dsr = deflated_sharpe_ratio(sr, n_trials=n_factors_tested, n_obs=len(ics),
+                                skewness=float(pd.Series(arr).skew()),
+                                kurtosis=float(pd.Series(arr).kurtosis()) + 3)
+
+    return {
+        "ok": True, "expression": expression, "factor_names": factor_names,
+        "newey_west": nw_result,
+        "bootstrap_ci": boot,
+        "harvey_test": harvey,
+        "deflated_sr": dsr,
+        "verdict": nw_result["verdict"],
+        "p_value": nw_result["p_value"],
+        "t_stat": nw_result["t_stat"],
+        "mean_ic": nw_result["mean_ic"],
+        "n_periods": nw_result["n_periods"],
+    }
+
+
+# ── 因子详情 / 相关性 / 组合 ──────────────────────────────────────────────────
+
+
+@app.get("/api/ic/detail")
+def api_ic_detail(factor: str = Query(..., min_length=1)):
+    """单因子 IC 详情：IC 时序、ICIR、Pearson IC、来源、方向。"""
+    ic_dir = DATA / "factor" / "ic"
+    if not ic_dir.exists():
+        return _error("no IC data")
+
+    # 读最新 IC 全源结果
+    files = sorted(ic_dir.glob("ic_all_sources_*.json"))
+    if not files:
+        return _error("no IC results")
+    ic_data = _read_json(files[-1])
+    results = ic_data.get("results", ic_data)
+
+    if factor not in results:
+        return _error(f"factor not found: {factor}", 404)
+
+    entry = results[factor]
+
+    # 读注册表获取额外元数据
+    from core.factor_registry import get_registry
+    reg = get_registry()
+    fdef = reg.get(factor)
+
+    # 提取所有 IC 方法的指标
+    ic_methods = {}
+    for method in ("spearman", "kendall", "pearson", "ols", "mi"):
+        ic_val = entry.get(f"{method}_ic")
+        if ic_val is not None:
+            ic_methods[method] = {
+                "ic": ic_val,
+                "icir": entry.get(f"{method}_icir"),
+                "pos_pct": entry.get(f"{method}_pos_pct"),
+            }
+
+    # direction 可能是 "+" / "-" 字符串或 1/-1 数字
+    raw_dir = entry.get("direction", fdef.direction if fdef else 1)
+    if isinstance(raw_dir, str):
+        direction = 1 if raw_dir == "+" else -1
+    else:
+        direction = int(raw_dir) if raw_dir else 1
+
+    return {
+        "name": factor,
+        "spearman_ic": entry.get("spearman_ic"),
+        "spearman_icir": entry.get("spearman_icir"),
+        "spearman_pos_pct": entry.get("spearman_pos_pct"),
+        "pearson_ic": entry.get("pearson_ic"),
+        "pearson_icir": entry.get("pearson_icir"),
+        "pearson_pos_pct": entry.get("pearson_pos_pct"),
+        "n_periods": entry.get("n_periods"),
+        "direction": direction,
+        "source": entry.get("source", fdef.source if fdef else "-"),
+        "category": fdef.category if fdef else "-",
+        "computation": fdef.computation if fdef else "",
+        "ic_methods": ic_methods,
+    }
+
+
+@app.get("/api/factor/correlation")
+def api_factor_correlation(max_factors: int = Query(default=50, ge=5, le=200)):
+    """因子间 Pearson 相关性矩阵（基于截面因子值）。"""
+    from core.factor_cache import get_cache
+
+    cache = get_cache()
+    cached = cache.get_all()
+    using_cache = bool(cached) and not cache.is_stale()
+
+    if using_cache:
+        all_panels = cached
+    else:
+        return _error("factor cache not available, build first")
+
+    # 取 top N 因子（按注册表 IC 排序）
+    from core.factor_registry import get_registry
+    reg = get_registry()
+    sorted_factors = sorted(
+        all_panels.keys(),
+        key=lambda f: abs(reg[f].mean_ic) if f in reg else 0,
+        reverse=True,
+    )[:max_factors]
+
+    if len(sorted_factors) < 2:
+        return _error("need >= 2 factors")
+
+    # 构建截面矩阵：每个日期每个因子的截面均值
+    # 简化：用每个因子所有日期所有基金的值拼成向量，计算两两相关
+    factor_vectors: dict[str, list[float]] = {f: [] for f in sorted_factors}
+    # 按日期对齐
+    all_dates = sorted(set().union(*(set(all_panels[f].keys()) for f in sorted_factors)))
+
+    for dt in all_dates:
+        for f in sorted_factors:
+            vals = all_panels[f].get(dt, {})
+            if vals:
+                factor_vectors[f].append(sum(vals.values()) / len(vals))
+            else:
+                factor_vectors[f].append(0.0)
+
+    # 计算相关矩阵
+    n = len(sorted_factors)
+    matrix = [[0.0] * n for _ in range(n)]
+    for i in range(n):
+        matrix[i][i] = 1.0
+        for j in range(i + 1, n):
+            vi = factor_vectors[sorted_factors[i]]
+            vj = factor_vectors[sorted_factors[j]]
+            if len(vi) < 5:
+                continue
+            try:
+                arr_i = np.array(vi)
+                arr_j = np.array(vj)
+                mask = np.isfinite(arr_i) & np.isfinite(arr_j)
+                if mask.sum() < 5:
+                    continue
+                corr = float(np.corrcoef(arr_i[mask], arr_j[mask])[0, 1])
+                if np.isfinite(corr):
+                    matrix[i][j] = round(corr, 4)
+                    matrix[j][i] = round(corr, 4)
+            except Exception:
+                pass
+
+    return {
+        "factors": sorted_factors,
+        "matrix": matrix,
+        "n_factors": n,
+    }
+
+
+@app.post("/api/factor/combine")
+def api_factor_combine(body: dict):
+    """因子组合：等权 / IC加权 / CVXPY优化。
+
+    body: {
+        "factor_names": ["sharpe", "calmar", ...],  // required
+        "method": "equal" | "ic" | "cvxpy",          // optional, default "equal"
+        "max_funds": 100                               // optional
+    }
+    """
+    from core.factor_cache import get_cache
+    from core.factor_utils import load_nav_data
+    from core.ic_engine import compute_panel_ic_multi
+    from scipy.stats import spearmanr
+
+    factor_names = body.get("factor_names") or []
+    method = body.get("method", "equal")
+    if method not in ("equal", "ic", "cvxpy"):
+        return _error(f"invalid method: {method}", 400)
+    max_funds = int(body.get("max_funds", 100))
+
+    if len(factor_names) < 2:
+        return _error("need >= 2 factors", 400)
+
+    cache = get_cache()
+    cached = cache.get_all()
+    using_cache = bool(cached) and not cache.is_stale()
+
+    if not using_cache:
+        return _error("factor cache not available, build first")
+
+    # 过滤存在的因子
+    valid_names = [f for f in factor_names if f in cached]
+    if len(valid_names) < 2:
+        return _error("insufficient valid factors in cache", 400)
+
+    from core.factor_registry import get_registry as _get_reg
+    _reg = _get_reg()
+    direction_map = {
+        fn: (1 if getattr(_reg.get(fn), 'direction', '+') == '+' else -1)
+        for fn in valid_names
+    }
+
+    # 转换面板格式
+    all_panels: dict[str, dict[pd.Timestamp, dict[str, float]]] = {}
+    for fname in valid_names:
+        converted: dict[pd.Timestamp, dict[str, float]] = {}
+        for dt_str, funds in cached[fname].items():
+            try:
+                converted[pd.Timestamp(dt_str)] = funds
+            except Exception:
+                continue
+        if converted:
+            all_panels[fname] = converted
+
+    # NAV 宽表
+    nav_data = load_nav_data(min_len=60, max_funds=max_funds)
+    if len(nav_data) < 10:
+        return _error(f"insufficient funds: {len(nav_data)}", 400)
+    frames = {c: df.set_index("date")["nav"] for c, df in nav_data.items()}
+    nav_wide = pd.DataFrame(frames).sort_index().ffill()
+
+    # 收集每个因子的截面均值序列 + IC
+    monthly_dates = sorted(set().union(*(set(p.keys()) for p in all_panels.values())))
+    factor_mean_series: dict[str, list[float]] = {f: [] for f in valid_names}
+    factor_ics: dict[str, float] = {}
+
+    for fname in valid_names:
+        panels = all_panels[fname]
+        direction = direction_map.get(fname, 1)
+        res = compute_panel_ic_multi(
+            panels, nav_wide, direction, 20,
+            min_periods=3, return_series=True,
+        )
+        sp = res.get("spearman", {})
+        factor_ics[fname] = abs(sp.get("mean_ic", 0))
+
+        for dt in monthly_dates:
+            vals = panels.get(dt, {})
+            if vals:
+                factor_mean_series[fname].append(sum(vals.values()) / len(vals))
+            else:
+                factor_mean_series[fname].append(0.0)
+
+    # 组合
+    if method == "ic":
+        total_ic = sum(factor_ics.get(f, 0) for f in valid_names)
+        if total_ic < 1e-10:
+            weights = {f: 1.0 / len(valid_names) for f in valid_names}
+        else:
+            weights = {f: factor_ics.get(f, 0) / total_ic for f in valid_names}
+    elif method == "cvxpy":
+        try:
+            import cvxpy as cp
+            ic_vec = np.array([factor_ics.get(f, 0) for f in valid_names])
+            w = cp.Variable(len(valid_names))
+            objective = cp.Maximize(ic_vec @ w)
+            constraints = [cp.sum(w) == 1, w >= 0, w <= 0.40]
+            prob = cp.Problem(objective, constraints)
+            prob.solve(solver=cp.SCS, verbose=False)
+            if prob.status in ("optimal", "optimal_inaccurate") and w.value is not None:
+                weights = {valid_names[i]: float(w.value[i]) for i in range(len(valid_names))}
+            else:
+                weights = {f: 1.0 / len(valid_names) for f in valid_names}
+        except Exception:
+            weights = {f: 1.0 / len(valid_names) for f in valid_names}
+    else:
+        weights = {f: 1.0 / len(valid_names) for f in valid_names}
+
+    # 计算组合后的截面均值序列
+    combined = []
+    for i in range(len(monthly_dates)):
+        val = sum(
+            weights[f] * factor_mean_series[f][i]
+            for f in valid_names
+            if i < len(factor_mean_series[f])
+        )
+        combined.append(val)
+
+    # 计算组合 IC（组合截面均值 vs 前瞻收益）
+    # 用每个日期截面的组合因子值和基金收益算 IC
+    forward_days = 20
+    combo_ics: list[float] = []
+    for dt in monthly_dates:
+        # 每个基金的组合因子值
+        fund_scores: dict[str, float] = {}
+        all_funds = set()
+        for fname in valid_names:
+            vals = all_panels[fname].get(dt, {})
+            all_funds.update(vals.keys())
+
+        for code in all_funds:
+            score = 0.0
+            for fname in valid_names:
+                v = all_panels[fname].get(dt, {}).get(code, 0.0)
+                score += weights[fname] * v
+            fund_scores[code] = score
+
+        if len(fund_scores) < 30:
+            continue
+
+        # 前瞻收益
+        future_dates = nav_wide.index[nav_wide.index > dt]
+        if len(future_dates) < forward_days:
+            continue
+        fwd_dt = future_dates[forward_days - 1]
+
+        common = [
+            c for c in fund_scores
+            if c in nav_wide.columns
+            and pd.notna(nav_wide.loc[fwd_dt, c])
+            and pd.notna(nav_wide.loc[dt, c])
+            and nav_wide.loc[dt, c] > 0
+        ]
+        if len(common) < 30:
+            continue
+
+        vals_arr = np.array([fund_scores[c] for c in common])
+        rets_arr = np.array([nav_wide.loc[fwd_dt, c] / nav_wide.loc[dt, c] - 1 for c in common])
+        if np.std(vals_arr) < 1e-10:
+            continue
+        ic, _ = spearmanr(vals_arr, rets_arr)
+        if np.isfinite(ic):
+            combo_ics.append(float(ic))
+
+    # 汇总指标
+    arr = np.array(combo_ics) if combo_ics else np.array([0.0])
+    mean_ic = float(arr.mean())
+    icir = float(arr.mean() / arr.std()) if arr.std() > 1e-10 else 0.0
+    pos_pct = float((arr > 0).sum() / len(arr)) if len(arr) > 0 else 0.0
+
+    # 年化收益估算（从组合截面均值序列）
+    if len(combined) >= 2 and combined[0] > 0:
+        total_ret = combined[-1] / combined[0] - 1
+        n_periods = len(combined)
+        ann_ret = (1 + total_ret) ** (12 / max(n_periods, 1)) - 1
+    else:
+        ann_ret = 0.0
+
+    # 最大回撤
+    peak = combined[0] if combined else 0
+    max_dd = 0.0
+    for v in combined:
+        if v > peak:
+            peak = v
+        dd = (v - peak) / peak if peak > 0 else 0
+        if dd < max_dd:
+            max_dd = dd
+
+    return {
+        "ok": True,
+        "method": method,
+        "factors": valid_names,
+        "weights": {f: round(w, 4) for f, w in weights.items()},
+        "mean_ic": round(mean_ic, 4),
+        "icir": round(icir, 4),
+        "positive_pct": round(pos_pct, 4),
+        "annual_return": round(float(ann_ret), 4),
+        "max_drawdown": round(float(max_dd), 4),
+        "n_periods": len(combo_ics),
+        "combo_ic_series": [round(x, 4) for x in combo_ics],
+    }
+
+
+@app.get("/api/factor_cache/info")
+def api_factor_cache_info():
+    """因子面板缓存状态。"""
+    from core.factor_cache import get_cache
+    return get_cache().info()
+
+
+@app.get("/api/factor_cache/factors")
+def api_factor_cache_factors():
+    """列出缓存中的因子名。"""
+    from core.factor_cache import get_cache
+    return {"factors": get_cache().list_factors()}
+
+
+_build_progress: dict = {"status": "idle", "msg": "", "lines": []}
+
+@app.post("/api/factor_cache/build")
+def api_factor_cache_build(body: dict):
+    """构建因子面板缓存（后台线程，通过 /build_progress 轮询进度）。"""
+    import threading
+    from core.factor_cache import get_cache
+
+    if _build_progress["status"] == "running":
+        return {"ok": False, "error": "构建已在进行中"}
+
+    max_funds = int(body.get("max_funds", 100))
+    sources = body.get("sources")
+    factor_names = body.get("factor_names")
+
+    def _run():
+        _build_progress.update(status="running", msg="开始构建...", lines=[])
+        def _cb(msg):
+            _build_progress["msg"] = msg
+            _build_progress["lines"].append(msg)
+        try:
+            cache = get_cache()
+            result = cache.build(
+                factor_names=factor_names, max_funds=max_funds,
+                sources=sources, callback=_cb,
+            )
+            cache.save()
+            _build_progress.update(status="done", msg=f"完成: {result['n_factors']}因子 {result['elapsed']}s")
+        except Exception as e:
+            log.exception("cache build failed")
+            _build_progress.update(status="error", msg=str(e))
+
+    threading.Thread(target=_run, daemon=True).start()
+    return {"ok": True, "msg": "构建已启动，GET /api/factor_cache/build_progress 查看进度"}
+
+
+@app.get("/api/factor_cache/build_progress")
+def api_factor_cache_build_progress():
+    """查询缓存构建进度。"""
+    return _build_progress
+
+
+@app.get("/api/cache/status")
+def api_cache_status():
+    """缓存健康检查 — 返回人类可读的缓存状态。"""
+    from core.factor_cache import get_cache, CACHE_PATH, META_PATH
+    import time
+
+    cache = get_cache()
+    has_data = cache._data is not None and len(cache._factors) > 0
+    stale = cache.is_stale() if has_data else True
+    age_hours = (time.time() - cache._built_at) / 3600 if cache._built_at else None
+
+    # 诊断缓存未命中原因
+    reasons = []
+    if not CACHE_PATH.exists():
+        reasons.append("缓存文件不存在，需要先构建")
+    elif not has_data:
+        reasons.append("缓存文件存在但加载失败")
+    elif stale:
+        reasons.append(f"缓存已过期（{age_hours:.0f}小时前构建，超过24小时限制）")
+
+    status = "ok" if (has_data and not stale) else "degraded"
+    message = "缓存正常" if status == "ok" else "；".join(reasons) if reasons else "缓存不可用"
+
+    return {
+        "status": status,
+        "message": message,
+        "has_data": has_data,
+        "is_stale": stale,
+        "n_factors": len(cache._factors) if has_data else 0,
+        "n_funds": len(cache._funds) if has_data else 0,
+        "n_dates": len(cache._dates) if has_data else 0,
+        "age_hours": round(age_hours, 1) if age_hours else None,
+        "cache_file": str(CACHE_PATH),
+        "cache_exists": CACHE_PATH.exists(),
+    }
+
+
+@app.post("/api/factor_cache/clear")
+def api_factor_cache_clear():
+    """清空因子面板缓存。"""
+    from core.factor_cache import get_cache
+    cache = get_cache()
+    cache.clear()
+    return {"ok": True}
+
+
+@app.get("/api/system/memory")
+def api_system_memory():
+    """系统内存状态 — 前端可展示，非技术人员也能看懂。"""
+    import psutil
+    vm = psutil.virtual_memory()
+    proc = psutil.Process()
+    proc_mb = proc.memory_info().rss / 1024 / 1024
+
+    # 判断状态
+    if vm.percent > 90:
+        status = "danger"
+        tip = "内存严重不足，建议关闭其他程序或重启服务"
+    elif vm.percent > 75:
+        status = "warning"
+        tip = "内存偏高，如果页面变慢可以刷新试试"
+    else:
+        status = "ok"
+        tip = "内存正常"
+
+    return {
+        "status": status,
+        "tip": tip,
+        "total_mb": round(vm.total / 1024 / 1024),
+        "used_mb": round(vm.used / 1024 / 1024),
+        "free_mb": round(vm.free / 1024 / 1024),
+        "percent": vm.percent,
+        "server_mb": round(proc_mb),
+    }
+
+
+@app.get("/api/factor_cache/uncached")
+def api_factor_cache_uncached():
+    """返回未缓存的因子列表（对比注册表 vs 缓存）。"""
+    from core.factor_cache import get_cache
+    from core.factor_registry import get_registry
+
+    registry = get_registry()
+    cached = set(get_cache().list_factors())
+    uncached_names = sorted(set(registry) - cached)
+
+    by_source: dict[str, list[str]] = {}
+    for name in uncached_names:
+        src = registry[name].source
+        by_source.setdefault(src, []).append(name)
+
+    return {
+        "total_registry": len(registry),
+        "total_cached": len(cached),
+        "total_uncached": len(uncached_names),
+        "by_source": {src: {"count": len(names), "factors": names} for src, names in sorted(by_source.items())},
+        "factors": uncached_names,
+    }
+
+
+@app.post("/api/factor_cache/build_missing")
+def api_factor_cache_build_missing(body: dict | None = None):
+    """构建所有未缓存因子（增量模式，跳过已有）。"""
+    from core.factor_cache import get_cache
+    from core.factor_registry import get_registry
+
+    body = body or {}
+    max_funds = int(body.get("max_funds", 100))
+
+    registry = get_registry()
+    cache = get_cache()
+    cached = set(cache.list_factors())
+    uncached = sorted(set(registry) - cached)
+
+    if not uncached:
+        return {"ok": True, "message": "所有因子已缓存", "computed": 0, "skipped": len(cached)}
+
+    try:
+        result = cache.build(
+            factor_names=uncached,
+            max_funds=max_funds,
+            incremental=True,
+        )
+        cache.save()
+    except Exception as e:
+        log.exception("build_missing failed")
+        return _error(f"build_missing failed: {e}", 500)
+
+    return {"ok": True, "requested": len(uncached), **result}
+
+
+@app.post("/api/batch_ic_significance")
+async def api_batch_ic_significance(body: dict):
+    """批量因子 IC 显著性检验（五重检验 + BH-FDR）。
+
+    优先使用缓存面板，无缓存则实时计算。
+
+    body: {
+        "method": "newey_west",   // optional
+        "alpha": 0.05,            // optional
+        "max_funds": 100,         // optional
+        "forward_days": 20,       // optional
+        "factor_names": ["mom_1m", ...]  // optional: 空或缺省=全部
+    }
+    """
+    from core.ic_engine import compute_panel_ic_multi, IC_METHODS
+    from core.ic_significance import batch_test_factors
+    from core.factor_cache import get_cache
+
+    method = body.get("method", "newey_west")
+    try:
+        alpha = float(body.get("alpha", 0.05))
+        max_funds = int(body.get("max_funds", 100))
+        forward_days = int(body.get("forward_days", 20))
+    except (ValueError, TypeError):
+        return _error("alpha/max_funds/forward_days must be numeric", 400)
+
+    requested = body.get("factor_names") or []
+
+    # 优先读缓存
+    cache = get_cache()
+    cached_panels = cache.get_all()
+    using_cache = bool(cached_panels) and not cache.is_stale()
+
+    # 缓存诊断（前端可展示）
+    cache_reason = "ok"
+    if not cached_panels:
+        cache_reason = "缓存为空，需要先构建（运行 /api/factor_cache/build_missing）"
+    elif cache.is_stale():
+        import time
+        age_h = (time.time() - cache._built_at) / 3600 if cache._built_at else 0
+        cache_reason = f"缓存已过期（{age_h:.0f}小时前构建）"
+
+    if using_cache:
+        all_panels_raw = cached_panels
+        direction_map = {
+            fn: cache._meta.get(fn, {}).get("direction", 1)
+            for fn in all_panels_raw
+        }
+    else:
+        # 实时计算（慢）
+        from core.ic_engine import build_nav_factor_panels, build_monthly_dates
+        from core.factor_utils import load_nav_data
+        nav_data = load_nav_data(min_len=60, max_funds=max_funds)
+        if len(nav_data) < 10:
+            return _error(f"insufficient funds: {len(nav_data)}", 400)
+        frames = {c: df.set_index("date")["nav"] for c, df in nav_data.items()}
+        nav_wide = pd.DataFrame(frames).sort_index().ffill()
+        monthly_dates = build_monthly_dates(nav_wide, min_nav=252)
+        all_panels_raw, direction_map = build_nav_factor_panels(nav_data, monthly_dates)
+
+    # 过滤 requested
+    if requested:
+        all_panels_raw = {k: v for k, v in all_panels_raw.items() if k in requested}
+    if not all_panels_raw:
+        return _error("no factors found", 400)
+
+    # 构建 NAV 宽表（IC 计算需要）
+    if not using_cache:
+        pass  # nav_wide 已构建
+    else:
+        from core.factor_utils import load_nav_data as _load_nav
+        nav_data2 = _load_nav(min_len=60, max_funds=max_funds)
+        frames = {c: df.set_index("date")["nav"] for c, df in nav_data2.items()}
+        nav_wide = pd.DataFrame(frames).sort_index().ffill()
+
+    # 缓存格式: {factor: {date_str: {code: val}}}
+    # compute_panel_ic_multi 需要: {factor: {Timestamp: {code: val}}}
+    all_panels: dict[str, dict[pd.Timestamp, dict[str, float]]] = {}
+    for fname, panel in all_panels_raw.items():
+        converted: dict[pd.Timestamp, dict[str, float]] = {}
+        for dt_str, funds in panel.items():
+            try:
+                converted[pd.Timestamp(dt_str)] = funds
+            except Exception:
+                continue
+        if converted:
+            all_panels[fname] = converted
+
+    # 计算 per-period IC
+    factor_ics: dict[str, list[float]] = {}
+    factor_stats: dict[str, dict] = {}
+    method_key = method if method in IC_METHODS else "spearman"
+
+    for fname, panels in all_panels.items():
+        direction = direction_map.get(fname, 1)
+        result = compute_panel_ic_multi(
+            panels, nav_wide, direction, forward_days,
+            min_periods=3, return_series=True,
+        )
+        entry = result.get(method_key)
+        if entry and entry.get("ic_series"):
+            factor_ics[fname] = entry["ic_series"]
+            factor_stats[fname] = {
+                "mean_ic": entry["mean_ic"],
+                "icir": entry["icir"],
+                "positive_pct": entry["positive_pct"],
+                "n_periods": entry["n_periods"],
+                "direction": direction,
+            }
+
+    if not factor_ics:
+        return _error("no valid IC series computed", 400)
+
+    try:
+        results = batch_test_factors(factor_ics, method=method, alpha=alpha)
+    except Exception as e:
+        log.exception("batch_ic_significance failed")
+        return _error(f"significance test failed: {e}", 500)
+
+    for fname in results:
+        if fname in factor_stats:
+            results[fname].update(factor_stats[fname])
+
+    return {
+        "ok": True,
+        "method": method,
+        "alpha": alpha,
+        "n_factors": len(results),
+        "using_cache": using_cache,
+        "cache_reason": cache_reason,
+        "results": results,
+    }
+
+
+# ── IC 检验 + 因子库同步 ────────────────────────────────────────────────────
+
+_IC_STATUS_FILE = DATA / "factor" / "ic" / "ic_test_status.json"
+
+
+def _load_ic_status() -> dict:
+    return _read_json(_IC_STATUS_FILE)
+
+
+def _save_ic_status(status: dict) -> None:
+    _IC_STATUS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    _IC_STATUS_FILE.write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+@app.get("/api/ic/factors")
+def api_ic_factors():
+    """因子库全部因子 + IC检验状态（pass/fail/untested）。"""
+    from core.factor_registry import get_registry
+
+    registry = get_registry()
+    status = _load_ic_status()
+
+    factors = {}
+    for name, fdef in registry.items():
+        entry = {
+            "name": name,
+            "source": fdef.source,
+            "direction": fdef.direction,
+            "computation": fdef.computation,
+            "category": fdef.category,
+            "mean_ic": fdef.mean_ic,
+            "icir": fdef.icir,
+            "positive_pct": fdef.positive_pct,
+            "ic_status": "untested",
+        }
+        s = status.get(name)
+        if s:
+            entry["ic_status"] = s.get("verdict", "untested")
+            entry["ic_test_mean_ic"] = s.get("mean_ic")
+            entry["ic_test_t_stat"] = s.get("t_stat")
+            entry["ic_test_p_value"] = s.get("p_value")
+            entry["ic_test_adjusted_p"] = s.get("adjusted_p")
+            entry["ic_test_fdr_significant"] = s.get("fdr_significant")
+            entry["ic_test_n_periods"] = s.get("n_periods")
+            entry["ic_tested_at"] = s.get("tested_at")
+        factors[name] = entry
+
+    counts = {"pass": 0, "fail": 0, "untested": 0}
+    for e in factors.values():
+        counts[e["ic_status"]] = counts.get(e["ic_status"], 0) + 1
+
+    return {"count": len(factors), "status_counts": counts, "factors": factors}
+
+
+@app.post("/api/ic/test")
+async def api_ic_test(body: dict):
+    """对因子库中指定因子运行 IC 显著性检验（异步任务，WebSocket 推送进度）。
+
+    body: {
+        "factor_names": ["sharpe", "calmar", ...],  // 空=全部
+        "method": "newey_west",   // optional
+        "alpha": 0.10,            // optional
+        "max_funds": 100,         // optional
+        "forward_days": 20        // optional
+    }
+    """
+    method = body.get("method", "newey_west")
+    alpha = body.get("alpha", 0.10)
+    max_funds = body.get("max_funds", 100)
+    forward_days = body.get("forward_days", 20)
+    factor_names = body.get("factor_names") or []
+
+    args = []
+    if factor_names:
+        args.extend(["--factors", ",".join(factor_names)])
+    args.extend(["--method", str(method), "--alpha", str(alpha),
+                 "--max-funds", str(max_funds), "--forward-days", str(forward_days)])
+
+    tid = await start_task("ic_test", args)
+    return {"ok": True, "task_id": tid, "msg": "IC检验已启动，通过 WebSocket /ws/task 订阅进度"}
+
+
+@app.get("/api/ic/test_results")
+def api_ic_test_results():
+    """加载 IC 检验结果（从 ic_test_status.json）。"""
+    status = _load_ic_status()
+    if not status:
+        return {"ok": True, "results": {}}
+    # 转为 renderIcTestResults 期望的格式
+    results = {}
+    for fname, s in status.items():
+        results[fname] = {
+            "verdict": s.get("verdict", "fail"),
+            "mean_ic": s.get("mean_ic", 0),
+            "t_stat": s.get("t_stat", 0),
+            "p_value": s.get("p_value", 1),
+            "adjusted_p": s.get("adjusted_p", 1),
+            "fdr_significant": s.get("fdr_significant", False),
+            "n_periods": s.get("n_periods", 0),
+        }
+    return {"ok": True, "results": results}
+
+
+# ── 因子评价（alphalens风格） ─────────────────────────────────────────────────
+
+
+def _load_eval_data(max_funds: int = 0):
+    """加载缓存面板 + NAV宽表（因子评价共用）。"""
+    from core.factor_cache import get_cache
+    from core.factor_utils import load_nav_data as _load_nav
+
+    cache = get_cache()
+    cached = cache.get_all()
+    using_cache = bool(cached) and not cache.is_stale()
+
+    direction_map: dict[str, int] = {}
+    all_panels: dict[str, dict[pd.Timestamp, dict[str, float]]] = {}
+
+    if using_cache:
+        for fname, panel in cached.items():
+            converted: dict[pd.Timestamp, dict[str, float]] = {}
+            for dt_str, funds in panel.items():
+                try:
+                    converted[pd.Timestamp(dt_str)] = funds
+                except Exception:
+                    continue
+            if converted:
+                all_panels[fname] = converted
+            direction_map[fname] = cache._meta.get(fname, {}).get("direction", 1)
+    else:
+        from core.ic_engine import build_nav_factor_panels, build_monthly_dates
+        nav_data = _load_nav(min_len=60, max_funds=max_funds)
+        if len(nav_data) < 10:
+            return None, None, None, False
+        frames = {c: df.set_index("date")["nav"] for c, df in nav_data.items()}
+        nav_wide = pd.DataFrame(frames).sort_index().ffill()
+        monthly_dates = build_monthly_dates(nav_wide, min_nav=252)
+        all_panels, direction_map = build_nav_factor_panels(nav_data, monthly_dates)
+
+    nav_data2 = _load_nav(min_len=60, max_funds=max_funds)
+    frames = {c: df.set_index("date")["nav"] for c, df in nav_data2.items()}
+    nav_wide = pd.DataFrame(frames).sort_index().ffill()
+
+    return all_panels, nav_wide, direction_map, using_cache
+
+
+def _load_groupby():
+    """加载基金分组。"""
+    path = DATA / "historical" / "funds_universe.csv"
+    if not path.exists():
+        return None
+    try:
+        df = pd.read_csv(path)
+        df["code6"] = df["code"].astype(str).str.zfill(6)
+        return df.set_index("code6")["type"]
+    except Exception:
+        return None
+
+
+@app.post("/api/ic/multi_period")
+def api_ic_multi_period(body: dict):
+    """多期前瞻IC（1D/5D/20D）。
+
+    body: {"factor_names": [...], "periods": [1,5,20], "max_funds": 0}
+    """
+    from core.ic_engine import compute_panel_ic_multi_period
+
+    factor_names = body.get("factor_names") or []
+    periods = body.get("periods") or [1, 5, 20]
+    max_funds = body.get("max_funds", 0)
+
+    all_panels, nav_wide, direction_map, using_cache = _load_eval_data(max_funds)
+    if all_panels is None:
+        return _error("insufficient data", 400)
+
+    if factor_names:
+        all_panels = {k: v for k, v in all_panels.items() if k in factor_names}
+    if not all_panels:
+        return _error("no factors found", 400)
+
+    results: dict = {}
+    for fname, panels in all_panels.items():
+        direction = direction_map.get(fname, 1)
+        r = compute_panel_ic_multi_period(panels, nav_wide, direction, periods)
+        if r:
+            results[fname] = r
+
+    return {
+        "ok": True,
+        "periods": periods,
+        "n_factors": len(results),
+        "using_cache": using_cache,
+        "results": results,
+    }
+
+
+@app.post("/api/ic/quantile")
+def api_ic_quantile(body: dict):
+    """分位收益分析（Q1-Q5 + 多空收益 + 单调性）。
+
+    body: {"factor_names": [...], "forward_days": 20, "quantiles": 5, "max_funds": 0}
+    """
+    from core.ic_engine import compute_quantile_returns
+
+    factor_names = body.get("factor_names") or []
+    forward_days = body.get("forward_days", 20)
+    quantiles = body.get("quantiles", 5)
+    max_funds = body.get("max_funds", 0)
+
+    all_panels, nav_wide, direction_map, using_cache = _load_eval_data(max_funds)
+    if all_panels is None:
+        return _error("insufficient data", 400)
+
+    if factor_names:
+        all_panels = {k: v for k, v in all_panels.items() if k in factor_names}
+    if not all_panels:
+        return _error("no factors found", 400)
+
+    results: dict = {}
+    for fname, panels in all_panels.items():
+        direction = direction_map.get(fname, 1)
+        r = compute_quantile_returns(panels, nav_wide, direction, forward_days, quantiles)
+        if r:
+            results[fname] = r
+
+    return {
+        "ok": True,
+        "forward_days": forward_days,
+        "quantiles": quantiles,
+        "n_factors": len(results),
+        "using_cache": using_cache,
+        "results": results,
+    }
+
+
+@app.post("/api/ic/group")
+def api_ic_group(body: dict):
+    """分组IC（按基金类型）。
+
+    body: {"factor_names": [...], "forward_days": 20, "max_funds": 0}
+    """
+    from core.ic_engine import compute_group_ic
+
+    factor_names = body.get("factor_names") or []
+    forward_days = body.get("forward_days", 20)
+    max_funds = body.get("max_funds", 0)
+
+    all_panels, nav_wide, direction_map, using_cache = _load_eval_data(max_funds)
+    if all_panels is None:
+        return _error("insufficient data", 400)
+
+    groupby = _load_groupby()
+    if groupby is None:
+        return _error("funds_universe.csv not found", 400)
+
+    if factor_names:
+        all_panels = {k: v for k, v in all_panels.items() if k in factor_names}
+    if not all_panels:
+        return _error("no factors found", 400)
+
+    results: dict = {}
+    for fname, panels in all_panels.items():
+        direction = direction_map.get(fname, 1)
+        r = compute_group_ic(panels, nav_wide, groupby, direction, forward_days)
+        if r:
+            results[fname] = r
+
+    return {
+        "ok": True,
+        "forward_days": forward_days,
+        "n_factors": len(results),
+        "groups": sorted(groupby.dropna().unique().tolist()),
+        "using_cache": using_cache,
+        "results": results,
+    }
+
+
+@app.post("/api/ic/full_eval")
+def api_ic_full_eval(body: dict):
+    """综合因子评价（IC + 多期IC + 分位收益 + 分组IC）。
+
+    body: {"factor_names": [...], "periods": [1,5,20], "quantiles": 5, "max_funds": 0}
+    """
+    from core.ic_engine import compute_factor_eval
+
+    factor_names = body.get("factor_names") or []
+    periods = body.get("periods") or [1, 5, 20]
+    quantiles = body.get("quantiles", 5)
+    max_funds = body.get("max_funds", 0)
+
+    all_panels, nav_wide, direction_map, using_cache = _load_eval_data(max_funds)
+    if all_panels is None:
+        return _error("insufficient data", 400)
+
+    groupby = _load_groupby()
+
+    if factor_names:
+        all_panels = {k: v for k, v in all_panels.items() if k in factor_names}
+    if not all_panels:
+        return _error("no factors found", 400)
+
+    results: dict = {}
+    for fname, panels in all_panels.items():
+        direction = direction_map.get(fname, 1)
+        r = compute_factor_eval(
+            panels, nav_wide, direction,
+            groupby=groupby, periods=periods, quantiles=quantiles,
+        )
+        results[fname] = r
+
+    return {
+        "ok": True,
+        "periods": periods,
+        "quantiles": quantiles,
+        "n_factors": len(results),
+        "groups": sorted(groupby.dropna().unique().tolist()) if groupby is not None else [],
+        "using_cache": using_cache,
+        "results": results,
+    }
+
+
+@app.get("/api/ic/eval_results")
+def api_ic_eval_results():
+    """加载因子评价结果（从 factor_eval_status.json）。"""
+    path = DATA / "factor" / "ic" / "factor_eval_status.json"
+    data = _read_json(path)
+    if not data:
+        return {"ok": True, "results": {}}
+    return {"ok": True, **data}
+
+
+@app.get("/api/daily_signals")
+def api_daily_signals():
+    """所有基金最新每日信号（today_buy_amount.csv 汇总）。"""
+    results_dir = _ROOT / "results"
+    if not results_dir.exists():
+        return {"count": 0, "items": []}
+    items: list[dict] = []
+    for p in sorted(results_dir.glob("*_today_buy_amount.csv")):
+        try:
+            with open(p, encoding="utf-8-sig") as f:
+                for row in csv.DictReader(f):
+                    items.append(row)
+        except Exception:
+            log.warning("failed to read %s", p.name)
+    # fund_names
+    names = _cached("fund_names", lambda: _read_json(DATA / "fund_names.json"))
+    for it in items:
+        it["fund_name"] = names.get(it.get("fund_code", ""), "")
+    return {"count": len(items), "items": items}
+
+
+@app.get("/api/daily_backtest/{code}")
+def api_daily_backtest(code: str):
+    """指定基金的每日回测历史（NAV+评分+持仓+买卖）。"""
+    if not _safe_segment(code):
+        return _error("invalid code", 400)
+    results_dir = _ROOT / "results"
+    if not results_dir.exists():
+        return _error("results dir not found")
+    # 匹配 *_daily_backtest.csv（文件名含基金代码）
+    matches = sorted(results_dir.glob(f"*{code}*_daily_backtest.csv"))
+    if not matches:
+        return _error(f"no daily_backtest for {code}")
+    path = matches[-1]  # 取最新的
+    rows: list[dict] = []
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                rows.append(row)
+    except Exception:
+        log.exception("failed to read %s", path.name)
+        return _error(f"read error: {path.name}", 500)
+    names = _cached("fund_names", lambda: _read_json(DATA / "fund_names.json"))
+    return {"code": code, "fund_name": names.get(code, ""), "count": len(rows), "data": rows}
+
+
+@app.get("/api/trades")
+def api_trades():
+    """交易记录（trading/trades.csv）。"""
+    path = _ROOT / "results" / "trading" / "trades.csv"
+    if not path.exists():
+        return {"count": 0, "items": []}
+    rows: list[dict] = []
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                rows.append(row)
+    except Exception:
+        log.exception("failed to read trades.csv")
+        return _error("read error", 500)
+    names = _cached("fund_names", lambda: _read_json(DATA / "fund_names.json"))
+    for r in rows:
+        r["fund_name"] = names.get(r.get("code", ""), "")
+    return {"count": len(rows), "items": rows}
+
+
+@app.get("/api/portfolio_nav")
+def api_portfolio_nav():
+    """组合净值曲线（trading/daily_nav.csv）。"""
+    path = _ROOT / "results" / "trading" / "daily_nav.csv"
+    if not path.exists():
+        return {"count": 0, "data": []}
+    rows: list[dict] = []
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                rows.append(row)
+    except Exception:
+        log.exception("failed to read daily_nav.csv")
+        return _error("read error", 500)
+    return {"count": len(rows), "data": rows}
+
+
+@app.get("/api/daily_factor/{date}")
+def api_daily_factor(date: str):
+    """指定日期的因子数据（政策/热度/行业）。"""
+    # date format: YYYY-MM-DD — allow digits and hyphens only
+    if not re.match(r'^\d{4}-\d{2}-\d{2}$', date):
+        return _error("invalid date format, use YYYY-MM-DD", 400)
+    p = DATA / "factor" / "daily" / f"{date}.json"
+    if not p.exists():
+        return _error(f"no data for {date}")
+    return _read_json(p)
+
+
+@app.get("/api/daily_factor_range")
+def api_daily_factor_range(
+    start: str = Query(default="2026-01-01"),
+    end: str = Query(default="2026-07-02"),
+):
+    """日期范围内的政策总分趋势。"""
+    try:
+        s = dt_date.fromisoformat(start)
+        e = dt_date.fromisoformat(end)
+    except ValueError:
+        return _error("invalid date format, use YYYY-MM-DD", 400)
+    if s > e:
+        return _error("start must be <= end", 400)
+    if (e - s).days > 3650:
+        return _error("range too large, max 3650 days", 400)
+
+    daily_dir = DATA / "factor" / "daily"
+    result: list[dict] = []
+    d = s
+    while d <= e:
+        p = daily_dir / f"{d.isoformat()}.json"
+        if p.exists():
+            obj = _read_json(p)
+            if obj:
+                result.append({
+                    "date": obj.get("date", d.isoformat()),
+                    "policy_total_score": obj.get("policy_total_score"),
+                    "policy_composite_score": obj.get("policy_composite_score"),
+                    "item_count": obj.get("item_count"),
+                })
+        d += timedelta(days=1)
+    return {"count": len(result), "data": result}
+
+
+@app.get("/api/policy/sector_trend")
+def api_policy_sector_trend(days: int = Query(default=180, ge=7, le=3650)):
+    """按行业拆分的每日政策得分趋势（堆叠面积图用）。"""
+    return _cached(f"sector_trend_{days}", lambda: _build_sector_trend(days))
+
+
+def _build_sector_trend(days: int) -> dict:
+    end = dt_date.today()
+    start = end - timedelta(days=days)
+    daily_dir = DATA / "factor" / "daily"
+
+    # {date: {sector: score}}
+    raw: dict[str, dict[str, float]] = {}
+    sector_set: set[str] = set()
+
+    d = start
+    while d <= end:
+        p = daily_dir / f"{d.isoformat()}.json"
+        if p.exists():
+            obj = _read_json(p)
+            items = obj.get("policy_items", obj.get("items", []))
+            if items:
+                dt_str = obj.get("date", d.isoformat())
+                scores: dict[str, float] = {}
+                for it in items:
+                    cls = it.get("classification")
+                    if cls and cls != "confirmed_real":
+                        continue
+                    direction = -1.0 if it.get("direction") == "negative" else 1.0
+                    score = direction * it.get("adjusted_score", 0)
+                    for sec in it.get("sectors", []):
+                        scores[sec] = scores.get(sec, 0) + score
+                        sector_set.add(sec)
+                if scores:
+                    raw[dt_str] = scores
+        d += timedelta(days=1)
+
+    dates = sorted(raw.keys())
+    # 只保留出现过 N 次以上的行业，过滤噪声；数据少时降低阈值
+    sector_freq: dict[str, int] = {}
+    for scores in raw.values():
+        for sec in scores:
+            sector_freq[sec] = sector_freq.get(sec, 0) + 1
+    min_freq = max(1, min(5, len(dates) // 3))
+    sectors = sorted(s for s, c in sector_freq.items() if c >= min_freq)
+
+    # 构建 series
+    series_map: dict[str, list[float]] = {sec: [] for sec in sectors}
+    for dt in dates:
+        scores = raw.get(dt, {})
+        for sec in sectors:
+            series_map[sec].append(round(scores.get(sec, 0), 2))
+
+    return {"dates": dates, "sectors": sectors, "series": series_map}
+
+
+@app.get("/api/policy/heatmap")
+def api_policy_heatmap(days: int = Query(default=180, ge=7, le=3650)):
+    """行业信号热力图：按日期×行业聚合 sector_density。"""
+    end = dt_date.today()
+    start = end - timedelta(days=days)
+    sd_dir = DATA / "factor" / "daily" / "sector_density"
+    if not sd_dir.exists():
+        return {"dates": [], "sectors": [], "matrix": []}
+
+    dates: list[str] = []
+    sector_set: set[str] = set()
+    # {date: {sector: density_score}}
+    raw: dict[str, dict[str, float]] = {}
+
+    d = start
+    while d <= end:
+        p = sd_dir / f"{d.isoformat()}.json"
+        if p.exists():
+            obj = _read_json(p)
+            sectors_list = obj.get("sectors", [])
+            if sectors_list:
+                dt_str = obj.get("date", d.isoformat())
+                dates.append(dt_str)
+                raw[dt_str] = {}
+                for item in sectors_list:
+                    sec = item.get("sector", "")
+                    if not sec:
+                        continue
+                    sector_set.add(sec)
+                    rc = item.get("report_count", 0)
+                    br = item.get("bull_ratio", 0.5)
+                    raw[dt_str][sec] = round(rc * br, 2)
+        d += timedelta(days=1)
+
+    sectors = sorted(sector_set)
+    # 降采样：最多 120 列
+    if len(dates) > 120:
+        step = len(dates) // 120
+        dates = dates[::step]
+
+    matrix: list[list] = []
+    for di, dt in enumerate(dates):
+        for si, sec in enumerate(sectors):
+            val = raw.get(dt, {}).get(sec, 0)
+            if val > 0:
+                matrix.append([di, si, val])
+
+    return {"dates": dates, "sectors": sectors, "matrix": matrix}
+
+
+@app.get("/api/policy/report_sentiment")
+def api_report_sentiment(days: int = Query(default=180, ge=7, le=3650)):
+    """研报情绪趋势：按行业聚合 sentiment 均值 + 研报数量。"""
+    return _cached(f"report_sentiment_{days}", lambda: _build_report_sentiment(days))
+
+
+def _build_report_sentiment(days: int) -> dict:
+    end = dt_date.today()
+    start = end - timedelta(days=days)
+    sd_dir = DATA / "factor" / "daily" / "sector_density"
+    if not sd_dir.exists():
+        return {"dates": [], "sectors": [], "series": {}, "counts": {}}
+
+    # 从 sector_density 读取 bull_ratio 作为情绪代理
+    raw: dict[str, dict[str, list[float]]] = {}
+    raw_counts: dict[str, dict[str, int]] = {}
+    sector_set: set[str] = set()
+
+    d = start
+    while d <= end:
+        p = sd_dir / f"{d.isoformat()}.json"
+        if p.exists():
+            obj = _read_json(p)
+            sectors_list = obj.get("sectors", [])
+            if sectors_list:
+                dt_str = obj.get("date", d.isoformat())
+                bucket: dict[str, list[float]] = {}
+                cbucket: dict[str, int] = {}
+                for item in sectors_list:
+                    sec = item.get("sector", "")
+                    if not sec:
+                        continue
+                    br = item.get("bull_ratio", 0.5)
+                    rc = item.get("report_count", 0)
+                    bucket.setdefault(sec, []).append(br)
+                    cbucket[sec] = cbucket.get(sec, 0) + rc
+                    sector_set.add(sec)
+                if bucket:
+                    raw[dt_str] = bucket
+                    raw_counts[dt_str] = cbucket
+        d += timedelta(days=1)
+
+    dates = sorted(raw.keys())
+    if not dates:
+        return {"dates": [], "sectors": [], "series": {}, "counts": {}}
+
+    # 只保留出现 >= 3 天的行业
+    sector_freq: dict[str, int] = {}
+    for bucket in raw.values():
+        for sec in bucket:
+            sector_freq[sec] = sector_freq.get(sec, 0) + 1
+    min_freq = max(1, min(3, len(dates) // 5))
+    sectors = sorted(s for s, c in sector_freq.items() if c >= min_freq)
+
+    series: dict[str, list[float]] = {sec: [] for sec in sectors}
+    counts: dict[str, list[int]] = {sec: [] for sec in sectors}
+    for dt in dates:
+        bucket = raw.get(dt, {})
+        cbucket = raw_counts.get(dt, {})
+        for sec in sectors:
+            vals = bucket.get(sec, [])
+            series[sec].append(round(sum(vals) / len(vals), 2) if vals else 0)
+            counts[sec].append(cbucket.get(sec, 0))
+
+    return {"dates": dates, "sectors": sectors, "series": series, "counts": counts}
+
+
+# ponytail: 基金等权NAV缓存，10分钟过期
+_fund_avg_cache: dict[str, object] = {"ts": 0, "data": None, "navs": None}
+# ponytail: NAV原始数据也缓存，避免 sector_analysis 每次重读全部CSV
+
+def _load_fund_avg_nav(start_date: str = "") -> tuple[dict[str, float], dict[str, dict[str, float]]]:
+    """加载基金等权均值NAV，缓存10分钟。可按起始日期过滤减少内存。"""
+    import time
+    now = time.time()
+    cache_key = start_date or "all"
+    if _fund_avg_cache["data"] and now - _fund_avg_cache["ts"] < 600 and _fund_avg_cache.get("key") == cache_key:
+        return _fund_avg_cache["data"], _fund_avg_cache["navs"]
+
+    nav_dir = DATA / "historical" / "nav"
+    fund_navs: dict[str, dict[str, float]] = {}
+    if nav_dir.exists():
+        for fp in nav_dir.glob("*.csv"):
+            try:
+                with open(fp, encoding="utf-8-sig") as f:
+                    rows = {}
+                    for row in csv.DictReader(f):
+                        dt = row.get("date", "")
+                        if start_date and dt < start_date:
+                            continue
+                        nv = float(row.get("nav", 0))
+                        if nv > 0:
+                            rows[dt] = nv
+                    if rows:
+                        fund_navs[fp.stem] = rows
+            except Exception:
+                continue
+
+    # 等权均值
+    all_dates = sorted(set().union(*(d.keys() for d in fund_navs.values()))) if fund_navs else []
+    avg_nav: dict[str, float] = {}
+    for dt in all_dates:
+        vals = [fund_navs[c][dt] for c in fund_navs if dt in fund_navs[c]]
+        if vals:
+            avg_nav[dt] = sum(vals) / len(vals)
+
+    _fund_avg_cache["ts"] = now
+    _fund_avg_cache["data"] = avg_nav
+    _fund_avg_cache["navs"] = fund_navs
+    _fund_avg_cache["key"] = cache_key
+    return avg_nav, fund_navs
+
+
+def _load_index_close(name: str, fname: str) -> dict[str, float]:
+    """读取指数收盘价序列。"""
+    fp = DATA / "raw" / "market" / "index" / fname
+    if not fp.exists():
+        return {}
+    closes: dict[str, float] = {}
+    try:
+        with open(fp, encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                dt = row.get("date", "")
+                cl = float(row.get("close", 0))
+                if cl > 0:
+                    closes[dt] = cl
+    except Exception:
+        pass
+    return closes
+
+
+def _cum_from_base(price_map: dict[str, float], base_date: str) -> list[dict]:
+    """从 base_date 起算累计收益率%，只返回 >= base_date 的数据。"""
+    if not price_map:
+        return []
+    # 找到 >= base_date 的最早可用日期作为基准
+    sorted_dates = sorted(d for d in price_map if d >= base_date)
+    if not sorted_dates:
+        return []
+    actual_base = sorted_dates[0]
+    base = price_map[actual_base]
+    return [{"date": dt, "ret": round((price_map[dt] / base - 1) * 100, 2)}
+            for dt in sorted_dates]
+
+
+@app.get("/api/policy/sector_analysis")
+def api_policy_sector_analysis(
+    sector: str = Query(..., min_length=1),
+    days: int = Query(default=180, ge=7, le=3650),
+):
+    """行业信号 vs 基金收益 vs 指数收益 对比。"""
+    if not _SAFE_UNICODE.match(sector):
+        return _error("invalid sector", 400)
+
+    try:
+        end = dt_date.today()
+        start = end - timedelta(days=days)
+        start_str = start.isoformat()
+
+        # ① 行业信号密度序列
+        sector_signal: dict[str, float] = {}
+        d = start
+        sd_dir = DATA / "factor" / "daily" / "sector_density"
+        while d <= end:
+            p = sd_dir / f"{d.isoformat()}.json"
+            if p.exists():
+                obj = _read_json(p)
+                for item in obj.get("sectors", []):
+                    if item.get("sector") == sector:
+                        rc = item.get("report_count", 0)
+                        br = item.get("bull_ratio", 0.5)
+                        sector_signal[d.isoformat()] = round(rc * br, 2)
+                        break
+            d += timedelta(days=1)
+        log.info("[sector_analysis] sector=%s signal_days=%d", sector, len(sector_signal))
+
+        # ② 基金等权均值 NAV（缓存）
+        avg_nav, _fund_navs_raw = _load_fund_avg_nav(start_str)
+        log.info("[sector_analysis] fund_navs=%d avg_dates=%d", len(_fund_navs_raw), len(avg_nav))
+
+        # ②b 行业基金均值 NAV（按行业名称子串匹配基金名称）
+        _sector_clean = sector.replace("Ⅱ", "").replace("Ⅲ", "").strip()
+        _SECTOR_FUND_ALIASES: dict[str, tuple[str, ...]] = {
+            "IT服务": ("信息技术", "IT", "计算机"),
+            "软件开发": ("软件",),
+            "计算机设备": ("计算机", "信息技术"),
+            "化学制品": ("化工", "化学"),
+            "光伏设备": ("光伏", "太阳能"),
+            "电池": ("电池", "锂电"),
+            "白酒": ("白酒", "酒"),
+            "医疗器械": ("医疗", "器械"),
+            "半导体": ("半导体", "芯片"),
+            "汽车零部件": ("汽车零部件", "汽车"),
+            "保险": ("保险",),
+            "证券": ("证券", "券商"),
+            "银行": ("银行",),
+            "通用设备": ("设备", "机械"),
+        }
+        _aliases = _SECTOR_FUND_ALIASES.get(_sector_clean, (_sector_clean,))
+        fund_names_map = _cached("fund_names", lambda: _read_json(DATA / "fund_names.json"))
+        sector_fund_navs: dict[str, dict[str, float]] = {}
+        for code, rows in _fund_navs_raw.items():
+            fname = fund_names_map.get(code, code)
+            if any(a in fname for a in _aliases):
+                sector_fund_navs[code] = rows
+
+        sector_avg_nav: dict[str, float] = {}
+        if sector_fund_navs:
+            sec_dates = sorted(set().union(*(d.keys() for d in sector_fund_navs.values())))
+            for dt in sec_dates:
+                vals = [sector_fund_navs[c][dt] for c in sector_fund_navs if dt in sector_fund_navs[c]]
+                if vals:
+                    sector_avg_nav[dt] = sum(vals) / len(vals)
+        log.info("[sector_analysis] clean=%s aliases=%s matched_funds=%d avg_dates=%d",
+                 _sector_clean, _aliases, len(sector_fund_navs), len(sector_avg_nav))
+
+        # ③ 指数序列
+        index_files = {
+            "沪深300": "sh000300.csv",
+            "上证指数": "sh000001.csv",
+            "深证成指": "sz399001.csv",
+            "创业板指": "sz399006.csv",
+        }
+        index_data = {name: _load_index_close(name, fname) for name, fname in index_files.items()}
+
+        # ④ 公共起始日期
+        common_dates = set(avg_nav.keys())
+        for name, closes in index_data.items():
+            common_dates &= set(closes.keys())
+        common_start = min(common_dates) if common_dates else start_str
+        log.info("[sector_analysis] common_start=%s", common_start)
+
+        # 累计收益
+        fund_cum = _cum_from_base(avg_nav, common_start)
+        sector_fund_cum = _cum_from_base(sector_avg_nav, common_start) if sector_avg_nav else []
+        index_series = {name: _cum_from_base(closes, common_start) for name, closes in index_data.items()}
+        log.info("[sector_analysis] fund_cum=%d sector_fund_cum=%d", len(fund_cum), len(sector_fund_cum))
+
+        return {
+            "sector": sector,
+            "sector_signal": [{"date": k, "value": v} for k, v in sorted(sector_signal.items())],
+            "fund_avg_return": fund_cum,
+            "sector_fund_avg_return": sector_fund_cum,
+            "sector_fund_count": len(sector_fund_navs),
+            "index_returns": index_series,
+        }
+    except Exception:
+        log.exception("[sector_analysis] FAILED sector=%s days=%d", sector, days)
+        return _error("sector_analysis failed", 500)
+
+
+@app.get("/api/policy/llm_scores")
+def api_policy_llm_scores(days: int = Query(default=90, ge=7, le=3650)):
+    """LLM评分分布：按日期聚合 fundamental_llm 的评分。"""
+    end = dt_date.today()
+    start = end - timedelta(days=days)
+    llm_dir = DATA / "factor" / "daily" / "fundamental_llm"
+
+    result: list[dict] = []
+    d = start
+    while d <= end:
+        p = llm_dir / f"{d.isoformat()}.json"
+        if p.exists():
+            obj = _read_json(p)
+            items = obj.get("items", [])
+            if items:
+                scores = [it.get("llm_score", 0) for it in items]
+                dist: dict[int, int] = {}
+                for s in scores:
+                    dist[int(s)] = dist.get(int(s), 0) + 1
+                result.append({
+                    "date": obj.get("date", d.isoformat()),
+                    "item_count": len(items),
+                    "mean_score": round(sum(scores) / len(scores), 2) if scores else 0,
+                    "distribution": dist,
+                    "positive": sum(1 for s in scores if s > 0),
+                    "negative": sum(1 for s in scores if s < 0),
+                    "neutral": sum(1 for s in scores if s == 0),
+                })
+        d += timedelta(days=1)
+
+    # 汇总分布
+    total_dist: dict[int, int] = {}
+    for r in result:
+        for k, v in r["distribution"].items():
+            total_dist[k] = total_dist.get(k, 0) + v
+
+    return {"count": len(result), "data": result, "total_distribution": total_dist}
+
+
+@app.get("/api/policy/events")
+def api_policy_events(days: int = Query(default=180, ge=7, le=3650)):
+    """政策事件时间线：从 daily factor items 提取重要事件。"""
+    end = dt_date.today()
+    start = end - timedelta(days=days)
+    daily_dir = DATA / "factor" / "daily"
+    sd_dir = daily_dir / "sector_density"
+
+    events: list[dict] = []
+    d = start
+    while d <= end:
+        dt_str = d.isoformat()
+        # 读当天 sector_density，找信号最强的行业
+        sd_sectors: list[str] = []
+        sd_p = sd_dir / f"{dt_str}.json"
+        if sd_p.exists():
+            sd_obj = _read_json(sd_p)
+            sorted_sd = sorted(
+                [(s.get("sector", ""), s.get("report_count", 0) * s.get("bull_ratio", 0.5))
+                 for s in sd_obj.get("sectors", [])],
+                key=lambda x: -x[1]
+            )[:3]
+            sd_sectors = [s[0] for s in sorted_sd]
+
+        p = daily_dir / f"{dt_str}.json"
+        if p.exists():
+            obj = _read_json(p)
+            for item in obj.get("items", []):
+                score = item.get("adjusted_score", 0)
+                if abs(score) >= 2.0:
+                    events.append({
+                        "date": dt_str,
+                        "title": item.get("title", "")[:80],
+                        "score": score,
+                        "direction": item.get("direction", "neutral"),
+                        "sectors": sd_sectors if sd_sectors else item.get("sectors", []),
+                        "source": item.get("source", ""),
+                    })
+        d += timedelta(days=1)
+
+    return {"count": len(events), "events": events}
+
+
+@app.get("/api/policy/batch")
+def api_policy_batch(days: int = Query(default=180, ge=7, le=3650)):
+    """批量返回所有政策数据，减少请求数。"""
+    return _cached(f"policy_batch_{days}", lambda: _build_policy_batch(days))
+
+
+def _build_policy_batch(days: int) -> dict:
+    end = dt_date.today()
+    start = end - timedelta(days=days)
+    daily_dir = DATA / "factor" / "daily"
+    sd_dir = daily_dir / "sector_density"
+
+    # 1. 行业信号热力图
+    heatmap_dates: list[str] = []
+    sector_set: set[str] = set()
+    heatmap_raw: dict[str, dict[str, float]] = {}
+
+    # 2. 研报情绪
+    sentiment_raw: dict[str, dict[str, list[float]]] = {}
+    count_raw: dict[str, dict[str, int]] = {}
+
+    # 3. 事件
+    events: list[dict] = []
+
+    # 4. 行业趋势
+    trend_raw: dict[str, dict[str, float]] = {}
+
+    d = start
+    while d <= end:
+        dt_str = d.isoformat()
+
+        # 读 sector_density
+        p_sd = sd_dir / f"{dt_str}.json"
+        if p_sd.exists():
+            obj = _read_json(p_sd)
+            sectors_list = obj.get("sectors", [])
+            if sectors_list:
+                heatmap_dates.append(dt_str)
+                heatmap_raw[dt_str] = {}
+                sent_bucket: dict[str, list[float]] = {}
+                cnt_bucket: dict[str, int] = {}
+                for item in sectors_list:
+                    sec = item.get("sector", "")
+                    if not sec:
+                        continue
+                    sector_set.add(sec)
+                    rc = item.get("report_count", 0)
+                    br = item.get("bull_ratio", 0.5)
+                    heatmap_raw[dt_str][sec] = round(rc * br, 2)
+                    sent_bucket.setdefault(sec, []).append(br)
+                    cnt_bucket[sec] = cnt_bucket.get(sec, 0) + rc
+                sentiment_raw[dt_str] = sent_bucket
+                count_raw[dt_str] = cnt_bucket
+
+        # 读 daily（事件 + 行业趋势）
+        p_daily = daily_dir / f"{dt_str}.json"
+        if p_daily.exists():
+            obj = _read_json(p_daily)
+            for item in obj.get("items", []):
+                score = item.get("adjusted_score", 0)
+                if abs(score) >= 2.0:
+                    # 用当天 sector_density 信号最强的行业替代 item 自带的 sectors
+                    sd_sectors = sorted(
+                        heatmap_raw.get(dt_str, {}).items(),
+                        key=lambda kv: -kv[1]
+                    )[:3]
+                    events.append({
+                        "date": dt_str,
+                        "title": item.get("title", "")[:80],
+                        "score": score,
+                        "direction": item.get("direction", "neutral"),
+                        "sectors": [s[0] for s in sd_sectors] if sd_sectors else item.get("sectors", []),
+                        "source": item.get("source", ""),
+                    })
+                cls = item.get("classification")
+                if cls and cls != "confirmed_real":
+                    continue
+                direction = -1.0 if item.get("direction") == "negative" else 1.0
+                sc = direction * item.get("adjusted_score", 0)
+                for sec in item.get("sectors", []):
+                    trend_raw.setdefault(dt_str, {})[sec] = trend_raw.get(dt_str, {}).get(sec, 0) + sc
+
+        d += timedelta(days=1)
+
+    # 构建热力图矩阵 — 只保留 top 40 行业
+    sector_totals: dict[str, float] = {}
+    for bucket in heatmap_raw.values():
+        for sec, val in bucket.items():
+            sector_totals[sec] = sector_totals.get(sec, 0) + val
+    top_sectors = sorted(sector_totals, key=lambda s: -sector_totals[s])[:40]
+    sectors = sorted(top_sectors)
+
+    heatmap_dates_down = heatmap_dates
+    if len(heatmap_dates_down) > 120:
+        step = len(heatmap_dates_down) // 120
+        heatmap_dates_down = heatmap_dates_down[::step]
+
+    matrix: list[list] = []
+    for di, dt in enumerate(heatmap_dates_down):
+        for si, sec in enumerate(sectors):
+            val = heatmap_raw.get(dt, {}).get(sec, 0)
+            if val > 0:
+                matrix.append([di, si, val])
+
+    # 构建研报情绪 series — 只保留 top 15 行业
+    sector_freq: dict[str, int] = {}
+    for bucket in sentiment_raw.values():
+        for sec in bucket:
+            sector_freq[sec] = sector_freq.get(sec, 0) + 1
+    sent_sectors = sorted(sector_freq, key=lambda s: -sector_freq[s])[:15]
+
+    # 研报情绪：7日滚动均值平滑（原值是 0/1 二值太丑）
+    sent_raw_series: dict[str, list[float]] = {sec: [] for sec in sent_sectors}
+    cnt_series: dict[str, list[int]] = {sec: [] for sec in sent_sectors}
+    for dt in heatmap_dates:
+        bucket = sentiment_raw.get(dt, {})
+        cbucket = count_raw.get(dt, {})
+        for sec in sent_sectors:
+            vals = bucket.get(sec, [])
+            sent_raw_series[sec].append(sum(vals) / len(vals) if vals else 0)
+            cnt_series[sec].append(cbucket.get(sec, 0))
+
+    WIN = 7
+    sent_series: dict[str, list[float]] = {}
+    for sec in sent_sectors:
+        raw = sent_raw_series[sec]
+        smoothed = []
+        for i in range(len(raw)):
+            start = max(0, i - WIN + 1)
+            smoothed.append(round(sum(raw[start:i + 1]) / (i - start + 1), 3))
+        sent_series[sec] = smoothed
+
+    # 构建行业趋势 series — 只保留 top 15
+    trend_dates = sorted(trend_raw.keys())
+    trend_sector_totals: dict[str, float] = {}
+    for scores in trend_raw.values():
+        for sec, val in scores.items():
+            trend_sector_totals[sec] = trend_sector_totals.get(sec, 0) + abs(val)
+    trend_sectors = sorted(trend_sector_totals, key=lambda s: -trend_sector_totals[s])[:15]
+
+    trend_series: dict[str, list[float]] = {sec: [] for sec in trend_sectors}
+    for dt in trend_dates:
+        scores = trend_raw.get(dt, {})
+        for sec in trend_sectors:
+            trend_series[sec].append(round(scores.get(sec, 0), 2))
+
+    return {
+        "heatmap": {"dates": heatmap_dates_down, "sectors": sectors, "matrix": matrix},
+        "sentiment": {"dates": heatmap_dates, "sectors": sent_sectors, "series": sent_series, "counts": cnt_series},
+        "events": {"count": len(events), "events": events},
+        "trend": {"dates": trend_dates, "sectors": trend_sectors, "series": trend_series},
+    }
+
+
+@app.get("/api/policy/nav_correlation")
+def api_policy_nav_correlation(
+    fund_code: str = Query(default=""),
+    days: int = Query(default=365, ge=30, le=1825),
+):
+    """政策信号与NAV相关性。fund_code 为空时取全部基金均值。"""
+    if fund_code and not _safe_segment(fund_code):
+        return _error("invalid fund_code", 400)
+
+    end = dt_date.today()
+    start = end - timedelta(days=days)
+    daily_dir = DATA / "factor" / "daily"
+
+    # 政策分数序列
+    policy_series: list[dict] = []
+    d = start
+    while d <= end:
+        p = daily_dir / f"{d.isoformat()}.json"
+        if p.exists():
+            obj = _read_json(p)
+            ts = obj.get("policy_total_score")
+            cs = obj.get("policy_composite_score")
+            if ts is not None:
+                policy_series.append({
+                    "date": d.isoformat(),
+                    "total_score": ts,
+                    "composite_score": cs or 0,
+                })
+        d += timedelta(days=1)
+
+    if not policy_series:
+        return {"policy": [], "nav": [], "correlation": None}
+
+    # NAV 序列
+    nav_dir = DATA / "historical" / "nav"
+    if fund_code:
+        nav_file = nav_dir / f"{fund_code}.csv"
+        if not nav_file.exists():
+            return _error(f"NAV not found: {fund_code}")
+        nav_map: dict[str, float] = {}
+        with open(nav_file, encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                nav_map[row.get("date", "")] = float(row.get("nav", 0))
+    else:
+        # 全部基金等权均值 NAV
+        nav_map = {}
+        count_map: dict[str, int] = {}
+        if nav_dir.exists():
+            for fp in nav_dir.glob("*.csv"):
+                try:
+                    with open(fp, encoding="utf-8") as f:
+                        for row in csv.DictReader(f):
+                            dt = row.get("date", "")
+                            nv = float(row.get("nav", 0))
+                            if nv > 0:
+                                nav_map[dt] = nav_map.get(dt, 0) + nv
+                                count_map[dt] = count_map.get(dt, 0) + 1
+                except Exception:
+                    continue
+        for dt in nav_map:
+            c = count_map.get(dt, 1)
+            nav_map[dt] = round(nav_map[dt] / c, 6)
+
+    # 对齐日期
+    aligned: list[dict] = []
+    for ps in policy_series:
+        dt = ps["date"]
+        nv = nav_map.get(dt)
+        if nv is not None:
+            aligned.append({**ps, "nav": nv})
+
+    # 计算相关系数
+    corr = None
+    if len(aligned) >= 10:
+        scores = [a["total_score"] for a in aligned]
+        navs = [a["nav"] for a in aligned]
+        try:
+            from scipy.stats import spearmanr
+            corr_val, p_val = spearmanr(scores, navs)
+            corr = {"spearman": round(float(corr_val), 4), "p_value": round(float(p_val), 4)}
+        except Exception:
+            pass
+
+    return {"fund_code": fund_code or "(均值)", "count": len(aligned), "data": aligned, "correlation": corr}
+
+
+# ── 策略对比 ──────────────────────────────────────────────────────────────────
+
+
+@app.post("/api/backtest/compare")
+def api_backtest_compare(body: dict):
+    """策略对比：因子驱动 vs 评分驱动。
+
+    body: {
+        "fund_code": "000001",               // required
+        "start": "2025-01-01",               // optional
+        "end": "2026-06-30",                 // optional
+        "initial_cash": 100000,              // optional
+        "strategy_a": { ...因子驱动参数 },    // optional
+        "strategy_b": { ...评分驱动参数 }     // optional
+    }
+    """
+    fund_code = body.get("fund_code", "")
+    if not fund_code:
+        return _error("fund_code is required", 400)
+
+    start = body.get("start", "2025-01-01")
+    end = body.get("end", "2026-06-30")
+    initial_cash = float(body.get("initial_cash", 100000))
+
+    sa = body.get("strategy_a", {})
+    sb = body.get("strategy_b", {})
+
+    try:
+        from core.trading.engine import run_trading, run_t_trading
+
+        # A: 因子驱动
+        factor_weights = sa.get("factor_weights", {
+            "sharpe": 0.25, "calmar": 0.20, "ann_ret": 0.15,
+            "consistency": 0.15, "max_dd": -0.15, "volatility": -0.10,
+        })
+        results_a = run_trading(
+            fund_codes=[fund_code],
+            factor_weights=factor_weights,
+            date_range=(start, end),
+            config=__import__("core.trading.executor", fromlist=["TradingConfig"]).TradingConfig(
+                base_buy_amount=float(sa.get("base_buy_amount", 10000)),
+                take_profit_pct=float(sa.get("take_profit_pct", 0.20)),
+                stop_loss_pct=float(sa.get("stop_loss_pct", -0.10)),
+            ),
+            initial_cash=initial_cash,
+        )
+
+        # B: 评分驱动 (做T)
+        results_b = run_t_trading(
+            fund_codes=[fund_code],
+            date_range=(start, end),
+            initial_cash=initial_cash,
+            base_buy_amount=float(sb.get("base_buy_amount", 10.0)),
+            t_buy_score=float(sb.get("t_buy_score", 35.0)),
+            t_sell_score=float(sb.get("t_sell_score", 65.0)),
+            stop_loss_pct=float(sb.get("stop_loss_pct", -0.12)),
+            take_profit_pct=float(sb.get("take_profit_pct", 0.08)),
+            sell_pct=float(sb.get("sell_pct", 0.30)),
+        )
+
+        def _extract(results):
+            if not results:
+                return {"dates": [], "nav": [], "trades": [], "metrics": {}}
+            dates = [r.date for r in results]
+            nav = [r.portfolio_value for r in results]
+            trades = []
+            for r in results:
+                for t in r.trades:
+                    trades.append({
+                        "date": t.date, "code": t.code, "action": t.action,
+                        "amount": round(t.amount, 2), "shares": round(t.shares, 4),
+                        "nav": round(t.nav, 6), "reason": t.reason,
+                    })
+            # 指标
+            import numpy as np
+            daily_rets = [r.daily_return for r in results]
+            arr = np.array(daily_rets)
+            total_ret = nav[-1] / nav[0] - 1 if nav[0] > 0 else 0.0
+            sharpe = float(np.mean(arr) / max(np.std(arr), 1e-8) * (252 ** 0.5))
+            peak = np.maximum.accumulate(nav)
+            dd = (np.array(nav) - peak) / peak
+            max_dd = float(dd.min())
+            return {
+                "dates": dates, "nav": nav, "trades": trades,
+                "metrics": {
+                    "total_return": round(total_ret, 4),
+                    "sharpe": round(sharpe, 2),
+                    "max_drawdown": round(max_dd, 4),
+                    "trade_count": len(trades),
+                    "final_value": round(nav[-1], 2) if nav else 0,
+                },
+            }
+
+        return {
+            "fund_code": fund_code,
+            "date_range": [start, end],
+            "strategy_a": {**_extract(results_a), "name": "因子驱动"},
+            "strategy_b": {**_extract(results_b), "name": "评分驱动(做T)"},
+        }
+
+    except Exception as e:
+        log.exception("backtest compare failed")
+        return _error(f"compare failed: {e}", 500)
+
+
+@app.post("/api/backtest/run")
+def api_backtest_run(body: dict):
+    """单基金单策略回测。
+
+    body: {
+        "fund_code": "050025",
+        "start": "2025-01-01",
+        "end": "2026-06-30",
+        "initial_cash": 100000,
+        "strategy": "factor",          // "factor" | "score"
+        "factor_weights": {...},       // optional, for "factor" strategy
+        "base_buy_amount": 10000,
+        "take_profit_pct": 0.20,
+        "stop_loss_pct": -0.10
+    }
+    """
+    fund_code = body.get("fund_code", "")
+    if not fund_code:
+        return _error("fund_code is required", 400)
+
+    start = body.get("start", "2025-01-01")
+    end = body.get("end", "2026-06-30")
+    initial_cash = float(body.get("initial_cash", 100000))
+    strategy = body.get("strategy", "factor")
+
+    try:
+        from core.trading.engine import run_trading, run_t_trading
+
+        if strategy == "score":
+            results = run_t_trading(
+                fund_codes=[fund_code],
+                date_range=(start, end),
+                initial_cash=initial_cash,
+                base_buy_amount=float(body.get("base_buy_amount", 10.0)),
+                t_buy_score=float(body.get("t_buy_score", 35.0)),
+                t_sell_score=float(body.get("t_sell_score", 65.0)),
+                stop_loss_pct=float(body.get("stop_loss_pct", -0.12)),
+                take_profit_pct=float(body.get("take_profit_pct", 0.08)),
+                sell_pct=float(body.get("sell_pct", 0.30)),
+            )
+        else:
+            # 支持 factors+weights 数组格式（前端因子选择器用）
+            factors = body.get("factors", [])
+            weights = body.get("weights", [])
+            if factors and weights and len(factors) == len(weights):
+                factor_weights = {f: float(w) for f, w in zip(factors, weights)}
+            else:
+                factor_weights = body.get("factor_weights", {
+                    "sharpe": 0.25, "calmar": 0.20, "ann_ret": 0.15,
+                    "consistency": 0.15, "max_dd": -0.15, "volatility": -0.10,
+                })
+            results = run_trading(
+                fund_codes=[fund_code],
+                factor_weights=factor_weights,
+                date_range=(start, end),
+                config=__import__("core.trading.executor", fromlist=["TradingConfig"]).TradingConfig(
+                    base_buy_amount=float(body.get("base_buy_amount", 10000)),
+                    take_profit_pct=float(body.get("take_profit_pct", 0.20)),
+                    stop_loss_pct=float(body.get("stop_loss_pct", -0.10)),
+                ),
+                initial_cash=initial_cash,
+            )
+
+        if not results:
+            return _error("回测无结果", 400)
+
+        dates = [r.date for r in results]
+        nav = [r.portfolio_value for r in results]
+        trades = []
+        for r in results:
+            for t in r.trades:
+                trades.append({
+                    "date": t.date, "code": t.code, "action": t.action,
+                    "amount": round(t.amount, 2), "shares": round(t.shares, 4),
+                    "nav": round(t.nav, 6), "reason": t.reason,
+                })
+
+        daily_rets = [r.daily_return for r in results]
+        arr = np.array(daily_rets)
+        total_ret = nav[-1] / nav[0] - 1 if nav[0] > 0 else 0.0
+        sharpe = float(np.mean(arr) / max(np.std(arr), 1e-8) * (252 ** 0.5))
+        peak = np.maximum.accumulate(nav)
+        dd = (np.array(nav) - peak) / peak
+        max_dd = float(dd.min())
+        n_days = len(nav)
+        ann_ret = (1 + total_ret) ** (252 / max(n_days, 1)) - 1 if n_days > 1 else 0.0
+
+        return {
+            "fund_code": fund_code,
+            "strategy": strategy,
+            "date_range": [start, end],
+            "dates": dates, "nav": nav, "trades": trades,
+            "metrics": {
+                "total_return": round(total_ret, 4),
+                "annual_return": round(ann_ret, 4),
+                "sharpe": round(sharpe, 2),
+                "max_drawdown": round(max_dd, 4),
+                "trade_count": len(trades),
+                "final_value": round(nav[-1], 2) if nav else 0,
+                "n_days": n_days,
+            },
+        }
+
+    except Exception as e:
+        log.exception("backtest run failed")
+        return _error(f"backtest failed: {e}", 500)
+
+
+# ── 任务管理 ──────────────────────────────────────────────────────────────────
+
+@app.get("/api/tasks")
+def api_tasks():
+    """列出所有任务。"""
+    return {"tasks": get_all_tasks()}
+
+
+@app.get("/api/task/{task_id}")
+def api_task(task_id: str):
+    """查询单任务状态。"""
+    t = get_task(task_id)
+    if not t:
+        return _error("task not found")
+    return t
+
+
+@app.post("/api/task/start/{task_name}")
+async def api_start_task(task_name: str, args: str = Query(default="")):
+    """启动任务。args 逗号分隔传给脚本。"""
+    if task_name not in TASK_REGISTRY:
+        return _error(f"unknown task: {task_name}", 400)
+    extra = [a.strip() for a in args.split(",") if a.strip()] if args else []
+    tid = await start_task(task_name, extra)
+    return {"task_id": tid, "task_name": task_name}
+
+
+@app.websocket("/ws/task")
+async def ws_task(websocket: WebSocket):
+    """WebSocket 任务进度推送。
+
+    客户端发: {"action":"start","task":"daily_signal","args":[...]}
+              {"action":"subscribe","task_id":"abc123"}
+    服务端推: {"type":"started","task_id":"abc123"}
+              {"type":"log","task_id":"...","line":"...","progress":45.0,"step":"..."}
+              {"type":"done","task_id":"...","result":{...}}
+              {"type":"error","task_id":"...","msg":"..."}
+    """
+    import asyncio as _aio
+
+    await websocket.accept()
+    watching: list[str] = []  # task_ids to poll
+
+    async def poll_loop():
+        while True:
+            for tid in list(watching):  # ponytail: snapshot to avoid mutation during iteration
+                try:
+                    for msg in poll_messages(tid):
+                        await websocket.send_json(msg)
+                except Exception:
+                    log.debug("poll_messages error for %s", tid)
+            await _aio.sleep(0.2)
+
+    fwd = _aio.create_task(poll_loop())
+
+    try:
+        while True:
+            data = await websocket.receive_json()
+            action = data.get("action")
+
+            if action == "start":
+                task_name = data.get("task", "")
+                extra = data.get("args", [])
+                if task_name not in TASK_REGISTRY:
+                    await websocket.send_json({"type": "error", "msg": f"unknown task: {task_name}"})
+                    continue
+                tid = await start_task(task_name, extra if isinstance(extra, list) else [])
+                watching.append(tid)
+                await websocket.send_json({"type": "started", "task_id": tid, "task_name": task_name})
+
+            elif action == "subscribe":
+                tid = data.get("task_id", "")
+                if tid not in watching:
+                    watching.append(tid)
+                await websocket.send_json({"type": "subscribed", "task_id": tid})
+
+    except WebSocketDisconnect:
+        pass
+    finally:
+        fwd.cancel()
+
+
+# ── 前端页面 ─────────────────────────────────────────────────────────────────
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    html_path = Path(__file__).parent / "index.html"
+    if not html_path.exists():
+        return HTMLResponse("<h1>index.html not found</h1>", status_code=500)
+    return html_path.read_text("utf-8")
+
+
+@app.get("/test_e2e.html", response_class=HTMLResponse)
+def test_e2e():
+    html_path = Path(__file__).parent / "test_e2e.html"
+    if not html_path.exists():
+        return HTMLResponse("<h1>test_e2e.html not found</h1>", status_code=500)
+    return html_path.read_text("utf-8")
