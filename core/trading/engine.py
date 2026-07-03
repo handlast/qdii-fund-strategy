@@ -1,0 +1,638 @@
+"""做T交易引擎：日循环 + CLI。
+
+日循环：更新NAV → 计算因子 → 生成信号 → 执行交易 → 记录结果
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import logging
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+_ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(_ROOT))
+
+from core.metrics import load_nav_dataframe, calc_sharpe, calc_max_drawdown, NAV_DIR
+from core.factor_utils import compute_nav_factors
+from core.trading.executor import TradingConfig, run_daily_signals, execute_daily
+from core.trading.signal import generate_t_signal
+from core.trading.position import Portfolio, Position, Trade
+
+log = logging.getLogger(__name__)
+
+
+# ── 数据结构 ─────────────────────────────────────────────────────────────────
+
+
+@dataclass
+class DayResult:
+    """单日结果。"""
+    date: str
+    portfolio_value: float
+    cash: float
+    positions: dict[str, Position]
+    trades: list[Trade]
+    daily_return: float
+    factor_scores: dict[str, float]
+
+
+# ── 数据加载 ─────────────────────────────────────────────────────────────────
+
+
+def load_fund_nav(code: str) -> pd.DataFrame | None:
+    """加载基金日度NAV（委托 metrics 模块）。"""
+    return load_nav_dataframe(code)
+
+
+def compute_daily_factor_score(
+    nav_series: pd.Series,
+    as_of: pd.Timestamp,
+    factor_weights: dict[str, float],
+    min_days: int = 120,
+) -> float:
+    """计算单只基金的日度因子评分（原始值）。
+
+    Args:
+        nav_series: NAV 序列（按日期升序）。
+        as_of: 截止日期。
+        factor_weights: 因子权重。
+        min_days: 最少天数。
+
+    Returns:
+        因子评分原始值。数据不足返回 0.0。
+    """
+    sub = nav_series[nav_series.index <= as_of]
+    if len(sub) < min_days:
+        return 0.0
+
+    factors = compute_nav_factors(sub.values, min_nav=min_days)
+    if not factors:
+        return 0.0
+
+    return sum(factors.get(f, 0) * w for f, w in factor_weights.items())
+
+
+def normalize_factor_scores(
+    raw_scores: dict[str, float],
+) -> dict[str, float]:
+    """将原始因子评分归一化到 0~1（截面百分位）。
+
+    Args:
+        raw_scores: {code: 原始评分}。
+
+    Returns:
+        {code: 归一化评分 0~1}。不足 3 只时返回原始排名比例。
+    """
+    if not raw_scores:
+        return {}
+
+    sorted_codes = sorted(raw_scores, key=lambda c: raw_scores[c])
+    n = len(sorted_codes)
+    if n < 3:
+        # 不足3只时简单归一化
+        min_v = min(raw_scores.values())
+        max_v = max(raw_scores.values())
+        span = max_v - min_v
+        if span < 1e-10:
+            return {c: 0.5 for c in raw_scores}
+        return {c: (v - min_v) / span for c, v in raw_scores.items()}
+
+    return {c: i / (n - 1) for i, c in enumerate(sorted_codes)}
+
+
+# ── 引擎 ─────────────────────────────────────────────────────────────────────
+
+
+def run_trading(
+    fund_codes: list[str],
+    factor_weights: dict[str, float],
+    date_range: tuple[str, str],
+    config: TradingConfig,
+    initial_cash: float = 100000.0,
+) -> list[DayResult]:
+    """运行做T交易回测。
+
+    Args:
+        fund_codes: 基金代码列表。
+        factor_weights: 因子权重。
+        date_range: (start_date, end_date) 格式 "YYYY-MM-DD"。
+        config: 交易配置。
+        initial_cash: 初始现金。
+
+    Returns:
+        每日结果列表。
+    """
+    errors = config.validate()
+    if errors:
+        for e in errors:
+            log.error("配置错误: %s", e)
+        return []
+
+    # 加载所有基金NAV
+    nav_data: dict[str, pd.DataFrame] = {}
+    nav_series: dict[str, pd.Series] = {}
+
+    for code in fund_codes:
+        df = load_fund_nav(code)
+        if df is not None:
+            nav_data[code] = df
+            nav_series[code] = df.set_index("date")["nav"]
+
+    if not nav_data:
+        log.error("无有效基金NAV数据")
+        return []
+
+    # 确定交易日（取所有基金的并集）
+    all_dates: set[str] = set()
+    for df in nav_data.values():
+        for dt in df["date"]:
+            all_dates.add(dt.strftime("%Y-%m-%d"))
+
+    start_dt = pd.Timestamp(date_range[0])
+    end_dt = pd.Timestamp(date_range[1])
+    trading_days = sorted(
+        d for d in all_dates
+        if start_dt.strftime("%Y-%m-%d") <= d <= end_dt.strftime("%Y-%m-%d")
+    )
+
+    if not trading_days:
+        log.error("日期范围内无交易日")
+        return []
+
+    log.info(
+        "交易回测: %d只基金, %d个交易日 (%s ~ %s)",
+        len(nav_data), len(trading_days), trading_days[0], trading_days[-1],
+    )
+
+    # 初始化组合
+    portfolio = Portfolio(cash=initial_cash, initial_cash=initial_cash)
+    results: list[DayResult] = []
+    prev_value = initial_cash
+
+    for date_str in trading_days:
+        dt = pd.Timestamp(date_str)
+
+        # 1. 更新所有持仓NAV
+        for code in list(portfolio.positions.keys()):
+            nav_s = nav_series.get(code)
+            if nav_s is None:
+                continue
+            mask = nav_s.index <= dt
+            if mask.any():
+                current_nav = float(nav_s[mask].iloc[-1])
+                portfolio.update_nav(code, current_nav)
+
+        # 2. 计算因子评分（截面归一化到 0~1）
+        raw_scores: dict[str, float] = {}
+        for code in fund_codes:
+            nav_s = nav_series.get(code)
+            if nav_s is None:
+                continue
+            raw_scores[code] = compute_daily_factor_score(
+                nav_s, dt, factor_weights,
+            )
+        factor_scores = normalize_factor_scores(raw_scores)
+
+        # 3. 当日净值和涨跌幅
+        navs: dict[str, float] = {}
+        nav_changes: dict[str, float] = {}
+
+        for code in fund_codes:
+            nav_s = nav_series.get(code)
+            if nav_s is None:
+                continue
+            mask = nav_s.index <= dt
+            if not mask.any():
+                continue
+            current_nav = float(nav_s[mask].iloc[-1])
+            navs[code] = current_nav
+
+            # 涨跌幅 = 当日NAV / 昨日NAV - 1
+            if mask.sum() >= 2:
+                prev_nav = float(nav_s[mask].iloc[-2])
+                if prev_nav > 0:
+                    nav_changes[code] = current_nav / prev_nav - 1.0
+
+        # 4. 生成信号 + 执行交易
+        trades = run_daily_signals(
+            portfolio=portfolio,
+            fund_codes=fund_codes,
+            navs=navs,
+            nav_changes=nav_changes,
+            factor_scores=factor_scores,
+            date=date_str,
+            config=config,
+            initial_cash=portfolio.initial_cash,
+        )
+
+        # 5. 记录结果
+        daily_ret = (portfolio.total_value / prev_value - 1.0) if prev_value > 0 else 0.0
+        prev_value = portfolio.total_value
+
+        results.append(DayResult(
+            date=date_str,
+            portfolio_value=round(portfolio.total_value, 2),
+            cash=round(portfolio.cash, 2),
+            positions=copy.deepcopy(portfolio.positions),
+            trades=trades,
+            daily_return=round(daily_ret, 6),
+            factor_scores=factor_scores,
+        ))
+
+    return results
+
+
+def run_t_trading(
+    fund_codes: list[str],
+    date_range: tuple[str, str],
+    initial_cash: float = 100000.0,
+    *,
+    base_buy_amount: float = 10.0,
+    t_buy_score: float = 35.0,
+    t_sell_score: float = 65.0,
+    stop_loss_pct: float = -0.12,
+    take_profit_pct: float = 0.08,
+    sell_pct: float = 0.30,
+    cost_bps: float = 20.0,
+    execution_scores: dict[str, dict[str, float]] | None = None,
+) -> list[DayResult]:
+    """运行做T评分驱动回测。
+
+    使用 generate_t_signal 适配器，评分0-100，低分买高分卖。
+
+    Args:
+        fund_codes: 基金代码列表。
+        date_range: (start_date, end_date)。
+        initial_cash: 初始资金。
+        base_buy_amount: 单次买入金额。
+        t_buy_score: 买入阈值。
+        t_sell_score: 卖出阈值。
+        stop_loss_pct: 止损线。
+        take_profit_pct: 止盈线。
+        sell_pct: 减仓比例。
+        cost_bps: 交易成本基点。
+        execution_scores: {code: {date_str: score}} 外部传入的评分。
+            若为None，则用NAV动量近似（120日收益率百分位）。
+
+    Returns:
+        每日结果列表。
+    """
+    nav_data: dict[str, pd.DataFrame] = {}
+    nav_series: dict[str, pd.Series] = {}
+
+    for code in fund_codes:
+        df = load_fund_nav(code)
+        if df is not None:
+            nav_data[code] = df
+            nav_series[code] = df.set_index("date")["nav"]
+
+    if not nav_data:
+        log.error("无有效基金NAV数据")
+        return []
+
+    all_dates: set[str] = set()
+    for df in nav_data.values():
+        for dt in df["date"]:
+            all_dates.add(dt.strftime("%Y-%m-%d"))
+
+    start_dt = pd.Timestamp(date_range[0])
+    end_dt = pd.Timestamp(date_range[1])
+    trading_days = sorted(
+        d for d in all_dates
+        if start_dt.strftime("%Y-%m-%d") <= d <= end_dt.strftime("%Y-%m-%d")
+    )
+
+    if not trading_days:
+        log.error("日期范围内无交易日")
+        return []
+
+    config = TradingConfig(
+        base_buy_amount=base_buy_amount,
+        max_position_pct=0.30,
+        take_profit_pct=take_profit_pct,
+        stop_loss_pct=stop_loss_pct,
+        cost_bps=cost_bps,
+        min_buy_amount=10.0,  # ponytail: 做T场景小额买入
+    )
+
+    portfolio = Portfolio(cash=initial_cash, initial_cash=initial_cash)
+    results: list[DayResult] = []
+    prev_value = initial_cash
+
+    for date_str in trading_days:
+        dt = pd.Timestamp(date_str)
+
+        # 更新NAV
+        for code in list(portfolio.positions.keys()):
+            nav_s = nav_series.get(code)
+            if nav_s is None:
+                continue
+            mask = nav_s.index <= dt
+            if mask.any():
+                portfolio.update_nav(code, float(nav_s[mask].iloc[-1]))
+
+        # 当日净值和涨跌幅
+        navs: dict[str, float] = {}
+        nav_changes: dict[str, float] = {}
+        for code in fund_codes:
+            nav_s = nav_series.get(code)
+            if nav_s is None:
+                continue
+            mask = nav_s.index <= dt
+            if not mask.any():
+                continue
+            navs[code] = float(nav_s[mask].iloc[-1])
+            if mask.sum() >= 2:
+                prev_nav = float(nav_s[mask].iloc[-2])
+                if prev_nav > 0:
+                    nav_changes[code] = navs[code] / prev_nav - 1.0
+
+        # 评分：外部传入 or 用120日收益率截面百分位
+        exec_scores: dict[str, float] = {}
+        if execution_scores:
+            for code in fund_codes:
+                if code in execution_scores:
+                    exec_scores[code] = execution_scores[code].get(date_str, 50.0)
+
+        # 没有外部评分的基金，用120日收益率百分位排名
+        unrated = [c for c in fund_codes if c not in exec_scores]
+        if unrated:
+            raw_rets: dict[str, float] = {}
+            for code in unrated:
+                nav_s = nav_series.get(code)
+                if nav_s is None:
+                    continue
+                sub = nav_s[nav_s.index <= dt]
+                if len(sub) >= 120:
+                    raw_rets[code] = float(sub.iloc[-1] / sub.iloc[-120] - 1)
+            # Percentile rank to 0-100
+            sorted_codes = sorted(raw_rets, key=lambda c: raw_rets[c])
+            n = len(sorted_codes)
+            for i, c in enumerate(sorted_codes):
+                exec_scores[c] = i / max(n - 1, 1) * 100
+            # 不足120天的给中位数
+            for code in unrated:
+                if code not in exec_scores:
+                    exec_scores[code] = 50.0
+
+        # 生成信号 + 执行
+        signals = []
+        for code in fund_codes:
+            nav = navs.get(code, 0.0)
+            if nav <= 0:
+                continue
+            sig = generate_t_signal(
+                position=portfolio.get_position(code),
+                nav=nav,
+                nav_change_pct=nav_changes.get(code, 0.0),
+                execution_score=exec_scores.get(code, 50.0),
+                date=date_str,
+                code=code,
+                portfolio_value=portfolio.total_value,
+                base_buy_amount=base_buy_amount,
+                t_buy_score=t_buy_score,
+                t_sell_score=t_sell_score,
+                stop_loss_pct=stop_loss_pct,
+                take_profit_pct=take_profit_pct,
+                sell_pct=sell_pct,
+            )
+            signals.append(sig)
+
+        trades = execute_daily(portfolio, signals, config, navs=navs, initial_cash=initial_cash)
+
+        daily_ret = (portfolio.total_value / prev_value - 1.0) if prev_value > 0 else 0.0
+        prev_value = portfolio.total_value
+
+        results.append(DayResult(
+            date=date_str,
+            portfolio_value=round(portfolio.total_value, 2),
+            cash=round(portfolio.cash, 2),
+            positions=dict(portfolio.positions),
+            trades=trades,
+            daily_return=round(daily_ret, 6),
+            factor_scores=exec_scores,
+        ))
+
+    return results
+
+
+# ── 报告 ─────────────────────────────────────────────────────────────────────
+
+
+def print_summary(
+    results: list[DayResult],
+    config: TradingConfig,
+    initial_cash: float = 100000.0,
+) -> None:
+    """打印交易摘要。"""
+    if not results:
+        print("无交易结果")
+        return
+
+    last = results[-1]
+    initial = initial_cash
+
+    total_return = last.portfolio_value / initial - 1.0 if initial > 0 else 0.0
+
+    daily_rets = [r.daily_return for r in results]
+    arr = np.array(daily_rets)
+    rf_daily = 0.02 / 252  # 无风险利率~2%年化
+    sharpe = float((np.mean(arr) - rf_daily) / max(np.std(arr), 1e-10) * np.sqrt(252))
+    win_rate = float(np.mean(arr > 0))
+
+    values = [r.portfolio_value for r in results]
+    max_dd = calc_max_drawdown(values)
+
+    total_trades = sum(len(r.trades) for r in results)
+    buy_trades = sum(1 for r in results for t in r.trades if t.action == "buy")
+    sell_trades = sum(1 for r in results for t in r.trades if t.action == "sell")
+    total_cost = sum(t.cost for r in results for t in r.trades)
+
+    # 最终持仓
+    final_positions = last.positions
+
+    print()
+    print("=" * 65)
+    print("  做T交易回测摘要")
+    print("=" * 65)
+    print(f"  期间:          {results[0].date} ~ {results[-1].date} ({len(results)} 交易日)")
+    print(f"  初始资金:      {initial:,.0f}")
+    print(f"  最终资产:      {last.portfolio_value:,.0f}")
+    print(f"  累计收益:      {total_return:+.2%}")
+    print(f"  年化Sharpe:    {sharpe:+.2f}")
+    print(f"  最大回撤:      {max_dd:+.2%}")
+    print(f"  日度胜率:      {win_rate:.0%}")
+    print(f"  交易次数:      {total_trades} (买{buy_trades}/卖{sell_trades})")
+    print(f"  交易成本:      {total_cost:,.0f}")
+    print(f"  最终持仓:      {len(final_positions)} 只基金")
+    print()
+
+    if final_positions:
+        print(f"  {'基金':<10} {'份额':>10} {'成本':>8} {'现价':>8} {'盈亏':>8} {'仓位':>6}")
+        print(f"  {'-' * 54}")
+        for code, pos in sorted(final_positions.items(), key=lambda x: -x[1].market_value):
+            pos_pct = pos.market_value / last.portfolio_value if last.portfolio_value > 0 else 0
+            print(
+                f"  {code:<10} {pos.shares:>10.0f} {pos.cost_basis:>8.4f} "
+                f"{pos.current_nav:>8.4f} {pos.unrealized_pnl_pct:>+7.1%} {pos_pct:>5.0%}"
+            )
+
+    print("=" * 65)
+
+
+def save_csv(results: list[DayResult], out_dir: Path) -> None:
+    """保存交易结果到CSV。"""
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # 每日净值
+    rows = []
+    for r in results:
+        rows.append({
+            "date": r.date,
+            "portfolio_value": r.portfolio_value,
+            "cash": r.cash,
+            "daily_return": r.daily_return,
+            "n_positions": len(r.positions),
+            "n_trades": len(r.trades),
+        })
+    pd.DataFrame(rows).to_csv(out_dir / "daily_nav.csv", index=False)
+
+    # 交易记录
+    trade_rows = []
+    for r in results:
+        for t in r.trades:
+            trade_rows.append({
+                "date": t.date,
+                "code": t.code,
+                "action": t.action,
+                "amount": t.amount,
+                "shares": t.shares,
+                "nav": t.nav,
+                "cost": t.cost,
+                "reason": t.reason,
+            })
+    pd.DataFrame(trade_rows).to_csv(out_dir / "trades.csv", index=False)
+
+    print(f"  保存: {out_dir}")
+
+
+# ── CLI ──────────────────────────────────────────────────────────────────────
+
+
+def main() -> None:
+    """CLI 入口。"""
+    parser = argparse.ArgumentParser(description="做T交易引擎")
+    parser.add_argument("--funds", type=str, default=None,
+                        help="基金代码，逗号分隔")
+    parser.add_argument("--from-ir", action="store_true",
+                        help="从IR优化器获取最优基金和因子权重")
+    parser.add_argument("--top", type=int, default=5,
+                        help="IR选基数量")
+    parser.add_argument("--start", type=str, default="2026-01-01",
+                        help="开始日期")
+    parser.add_argument("--end", type=str, default="2026-06-30",
+                        help="结束日期")
+    parser.add_argument("--cash", type=float, default=100000,
+                        help="初始资金")
+    parser.add_argument("--buy-amount", type=float, default=10000,
+                        help="单次基础买入金额")
+    parser.add_argument("--max-pos", type=float, default=0.30,
+                        help="单只最大仓位占比")
+    parser.add_argument("--take-profit", type=float, default=0.20,
+                        help="止盈线")
+    parser.add_argument("--stop-loss", type=float, default=-0.10,
+                        help="止损线")
+    parser.add_argument("--sector-sample", type=int, default=50,
+                        help="板块平均抽样基金数量")
+    parser.add_argument("--detail", action="store_true",
+                        help="显示每日明细")
+    args = parser.parse_args()
+
+    # 确定基金和因子权重
+    if args.from_ir:
+        # IR最优因子权重
+        factor_weights = {
+            "mom_12m": 1.0, "mom_6m": 0.8, "vol_adj_mom": 0.7,
+            "sharpe": 0.5, "max_dd": -0.3,
+        }
+        # TODO: 从 IR 优化器结果加载最优基金
+        if args.funds:
+            fund_codes = args.funds.split(",")
+        else:
+            print("需要 --funds 指定基金代码（--from-ir 模式）")
+            return
+    elif args.funds:
+        fund_codes = args.funds.split(",")
+        factor_weights = {
+            "sharpe": 0.25, "calmar": 0.20, "ann_ret": 0.15,
+            "consistency": 0.15, "max_dd": -0.15, "volatility": -0.10,
+        }
+    else:
+        print("需要 --funds 或 --from-ir")
+        return
+
+    # ponytail: 根据基金类型设置 cost_bps / redeem_cost_bps（ETF 5/5, OTC 20/50）
+    config = TradingConfig(
+        base_buy_amount=args.buy_amount,
+        max_position_pct=args.max_pos,
+        take_profit_pct=args.take_profit,
+        stop_loss_pct=args.stop_loss,
+    )
+
+    print(f"基金: {fund_codes}")
+    print(f"期间: {args.start} ~ {args.end}")
+    print(f"初始资金: {args.cash:,.0f}")
+    print(f"单次买入: {args.buy_amount:,.0f}")
+
+    results = run_trading(
+        fund_codes=fund_codes,
+        factor_weights=factor_weights,
+        date_range=(args.start, args.end),
+        config=config,
+        initial_cash=args.cash,
+    )
+
+    if not results:
+        print("无结果")
+        return
+
+    print_summary(results, config, args.cash)
+
+    # 基准对比
+    try:
+        from core.benchmark import run_full_benchmark, print_benchmark_report
+        bench = run_full_benchmark(
+            dividend_funds=fund_codes,
+            sector_sample_size=args.sector_sample,
+            date_range=(args.start, args.end),
+            trading_results=results,
+            initial_cash=args.cash,
+        )
+        print_benchmark_report(bench)
+    except Exception as e:
+        log.warning("基准对比失败: %s", e)
+
+    if args.detail:
+        print()
+        print("逐日明细:")
+        print(f"  {'日期':<12} {'资产':>10} {'日收益':>8} {'交易':>4} {'持仓':>4}")
+        print(f"  {'-' * 42}")
+        for r in results:
+            if r.trades or abs(r.daily_return) > 0.001:
+                trade_str = ",".join(f"{t.action[0]}{t.code[-4:]}" for t in r.trades[:3])
+                print(
+                    f"  {r.date:<12} {r.portfolio_value:>10,.0f} "
+                    f"{r.daily_return:>+7.2%} {len(r.trades):>4} {len(r.positions):>4}  {trade_str}"
+                )
+
+    save_csv(results, Path("results") / "trading")
+
+
+if __name__ == "__main__":
+    main()

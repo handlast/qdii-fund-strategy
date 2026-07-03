@@ -1,0 +1,241 @@
+"""持仓状态管理：单只基金持仓 + 组合管理。
+
+做T场景：已有持仓的基础上，根据信号决定每日加仓/减仓。
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+
+log = logging.getLogger(__name__)
+
+
+# ── 数据结构 ─────────────────────────────────────────────────────────────────
+
+
+@dataclass
+class Position:
+    """单只基金的持仓状态。"""
+    code: str
+    name: str
+    shares: float = 0.0               # 持有份额
+    cost_basis: float = 0.0           # 加权平均成本价
+    current_nav: float = 0.0          # 当前净值
+    total_invested: float = 0.0       # 累计投入金额
+    total_redeemed: float = 0.0       # 累计赎回金额
+    buy_count: int = 0                # 累计买入次数
+    sell_count: int = 0               # 累计卖出次数
+    last_buy_date: str = ""           # 最后买入日期
+    last_sell_date: str = ""          # 最后卖出日期
+    consecutive_down: int = 0         # 连续下跌天数
+    max_nav: float = 0.0              # 持仓期间最高净值（跟踪止盈用）
+    first_buy_date: str = ""          # 首次买入日期
+
+    @property
+    def market_value(self) -> float:
+        """当前市值。"""
+        return self.shares * self.current_nav
+
+    @property
+    def unrealized_pnl(self) -> float:
+        """浮动盈亏（金额）。"""
+        return self.market_value - self.cost_basis * self.shares
+
+    @property
+    def unrealized_pnl_pct(self) -> float:
+        """浮动盈亏比例。"""
+        if self.cost_basis <= 0 or self.shares <= 0:
+            return 0.0
+        return self.current_nav / self.cost_basis - 1.0
+
+    @property
+    def is_empty(self) -> bool:
+        """是否空仓。"""
+        return self.shares <= 0
+
+
+@dataclass
+class Trade:
+    """单笔交易记录。"""
+    date: str
+    code: str
+    action: str           # "buy" | "sell"
+    amount: float         # 交易金额
+    shares: float         # 交易份额
+    nav: float            # 成交净值
+    cost: float           # 交易成本
+    reason: str           # 交易原因
+
+
+@dataclass
+class Portfolio:
+    """投资组合。"""
+    cash: float = 100000.0
+    positions: dict[str, Position] = field(default_factory=dict)
+    trades: list[Trade] = field(default_factory=list)
+    initial_cash: float = 100000.0
+
+    @property
+    def total_market_value(self) -> float:
+        """总市值。"""
+        return sum(p.market_value for p in self.positions.values())
+
+    @property
+    def total_value(self) -> float:
+        """总资产 = 现金 + 市值。"""
+        return self.cash + self.total_market_value
+
+    @property
+    def total_return_pct(self) -> float:
+        """总收益率。"""
+        if self.initial_cash <= 0:
+            return 0.0
+        return self.total_value / self.initial_cash - 1.0
+
+    def position_pct(self, code: str) -> float:
+        """单只基金占总资产比例。"""
+        total = self.total_value
+        if total <= 0:
+            return 0.0
+        pos = self.positions.get(code)
+        if pos is None:
+            return 0.0
+        return pos.market_value / total
+
+    def update_nav(self, code: str, nav: float) -> None:
+        """更新基金净值和连续下跌天数。
+
+        Args:
+            code: 基金代码。
+            nav: 最新净值。
+        """
+        pos = self.positions.get(code)
+        if pos is None:
+            return
+
+        old_nav = pos.current_nav
+        if old_nav > 0 and nav < old_nav:
+            pos.consecutive_down += 1
+        elif nav > old_nav:
+            pos.consecutive_down = 0
+
+        pos.current_nav = nav
+        pos.max_nav = max(pos.max_nav, nav)
+
+    def buy(
+        self,
+        code: str,
+        name: str,
+        amount: float,
+        nav: float,
+        date: str,
+        cost_bps: float = 20.0,
+        min_buy_amount: float = 100.0,
+    ) -> Trade | None:
+        """买入基金。
+
+        Args:
+            code: 基金代码。
+            name: 基金名称。
+            amount: 买入金额。
+            nav: 买入净值。
+            date: 日期。
+            cost_bps: 交易成本（基点）。
+            min_buy_amount: 最低买入金额（默认100，做T场景可传10）。
+
+        Returns:
+            Trade 记录，或 None（现金不足或参数无效）。
+        """
+        if amount <= 0 or nav <= 0:
+            return None
+        if amount > self.cash:
+            amount = self.cash  # 有多少买多少
+        if amount < min_buy_amount:
+            return None
+
+        cost = amount * cost_bps / 10000
+        net_amount = amount - cost
+        shares = net_amount / nav
+
+        pos = self.positions.get(code)
+        if pos is None:
+            pos = Position(code=code, name=name, current_nav=nav, max_nav=nav)
+            self.positions[code] = pos
+
+        # 更新成本价（加权平均）
+        old_total = pos.cost_basis * pos.shares
+        pos.shares += shares
+        pos.cost_basis = (old_total + net_amount) / pos.shares if pos.shares > 0 else 0
+        pos.total_invested += amount
+        pos.buy_count += 1
+        pos.last_buy_date = date
+        if not pos.first_buy_date:
+            pos.first_buy_date = date
+
+        self.cash -= amount
+
+        trade = Trade(
+            date=date, code=code, action="buy",
+            amount=amount, shares=shares, nav=nav,
+            cost=cost, reason="",
+        )
+        self.trades.append(trade)
+        return trade
+
+    def sell(
+        self,
+        code: str,
+        pct: float,
+        nav: float,
+        date: str,
+        cost_bps: float = 20.0,
+        reason: str = "",
+    ) -> Trade | None:
+        """卖出基金（按比例）。
+
+        Args:
+            code: 基金代码。
+            pct: 卖出比例（0~1）。
+            nav: 卖出净值。
+            date: 日期。
+            cost_bps: 交易成本（基点）。
+            reason: 卖出原因。
+
+        Returns:
+            Trade 记录，或 None（无持仓或参数无效）。
+        """
+        pos = self.positions.get(code)
+        if pos is None or pos.is_empty:
+            return None
+        if pct <= 0 or pct > 1:
+            return None
+        if nav <= 0:
+            return None
+
+        sell_shares = pos.shares * pct
+        sell_amount = sell_shares * nav
+        cost = sell_amount * cost_bps / 10000
+        net_amount = sell_amount - cost
+
+        pos.shares -= sell_shares
+        pos.total_redeemed += net_amount
+        pos.sell_count += 1
+        pos.last_sell_date = date
+
+        self.cash += net_amount
+
+        if pos.is_empty:
+            del self.positions[code]
+
+        trade = Trade(
+            date=date, code=code, action="sell",
+            amount=net_amount, shares=sell_shares, nav=nav,
+            cost=cost, reason=reason,
+        )
+        self.trades.append(trade)
+        return trade
+
+    def get_position(self, code: str) -> Position | None:
+        """获取持仓。"""
+        return self.positions.get(code)

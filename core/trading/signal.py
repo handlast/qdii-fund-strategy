@@ -1,0 +1,375 @@
+"""每日信号生成：根据因子评分和持仓状态决定买/卖/持有/停止。
+
+信号逻辑：
+- 买入：因子分 > buy_threshold，金额随因子强度和跌幅放大
+- 卖出：止盈/止损/跟踪止盈/因子退出
+- 停止：仓位过大/连续下跌/因子恶化/亏损过大
+- 持有：不满足以上任何条件
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+from core.trading.position import Position
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class DailySignal:
+    """单日交易信号。"""
+    code: str
+    date: str
+    action: str           # "buy" | "sell" | "hold" | "stop"
+    amount: float         # 买入金额（action=buy 时 > 0）
+    sell_pct: float       # 卖出比例（action=sell 时 > 0，0~1）
+    reason: str           # 信号原因
+    factor_score: float   # 当日因子评分
+    nav_change_pct: float # 当日涨跌幅
+
+
+# ── 信号生成 ─────────────────────────────────────────────────────────────────
+
+
+def generate_signal(
+    position: Position | None,
+    nav: float,
+    nav_change_pct: float,
+    factor_score: float,
+    date: str,
+    code: str,
+    portfolio_value: float,
+    *,
+    base_buy_amount: float = 10000.0,
+    max_position_pct: float = 0.30,
+    dip_buy_multiplier: float = 1.5,
+    max_consecutive_down: int = 5,
+    max_loss_pct: float = -0.15,
+    buy_threshold: float = 0.5,
+    stop_threshold: float = 0.3,
+    exit_threshold: float = 0.2,
+    take_profit_pct: float = 0.20,
+    stop_loss_pct: float = -0.10,
+    trailing_stop_pct: float = 0.50,
+) -> DailySignal:
+    """生成单日交易信号。
+
+    Args:
+        position: 当前持仓（None 表示空仓）。
+        nav: 当日净值。
+        nav_change_pct: 当日涨跌幅（如 +0.02 = 涨2%）。
+        factor_score: 因子评分（0~1，越高越好）。
+        date: 日期。
+        code: 基金代码。
+        portfolio_value: 组合总资产。
+        base_buy_amount: 单次基础买入金额。
+        max_position_pct: 单只最大仓位占比。
+        dip_buy_multiplier: 下跌加仓倍数。
+        max_consecutive_down: 最大连续下跌天数。
+        max_loss_pct: 最大允许亏损比例。
+        buy_threshold: 因子买入阈值。
+        stop_threshold: 停止买入阈值。
+        exit_threshold: 退出阈值。
+        take_profit_pct: 止盈线。
+        stop_loss_pct: 止损线。
+        trailing_stop_pct: 跟踪止盈回撤比例。
+
+    Returns:
+        DailySignal。
+    """
+    is_empty = position is None or position.is_empty
+
+    # ── 空仓：买入 or 等待 ──
+    if is_empty:
+        if factor_score >= buy_threshold:
+            amount = calc_buy_amount(
+                base_buy_amount, factor_score, nav_change_pct,
+                dip_buy_multiplier, 0.0, max_position_pct, portfolio_value,
+            )
+            return DailySignal(
+                code=code, date=date, action="buy",
+                amount=amount, sell_pct=0.0,
+                reason=f"空仓建仓 因子={factor_score:.2f}",
+                factor_score=factor_score, nav_change_pct=nav_change_pct,
+            )
+        return DailySignal(
+            code=code, date=date, action="hold",
+            amount=0.0, sell_pct=0.0,
+            reason=f"空仓等待 因子={factor_score:.2f}<{buy_threshold}",
+            factor_score=factor_score, nav_change_pct=nav_change_pct,
+        )
+
+    # ── 有持仓 ──
+    pnl_pct = position.unrealized_pnl_pct
+    pos_pct = position.market_value / portfolio_value if portfolio_value > 0 else 0
+
+    # ── 卖出检查（优先级从高到低）──
+
+    # 1. 止损
+    if pnl_pct <= stop_loss_pct:
+        return DailySignal(
+            code=code, date=date, action="sell",
+            amount=0.0, sell_pct=1.0,
+            reason=f"止损 亏损={pnl_pct:+.1%}<={stop_loss_pct:+.0%}",
+            factor_score=factor_score, nav_change_pct=nav_change_pct,
+        )
+
+    # 2. 跟踪止盈：最高净值回撤过大
+    if position.max_nav > 0 and position.cost_basis > 0:
+        peak_pnl = position.max_nav / position.cost_basis - 1.0
+        if peak_pnl > 0:  # 有任何盈利即启用跟踪止盈保护
+            drawdown_from_peak = (position.current_nav - position.max_nav) / position.max_nav
+            if drawdown_from_peak < -trailing_stop_pct * peak_pnl:
+                sell_pct = min(0.5 + abs(drawdown_from_peak) / (trailing_stop_pct * peak_pnl) * 0.3, 1.0)
+                return DailySignal(
+                    code=code, date=date, action="sell",
+                    amount=0.0, sell_pct=sell_pct,
+                    reason=f"跟踪止盈 峰值回撤={drawdown_from_peak:+.1%}",
+                    factor_score=factor_score, nav_change_pct=nav_change_pct,
+                )
+
+    # 3. 止盈：收益越大卖出越多，最低30%最高80%
+    if pnl_pct >= take_profit_pct:
+        sell_pct = min(0.3 + pnl_pct / take_profit_pct * 0.3, 0.8)
+        return DailySignal(
+            code=code, date=date, action="sell",
+            amount=0.0, sell_pct=sell_pct,
+            reason=f"止盈 收益={pnl_pct:+.1%}>={take_profit_pct:+.0%}",
+            factor_score=factor_score, nav_change_pct=nav_change_pct,
+        )
+
+    # 4. 因子退出
+    if factor_score < exit_threshold:
+        return DailySignal(
+            code=code, date=date, action="sell",
+            amount=0.0, sell_pct=0.5,
+            reason=f"因子退出 因子={factor_score:.2f}<{exit_threshold}",
+            factor_score=factor_score, nav_change_pct=nav_change_pct,
+        )
+
+    # ── 停止买入检查 ──
+
+    # 5. 仓位过大
+    if pos_pct >= max_position_pct:
+        return DailySignal(
+            code=code, date=date, action="hold",
+            amount=0.0, sell_pct=0.0,
+            reason=f"仓位上限 {pos_pct:.0%}>={max_position_pct:.0%}",
+            factor_score=factor_score, nav_change_pct=nav_change_pct,
+        )
+
+    # 6. 连续下跌过多
+    if position.consecutive_down >= max_consecutive_down:
+        return DailySignal(
+            code=code, date=date, action="stop",
+            amount=0.0, sell_pct=0.0,
+            reason=f"连续下跌{position.consecutive_down}天>={max_consecutive_down}",
+            factor_score=factor_score, nav_change_pct=nav_change_pct,
+        )
+
+    # 7. 因子恶化
+    if factor_score < stop_threshold:
+        return DailySignal(
+            code=code, date=date, action="stop",
+            amount=0.0, sell_pct=0.0,
+            reason=f"因子恶化 因子={factor_score:.2f}<{stop_threshold}",
+            factor_score=factor_score, nav_change_pct=nav_change_pct,
+        )
+
+    # 8. 亏损过大
+    if pnl_pct <= max_loss_pct:
+        return DailySignal(
+            code=code, date=date, action="stop",
+            amount=0.0, sell_pct=0.0,
+            reason=f"亏损过大 {pnl_pct:+.1%}<={max_loss_pct:+.0%}",
+            factor_score=factor_score, nav_change_pct=nav_change_pct,
+        )
+
+    # ── 买入 ──
+    if factor_score >= buy_threshold:
+        amount = calc_buy_amount(
+            base_buy_amount, factor_score, nav_change_pct,
+            dip_buy_multiplier, pos_pct, max_position_pct, portfolio_value,
+        )
+        if amount > 0:
+            return DailySignal(
+                code=code, date=date, action="buy",
+                amount=amount, sell_pct=0.0,
+                reason=f"加仓 因子={factor_score:.2f} 跌幅={nav_change_pct:+.1%}",
+                factor_score=factor_score, nav_change_pct=nav_change_pct,
+            )
+
+    # ── 默认：持有 ──
+    return DailySignal(
+        code=code, date=date, action="hold",
+        amount=0.0, sell_pct=0.0,
+        reason=f"持有 因子={factor_score:.2f}",
+        factor_score=factor_score, nav_change_pct=nav_change_pct,
+    )
+
+
+# ── 工具函数 ─────────────────────────────────────────────────────────────────
+
+
+def calc_buy_amount(
+    base: float,
+    factor_score: float,
+    nav_change_pct: float,
+    dip_multiplier: float,
+    current_pos_pct: float,
+    max_pos_pct: float,
+    portfolio_value: float,
+) -> float:
+    """计算买入金额。
+
+    Args:
+        base: 基础买入金额（必须 > 0）。
+        factor_score: 因子评分（0~1）。
+        nav_change_pct: 当日涨跌幅。
+        dip_multiplier: 下跌加仓倍数。
+        current_pos_pct: 当前仓位占比。
+        max_pos_pct: 最大仓位占比。
+        portfolio_value: 组合总资产（必须 > 0）。
+
+    Returns:
+        买入金额（≥0）。
+    """
+    if base <= 0 or portfolio_value <= 0:
+        return 0.0
+    # 因子强度系数：因子分越高买越多，范围[0.5, 1.0]，最差与最优比2:1
+    factor_strength = 0.5 + 0.5 * factor_score
+
+    # 下跌加仓系数：跌幅越大加仓越多，从dip_multiplier线性放大到1.5x，封顶
+    dip_factor = 1.0
+    if nav_change_pct < -0.01:
+        dip_factor = dip_multiplier * (1.0 + min(abs(nav_change_pct) / 0.02, 1.0) * 0.5)
+
+    amount = base * factor_strength * dip_factor
+
+    # 不超过仓位上限
+    remaining_capacity = (max_pos_pct - current_pos_pct) * portfolio_value
+    amount = min(amount, remaining_capacity)
+
+    return max(amount, 0.0)
+
+
+# ── 做T策略适配器 ────────────────────────────────────────────────────────────
+
+
+def generate_t_signal(
+    position: Position | None,
+    nav: float,
+    nav_change_pct: float,
+    execution_score: float,
+    date: str,
+    code: str,
+    portfolio_value: float,
+    *,
+    base_buy_amount: float = 10.0,
+    t_buy_score: float = 35.0,
+    t_sell_score: float = 65.0,
+    stop_loss_pct: float = -0.12,
+    take_profit_pct: float = 0.08,
+    sell_pct: float = 0.30,
+    min_sell_amount: float = 10.0,
+    max_position_pct: float = 0.30,
+) -> DailySignal:
+    """做T策略信号适配器。
+
+    将系统A的0-100评分驱动策略适配为系统B的DailySignal格式。
+
+    Args:
+        position: 当前持仓（None 表示空仓）。
+        nav: 当日净值。
+        nav_change_pct: 当日涨跌幅。
+        execution_score: 执行评分（0~100，越低越该买）。
+        date: 日期。
+        code: 基金代码。
+        portfolio_value: 组合总资产。
+        base_buy_amount: 单次买入金额。
+        t_buy_score: 买入阈值（评分低于此值买入）。
+        t_sell_score: 卖出阈值（评分高于此值卖出）。
+        stop_loss_pct: 止损线。
+        take_profit_pct: 止盈线。
+        sell_pct: 高分减仓比例。
+        min_sell_amount: 最小卖出金额。
+        max_position_pct: 最大仓位占比。
+
+    Returns:
+        DailySignal。
+    """
+    # ponytail: execution_score/100 → factor_score 映射，保持接口统一
+    # 注意：做T逻辑里评分越低越该买，而factor_score越高越该买
+    # 所以这里取反：factor_score = 1 - execution_score/100
+    factor_score = max(0.0, min(1.0, 1.0 - execution_score / 100.0))
+
+    is_empty = position is None or position.is_empty
+
+    # ── 空仓：评分<35 → 买入 ──
+    if is_empty:
+        if execution_score < t_buy_score:
+            return DailySignal(
+                code=code, date=date, action="buy",
+                amount=base_buy_amount, sell_pct=0.0,
+                reason=f"T建仓 评分={execution_score:.1f}<{t_buy_score:.0f}",
+                factor_score=factor_score, nav_change_pct=nav_change_pct,
+            )
+        return DailySignal(
+            code=code, date=date, action="hold",
+            amount=0.0, sell_pct=0.0,
+            reason=f"T空仓等待 评分={execution_score:.1f}>={t_buy_score:.0f}",
+            factor_score=factor_score, nav_change_pct=nav_change_pct,
+        )
+
+    # ── 有持仓 ──
+    pnl_pct = position.unrealized_pnl_pct
+
+    # 1. 止损：浮亏<=-12%
+    if pnl_pct <= stop_loss_pct:
+        return DailySignal(
+            code=code, date=date, action="sell",
+            amount=0.0, sell_pct=1.0,
+            reason=f"T止损 浮亏={pnl_pct:+.1%}<={stop_loss_pct:+.0%}",
+            factor_score=factor_score, nav_change_pct=nav_change_pct,
+        )
+
+    # 2. 止盈：浮盈>=8%
+    if pnl_pct >= take_profit_pct:
+        return DailySignal(
+            code=code, date=date, action="sell",
+            amount=0.0, sell_pct=0.5,
+            reason=f"T止盈 浮盈={pnl_pct:+.1%}>={take_profit_pct:+.0%}",
+            factor_score=factor_score, nav_change_pct=nav_change_pct,
+        )
+
+    # 3. 高分减仓：评分>65 → 卖30%
+    if execution_score > t_sell_score:
+        pos_pct = position.market_value / portfolio_value if portfolio_value > 0 else 0
+        if position.market_value * sell_pct >= min_sell_amount:
+            return DailySignal(
+                code=code, date=date, action="sell",
+                amount=0.0, sell_pct=sell_pct,
+                reason=f"T卖 评分={execution_score:.1f}>{t_sell_score:.0f} 减仓{sell_pct:.0%}",
+                factor_score=factor_score, nav_change_pct=nav_change_pct,
+            )
+
+    # 4. 低分加仓：评分<35 → 买10元
+    if execution_score < t_buy_score:
+        pos_pct = position.market_value / portfolio_value if portfolio_value > 0 else 0
+        if pos_pct < max_position_pct:
+            return DailySignal(
+                code=code, date=date, action="buy",
+                amount=base_buy_amount, sell_pct=0.0,
+                reason=f"T买 评分={execution_score:.1f}<{t_buy_score:.0f} 加仓{base_buy_amount:.0f}元",
+                factor_score=factor_score, nav_change_pct=nav_change_pct,
+            )
+
+    # 5. 默认持有
+    return DailySignal(
+        code=code, date=date, action="hold",
+        amount=0.0, sell_pct=0.0,
+        reason=f"T持有 评分={execution_score:.1f}",
+        factor_score=factor_score, nav_change_pct=nav_change_pct,
+    )
