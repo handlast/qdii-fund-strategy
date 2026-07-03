@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import logging
+import os
 
 import pandas as pd
 
@@ -57,11 +58,15 @@ def _load_from_cache(
     candidates: list[FundCandidate],
 ) -> dict[str, float] | None:
     """从因子缓存读取，返回 {code: weighted_score} 或 None。"""
-    codes = {c.code for c in candidates}
-    result = data.cache_weighted_scores(as_of.strftime("%Y-%m-%d"), factor_weights, codes)
-    if result is not None:
-        log.info("因子缓存命中: %d只", len(result))
-    return result
+    try:
+        codes = {c.code for c in candidates}
+        result = data.cache_weighted_scores(as_of.strftime("%Y-%m-%d"), factor_weights, codes)
+        if result is not None:
+            log.info("因子缓存命中: %d只", len(result))
+        return result
+    except Exception as e:
+        log.warning("因子缓存读取失败: %s", e)
+        return None
 
 
 def _compute_from_nav(
@@ -75,17 +80,20 @@ def _compute_from_nav(
     nav_cache = data.nav_cache
     raw: dict[str, float] = {}
     for c in candidates:
-        nav = nav_cache.get(c.code)
-        if nav is None:
-            continue
-        sub = nav[nav.index <= as_of]
-        if len(sub) < 252:
-            continue
-        factors = compute_nav_factors(sub.values)
-        if not factors:
-            continue
-        score = sum(factors.get(f, 0) * w for f, w in factor_weights.items())
-        raw[c.code] = score
+        try:
+            nav = nav_cache.get(c.code)
+            if nav is None:
+                continue
+            sub = nav[nav.index <= as_of]
+            if len(sub) < 252:
+                continue
+            factors = compute_nav_factors(sub.values)
+            if not factors:
+                continue
+            score = sum(factors.get(f, 0) * w for f, w in factor_weights.items())
+            raw[c.code] = score
+        except Exception as e:
+            log.debug("因子计算失败 %s: %s", c.code, e)
     return raw
 
 
@@ -113,10 +121,41 @@ def score_factors(
         log.warning("factor_weights 为空，回退到质量评分")
         return score_quality(candidates, data, as_of)
 
-    # 优先从因子缓存读取
-    cached_panel = _load_from_cache(data, as_of, factor_weights, candidates)
-    if cached_panel is not None:
-        raw = cached_panel
+    # 读取缓存
+    cached = _load_from_cache(data, as_of, factor_weights, candidates)
+
+    # VERIFY_CACHE=1 时双路径验证（开发/CI），生产默认跳过
+    if cached is not None and os.environ.get("VERIFY_CACHE") == "1":
+        realtime = _compute_from_nav(data, candidates, as_of, factor_weights)
+        n_match, n_mismatch, n_missing = 0, 0, 0
+        for code in cached:
+            try:
+                if code not in realtime:
+                    n_missing += 1
+                    continue
+                diff = abs(cached[code] - realtime[code])
+                threshold = max(abs(cached[code]) * 0.01, 0.001)
+                if diff > threshold:
+                    log.warning(
+                        "缓存偏差: %s cached=%.4f realtime=%.4f diff=%.4f>%.4f",
+                        code, cached[code], realtime[code], diff, threshold,
+                    )
+                    n_mismatch += 1
+                else:
+                    n_match += 1
+            except Exception as e:
+                log.debug("缓存对比失败 %s: %s", code, e)
+                n_mismatch += 1
+        total = n_match + n_mismatch
+        if n_mismatch > 0 or n_missing > 0:
+            log.warning("缓存一致性: %d匹配 %d偏差 %d缺失 (共%d)", n_match, n_mismatch, n_missing, len(cached))
+        if total > 0 and n_mismatch > total * 0.5:
+            log.error("缓存偏差率%.0f%%过高，降级到实时计算", n_mismatch / total * 100)
+            raw = realtime
+        else:
+            raw = cached
+    elif cached is not None:
+        raw = cached
     else:
         raw = _compute_from_nav(data, candidates, as_of, factor_weights)
 
@@ -170,7 +209,11 @@ def score_combined(
 
     quality_scores = score_quality(candidates, data, as_of)
     if factor_weights:
-        factor_scores = score_factors(candidates, data, as_of, factor_weights=factor_weights)
+        try:
+            factor_scores = score_factors(candidates, data, as_of, factor_weights=factor_weights)
+        except Exception as e:
+            log.warning("因子评分失败，降级到质量评分: %s", e)
+            factor_scores = quality_scores
     else:
         factor_scores = quality_scores
 
