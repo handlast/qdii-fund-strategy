@@ -62,7 +62,8 @@ const _tabLoaders = {
   policy: () => { loadPolicyBatch(); loadLlmScores(); loadCorrelation(); loadPolicyRadar(); },
   ga: () => { loadGaResult(); loadGaFactors(); },
   wf: () => { loadWfResult(); },
-  unified: () => {},
+  unified: () => { document.getElementById('ubt-status').textContent = '配置参数后点击"运行回测"'; },
+  dual: () => {},
   daily: () => { loadDailyResult(); },
   rolling: () => { loadRollingResult(); },
   engine: () => { loadEngineFundList(); },
@@ -245,13 +246,14 @@ function renderFactorTableWithSig(sigResults) {
 
   document.getElementById('factorCount').textContent = `(${rows.length})`;
   document.querySelector('#factorTable thead tr').innerHTML =
-    '<th>因子</th><th>来源</th><th>类别</th><th>计算</th><th>IC</th><th>ICIR</th><th>正IC%</th><th>方向</th><th>显著性</th>';
+    '<th>因子</th><th>来源</th><th>类别</th><th>计算</th><th>IC</th><th>ICIR</th><th>WF-IC</th><th>WF-ICIR</th><th>衰减</th><th>正IC%</th><th>方向</th><th>显著性</th>';
   document.querySelector('#factorTable tbody').innerHTML = rows.map(r => {
     const name = r.name || r.feature_name || r.id;
     const comp = r.computation || '';
     const compShort = comp.length > 50 ? comp.slice(0, 48) + '..' : comp;
     const sig = sigResults[r.id] || sigResults[name];
     let sigCell = '-';
+    let wfIc = '-', wfIcir = '-', decayCell = '-';
     if (sig) {
       const pass = sig.verdict === 'pass' && sig.fdr_significant !== false;
       const pv = typeof sig.p_value === 'number' ? sig.p_value.toFixed(4) : '?';
@@ -259,6 +261,17 @@ function renderFactorTableWithSig(sigResults) {
       const icon = pass ? '&#x2713;' : '&#x2717;';
       const color = pass ? 'var(--green)' : 'var(--red)';
       sigCell = `<span style="color:${color}">${icon}</span> <span style="color:var(--text2);font-size:11px">p=${pv} adj=${adjP}</span>`;
+      // Walk-forward
+      if (sig.wf_ic != null) {
+        wfIc = `<span class="${cls(sig.wf_ic)}">${fmt(sig.wf_ic)}</span>`;
+        wfIcir = fmt(sig.wf_icir, 2);
+        const decay = sig.wf_decay;
+        if (decay != null) {
+          const decayPct = (decay * 100).toFixed(0);
+          const dColor = Math.abs(decay) < 0.3 ? 'var(--green)' : Math.abs(decay) < 0.6 ? 'var(--yellow, #f0a030)' : 'var(--red)';
+          decayCell = `<span style="color:${dColor}">${decayPct}%</span>`;
+        }
+      }
     }
     return `<tr>
       <td title="${r.id}" data-factor="${r.id}" style="cursor:pointer;color:var(--accent)">${name.slice(0, 36)}</td>
@@ -267,6 +280,9 @@ function renderFactorTableWithSig(sigResults) {
       <td title="${comp}">${compShort}</td>
       <td class="${cls(r.mean_ic)}">${fmt(r.mean_ic)}</td>
       <td>${fmt(r.icir, 2)}</td>
+      <td>${wfIc}</td>
+      <td>${wfIcir}</td>
+      <td>${decayCell}</td>
       <td>${pct(r.positive_pct)}</td>
       <td>${r.direction > 0 ? '&#x25B2;' : '&#x25BC;'}</td>
       <td>${sigCell}</td>
@@ -4078,6 +4094,153 @@ function renderUnifiedFundTable(months) {
     }
   }
   tbody.innerHTML = rows.join('');
+}
+
+// ── 双策略（QDII + 国内） ──────────────────────────────────────────────────
+
+async function runDualBt() {
+  const status = document.getElementById('dual-status');
+  const btn = document.getElementById('dualRunBtn');
+  status.textContent = '回测中...';
+  btn.disabled = true;
+  const body = {
+    start: document.getElementById('dual-start').value,
+    end: document.getElementById('dual-end').value,
+    top_k: parseInt(document.getElementById('dual-top').value) || 5,
+    cost_bps: parseFloat(document.getElementById('dual-cost').value) || 20,
+    domestic_weight: parseFloat(document.getElementById('dual-dom-w').value) || 0.6,
+    qdii_weight: parseFloat(document.getElementById('dual-qdii-w').value) || 0.4,
+    domestic: {
+      select: document.getElementById('dual-dom-select').value,
+      score: document.getElementById('dual-dom-score').value,
+      position: document.getElementById('dual-dom-pos').value,
+    },
+    qdii: {
+      score: document.getElementById('dual-qdii-score').value,
+      position: document.getElementById('dual-qdii-pos').value,
+    },
+  };
+  try {
+    const d = await fetchJson2(API + '/api/backtest/dual', body);
+    if (!d || !d.ok) { status.textContent = '错误: ' + (d && d.error || '请求失败'); return; }
+    const n = d.blend.n_months;
+    status.textContent = `完成 (${n}月)`;
+    drawDualBlendKpi(d.blend);
+    drawDualSideKpi(d.domestic.summary, d.qdii.summary);
+    drawDualSideNav(d.domestic.months, d.qdii.months);
+    drawDualBlendNav(d.blend);
+    drawDualMonthly(d.domestic.months, d.qdii.months, d.blend.months, d.config.domestic_weight, d.config.qdii_weight);
+    renderDualFundTable(d.domestic.months, d.qdii.months);
+    // 更新权重显示
+    const dw = Math.round(d.config.domestic_weight * 100);
+    const qw = Math.round(d.config.qdii_weight * 100);
+    document.getElementById('dualDomPct').textContent = dw;
+    document.getElementById('dualQdiiPct').textContent = qw;
+  } catch (e) {
+    status.textContent = '请求失败: ' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function drawDualBlendKpi(b) {
+  document.getElementById('dualBlendKpi').innerHTML = [
+    { label: '混合累计', value: pct(b.cum_return), cls: cls(b.cum_return) },
+    { label: '混合年化', value: pct(b.ann_return), cls: cls(b.ann_return) },
+    { label: '混合最大回撤', value: pct(b.max_drawdown), cls: 'neg' },
+    { label: '月数', value: b.n_months },
+  ].map(k => `<div class="kpi-item"><div class="label">${k.label}</div><div class="value ${k.cls || ''}">${k.value}</div></div>`).join('');
+}
+
+function drawDualSideKpi(dom, qdii) {
+  const render = (el, s) => {
+    document.getElementById(el).innerHTML = [
+      { label: '累计', value: pct(s.cum_return), cls: cls(s.cum_return) },
+      { label: '年化', value: pct(s.ann_return), cls: cls(s.ann_return) },
+      { label: '胜率', value: pct(s.win_rate) },
+      { label: '回撤', value: pct(s.max_drawdown), cls: 'neg' },
+    ].map(k => `<div class="kpi-item"><div class="label">${k.label}</div><div class="value ${k.cls || ''}">${k.value}</div></div>`).join('');
+  };
+  render('dualDomKpi', dom);
+  render('dualQdiiKpi', qdii);
+}
+
+function drawDualSideNav(domMonths, qdiiMonths) {
+  const drawOne = (chartId, months, color) => {
+    const labels = months.map(m => m.month);
+    const cum = []; let prod = 1;
+    for (const m of months) { prod *= (1 + m.strategy_return); cum.push(+((prod - 1) * 100).toFixed(2)); }
+    updateChart(chartId, {
+      tooltip: { trigger: 'axis', formatter: ps => ps.map(p => `${p.value}%`).join('<br/>') },
+      xAxis: { type: 'category', data: labels, axisLabel: { color: '#8b949e', fontSize: 10 } },
+      yAxis: { type: 'value', name: '收益%', axisLabel: { color: '#8b949e' } },
+      series: [{ type: 'line', data: cum, lineStyle: { color, width: 2 }, symbol: 'circle', symbolSize: 4,
+        areaStyle: { color: color.replace(')', ',0.08)').replace('rgb', 'rgba') } }],
+      grid: { left: 45, right: 10, top: 10, bottom: 25 },
+    });
+  };
+  drawOne('chartDualDomNav', domMonths, '#58a6ff');
+  drawOne('chartDualQdiiNav', qdiiMonths, '#d29922');
+}
+
+function drawDualBlendNav(blend) {
+  const labels = blend.months;
+  const cum = []; let prod = 1;
+  for (let i = 0; i < blend.returns.length; i++) { prod *= (1 + blend.returns[i]); cum.push(+((prod - 1) * 100).toFixed(2)); }
+  updateChart('chartDualBlendNav', {
+    tooltip: { trigger: 'axis', formatter: ps => ps.map(p => `${p.seriesName}: ${p.value}%`).join('<br/>') },
+    legend: { data: ['混合净值'], textStyle: { color: '#8b949e' } },
+    xAxis: { type: 'category', data: labels, axisLabel: { color: '#8b949e' } },
+    yAxis: { type: 'value', name: '累计收益%', axisLabel: { color: '#8b949e' } },
+    series: [{ name: '混合净值', type: 'line', data: cum, lineStyle: { color: '#3fb950', width: 2 },
+      areaStyle: { color: 'rgba(63,185,80,0.08)' }, symbol: 'circle', symbolSize: 6 }],
+    grid: { left: 50, right: 20, top: 30, bottom: 30 },
+    dataZoom: [DZ_INSIDE],
+  });
+}
+
+function drawDualMonthly(domMonths, qdiiMonths, allMonths, domWeight, qdiiWeight) {
+  const domMap = Object.fromEntries(domMonths.map(m => [m.month, m.strategy_return]));
+  const qdiiMap = Object.fromEntries(qdiiMonths.map(m => [m.month, m.strategy_return]));
+  updateChart('chartDualMonthly', {
+    tooltip: { trigger: 'axis', formatter: ps => ps.map(p => `${p.seriesName}: ${(p.value * 100).toFixed(2)}%`).join('<br/>') },
+    legend: { data: ['国内', 'QDII', '混合'], textStyle: { color: '#8b949e' } },
+    xAxis: { type: 'category', data: allMonths, axisLabel: { color: '#8b949e' } },
+    yAxis: { type: 'value', name: '月收益', axisLabel: { color: '#8b949e', formatter: v => (v * 100).toFixed(0) + '%' } },
+    series: [
+      { name: '国内', type: 'bar', data: allMonths.map(m => domMap[m] || 0), itemStyle: { color: '#58a6ff' } },
+      { name: 'QDII', type: 'bar', data: allMonths.map(m => qdiiMap[m] || 0), itemStyle: { color: '#d29922' } },
+      { name: '混合', type: 'line', data: allMonths.map(m => (domMap[m] || 0) * domWeight + (qdiiMap[m] || 0) * qdiiWeight),
+        lineStyle: { color: '#3fb950', width: 2 }, symbol: 'circle', symbolSize: 5 },
+    ],
+    grid: { left: 50, right: 20, top: 40, bottom: 30 },
+  });
+}
+
+function renderDualFundTable(domMonths, qdiiMonths) {
+  const fillTable = (tableId, months, showSector) => {
+    const tbody = document.querySelector(`#${tableId} tbody`);
+    if (!tbody) return;
+    const rows = [];
+    for (const m of months) {
+      for (const f of m.funds || []) {
+        const cols = [
+          `<td>${m.month}</td>`, `<td>${f.code}</td>`,
+          `<td style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${f.name}</td>`,
+        ];
+        if (showSector) cols.push(`<td>${f.sector || ''}</td>`);
+        cols.push(
+          `<td>${fmt(f.quality_score, 3)}</td>`,
+          `<td>${(f.position_pct * 100).toFixed(0)}%</td>`,
+          `<td class="${f.forward_return >= 0 ? 'pos' : 'neg'}">${f.forward_return >= 0 ? '+' : ''}${f.forward_return.toFixed(2)}%</td>`,
+        );
+        rows.push(`<tr>${cols.join('')}</tr>`);
+      }
+    }
+    tbody.innerHTML = rows.join('');
+  };
+  fillTable('dualDomTable', domMonths, true);
+  fillTable('dualQdiiTable', qdiiMonths, false);
 }
 
 // ── 启动 ────────────────────────────────────────────────────────────────────

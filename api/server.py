@@ -293,6 +293,7 @@ def _compute_gp_factor_array(
 
     arr = np.full((n_funds, n_dates), np.nan, dtype=np.float64)
     ic_series: list[float] = []
+    code_idx = {c: i for i, c in enumerate(fund_codes)}
 
     for j, dt in enumerate(monthly_dates):
         factor_vals: dict[str, float] = {}
@@ -309,8 +310,7 @@ def _compute_gp_factor_array(
 
         # 填入数组
         for code, val in factor_vals.items():
-            i = fund_codes.index(code)
-            arr[i, j] = val
+            arr[code_idx[code], j] = val
 
         # 计算截面IC（前瞻20日收益）
         if len(factor_vals) < 30:
@@ -345,7 +345,7 @@ async def api_gp_register(body: dict):
     import numpy as np
     from core.factor_registry import save_gp_factor, reset_registry
     from core.gp_parser import extract_factor_names
-    from core.factor_cache import _safe_filename, CACHE_DIR, INDEX_PATH
+    from core.factor_cache import CACHE_DIR, INDEX_PATH
 
     expression = body.get("expression", "").strip()
     name = body.get("name", "").strip()
@@ -381,7 +381,9 @@ async def api_gp_register(body: dict):
 
     # 保存到缓存
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    safe_name = _safe_filename(name)
+    safe_name = name
+    for ch in '<>:"/\\|?*':
+        safe_name = safe_name.replace(ch, '_')
     np.save(CACHE_DIR / f"{safe_name}.npy", arr)
 
     # 更新 index
@@ -403,10 +405,9 @@ async def api_gp_register(body: dict):
     reset_registry()
 
     # 计算IC统计
-    import numpy as np
     ic_mean = float(np.mean(ic_series)) if ic_series else 0.0
     ic_std = float(np.std(ic_series)) if ic_series else 0.0
-    ic_p = float(np.mean([1 for x in ic_series if x > 0])) / max(len(ic_series), 1) if ic_series else 0
+    ic_p = sum(1 for x in ic_series if x > 0) / max(len(ic_series), 1) if ic_series else 0.0
 
     return {
         "ok": True, "name": name, "expression": expression, "factors": factors,
@@ -1264,7 +1265,8 @@ async def api_batch_ic_significance(body: dict):
         if converted:
             all_panels[fname] = converted
 
-    # 计算 per-period IC
+    # 计算 per-period IC + walk-forward
+    from core.ic_engine import compute_walkforward_from_series
     factor_ics: dict[str, list[float]] = {}
     factor_stats: dict[str, dict] = {}
     method_key = method if method in IC_METHODS else "spearman"
@@ -1276,15 +1278,29 @@ async def api_batch_ic_significance(body: dict):
             min_periods=3, return_series=True,
         )
         entry = result.get(method_key)
-        if entry and entry.get("ic_series"):
-            factor_ics[fname] = entry["ic_series"]
-            factor_stats[fname] = {
-                "mean_ic": entry["mean_ic"],
-                "icir": entry["icir"],
-                "positive_pct": entry["positive_pct"],
-                "n_periods": entry["n_periods"],
-                "direction": direction,
-            }
+        if not entry or not entry.get("ic_series"):
+            continue
+
+        factor_ics[fname] = entry["ic_series"]
+        factor_stats[fname] = {
+            "mean_ic": entry["mean_ic"],
+            "icir": entry["icir"],
+            "positive_pct": entry["positive_pct"],
+            "n_periods": entry["n_periods"],
+            "direction": direction,
+        }
+
+        # walk-forward — 复用已有IC序列，不重算截面
+        wf = compute_walkforward_from_series(entry["ic_series"], min_train=24)
+        if wf:
+            factor_stats[fname].update({
+                "wf_ic": wf["oos_ic"],
+                "wf_icir": wf["oos_icir"],
+                "wf_is_ic": wf["is_ic"],
+                "wf_is_icir": wf["is_icir"],
+                "wf_decay": wf["oos_decay"],
+                "wf_windows": wf["n_windows"],
+            })
 
     if not factor_ics:
         return _error("no valid IC series computed", 400)
@@ -2682,9 +2698,12 @@ def api_backtest_unified(body: dict):
 
     start = body.get("start", "2025-12-31")
     end = body.get("end", "2026-06-30")
-    top_k = int(body.get("top_k", 5))
-    cost_bps = float(body.get("cost_bps", 20))
-    min_confidence = float(body.get("min_confidence", 0.0))
+    try:
+        top_k = int(body.get("top_k", 5))
+        cost_bps = float(body.get("cost_bps", 20))
+        min_confidence = float(body.get("min_confidence", 0.0))
+    except (ValueError, TypeError):
+        return _error("top_k/cost_bps/min_confidence must be numeric", 400)
 
     try:
         from core.backtest import (
@@ -2776,6 +2795,202 @@ def api_backtest_unified(body: dict):
     except Exception as e:
         log.exception("unified backtest failed")
         return _error(f"unified backtest failed: {e}", 500)
+
+
+@app.post("/api/backtest/dual")
+def api_backtest_dual(body: dict):
+    """双策略并行回测：QDII海外 + 政策信号国内。
+
+    body: {
+        "start": "2025-12-31",
+        "end": "2026-06-30",
+        "top_k": 5,
+        "cost_bps": 20,
+        "domestic_weight": 0.6,    // 国内策略权重，默认0.6
+        "qdii_weight": 0.4,        // QDII策略权重，默认0.4
+        "domestic": {              // 国内策略配置
+            "select": "sector",    // sector | universe | factor
+            "score": "quality",    // quality | factor
+            "position": "regime"   // regime | equal | quality
+        },
+        "qdii": {                  // QDII策略配置
+            "score": "quality",
+            "position": "regime"
+        },
+        "factor_weights": {...}    // 可选，domestic.select=factor 或 score=factor 时
+    }
+    """
+    start = body.get("start", "2025-12-31")
+    end = body.get("end", "2026-06-30")
+    try:
+        top_k = int(body.get("top_k", 5))
+        cost_bps = float(body.get("cost_bps", 20))
+        dom_w = float(body.get("domestic_weight", 0.6))
+        qdii_w = float(body.get("qdii_weight", 0.4))
+    except (ValueError, TypeError):
+        return _error("top_k/cost_bps/weights must be numeric", 400)
+    fw = body.get("factor_weights") or {}
+
+    if top_k <= 0:
+        return _error("top_k must be > 0", 400)
+    if cost_bps < 0:
+        return _error("cost_bps must be >= 0", 400)
+
+    # 归一化权重
+    total_w = dom_w + qdii_w
+    if total_w <= 0:
+        return _error("weights sum to 0", 400)
+    dom_w /= total_w
+    qdii_w /= total_w
+
+    dom_cfg = body.get("domestic", {})
+    qdii_cfg = body.get("qdii", {})
+
+    try:
+        from core.backtest import (
+            BacktestConfig, BacktestData, run_backtest,
+            apply_equal_weight, apply_quality_weight, apply_regime,
+            score_combined, score_factors, score_quality,
+            select_by_factor, select_by_sector, select_qdii, select_universe,
+        )
+
+        # 选基函数映射
+        _select_map = {
+            "sector": select_by_sector, "universe": select_universe,
+            "factor": select_by_factor, "qdii": select_qdii,
+        }
+        _score_map = {
+            "quality": score_quality, "factor": score_factors, "combined": score_combined,
+        }
+        _pos_map = {
+            "regime": apply_regime, "equal": apply_equal_weight, "quality": apply_quality_weight,
+        }
+
+        def _build_config(name, select_key, score_key, pos_key, extra_kwargs=None):
+            if select_key not in _select_map:
+                return None, f"invalid select: {select_key} (must be one of {list(_select_map)})"
+            if score_key not in _score_map:
+                return None, f"invalid score: {score_key} (must be one of {list(_score_map)})"
+            if pos_key not in _pos_map:
+                return None, f"invalid position: {pos_key} (must be one of {list(_pos_map)})"
+            sel_fn = _select_map[select_key]
+            sc_fn = _score_map[score_key]
+            pos_fn = _pos_map[pos_key]
+            sc_kw = {}
+            if score_key in ("factor", "combined") and fw:
+                sc_kw["factor_weights"] = fw
+            if extra_kwargs:
+                sc_kw.update(extra_kwargs)
+            return BacktestConfig(
+                name=name, date_range=(start, end), top_k=top_k,
+                cost_bps=cost_bps, select_fn=sel_fn, score_fn=sc_fn,
+                position_fn=pos_fn, score_kwargs=sc_kw,
+            ), None
+
+        dom_config, err = _build_config(
+            "国内策略", dom_cfg.get("select", "sector"),
+            dom_cfg.get("score", "quality"), dom_cfg.get("position", "regime"),
+        )
+        if err:
+            return _error(err, 400)
+        qdii_config, err = _build_config(
+            "QDII策略", "qdii",
+            qdii_cfg.get("score", "quality"), qdii_cfg.get("position", "regime"),
+        )
+        if err:
+            return _error(err, 400)
+
+        log.info("双策略回测: %s~%s, top_k=%d, 国内=%s/%s/%s, QDII=%s/%s, 权重=%.0f/%.0f",
+                 start, end, top_k,
+                 dom_cfg.get("select", "sector"), dom_cfg.get("score", "quality"), dom_cfg.get("position", "regime"),
+                 qdii_cfg.get("score", "quality"), qdii_cfg.get("position", "regime"),
+                 dom_w * 100, qdii_w * 100)
+
+        # 加载独立数据实例（run_backtest 会修改内部状态，不能共享）
+        min_confidence = float(body.get("min_confidence", 0.0))
+        data_dom = BacktestData.load(dom_config.date_range, min_confidence)
+        data_qdii = BacktestData.load(qdii_config.date_range, min_confidence)
+
+        dom_results = run_backtest(dom_config, data_dom)
+        qdii_results = run_backtest(qdii_config, data_qdii)
+
+        import numpy as _np
+
+        def _calc_summary(results):
+            if not results:
+                return {"cum_return": 0, "ann_return": 0, "win_rate": 0, "max_drawdown": 0, "n_months": 0}
+            rets = [r.strategy_return for r in results]
+            cum = float(_np.prod([1 + r for r in rets]) - 1)
+            n = len(rets)
+            ann = float((1 + cum) ** (12 / max(n, 1)) - 1)
+            arr = _np.array(rets)
+            peak = _np.maximum.accumulate(_np.cumprod(1 + arr))
+            dd = (_np.cumprod(1 + arr) - peak) / peak
+            return {
+                "cum_return": round(cum, 4), "ann_return": round(ann, 4),
+                "win_rate": round(float((arr > 0).mean()), 4),
+                "max_drawdown": round(float(dd.min()), 4), "n_months": n,
+            }
+
+        # 混合净值
+        dom_months = {r.month: r.strategy_return for r in dom_results}
+        qdii_months = {r.month: r.strategy_return for r in qdii_results}
+        all_months = sorted(set(list(dom_months.keys()) + list(qdii_months.keys())))
+
+        blend_nav = [1.0]
+        blend_returns = []
+        for m in all_months:
+            dr = dom_months.get(m, 0.0)
+            qr = qdii_months.get(m, 0.0)
+            blended = dr * dom_w + qr * qdii_w
+            blend_returns.append(blended)
+            blend_nav.append(blend_nav[-1] * (1 + blended))
+
+        b_cum = float(_np.prod([1 + r for r in blend_returns]) - 1) if blend_returns else 0
+        b_ann = float((1 + b_cum) ** (12 / max(len(blend_returns), 1)) - 1) if blend_returns else 0
+        b_arr = _np.array(blend_returns) if blend_returns else _np.array([0])
+        b_peak = _np.maximum.accumulate(_np.cumprod(1 + b_arr))
+        b_dd = (_np.cumprod(1 + b_arr) - b_peak) / b_peak
+
+        def _serialize(results):
+            out = []
+            for r in results:
+                funds = [{
+                    "code": f.code, "name": f.name, "sector": f.sector,
+                    "quality_score": f.quality_score, "position_pct": f.position_pct,
+                    "forward_return": f.forward_return, "top_holdings": f.top_holdings,
+                } for f in r.selected_funds]
+                out.append({
+                    "month": r.month,
+                    "strategy_return": round(r.strategy_return, 6),
+                    "benchmark_return": round(r.benchmark_return, 6),
+                    "excess_return": round(r.strategy_return - r.benchmark_return, 6),
+                    "regime": r.regime, "n_candidates": r.n_candidates,
+                    "n_selected": len(r.selected_funds), "funds": funds,
+                })
+            return out
+
+        return {
+            "ok": True,
+            "config": {
+                "start": start, "end": end, "top_k": top_k, "cost_bps": cost_bps,
+                "domestic_weight": round(dom_w, 2), "qdii_weight": round(qdii_w, 2),
+            },
+            "domestic": {"summary": _calc_summary(dom_results), "months": _serialize(dom_results)},
+            "qdii": {"summary": _calc_summary(qdii_results), "months": _serialize(qdii_results)},
+            "blend": {
+                "cum_return": round(b_cum, 4), "ann_return": round(b_ann, 4),
+                "max_drawdown": round(float(b_dd.min()), 4),
+                "n_months": len(blend_returns),
+                "nav": [round(v, 4) for v in blend_nav],
+                "returns": [round(r, 6) for r in blend_returns],
+                "months": all_months,
+            },
+        }
+
+    except Exception as e:
+        log.exception("dual backtest failed")
+        return _error(f"dual backtest failed: {e}", 500)
 
 
 # ── 任务管理 ──────────────────────────────────────────────────────────────────
