@@ -59,7 +59,7 @@ window.addEventListener('resize', () => {
 const _tabLoaded = {};
 const _tabLoaders = {
   factors: () => { loadCombineFactors(); },
-  policy: () => { loadPolicyBatch(); loadLlmScores(); loadCorrelation(); loadPolicyRadar(); },
+  policy: () => { loadFactorCoverage(); loadPolicyBatch(); loadLlmScores(); loadCorrelation(); loadPolicyRadar(); },
   ga: () => { loadGaResult(); loadGaFactors(); },
   wf: () => { loadWfResult(); },
   unified: () => { document.getElementById('ubt-status').textContent = '配置参数后点击"运行回测"'; },
@@ -808,6 +808,51 @@ function _renderEvents(ev) {
       dataZoom: [DZ_INSIDE],
     });
   } catch (e) { console.error('[events] render error:', e); }
+}
+
+// ── 因子覆盖检测 + 补全 ─────────────────────────────────────────────────────
+
+async function loadFactorCoverage() {
+  try {
+    const d = await fetchJson(`${API}/api/policy/missing_dates`);
+    if (!d) return;
+    const el = document.getElementById('factorCoverage');
+    if (!el) return;
+    let text = `已覆盖 ${d.covered}/${d.total_trading_days} 天 (${d.coverage_pct}%)`;
+    if (d.missing.length > 0) {
+      const shown = d.missing.slice(-5).map(s => s.slice(5));
+      text += `，缺失: ${shown.join(', ')}${d.missing.length > 5 ? '...' : ''}`;
+    } else {
+      text += '，无缺失';
+    }
+    el.textContent = text;
+    const btn = document.getElementById('btnBackfill');
+    if (btn) btn.disabled = d.today_filled;
+    if (d.today_filled) {
+      document.getElementById('backfillStatus').textContent = '今日已补全';
+    }
+  } catch (e) { console.error('[factorCoverage] error:', e); }
+}
+
+async function backfillToday() {
+  const btn = document.getElementById('btnBackfill');
+  const status = document.getElementById('backfillStatus');
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = '采集中，请稍候...';
+  try {
+    const r = await fetch(`${API}/api/policy/backfill_today`, {method: 'POST'});
+    const d = r.ok ? await r.json() : null;
+    if (!d) { if (status) status.textContent = '请求失败'; if (btn) btn.disabled = false; return; }
+    if (status) status.textContent = d.msg || (d.ok ? '完成' : '失败');
+    if (d.ok) {
+      loadFactorCoverage(); // 会根据 today_filled 设置按钮状态
+    } else {
+      if (btn) btn.disabled = false;
+    }
+  } catch (e) {
+    if (status) status.textContent = '请求异常: ' + e.message;
+    if (btn) btn.disabled = false;
+  }
 }
 
 // ── 批量加载政策数据 ─────────────────────────────────────────────────────────
@@ -3842,7 +3887,7 @@ async function loadCorrelationMatrix() {
     for (let i = 0; i < factors.length; i++) {
       for (let j = 0; j < factors.length; j++) {
         const v = matrix[i][j];
-        if (v !== 0 || i === j) hmData.push([j, i, v]);
+        if (v !== null || i === j) hmData.push([j, i, v]);
       }
     }
 
@@ -3865,6 +3910,69 @@ async function loadCorrelationMatrix() {
     });
   } catch (e) {
     if (infoEl) infoEl.textContent = '请求失败';
+  }
+}
+
+async function refreshCorrelationCache() {
+  const btn = document.getElementById('btnCorrRefresh');
+  const logEl = document.getElementById('corrBuildLog');
+  const infoEl = document.getElementById('corrMatrixInfo');
+  if (!btn || !logEl) return;
+
+  btn.disabled = true;
+  btn.textContent = '构建中...';
+  logEl.style.display = '';
+  logEl.innerHTML = '<div style="color:var(--accent)">启动缓存构建...</div>';
+
+  try {
+    // 启动构建
+    const res = await fetch(API + '/api/factor_cache/build', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({max_funds: 100}),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      logEl.innerHTML += `<div style="color:var(--red)">启动失败: ${data.error}</div>`;
+      btn.disabled = false;
+      btn.textContent = '刷新缓存';
+      return;
+    }
+
+    // 轮询进度
+    const poll = setInterval(async () => {
+      try {
+        const prog = await fetchJson(API + '/api/factor_cache/build_progress');
+        if (!prog) return;
+
+        // 显示日志
+        if (prog.lines && prog.lines.length > 0) {
+          logEl.innerHTML = prog.lines.map(l => `<div>${l}</div>`).join('');
+          logEl.scrollTop = logEl.scrollHeight;
+        }
+
+        if (prog.status === 'done') {
+          clearInterval(poll);
+          logEl.innerHTML += `<div style="color:var(--green);margin-top:4px">✓ 构建完成，重新计算相关矩阵...</div>`;
+          btn.textContent = '完成';
+          btn.disabled = false;
+          // 重载相关矩阵
+          await loadCorrelationMatrix();
+          setTimeout(() => { logEl.style.display = 'none'; }, 3000);
+        } else if (prog.status === 'error') {
+          clearInterval(poll);
+          logEl.innerHTML += `<div style="color:var(--red)">✗ ${prog.msg}</div>`;
+          btn.disabled = false;
+          btn.textContent = '刷新缓存';
+        }
+      } catch (e) {
+        // 继续轮询
+      }
+    }, 1500);
+
+  } catch (e) {
+    logEl.innerHTML += `<div style="color:var(--red)">请求失败: ${e.message}</div>`;
+    btn.disabled = false;
+    btn.textContent = '刷新缓存';
   }
 }
 

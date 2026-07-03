@@ -756,9 +756,9 @@ def api_factor_correlation(max_factors: int = Query(default=50, ge=5, le=200)):
             else:
                 factor_vectors[f].append(0.0)
 
-    # 计算相关矩阵
+    # 计算相关矩阵（null = 样本不足无法计算）
     n = len(sorted_factors)
-    matrix = [[0.0] * n for _ in range(n)]
+    matrix = [[None] * n for _ in range(n)]
     for i in range(n):
         matrix[i][i] = 1.0
         for j in range(i + 1, n):
@@ -2463,6 +2463,95 @@ def api_policy_nav_correlation(
             pass
 
     return {"fund_code": fund_code or "(均值)", "count": len(aligned), "data": aligned, "correlation": corr}
+
+
+# ── 政策因子补全 ──────────────────────────────────────────────────────────────
+
+
+def _get_trading_days(start: dt_date, end: dt_date) -> list[dt_date]:
+    """获取交易日列表。优先从指数CSV读取，fallback到weekday。"""
+    idx_dir = DATA / "raw" / "market" / "index"
+    for f in idx_dir.glob("*.csv"):
+        try:
+            df = pd.read_csv(f, usecols=["date"])
+            days = sorted(
+                dt_date.fromisoformat(str(d)[:10])
+                for d in pd.to_datetime(df["date"]).dt.date
+                if start <= d <= end
+            )
+            if days:
+                return days
+        except Exception:
+            continue
+    # fallback: weekday only
+    days = []
+    d = start
+    while d <= end:
+        if d.weekday() < 5:
+            days.append(d)
+        d += timedelta(days=1)
+    return days
+
+
+@app.get("/api/policy/missing_dates")
+def api_policy_missing_dates():
+    """扫描因子缺失日期（排除周末/节假日）。"""
+    daily_dir = DATA / "factor" / "daily"
+    existing: set[str] = set()
+    if daily_dir.exists():
+        for f in daily_dir.glob("*.json"):
+            if f.stem != "dynamic_pool":
+                existing.add(f.stem)
+
+    end = dt_date.today()
+    start = end - timedelta(days=90)
+    trading_days = _get_trading_days(start, end)
+
+    missing = [d.isoformat() for d in trading_days if d.isoformat() not in existing]
+    covered = len(trading_days) - len(missing)
+    today_filled = end.isoformat() in existing
+
+    return {
+        "today_filled": today_filled,
+        "missing": missing[-30:],  # 最多返回30条
+        "total_trading_days": len(trading_days),
+        "covered": covered,
+        "coverage_pct": round(covered / max(len(trading_days), 1) * 100, 1),
+    }
+
+
+@app.post("/api/policy/backfill_today")
+async def api_policy_backfill_today():
+    """补全今日政策因子数据。调用 news_fetch + policy_mine。"""
+    import asyncio
+
+    today = dt_date.today()
+    daily_dir = DATA / "factor" / "daily"
+    out_path = daily_dir / f"{today.isoformat()}.json"
+
+    if out_path.exists():
+        return {"ok": True, "msg": f"今日数据已存在: {today}", "skipped": True}
+
+    if today.weekday() >= 5:
+        return {"ok": False, "msg": f"今日是周末 ({today}), 跳过"}
+
+    def _run():
+        from tools.news_fetch import run_daily as _run_daily
+        from tools.policy_mine import run_daily_policy as _run_policy
+        _run_daily()
+        _run_policy()
+        return out_path.exists()
+
+    loop = asyncio.get_event_loop()
+    try:
+        success = await loop.run_in_executor(None, _run)
+    except Exception as e:
+        log.error("补全失败: %s", e)
+        return _error(f"补全失败: {e}")
+
+    if success:
+        return {"ok": True, "msg": f"今日数据已补全: {today}"}
+    return {"ok": False, "msg": "补全完成但未生成文件，请检查日志"}
 
 
 # ── 策略对比 ──────────────────────────────────────────────────────────────────

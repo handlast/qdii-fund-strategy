@@ -121,6 +121,7 @@
     <div class="tab" data-tab="rolling">滚动 IC</div>
     <div class="tab" data-tab="engine">策略引擎</div>
     <div class="tab" data-tab="eval">因子评价</div>
+    <div class="tab" data-tab="dual">双策略</div>
     <div class="tab" data-tab="compare">策略对比</div>
   </div>
 </div>
@@ -150,33 +151,11 @@
     <!-- 相关性矩阵 -->
     <div class="card" id="corrMatrixCard" style="display:none;margin-top:16px">
       <h3>因子相关性矩阵 <span id="corrMatrixInfo" style="color:var(--text2);font-size:12px;margin-left:8px"></span>
+        <button class="btn btn-sm" onclick="refreshCorrelationCache()" id="btnCorrRefresh" style="margin-left:8px;font-size:11px">刷新缓存</button>
         <button class="btn btn-sm" onclick="document.getElementById('corrMatrixCard').style.display='none'" style="margin-left:8px;font-size:11px">关闭</button>
       </h3>
+      <div id="corrBuildLog" style="display:none;max-height:200px;overflow-y:auto;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px;margin-bottom:8px;font-size:12px;font-family:monospace;color:var(--text2)"></div>
       <div class="chart-xl" id="chartCorrMatrix"></div>
-    </div>
-    <!-- 组合功能 -->
-    <div class="card" style="margin-top:16px">
-      <h3>因子组合</h3>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
-        <button class="btn btn-sm" onclick="combineSelectDefault()" style="font-size:11px;background:var(--border);color:var(--text)">默认选|IC|&gt;0.03</button>
-        <button class="btn btn-sm" onclick="combineSelectAll()" style="font-size:11px;background:var(--border);color:var(--text)">全选</button>
-        <button class="btn btn-sm" onclick="combineClearAll()" style="font-size:11px;background:var(--border);color:var(--text)">清空</button>
-        <select id="combineMethod" style="font-size:12px">
-          <option value="equal">等权</option><option value="ic">IC加权</option><option value="cvxpy">CVXPY优化</option>
-        </select>
-        <button class="btn btn-run" id="combineBtn" onclick="runCombine()">运行组合</button>
-        <span id="combineStatus" style="color:var(--text2);font-size:12px"></span>
-      </div>
-      <div style="max-height:300px;overflow:auto;border:1px solid var(--border);border-radius:4px">
-        <table id="combineFactorTable"><thead><tr>
-          <th style="width:28px"><input type="checkbox" id="combineSelectAll" title="全选/取消"></th>
-          <th>因子</th><th>IC</th><th>来源</th>
-        </tr></thead><tbody></tbody></table>
-      </div>
-      <div id="combineResult" style="display:none;margin-top:12px">
-        <div class="kpi" id="combineKpi"></div>
-        <div class="card"><h3>组合IC序列</h3><div class="chart" id="chartCombineIc"></div></div>
-      </div>
     </div>
     <!-- 因子详情弹窗 -->
     <div class="modal-overlay" id="factorDetailModal" style="display:none" onclick="if(event.target===this)this.style.display='none'">
@@ -251,6 +230,15 @@
 
   <!-- 政策因子 -->
   <div class="section" id="sec-policy">
+    <!-- 数据覆盖 -->
+    <div class="card" style="margin-bottom:16px">
+      <h3>数据覆盖</h3>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <span id="factorCoverage" style="color:var(--text2)">加载中...</span>
+        <button onclick="backfillToday()" id="btnBackfill" class="btn btn-run">补全今日</button>
+        <span id="backfillStatus" style="font-size:13px;color:var(--text2)"></span>
+      </div>
+    </div>
     <!-- 五维雷达图 + 趋势 -->
     <div class="grid grid-2" style="margin-bottom:16px">
       <div class="card">
@@ -329,6 +317,30 @@
   <!-- GA 因子挖掘 -->
   <div class="section" id="sec-ga">
     <div class="kpi" id="gaKpi"></div>
+    <!-- 因子组合 -->
+    <div class="card" style="margin-bottom:16px">
+      <h3>因子组合</h3>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+        <button class="btn btn-sm" onclick="combineSelectDefault()" style="font-size:11px;background:var(--border);color:var(--text)">默认选|IC|&gt;0.03</button>
+        <button class="btn btn-sm" onclick="combineSelectAll()" style="font-size:11px;background:var(--border);color:var(--text)">全选</button>
+        <button class="btn btn-sm" onclick="combineClearAll()" style="font-size:11px;background:var(--border);color:var(--text)">清空</button>
+        <select id="combineMethod" style="font-size:12px">
+          <option value="equal">等权</option><option value="ic">IC加权</option><option value="cvxpy">CVXPY优化</option>
+        </select>
+        <button class="btn btn-run" id="combineBtn" onclick="runCombine()">运行组合</button>
+        <span id="combineStatus" style="color:var(--text2);font-size:12px"></span>
+      </div>
+      <div style="max-height:300px;overflow:auto;border:1px solid var(--border);border-radius:4px">
+        <table id="combineFactorTable"><thead><tr>
+          <th style="width:28px"><input type="checkbox" id="combineSelectAll" title="全选/取消"></th>
+          <th>因子</th><th>IC</th><th>来源</th>
+        </tr></thead><tbody></tbody></table>
+      </div>
+      <div id="combineResult" style="display:none;margin-top:12px">
+        <div class="kpi" id="combineKpi"></div>
+        <div class="card"><h3>组合IC序列</h3><div class="chart" id="chartCombineIc"></div></div>
+      </div>
+    </div>
     <!-- 结果输出窗口 -->
     <div class="card" style="margin-bottom:16px">
       <div style="display:flex;justify-content:space-between;align-items:center">
@@ -744,6 +756,73 @@
           <span class="status-badge status-pending" id="st-ic_rolling">空闲</span>
         </div>
         <div class="task-desc">滚动窗口 IC 稳定性检验 → <a href="#" onclick="document.querySelector('[data-tab=rolling]').click();return false" style="color:var(--accent)">前往专用页面</a></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 双策略（QDII海外 + 政策国内） -->
+  <div class="section" id="sec-dual">
+    <div class="card" style="margin-bottom:16px">
+      <h3>双策略并行回测</h3>
+      <div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin-bottom:12px">
+        <div><label style="font-size:12px;color:var(--text2);display:block">开始日期</label><input id="dual-start" class="search-input" style="width:120px" value="2025-12-31"></div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">结束日期</label><input id="dual-end" class="search-input" style="width:120px" value="2026-06-30"></div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">Top-K</label><input id="dual-top" class="search-input" style="width:60px" value="5"></div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">成本(bps)</label><input id="dual-cost" class="search-input" style="width:60px" value="20"></div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">国内权重</label><input id="dual-dom-w" class="search-input" style="width:60px" value="0.6"></div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">QDII权重</label><input id="dual-qdii-w" class="search-input" style="width:60px" value="0.4"></div>
+      </div>
+      <div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin-bottom:12px">
+        <div><label style="font-size:12px;color:var(--text2);display:block">国内选基</label>
+          <select id="dual-dom-select"><option value="sector">行业匹配</option><option value="universe">全池</option><option value="factor">因子排序</option></select>
+        </div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">国内评分</label>
+          <select id="dual-dom-score"><option value="quality">质量评分</option><option value="factor">因子评分</option></select>
+        </div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">国内仓位</label>
+          <select id="dual-dom-pos"><option value="regime">市场状态</option><option value="equal">等权</option><option value="quality">质量加权</option></select>
+        </div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">QDII评分</label>
+          <select id="dual-qdii-score"><option value="quality">质量评分</option><option value="factor">因子评分</option></select>
+        </div>
+        <div><label style="font-size:12px;color:var(--text2);display:block">QDII仓位</label>
+          <select id="dual-qdii-pos"><option value="regime">市场状态</option><option value="equal">等权</option><option value="quality">质量加权</option></select>
+        </div>
+        <button class="btn btn-run" id="dualRunBtn" onclick="runDualBt()">运行双策略</button>
+        <span id="dual-status" style="font-size:12px;color:var(--text2)"></span>
+      </div>
+    </div>
+    <!-- 混合KPI -->
+    <div class="kpi" id="dualBlendKpi"></div>
+    <div class="grid grid-2" style="margin-top:16px">
+      <!-- 左：国内 -->
+      <div class="card">
+        <h3 style="color:#58a6ff">国内策略（政策信号驱动）</h3>
+        <div class="kpi" id="dualDomKpi" style="margin:8px 0"></div>
+        <div class="chart" id="chartDualDomNav"></div>
+      </div>
+      <!-- 右：QDII -->
+      <div class="card">
+        <h3 style="color:#d29922">QDII策略（海外基金）</h3>
+        <div class="kpi" id="dualQdiiKpi" style="margin:8px 0"></div>
+        <div class="chart" id="chartDualQdiiNav"></div>
+      </div>
+    </div>
+    <!-- 混合净值曲线 -->
+    <div class="card" style="margin-top:16px"><h3>混合净值（国内×<span id="dualDomPct">60</span>% + QDII×<span id="dualQdiiPct">40</span>%）</h3><div class="chart" id="chartDualBlendNav"></div></div>
+    <!-- 逐月对比 -->
+    <div class="card" style="margin-top:16px"><h3>逐月收益对比</h3><div class="chart" id="chartDualMonthly"></div></div>
+    <!-- 基金明细 -->
+    <div class="grid grid-2" style="margin-top:16px">
+      <div class="card"><h3>国内基金明细</h3>
+        <div style="max-height:400px;overflow:auto"><table id="dualDomTable"><thead><tr>
+          <th>月份</th><th>代码</th><th>名称</th><th>行业</th><th>质量分</th><th>仓位</th><th>涨幅</th>
+        </tr></thead><tbody></tbody></table></div>
+      </div>
+      <div class="card"><h3>QDII基金明细</h3>
+        <div style="max-height:400px;overflow:auto"><table id="dualQdiiTable"><thead><tr>
+          <th>月份</th><th>代码</th><th>名称</th><th>质量分</th><th>仓位</th><th>涨幅</th>
+        </tr></thead><tbody></tbody></table></div>
       </div>
     </div>
   </div>

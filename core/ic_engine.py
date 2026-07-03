@@ -178,7 +178,7 @@ def _compute_single_cross_section_ic(
     用日期查找替代行偏移，避免日期缺口导致前瞻天数不准。
     """
     # 当日NAV
-    if dt not in nav_wide.index:
+    if pd.Timestamp(dt) not in nav_wide.index:
         return None
     cur = nav_wide.loc[dt]
 
@@ -299,7 +299,7 @@ def compute_ts_ic(
     factor_vals: list[float] = []
 
     for dt in common_ts:
-        if dt not in nav_wide.index:
+        if pd.Timestamp(dt) not in nav_wide.index:
             continue
         cur_navs = nav_wide.loc[dt]
         future_dates = nav_wide.index[nav_wide.index > dt]
@@ -474,7 +474,7 @@ def compute_cross_section_ic_multi(
     min_obs: int = 30,
 ) -> dict[str, float] | None:
     """单截面，用全部5种方法分别算IC。"""
-    if dt not in nav_wide.index:
+    if pd.Timestamp(dt) not in nav_wide.index:
         return None
     cur = nav_wide.loc[dt]
     future_dates = nav_wide.index[nav_wide.index > dt]
@@ -664,7 +664,7 @@ def _cross_section_with_returns(
     min_obs: int = 30,
 ) -> tuple[np.ndarray, np.ndarray, list[str]] | None:
     """单截面因子值 + 前瞻收益率（内部共用）。"""
-    if dt not in nav_wide.index:
+    if pd.Timestamp(dt) not in nav_wide.index:
         return None
     cur = nav_wide.loc[dt]
     future_dates = nav_wide.index[nav_wide.index > dt]
@@ -735,7 +735,7 @@ def compute_panel_ic_multi_period(
         arr = np.array(ics)
         mean_ic = float(arr.mean())
         ic_std = float(arr.std()) if len(arr) > 1 else 1.0
-        _, pval = spearmanr(ics, [0] * len(ics))  # placeholder for p-value
+        pval = 1.0
         # 用t检验算p值
         if ic_std > 1e-10 and len(arr) > 1:
             t_stat = abs(mean_ic) / (ic_std / np.sqrt(len(arr)))
@@ -877,7 +877,7 @@ def compute_group_ic(
     group_ics: dict[str, list[float]] = {g: [] for g in groups}
 
     for dt in sorted(factor_panels.keys()):
-        if dt not in nav_wide.index:
+        if pd.Timestamp(dt) not in nav_wide.index:
             continue
         cur = nav_wide.loc[dt]
         future_dates = nav_wide.index[nav_wide.index > dt]
