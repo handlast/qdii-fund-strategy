@@ -1461,7 +1461,7 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_FUND_NAV_SIGNAL_LAG_DAYS,
         help="基金净值信号可见性滞后交易日数，默认 1；执行评分取它和 --signal-lag-days 的较大值",
     )
-    parser.add_argument("--fee-rate", type=float, default=0.0, help="每次申购费率，默认 0，如 0.001 表示 0.1%")
+    parser.add_argument("--fee-rate", type=float, default=0.0, help="每次申购费率，默认 0，如 0.001 表示 0.1%%")
     parser.add_argument("--risk-free-rate", type=float, default=0.0, help="Sharpe 使用的年化无风险利率，默认 0")
     parser.add_argument("--rolling-window", type=int, default=756, help="估值滚动分位窗口，默认 756 个交易日")
     parser.add_argument(
@@ -1555,6 +1555,11 @@ def parse_args() -> argparse.Namespace:
         help="可选本地 QDII 溢价 CSV；不传则使用接口源，支持 qdii_premium_pct/溢价率",
     )
     parser.add_argument(
+        "--fast-daily",
+        action="store_true",
+        help="日建议快速模式：跳过外部可选因子接口，缺失项使用中性分或本地 CSV",
+    )
+    parser.add_argument(
         "--daily-purchase-limit",
         type=float,
         default=None,
@@ -1638,6 +1643,7 @@ def main() -> None:
         breadth_csv=args.breadth_csv,
         fund_purchase_csv=args.fund_purchase_csv,
         qdii_premium_csv=args.qdii_premium_csv,
+        fast_daily=args.fast_daily,
         daily_purchase_limit=args.daily_purchase_limit,
         us_market_data_lag_days=args.market_data_lag_days if args.market_data_lag_days is not None else args.us_market_data_lag_days,
         fx_data_lag_days=args.fx_data_lag_days,
@@ -1688,6 +1694,7 @@ def main() -> None:
             cfg.local_data_lag_days,
             cfg.macro_data_lag_days,
             cfg.shiller_data_lag_days,
+            cfg.fast_daily,
         )
         try:
             purchase_status = fetch_fund_purchase_status_from_csv(cfg.fund_purchase_csv, cfg.fund_code)
@@ -1866,9 +1873,9 @@ def main() -> None:
 
     # DXY 流动性冲击检测（领先指标）
     dxy_close = latest.get("dxy_close", np.nan)
-    if len(df) >= 5 and pd.notna(dxy_close):
-        dxy_3d = dxy_close / df["dxy_close"].iloc[-4] - 1 if pd.notna(df["dxy_close"].iloc[-4]) else np.nan
-        dxy_5d = dxy_close / df["dxy_close"].iloc[-6] - 1 if len(df) >= 6 and pd.notna(df["dxy_close"].iloc[-6]) else np.nan
+    if len(scored) >= 5 and pd.notna(dxy_close):
+        dxy_3d = dxy_close / scored["dxy_close"].iloc[-4] - 1 if pd.notna(scored["dxy_close"].iloc[-4]) else np.nan
+        dxy_5d = dxy_close / scored["dxy_close"].iloc[-6] - 1 if len(scored) >= 6 and pd.notna(scored["dxy_close"].iloc[-6]) else np.nan
         if pd.notna(dxy_3d) and dxy_3d >= 0.03:
             divergence_warnings.append(f"⚠ DXY流动性冲击：美元指数3日暴拉{dxy_3d:.1%}（雷曼级信号）")
         elif pd.notna(dxy_5d) and dxy_5d >= 0.05:

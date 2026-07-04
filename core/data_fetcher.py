@@ -7,8 +7,10 @@ import shutil
 import sys
 import time
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
+import logging
 from pathlib import Path
+from queue import Empty, Queue
+from threading import Thread
 from typing import Callable, Iterable, TypeVar
 
 import numpy as np
@@ -29,10 +31,44 @@ from core.config import (
 if LOCAL_LIBS.exists():
     sys.path.insert(0, str(LOCAL_LIBS))
 
+log = logging.getLogger(__name__)
+
 
 # ── 重试与超时 ──────────────────────────────────────────────────────────────
 
 _T = TypeVar("_T")
+
+
+def _call_with_timeout(
+    func: Callable[..., _T],
+    args: tuple[object, ...],
+    kwargs: dict[str, object],
+    timeout_sec: float,
+    label: str,
+) -> _T:
+    result_queue: Queue[tuple[bool, object]] = Queue(maxsize=1)
+    display_name = label or getattr(func, "__name__", repr(func))
+
+    def runner() -> None:
+        try:
+            result_queue.put((True, func(*args, **kwargs)))
+        except BaseException as exc:
+            result_queue.put((False, exc))
+
+    thread = Thread(target=runner, name=f"data-fetch:{display_name}", daemon=True)
+    thread.start()
+    thread.join(timeout_sec)
+    if thread.is_alive():
+        raise TimeoutError(f"{display_name} 超时（{timeout_sec}s）")
+
+    try:
+        ok, value = result_queue.get_nowait()
+    except Empty as exc:
+        raise RuntimeError(f"{display_name} 未返回结果") from exc
+    if ok:
+        return value  # type: ignore[return-value]
+    raise value  # type: ignore[misc]
+
 
 def _with_retry(
     func: Callable[..., _T],
@@ -45,17 +81,15 @@ def _with_retry(
 ) -> _T:
     """带超时和指数退避的重试包装器。
 
-    用 ThreadPoolExecutor 实现超时（Windows 兼容，signal.alarm 不可用）。
+    用后台 daemon thread 实现超时（Windows 兼容，signal.alarm 不可用）。
     最多重试 retries+1 次（首次 + retries 次重试）。
     """
     last_exc: Exception | None = None
     for attempt in range(retries + 1):
         try:
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                future = pool.submit(func, *args, **kwargs)
-                return future.result(timeout=timeout_sec)
-        except FuturesTimeout as exc:
-            last_exc = TimeoutError(f"{label or func.__name__} 超时（{timeout_sec}s）")
+            return _call_with_timeout(func, args, kwargs, timeout_sec, label)
+        except TimeoutError as exc:
+            last_exc = exc
             if attempt < retries:
                 wait = delay_base ** attempt
                 print(f"  {label or func.__name__} 超时，第 {attempt+1} 次重试（等待 {wait:.0f}s）...")
@@ -861,6 +895,7 @@ def fetch_market_data(
     local_data_lag_days: int = DEFAULT_LOCAL_DATA_LAG_DAYS,
     macro_data_lag_days: int = DEFAULT_MACRO_DATA_LAG_DAYS,
     shiller_data_lag_days: int = DEFAULT_SHILLER_DATA_LAG_DAYS,
+    fast_daily: bool = False,
 ) -> pd.DataFrame:
     market = normalize_market_csv(market_csv)
     if market is not None:
@@ -877,6 +912,30 @@ def fetch_market_data(
                 raise RuntimeError(f"标普500指数获取失败：AkShare: {exc}; yfinance: {yf_exc}") from yf_exc
         sp500 = apply_availability_lag(sp500, us_market_data_lag_days)
         market = sp500 if market is None else merge_optional_market_data(sp500, market)
+    if fast_daily:
+        print("快速日建议模式：跳过外部可选因子接口，缺失项使用中性分或本地 CSV。")
+        try:
+            valuation = normalize_sp500_valuation_csv(valuation_csv)
+            if valuation is not None:
+                valuation = apply_availability_lag(valuation, local_data_lag_days)
+                market = merge_optional_market_data(market, valuation)
+                print(f"已并入标普500估值数据：{len(valuation)} 条。")
+        except Exception as exc:
+            print(f"标普500估值 CSV 读取失败，估值项将使用可用数据或中性分：{exc}")
+        try:
+            breadth = normalize_sp500_breadth_csv(breadth_csv)
+            if breadth is not None:
+                breadth = apply_availability_lag(breadth, local_data_lag_days)
+                market = merge_optional_market_data(market, breadth)
+                print(f"已并入标普500市场宽度数据：{len(breadth)} 条。")
+        except Exception as exc:
+            print(f"标普500市场宽度 CSV 读取失败，宽度项将使用中性分：{exc}")
+        local_premium = normalize_market_csv(qdii_premium_csv)
+        if local_premium is not None and "qdii_premium_pct" in local_premium.columns:
+            local_premium = apply_availability_lag(local_premium, local_data_lag_days)
+            market = merge_optional_market_data(market, local_premium[["date", "qdii_premium_pct"]])
+            print(f"已并入本地 QDII 溢价数据：{len(local_premium)} 条，{qdii_premium_csv}")
+        return market
     if "dxy_close" not in market.columns:
         try:
             dxy = _with_retry(fetch_fred_series, "DTWEXBGS", "dxy_close", retries=2, timeout_sec=30, label="DXY(FRED)")

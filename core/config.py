@@ -218,6 +218,7 @@ class BacktestConfig:
     breadth_csv: str | None = None
     fund_purchase_csv: str | None = None
     qdii_premium_csv: str | None = None
+    fast_daily: bool = False
     daily_purchase_limit: float | None = None
     cash_budget: float | None = None
     primary_strategy: str = "dynamic"
