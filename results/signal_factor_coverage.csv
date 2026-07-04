@@ -1,0 +1,14 @@
+﻿source,kind,path,exists,status,file_count,row_count,start_date,end_date,coverage_basis,expected_recent_3y_count,covered_recent_3y_count,recent_3y_coverage_pct,per_file_recent_3y_min_pct,per_file_recent_3y_median_pct,per_file_recent_3y_ge80_count,per_file_recent_3y_ge80_pct,short_history_file_count,missing_fields,empty_fields,duplicate_dates,notes
+sp500_valuation,csv,D:\CLAUDE工作区\金融\data\sp500_valuation.csv,True,ok,1,1864,1871-01-31,2026-05-31,month,37,34,91.89,,,,,,,,0,
+sp500_valuation_auto,csv,D:\CLAUDE工作区\金融\data\sp500_valuation_auto.csv,True,ok,1,1628,1871-01-31,2006-08-31,month,37,0,0.0,,,,,,,,0,
+sp500_breadth,csv,D:\CLAUDE工作区\金融\data\sp500_breadth.csv,True,empty_file,1,0,,,business_day,783,0,0.0,,,,,,,,0,
+vix_history,csv,D:\CLAUDE工作区\金融\data\vix_history.csv,True,ok,1,9219,1990-01-02,2026-07-01,business_day,783,772,98.6,,,,,,,,0,
+market.index,json_dir,D:\CLAUDE工作区\金融\data\market\index,True,ok,3,3993,2021-01-04,2026-07-03,business_day,783,726,92.72,92.72,92.72,3,100.0,0,,,0,
+market.stock,json_dir,D:\CLAUDE工作区\金融\data\market\stock,True,ok,681,790177,2021-01-04,2026-07-03,business_day,783,726,92.72,9.07,92.72,612,89.87,69,,,0,
+factor.daily.market,factor_json_dir,D:\CLAUDE工作区\金融\data\factor\daily\market,True,ok,1331,1331,2021-01-04,2026-07-03,business_day,783,726,92.72,,,,,,,,0,
+factor.daily.policy,factor_json_dir,D:\CLAUDE工作区\金融\data\factor\daily,True,ok,1827,1827,2021-07-01,2026-07-02,calendar_day,1096,1093,99.73,,,,,,,,0,
+reports.raw_json,report_raw_json_dir,D:\CLAUDE工作区\金融\data\reports\raw_json,True,ok,174,6051,2025-12-31,2026-07-02,calendar_day,1096,174,15.88,,,,,,,,0,
+factor.daily.report_heat,factor_json_dir,D:\CLAUDE工作区\金融\data\factor\daily\report_heat,True,ok,3400,3400,2017-03-10,2026-06-30,calendar_day,1096,1092,99.64,,,,,,,,0,
+factor.daily.sector_density,factor_json_dir,D:\CLAUDE工作区\金融\data\factor\daily\sector_density,True,ok,3400,3400,2017-03-10,2026-06-30,calendar_day,1096,1092,99.64,,,,,,,,0,
+factor.daily.report_momentum,factor_json_dir,D:\CLAUDE工作区\金融\data\factor\daily\report_momentum,True,ok,3400,3400,2017-03-10,2026-06-30,calendar_day,1096,1092,99.64,,,,,,,,0,
+reports.raw_vs_derived_consistency,consistency,D:\CLAUDE工作区\金融\data\reports,True,ok,174,3401,2017-03-10,2026-07-02,calendar_day,1096,1093,99.73,,,,,,,,0,derived factors contain dates without matching raw_json; verify historical raw archive or source provenance

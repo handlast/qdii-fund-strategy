@@ -1004,7 +1004,7 @@ def fetch_market_data(
             market = merge_optional_market_data(market, breadth)
             print(f"已并入标普500市场宽度数据：{len(breadth)} 条。")
     except Exception as exc:
-        print(f"标普500市场宽度 CSV 读取失败，宽度项将使用 RSP/SPY 或中性分：{exc}")
+        print(f"标普500市场宽度 CSV 读取失败，宽度项将使用中性分：{exc}")
     if "ssf_breadth" not in market.columns:
         try:
             ssf = _with_retry(fetch_ssf_quarterly_series, retries=1, timeout_sec=60, label="社保持仓")
