@@ -54,6 +54,10 @@ Confirmed commits:
 - Backend read-only display interfaces now exist:
   - `GET /api/a_share_market_state/latest`
   - `GET /api/research/a_share_market_state_gp`
+- Confirmed implementation commit:
+  - `779c8a7523f6548d431ccde32a0078ccf843c747`
+- Memory-only follow-up commit:
+  - `0a3543914552b55d422ce62a6b221ed24fc87e83`
 - The daily signal page has a top-level `A股市场状态` card before `dailyKpi`.
 - These interfaces and the frontend card are display-only. They are not trading signals and must not affect buy amounts.
 - `GET /api/a_share_market_state/latest` must keep `is_trading_signal=false` and `affects_buy_amount=false`.
@@ -64,6 +68,10 @@ Confirmed commits:
 ## Simple Daily Signal
 
 - `GET /api/daily_signal/simple` is the read-only lazy daily summary endpoint.
+- Confirmed implementation commit:
+  - `4cbe9f41ca0d3b4407252167fb06d008cbe0ed4b`
+- Memory-only follow-up commit:
+  - `00e127803262a373741dc73608c3de1e609c182d`
 - It gives one daily user-facing signal while keeping fund selection dynamic.
 - Target scope is not hardcoded to 012922/021842.
 - `actionable_funds` may only come from current holdings or explicitly configured daily funds in `core.config.FUNDS`.
@@ -74,6 +82,53 @@ Confirmed commits:
 - They must not affect `signal`, `action`, or `buy_amount`, and must not create trading advice.
 - If there are no held funds and no configured daily funds, return no-action/unavailable instead of recommending a new fund.
 - The UI card is for display only and must not imply automated trading.
+
+## Current Product State
+
+- The stable daily signal path is now considered functionally closed for daily use:
+  - signals-only refresh entry exists
+  - daily fetch signal boundaries are clarified
+  - stale optional market data guards exist
+  - configured fund signal args are centralized
+  - simple daily summary API and UI card exist
+- The A-share market-state product line is also considered closed at read-only sidecar scope:
+  - official state JSON generation exists
+  - latest state API exists
+  - GP research API exists
+  - daily signal page display exists
+  - project memory records the no-trading boundary
+- There is no current approval to connect A-share state, GP, or GA to live allocation, shadow mode, or buy amounts.
+- The default next step is not more production wiring. If future work continues, it should start as research-only and stay separately scoped.
+
+## Future Research Direction
+
+- Do not reopen unified A-share market-state timing for all funds unless there is a new explicit research design.
+- If the user asks for more A-share timing research, prefer a single-theme fund-pool study first, such as新能源 or 科技成长, with theme-specific factors.
+- Future research should use fixed train/test boundaries, locked 2025-2026 sample-out data, de-duplicated fund share classes, and explicit cash-cushion attribution.
+- Any future GP/GA experiment must remain research-only until a fixed, non-no-op candidate passes hardened gates before test tuning.
+- Do not use the current `strong` state as a buy signal, risk-on instruction, or automatic DCA multiplier.
+
+## Targeted Factor Routing
+
+- TFR means identifying the asset, industry, or market where a factor is economically applicable first, then routing the factor only to the matching fund pool for validation.
+- The TFR routing design window is complete:
+  - `results\research\tfr_routing_matrix.md`
+  - `results\research\tfr_routing_matrix.csv`
+  - 19 routes, required columns present, and every `production_allowed` value is `false`.
+- Current status: the TFR framework is a valid research design, but it is research-only. It is not approved for production trading, shadow mode, daily_strategy, buy amount changes, GP, or GA.
+- A-share sector TFR conclusions:
+  - 科技成长 and 金融/红利/周期 have sample-out direction and may enter research-only shadow observation.
+  - 新能源 and 宽基/指数主题 are treated as in-sample or non-targeted noise for now; sample-out control checks did not prove the routed theme pool is clearly better than the full-market control.
+  - 消费 and 医药 are low confidence because the usable pools are too small: 消费 23 funds, 医药 13 funds.
+  - Do not continue 新能源 or 宽基/指数主题 as the next TFR production candidate without a new explicit research design.
+- QDII cross-market TFR conclusions:
+  - Research-only candidate factors: DXY 60D, USD/CNY level/change, US10Y/TIPS10Y, credit_spread, and crude_oil_vol_20d.
+  - DXY 60D is mostly negative for 美国科技/纳指、全球成长、商品 QDII.
+  - USD/CNY is directionally positive for 港股科技/港股互联网.
+  - US10Y/TIPS10Y and yield_spread_us have direction for 港股科技 and 全球成长, but the economic interpretation is complex.
+  - credit_spread, VIX, and crude_oil_vol are better treated as risk-pressure or reversal explanation variables than direct trading signals.
+  - Proxy-heavy or sample-insufficient items must not be traded: sp500_breadth/RSP-SPY proxy breadth, SPY/QQQ/Nasdaq/local ETF/global growth proxies with train/test sign flips, sp500_valuation/CAPE/PE with too little test sample, and 港股科技 tests without a confirmed local HSTECH proxy.
+- Production boundary: until a route passes portfolio-level backtest, research-only shadow observation, and explicit user approval, TFR must not affect `buy_amount`, `daily_strategy`, shadow mode, trading suggestions, or any 012922/021842 order-sizing path.
 
 ## A-Share Fund Timing Research
 
