@@ -4,6 +4,7 @@ const API = '';
 const fmt = (v, d = 4) => (v == null || isNaN(v)) ? '-' : Number(v).toFixed(d);
 const pct = (v) => (v == null || isNaN(v)) ? '-' : (v * 100).toFixed(2) + '%';
 const cls = (v) => (v == null || isNaN(v)) ? '' : v >= 0 ? 'pos' : 'neg';
+const htmlEscape = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ponytail: 禁用 inside dataZoom 的滚轮，改用 DOM 层拦截 Ctrl+wheel
 const DZ_INSIDE = { type: 'inside', zoomOnMouseWheel: false, moveOnMouseWheel: false };
@@ -2635,7 +2636,12 @@ function wfRun() {
 
 async function loadDailyResult() {
   try {
-    const data = await fetchJson(API + '/api/daily_signals');
+    const [data, aShareState, gpResearch] = await Promise.all([
+      fetchJson(API + '/api/daily_signals'),
+      fetchJson(API + '/api/a_share_market_state/latest'),
+      fetchJson(API + '/api/research/a_share_market_state_gp'),
+    ]);
+    drawAShareMarketState(aShareState, gpResearch);
     if (!data) return;
     const items = data.items || [];
     drawDailyKpi(items);
@@ -2644,6 +2650,46 @@ async function loadDailyResult() {
   } catch (e) {
     console.error('loadDailyResult:', e);
   }
+}
+
+function drawAShareMarketState(state, gpResearch) {
+  const el = document.getElementById('aShareMarketStateCard');
+  if (!el) return;
+  const s = state || {};
+  const gp = gpResearch || {};
+  const score = s.a_share_score == null || isNaN(s.a_share_score) ? '-' : Number(s.a_share_score).toFixed(2);
+  const components = [
+    ['趋势', s.trend_score],
+    ['广度', s.breadth_score],
+    ['流动性', s.liquidity_score],
+    ['风格', s.style_score],
+    ['风险', s.risk_score],
+  ];
+  const staleSymbols = Array.isArray(s.stale_symbols) ? s.stale_symbols : [];
+  const staleList = staleSymbols.map(item => {
+    if (typeof item === 'string') return item;
+    const symbol = item?.symbol || '-';
+    const lastDate = item?.last_date ? ` ${item.last_date}` : '';
+    return `${symbol}${lastDate}`;
+  }).join(', ');
+  const gpLine = `${gp.status || 'failed'} / ${gp.reason || 'no_gp_rule'} / not trading signal`;
+  el.innerHTML = `
+    <h3>A股市场状态 <span class="status-badge status-pending">旁路观察，不改变买入金额</span></h3>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:10px">
+      <div><div style="font-size:12px;color:var(--text2)">A股状态</div><div style="font-size:20px;font-weight:700">${htmlEscape(s.a_share_regime || '未使用')} <span style="color:var(--text2);font-size:14px">${score}</span></div></div>
+      <div><div style="font-size:12px;color:var(--text2)">占优风格</div><div>${htmlEscape(s.top_style || '-')}</div></div>
+      <div><div style="font-size:12px;color:var(--text2)">数据日期</div><div>${htmlEscape(s.date || '-')}</div></div>
+      <div><div style="font-size:12px;color:var(--text2)">raw CSV 状态</div><div>${htmlEscape(s.raw_csv_status || 'unknown')}</div></div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      ${components.map(([label, value]) => `<span class="status-badge status-pending">${label} ${fmt(value, 2)}</span>`).join('')}
+    </div>
+    <div style="font-size:13px;color:var(--text2);line-height:1.7">
+      <div>${htmlEscape(s.display_text || 'A股市场状态：未使用（旁路观察；不改变买入金额；历史与 GP/GA 验证未证明其可作为稳定买入信号）')}</div>
+      <div>${htmlEscape(s.data_scope_text || 'breadth 是本地 A 股样本 proxy；raw CSV 状态=unknown；不是完整市场绿灯。')}</div>
+      <div>stale symbols：${staleSymbols.length}${staleList ? `（${htmlEscape(staleList)}）` : ''}</div>
+      <div>GP 研究结论：${htmlEscape(gpLine)}</div>
+    </div>`;
 }
 
 function drawDailyKpi(items) {

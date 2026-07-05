@@ -44,6 +44,15 @@ from api.tasks import (
 
 _ROOT = Path(__file__).resolve().parent.parent
 DATA = _ROOT / "data"
+A_SHARE_MARKET_STATE_DIR = DATA / "factor" / "daily" / "a_share_market_state"
+A_SHARE_GP_REPORT_JSON = _ROOT / "results" / "research" / "a_share_market_state_gp_report.json"
+A_SHARE_GP_REPORT_MD = _ROOT / "results" / "research" / "a_share_market_state_gp_report.md"
+PROJECT_MEMORY_MD = _ROOT / "docs" / "project_memory.md"
+
+_A_SHARE_GP_LOOSE_RULE = (
+    "style_score >= 1.1998z 半额（宽松口径失败结果；存在少投现金垫失真风险）"
+)
+_A_SHARE_DISPLAY_SUFFIX = "旁路观察；不改变买入金额；历史与 GP/GA 验证未证明其可作为稳定买入信号"
 
 app = FastAPI(title="QDII 因子仪表盘", default_response_class=OrjsonResponse)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -89,6 +98,95 @@ def _read_json(path: Path) -> dict:
         return json.loads(path.read_text("utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError):
         return {}
+
+
+def _relative_path(path: Path) -> str:
+    try:
+        return str(path.relative_to(_ROOT))
+    except ValueError:
+        return str(path)
+
+
+def _latest_a_share_market_state_file(state_dir: Path | None = None) -> Path | None:
+    if state_dir is None:
+        state_dir = A_SHARE_MARKET_STATE_DIR
+    if not state_dir.exists():
+        return None
+    try:
+        files = sorted(state_dir.glob("*.json"))
+    except OSError:
+        return None
+    if not files:
+        return None
+    return max(files, key=lambda p: p.stem)
+
+
+def _a_share_scope_text(raw_csv_status: str) -> str:
+    return f"breadth 是本地 A 股样本 proxy；raw CSV 状态={raw_csv_status}；不是完整市场绿灯。"
+
+
+def _empty_a_share_market_state() -> dict[str, Any]:
+    regime = "未使用"
+    raw_csv_status = "missing"
+    return {
+        "available": False,
+        "date": None,
+        "a_share_score": None,
+        "a_share_regime": regime,
+        "top_style": None,
+        "trend_score": None,
+        "breadth_score": None,
+        "liquidity_score": None,
+        "style_score": None,
+        "risk_score": None,
+        "data_freshness": {},
+        "stale_symbols": [],
+        "raw_csv_status": raw_csv_status,
+        "note": "未找到 data/factor/daily/a_share_market_state/*.json；未使用 A 股旁路状态。",
+        "display_text": f"A股市场状态：{regime}（{_A_SHARE_DISPLAY_SUFFIX}）",
+        "data_scope_text": _a_share_scope_text(raw_csv_status),
+        "is_trading_signal": False,
+        "affects_buy_amount": False,
+    }
+
+
+def _format_a_share_market_state(payload: dict[str, Any], source_path: Path) -> dict[str, Any]:
+    freshness = payload.get("data_freshness")
+    data_freshness = freshness if isinstance(freshness, dict) else {}
+    raw_csv_status = str(payload.get("raw_csv_status") or data_freshness.get("raw_csv_status") or "unknown")
+    regime = str(payload.get("a_share_regime") or "unknown")
+    stale_symbols = payload.get("stale_symbols") if isinstance(payload.get("stale_symbols"), list) else []
+    return {
+        "available": True,
+        "date": payload.get("date") or source_path.stem,
+        "a_share_score": payload.get("a_share_score"),
+        "a_share_regime": regime,
+        "top_style": payload.get("top_style"),
+        "trend_score": payload.get("trend_score"),
+        "breadth_score": payload.get("breadth_score"),
+        "liquidity_score": payload.get("liquidity_score"),
+        "style_score": payload.get("style_score"),
+        "risk_score": payload.get("risk_score"),
+        "data_freshness": data_freshness,
+        "stale_symbols": stale_symbols,
+        "raw_csv_status": raw_csv_status,
+        "note": "只读旁路观察，不进入 daily_strategy 买入金额或交易决策。",
+        "display_text": f"A股市场状态：{regime}（{_A_SHARE_DISPLAY_SUFFIX}）",
+        "data_scope_text": _a_share_scope_text(raw_csv_status),
+        "is_trading_signal": False,
+        "affects_buy_amount": False,
+    }
+
+
+def _load_a_share_gp_report() -> tuple[dict[str, Any], Path | None]:
+    data = _read_json(A_SHARE_GP_REPORT_JSON)
+    if data:
+        return data, A_SHARE_GP_REPORT_JSON
+    if A_SHARE_GP_REPORT_MD.exists():
+        return {}, A_SHARE_GP_REPORT_MD
+    if PROJECT_MEMORY_MD.exists():
+        return {}, PROJECT_MEMORY_MD
+    return {}, None
 
 
 def _error(msg: str, status: int = 404) -> JSONResponse:
@@ -1655,6 +1753,40 @@ def api_ic_eval_results():
     if not data:
         return {"ok": True, "results": {}}
     return {"ok": True, **data}
+
+
+@app.get("/api/a_share_market_state/latest")
+def api_a_share_market_state_latest():
+    """最新 A 股市场状态旁路展示；只读，不作为交易信号。"""
+    latest = _latest_a_share_market_state_file()
+    if latest is None:
+        return _empty_a_share_market_state()
+
+    payload = _read_json(latest)
+    if not payload:
+        result = _empty_a_share_market_state()
+        result["note"] = f"无法读取最新 A 股旁路状态文件：{_relative_path(latest)}。"
+        return result
+    return _format_a_share_market_state(payload, latest)
+
+
+@app.get("/api/research/a_share_market_state_gp")
+def api_research_a_share_market_state_gp():
+    """A 股 market_state GP/GA 研究结论；只读 guardrail。"""
+    report, report_path = _load_a_share_gp_report()
+    acceptance = report.get("acceptance") if isinstance(report.get("acceptance"), dict) else {}
+    reason = str(acceptance.get("reason") or report.get("reason") or "no_gp_rule")
+    return {
+        "status": "failed",
+        "reason": reason,
+        "production_allowed": False,
+        "shadow_mode_allowed": False,
+        "ga_allowed_now": False,
+        "best_loose_rule": report.get("best_loose_rule") or report.get("best_rule") or _A_SHARE_GP_LOOSE_RULE,
+        "cash_cushion_risk": True,
+        "summary_text": "GP/GA 研究未通过样本外和收紧口径验证；当前不允许进入生产或 shadow mode。",
+        "report_path": _relative_path(report_path) if report_path else None,
+    }
 
 
 @app.get("/api/daily_signals")
