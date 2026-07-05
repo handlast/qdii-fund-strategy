@@ -49,6 +49,18 @@ Confirmed commits:
 - Suggested wording:
   - `A股市场状态：strong（旁路观察；不改变本次买入金额；历史与 GP 验证未证明其可作为稳定买入信号）`
 
+## A-Share Market State Read-Only Display
+
+- Backend read-only display interfaces now exist:
+  - `GET /api/a_share_market_state/latest`
+  - `GET /api/research/a_share_market_state_gp`
+- The daily signal page has a top-level `A股市场状态` card before `dailyKpi`.
+- These interfaces and the frontend card are display-only. They are not trading signals and must not affect buy amounts.
+- `GET /api/a_share_market_state/latest` must keep `is_trading_signal=false` and `affects_buy_amount=false`.
+- `GET /api/research/a_share_market_state_gp` must keep `status=failed`, `reason=no_gp_rule`, `production_allowed=false`, `shadow_mode_allowed=false`, and `ga_allowed_now=false` unless a future explicit research cycle revalidates and the user approves changing the boundary.
+- Do not rewrite the failed GP/GA result into trading advice, a buy/sell hint, a risk-on/risk-off recommendation, or a shadow-mode candidate.
+- A-share market state remains outside shadow mode, production allocation, `daily_strategy` buy amount logic, and any 012922/021842 order-sizing path.
+
 ## A-Share Fund Timing Research
 
 - Expanded A-share fund pool validation found only weak full-sample direction and no reliable 2025-2026 out-of-sample edge.
