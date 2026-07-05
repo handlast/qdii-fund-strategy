@@ -9,6 +9,7 @@ import csv
 import json
 import logging
 import re
+import sqlite3
 import time
 from datetime import date as dt_date, timedelta
 from pathlib import Path
@@ -41,13 +42,21 @@ from api.tasks import (
     start_task,
     poll_messages,
 )
+from core.daily_fetch import (
+    PROFILE_STEPS,
+    STEP_REGISTRY,
+    load_factor_snapshot,
+)
 
 _ROOT = Path(__file__).resolve().parent.parent
 DATA = _ROOT / "data"
+RESULTS_DIR = _ROOT / "results"
 A_SHARE_MARKET_STATE_DIR = DATA / "factor" / "daily" / "a_share_market_state"
 A_SHARE_GP_REPORT_JSON = _ROOT / "results" / "research" / "a_share_market_state_gp_report.json"
 A_SHARE_GP_REPORT_MD = _ROOT / "results" / "research" / "a_share_market_state_gp_report.md"
 PROJECT_MEMORY_MD = _ROOT / "docs" / "project_memory.md"
+DAILY_SIGNAL_STALE_DAYS = 5
+DAILY_SIGNAL_SEVERE_STALE_DAYS = 10
 
 _A_SHARE_GP_LOOSE_RULE = (
     "style_score >= 1.1998z 半额（宽松口径失败结果；存在少投现金垫失真风险）"
@@ -178,6 +187,551 @@ def _format_a_share_market_state(payload: dict[str, Any], source_path: Path) -> 
     }
 
 
+def _parse_date_value(value: Any) -> dt_date | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return dt_date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def _float_value(value: Any) -> float | None:
+    try:
+        text = str(value if value is not None else "").strip().replace(",", "")
+        if not text:
+            return None
+        number = float(text)
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(number):
+        return None
+    return number
+
+
+def _display_amount(value: float | None) -> float | int | None:
+    if value is None:
+        return None
+    return int(value) if float(value).is_integer() else value
+
+
+def _normalize_fund_code(value: Any) -> str | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.isdigit() and len(text) <= 6:
+        return text.zfill(6)
+    match = re.search(r"(?<!\d)(\d{6})(?!\d)", text)
+    return match.group(1) if match else None
+
+
+def _target_name(code: str, names: dict[str, Any], fallback: Any = "") -> str:
+    return str(fallback or names.get(code) or "").strip()
+
+
+def _target_priority(value: Any, default: int = 999) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _append_target(targets: list[dict[str, Any]], by_code: dict[str, dict[str, Any]], item: dict[str, Any]) -> None:
+    code = _normalize_fund_code(item.get("code"))
+    if not code:
+        return
+    item = dict(item)
+    item["code"] = code
+    existing = by_code.get(code)
+    if existing is None:
+        targets.append(item)
+        by_code[code] = item
+        return
+    if not existing.get("name") and item.get("name"):
+        existing["name"] = item["name"]
+    for key in ("latest_file", "detail_file"):
+        if not existing.get(key) and item.get(key):
+            existing[key] = item[key]
+
+
+def _configured_daily_fund_targets(fund_names: dict[str, Any]) -> list[dict[str, Any]]:
+    try:
+        from core.config import FUNDS
+    except Exception as exc:
+        log.warning("failed to load configured daily funds: %s", exc)
+        return []
+
+    targets: list[dict[str, Any]] = []
+    by_code: dict[str, dict[str, Any]] = {}
+    for fund in FUNDS:
+        if not isinstance(fund, dict):
+            continue
+        code = _normalize_fund_code(fund.get("code"))
+        if not code:
+            continue
+        has_daily_signal_config = bool(
+            fund.get("signal_args")
+            or fund.get("latest_file")
+            or fund.get("detail_file")
+            or fund.get("daily_purchase_limit") is not None
+        )
+        if not has_daily_signal_config:
+            continue
+        _append_target(
+            targets,
+            by_code,
+            {
+                "code": code,
+                "name": _target_name(code, fund_names, fund.get("name")),
+                "source": "configured",
+                "priority": _target_priority(fund.get("priority")),
+                "latest_file": fund.get("latest_file"),
+                "detail_file": fund.get("detail_file"),
+            },
+        )
+    return sorted(targets, key=lambda item: (item.get("priority", 999), item["code"]))
+
+
+def _held_funds_from_db(data_dir: Path, fund_names: dict[str, Any]) -> list[dict[str, Any]]:
+    db_path = data_dir / "positions.db"
+    if not db_path.exists():
+        return []
+
+    targets: list[dict[str, Any]] = []
+    by_code: dict[str, dict[str, Any]] = {}
+    try:
+        conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
+    except sqlite3.Error as exc:
+        log.warning("failed to open positions db read-only: %s", exc)
+        return []
+
+    try:
+        conn.row_factory = sqlite3.Row
+        try:
+            rows = conn.execute(
+                """
+                SELECT fund_code, snapshot_date, total_shares, market_value
+                FROM daily_snapshots
+                WHERE fund_code IS NOT NULL
+                ORDER BY fund_code, snapshot_date DESC, id DESC
+                """
+            ).fetchall()
+        except sqlite3.Error:
+            rows = []
+        latest_seen: set[str] = set()
+        for row in rows:
+            code = _normalize_fund_code(row["fund_code"])
+            if not code or code in latest_seen:
+                continue
+            latest_seen.add(code)
+            shares = _float_value(row["total_shares"]) or 0.0
+            market_value = _float_value(row["market_value"]) or 0.0
+            if shares > 0 or market_value > 0:
+                _append_target(
+                    targets,
+                    by_code,
+                    {
+                        "code": code,
+                        "name": _target_name(code, fund_names),
+                        "source": "held",
+                        "priority": 0,
+                    },
+                )
+
+        try:
+            rows = conn.execute(
+                """
+                SELECT fund_code,
+                       SUM(CASE
+                           WHEN action = '买入' THEN shares
+                           WHEN action = '卖出' THEN -shares
+                           ELSE 0
+                       END) AS total_shares
+                FROM trades
+                WHERE fund_code IS NOT NULL
+                GROUP BY fund_code
+                """
+            ).fetchall()
+        except sqlite3.Error:
+            rows = []
+        for row in rows:
+            code = _normalize_fund_code(row["fund_code"])
+            shares = _float_value(row["total_shares"]) or 0.0
+            if code and shares > 0:
+                _append_target(
+                    targets,
+                    by_code,
+                    {
+                        "code": code,
+                        "name": _target_name(code, fund_names),
+                        "source": "held",
+                        "priority": 0,
+                    },
+                )
+    finally:
+        conn.close()
+    return sorted(targets, key=lambda item: (item.get("priority", 999), item["code"]))
+
+
+def _csv_rows(path: Path) -> list[dict[str, str]]:
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as fh:
+            reader = csv.DictReader(fh)
+            if not reader.fieldnames:
+                return []
+            return [row for row in reader if any(str(v or "").strip() for v in row.values())]
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        log.warning("failed to read csv %s: %s", path.name, exc)
+        return []
+
+
+def _held_funds_from_csv(data_dir: Path, results_dir: Path, fund_names: dict[str, Any]) -> list[dict[str, Any]]:
+    targets: list[dict[str, Any]] = []
+    by_code: dict[str, dict[str, Any]] = {}
+    positions_dir = data_dir / "positions"
+    if positions_dir.exists():
+        for path in sorted(positions_dir.glob("*_position.csv")):
+            row, _error = _last_csv_row(path)
+            if row is None:
+                continue
+            code = _normalize_fund_code(row.get("fund_code") or path.name)
+            if not code:
+                continue
+            shares = _float_value(row.get("total_shares")) or 0.0
+            value = _float_value(row.get("current_value") or row.get("market_value")) or 0.0
+            if shares > 0 or value > 0:
+                _append_target(
+                    targets,
+                    by_code,
+                    {
+                        "code": code,
+                        "name": _target_name(code, fund_names, row.get("fund_name")),
+                        "source": "held",
+                        "priority": 0,
+                    },
+                )
+
+    if results_dir.exists():
+        for path in sorted(results_dir.glob("*_position_history.csv")):
+            code = _normalize_fund_code(path.name)
+            if not code:
+                continue
+            total_shares = 0.0
+            for row in _csv_rows(path):
+                shares = _float_value(row.get("shares")) or 0.0
+                action = str(row.get("action") or "").strip()
+                if "卖" in action:
+                    total_shares -= abs(shares)
+                elif "买" in action:
+                    total_shares += abs(shares)
+            if total_shares > 0:
+                _append_target(
+                    targets,
+                    by_code,
+                    {
+                        "code": code,
+                        "name": _target_name(code, fund_names),
+                        "source": "held",
+                        "priority": 0,
+                    },
+                )
+    return sorted(targets, key=lambda item: (item.get("priority", 999), item["code"]))
+
+
+def _held_fund_targets(data_dir: Path, results_dir: Path, fund_names: dict[str, Any]) -> list[dict[str, Any]]:
+    targets: list[dict[str, Any]] = []
+    by_code: dict[str, dict[str, Any]] = {}
+    for item in _held_funds_from_db(data_dir, fund_names):
+        _append_target(targets, by_code, item)
+    for item in _held_funds_from_csv(data_dir, results_dir, fund_names):
+        _append_target(targets, by_code, item)
+    return sorted(targets, key=lambda item: (item.get("priority", 999), item["code"]))
+
+
+def _actionable_daily_targets(fund_names: dict[str, Any]) -> list[dict[str, Any]]:
+    targets: list[dict[str, Any]] = []
+    by_code: dict[str, dict[str, Any]] = {}
+    for item in _held_fund_targets(DATA, RESULTS_DIR, fund_names):
+        _append_target(targets, by_code, item)
+    for item in _configured_daily_fund_targets(fund_names):
+        _append_target(targets, by_code, item)
+    return sorted(targets, key=lambda item: (item.get("priority", 999), item["code"]))
+
+
+def _dynamic_pool_codes(payload: Any) -> list[Any]:
+    if isinstance(payload, list):
+        return payload
+    if not isinstance(payload, dict):
+        return []
+    for key in ("codes", "fund_codes", "funds", "items", "pool"):
+        value = payload.get(key)
+        if isinstance(value, list):
+            return value
+    return []
+
+
+def _watchlist_funds(fund_names: dict[str, Any], actionable_codes: set[str]) -> list[dict[str, Any]]:
+    paths = [
+        DATA / "factor" / "daily" / "dynamic_pool.json",
+        DATA / "policy" / "dynamic_pool.json",
+        DATA / "dynamic_pool.json",
+    ]
+    watchlist: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for path in paths:
+        payload = _read_json(path)
+        if not payload:
+            continue
+        for item in _dynamic_pool_codes(payload):
+            if isinstance(item, dict):
+                code = _normalize_fund_code(item.get("code") or item.get("fund_code"))
+                name = item.get("name") or item.get("fund_name")
+            else:
+                code = _normalize_fund_code(item)
+                name = ""
+            if not code or code in actionable_codes or code in seen:
+                continue
+            seen.add(code)
+            watchlist.append(
+                {
+                    "code": code,
+                    "name": _target_name(code, fund_names, name),
+                    "source": "dynamic_pool",
+                    "action": "observe",
+                    "reason": "关注池候选，不生成真实买入金额",
+                }
+            )
+    return watchlist
+
+
+def _latest_output_file(results_dir: Path, code: str, suffix: str) -> Path | None:
+    if not results_dir.exists():
+        return None
+    try:
+        files = [p for p in results_dir.glob(f"*_{code}{suffix}") if p.is_file()]
+    except OSError:
+        return None
+    if not files:
+        return None
+
+    def sort_key(path: Path) -> tuple[float, str]:
+        try:
+            return (path.stat().st_mtime, path.name)
+        except OSError:
+            return (0.0, path.name)
+
+    return max(files, key=sort_key)
+
+
+def _target_output_file(target: dict[str, Any], results_dir: Path, suffix: str) -> Path | None:
+    config_key = "latest_file" if suffix == "_today_buy_amount.csv" else "detail_file"
+    configured = str(target.get(config_key) or "").strip()
+    if configured:
+        configured_path = results_dir / configured
+        if configured_path.exists() and configured_path.is_file():
+            return configured_path
+    return _latest_output_file(results_dir, str(target["code"]), suffix)
+
+
+def _last_csv_row(path: Path) -> tuple[dict[str, str] | None, str | None]:
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as fh:
+            reader = csv.DictReader(fh)
+            if not reader.fieldnames:
+                return None, "表头缺失"
+            rows = [row for row in reader if any(str(v or "").strip() for v in row.values())]
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        log.warning("failed to read simple daily signal file %s: %s", path.name, exc)
+        return None, "读取失败"
+    if not rows:
+        return None, "内容为空"
+    return rows[-1], None
+
+
+def _simple_action(row: dict[str, Any], amount: float | None) -> str:
+    if amount is None:
+        return "unavailable"
+    if amount > 0:
+        return "buy"
+    text = " ".join(
+        str(row.get(key) or "")
+        for key in ("action", "pause_state", "reason", "execution_reason", "pause_reason")
+    )
+    if "暂停" in text or "pause" in text.lower():
+        return "pause"
+    return "hold"
+
+
+def _simple_fund_signal(
+    target: dict[str, Any],
+    fund_names: dict[str, Any],
+    results_dir: Path,
+    today: dt_date,
+) -> tuple[dict[str, Any], list[str], bool, bool]:
+    warnings: list[str] = []
+    has_issue = False
+    severe_issue = False
+    code = str(target["code"])
+    name = _target_name(code, fund_names, target.get("name"))
+    target_source = str(target.get("source") or "configured")
+    signal_source = "today_buy_amount"
+    path = _target_output_file(target, results_dir, "_today_buy_amount.csv")
+    if path is None:
+        signal_source = "latest_recommendation"
+        path = _target_output_file(target, results_dir, "_latest_recommendation.csv")
+        if path is None:
+            return (
+                {
+                    "code": code,
+                    "name": name,
+                    "source": target_source,
+                    "buy_amount": None,
+                    "action": "unavailable",
+                    "latest_nav_date": None,
+                    "data_lag_days": None,
+                    "available": False,
+                    "reason": "缺少信号输出",
+                    "signal_source": None,
+                },
+                [f"{code} 缺少信号输出"],
+                True,
+                False,
+            )
+        warnings.append(f"{code} 缺少 today_buy_amount 输出，使用 latest_recommendation 只读推导")
+        has_issue = True
+
+    row, error = _last_csv_row(path)
+    if row is None:
+        return (
+            {
+                "code": code,
+                "name": name,
+                "source": target_source,
+                "buy_amount": None,
+                "action": "unavailable",
+                "latest_nav_date": None,
+                "data_lag_days": None,
+                "available": False,
+                "reason": f"信号文件{error}",
+                "signal_source": signal_source,
+                "source_file": _relative_path(path),
+            },
+            [f"{code} 信号文件{error}：{_relative_path(path)}"],
+            True,
+            False,
+        )
+
+    amount = None
+    for key in ("buy_amount", "primary_buy_amount", "recommended_amount"):
+        amount = _float_value(row.get(key))
+        if amount is not None:
+            break
+    if amount is None:
+        warnings.append(f"{code} buy_amount 解析失败：{_relative_path(path)}")
+        has_issue = True
+
+    date_text = str(row.get("latest_nav_date") or row.get("nav_date") or row.get("date") or "").strip()
+    nav_date = _parse_date_value(date_text)
+    lag_days = (today - nav_date).days if nav_date else None
+    if nav_date is None:
+        warnings.append(f"{code} 数据日期解析失败：{_relative_path(path)}")
+        has_issue = True
+    elif lag_days < 0:
+        warnings.append(f"{code} 数据日期晚于今天：{date_text}")
+        has_issue = True
+        severe_issue = True
+    elif lag_days > DAILY_SIGNAL_SEVERE_STALE_DAYS:
+        warnings.append(f"{code} 数据严重滞后 {lag_days} 天")
+        has_issue = True
+        severe_issue = True
+    elif lag_days > DAILY_SIGNAL_STALE_DAYS:
+        warnings.append(f"{code} 数据滞后 {lag_days} 天")
+        has_issue = True
+
+    reason = (
+        row.get("reason")
+        or row.get("execution_reason")
+        or row.get("pause_reason")
+        or row.get("action")
+        or ""
+    )
+    reason_text = str(reason).strip() or "最新可得净值下的信号刷新"
+    return (
+        {
+            "code": code,
+            "name": _target_name(code, fund_names, name or row.get("fund_name")),
+            "source": target_source,
+            "buy_amount": _display_amount(amount),
+            "action": _simple_action(row, amount),
+            "latest_nav_date": date_text or None,
+            "data_lag_days": lag_days,
+            "available": amount is not None,
+            "reason": reason_text,
+            "signal_source": signal_source,
+            "source_file": _relative_path(path),
+        },
+        warnings,
+        has_issue,
+        severe_issue,
+    )
+
+
+def _simple_a_share_context() -> tuple[dict[str, Any], str]:
+    latest = _latest_a_share_market_state_file()
+    if latest is None:
+        state = _empty_a_share_market_state()
+    else:
+        payload = _read_json(latest)
+        if payload:
+            state = _format_a_share_market_state(payload, latest)
+        else:
+            state = _empty_a_share_market_state()
+            state["note"] = f"无法读取最新 A 股旁路状态文件：{_relative_path(latest)}。"
+    regime = state.get("a_share_regime") or "未使用"
+    score = state.get("a_share_score")
+    return (
+        {
+            "available": state.get("available", False),
+            "date": state.get("date"),
+            "regime": regime,
+            "score": score,
+            "a_share_regime": regime,
+            "a_share_score": score,
+            "is_trading_signal": False,
+            "affects_buy_amount": False,
+            "note": state.get("note"),
+        },
+        "A股状态仅旁路观察，不改变买入金额",
+    )
+
+
+def _dedupe_warnings(warnings: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for warning in warnings:
+        if warning and warning not in seen:
+            result.append(warning)
+            seen.add(warning)
+    return result
+
+
+def _simple_gp_research_context() -> dict[str, Any]:
+    report, report_path = _load_a_share_gp_report()
+    acceptance = report.get("acceptance") if isinstance(report.get("acceptance"), dict) else {}
+    reason = str(acceptance.get("reason") or report.get("reason") or "no_gp_rule")
+    return {
+        "status": "failed",
+        "reason": reason,
+        "production_allowed": False,
+        "shadow_mode_allowed": False,
+        "ga_allowed_now": False,
+        "is_trading_signal": False,
+        "summary_text": "GP/GA 验证未通过，不作为交易信号。",
+        "report_path": _relative_path(report_path) if report_path else None,
+    }
+
+
 def _load_a_share_gp_report() -> tuple[dict[str, Any], Path | None]:
     data = _read_json(A_SHARE_GP_REPORT_JSON)
     if data:
@@ -201,6 +755,82 @@ _SAFE_UNICODE = re.compile(r'^[^/\\\.]+$')  # 只排除路径遍历字符
 def _safe_segment(val: str) -> bool:
     """Reject path traversal attempts in URL segments."""
     return bool(_SAFE_SEGMENT.match(val))
+
+
+def _latest_daily_fetch_runs(limit: int = 20) -> list[dict[str, Any]]:
+    run_dir = DATA / "fetch_runs"
+    if not run_dir.exists():
+        return []
+    runs: list[dict[str, Any]] = []
+    for path in sorted(run_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]:
+        data = _read_json(path)
+        if not data:
+            continue
+        runs.append({
+            "id": path.stem,
+            "file": path.name,
+            "profile": data.get("profile", ""),
+            "target_date": data.get("target_date", ""),
+            "elapsed_sec": data.get("elapsed_sec", 0),
+            "ok_count": data.get("ok_count", 0),
+            "fail_count": data.get("fail_count", 0),
+            "changes": data.get("changes", []),
+            "mtime": path.stat().st_mtime,
+        })
+    return runs
+
+
+def _daily_fetch_start_args(body: dict[str, Any]) -> list[str]:
+    profile = str(body.get("profile") or "daily")
+    if profile not in PROFILE_STEPS:
+        raise ValueError(f"unknown profile: {profile}")
+
+    args = [profile]
+    days = int(body.get("days", 1))
+    min_reports = int(body.get("min_reports", 3))
+    if days < 1 or days > 3650:
+        raise ValueError("days must be between 1 and 3650")
+    if min_reports < 1 or min_reports > 100:
+        raise ValueError("min_reports must be between 1 and 100")
+    args.extend(["--days", str(days), "--min-reports", str(min_reports)])
+
+    stock_codes = body.get("stock_codes") or []
+    if not isinstance(stock_codes, list):
+        raise ValueError("stock_codes must be a list")
+    for code in stock_codes:
+        code_str = str(code)
+        if not re.match(r"^\d{6}$", code_str):
+            raise ValueError(f"invalid stock code: {code_str}")
+        args.extend(["--stock-code", code_str])
+
+    if body.get("skip_llm"):
+        args.append("--skip-llm")
+    if body.get("skip_market"):
+        args.append("--skip-market")
+    if body.get("fail_fast"):
+        args.append("--fail-fast")
+
+    for field, flag in (("only_steps", "--only"), ("skip_steps", "--skip")):
+        values = body.get(field) or []
+        if not isinstance(values, list):
+            raise ValueError(f"{field} must be a list")
+        if values:
+            unknown = [str(v) for v in values if str(v) not in STEP_REGISTRY]
+            if unknown:
+                raise ValueError(f"unknown step(s): {', '.join(unknown)}")
+            args.append(flag)
+            args.extend(str(v) for v in values)
+
+    return args
+
+
+def _daily_signal_start_args(body: dict[str, Any]) -> list[str]:
+    fund = str(body.get("signal_fund") or "").strip()
+    if not fund:
+        return []
+    if not re.match(r"^\d{6}$", fund):
+        raise ValueError(f"invalid signal fund code: {fund}")
+    return ["--signal-fund", fund]
 
 
 # ── API ──────────────────────────────────────────────────────────────────────
@@ -1755,6 +2385,104 @@ def api_ic_eval_results():
     return {"ok": True, **data}
 
 
+@app.get("/api/daily_fetch/meta")
+def api_daily_fetch_meta():
+    """每日抓取框架元数据：profile、step、默认执行顺序。"""
+    return {
+        "profiles": [
+            {"name": name, "steps": list(steps)}
+            for name, steps in PROFILE_STEPS.items()
+        ],
+        "steps": [
+            {
+                "id": step.step_id,
+                "desc": step.desc,
+                "group": step.group,
+                "timeout": step.timeout,
+            }
+            for step in STEP_REGISTRY.values()
+        ],
+    }
+
+
+@app.get("/api/daily_fetch/status")
+def api_daily_fetch_status(
+    date: str | None = Query(default=None),
+    runs_limit: int = Query(default=5, ge=0, le=50),
+):
+    """每日抓取状态：当日关键因子文件、数值快照、最近运行摘要。"""
+    if date is None:
+        date = dt_date.today().isoformat()
+    try:
+        dt_date.fromisoformat(date)
+    except ValueError:
+        return _error("invalid date format, use YYYY-MM-DD", 400)
+
+    files = {
+        "policy": DATA / "factor" / "daily" / f"{date}.json",
+        "report_heat": DATA / "factor" / "daily" / "report_heat" / f"{date}.json",
+        "sector_density": DATA / "factor" / "daily" / "sector_density" / f"{date}.json",
+        "report_momentum": DATA / "factor" / "daily" / "report_momentum" / f"{date}.json",
+        "market": DATA / "factor" / "daily" / "market" / f"{date}.json",
+    }
+    outputs = [
+        {
+            "name": name,
+            "exists": path.exists(),
+            "path": str(path.relative_to(_ROOT)),
+            "mtime": path.stat().st_mtime if path.exists() else None,
+        }
+        for name, path in files.items()
+    ]
+    return {
+        "date": date,
+        "snapshot": load_factor_snapshot(date),
+        "outputs": outputs,
+        "latest_runs": _latest_daily_fetch_runs(runs_limit),
+    }
+
+
+@app.get("/api/daily_fetch/runs")
+def api_daily_fetch_runs(limit: int = Query(default=20, ge=1, le=100)):
+    """每日抓取运行历史摘要。"""
+    runs = _latest_daily_fetch_runs(limit)
+    return {"count": len(runs), "items": runs}
+
+
+@app.get("/api/daily_fetch/runs/{run_id}")
+def api_daily_fetch_run_detail(run_id: str):
+    """每日抓取单次运行详情。run_id 为 /api/daily_fetch/runs 返回的 id。"""
+    if not _safe_segment(run_id):
+        return _error("invalid run id", 400)
+    path = DATA / "fetch_runs" / f"{run_id}.json"
+    if not path.exists():
+        return _error(f"run not found: {run_id}")
+    data = _read_json(path)
+    data["id"] = run_id
+    data["file"] = path.name
+    return data
+
+
+@app.post("/api/daily_fetch/start")
+async def api_daily_fetch_start(body: dict[str, Any]):
+    """启动每日抓取任务，进度通过现有 WebSocket /ws/task 推送。"""
+    try:
+        args = _daily_fetch_start_args(body)
+        signal_args = _daily_signal_start_args(body) if body.get("run_signal") else []
+    except (TypeError, ValueError) as exc:
+        return _error(str(exc), 400)
+
+    task_name = "daily_pipeline" if body.get("run_signal") else "daily_fetch"
+    task_id = await start_task(task_name, args + signal_args)
+    return {
+        "ok": True,
+        "task_id": task_id,
+        "task_name": task_name,
+        "args": args + signal_args,
+        "ws": "/ws/task",
+    }
+
+
 @app.get("/api/a_share_market_state/latest")
 def api_a_share_market_state_latest():
     """最新 A 股市场状态旁路展示；只读，不作为交易信号。"""
@@ -1789,10 +2517,77 @@ def api_research_a_share_market_state_gp():
     }
 
 
+@app.get("/api/daily_signal/simple")
+def api_daily_signal_simple():
+    """懒人版每日总信号；只读既有 signals-only 输出，A 股状态仅旁路展示。"""
+    today = dt_date.today()
+    names = _cached("fund_names", lambda: _read_json(DATA / "fund_names.json"))
+    actionable_funds: list[dict[str, Any]] = []
+    warnings = ["信号基于最新可得净值下的信号，不是盘中实时数据"]
+    has_issue = False
+    severe_issue = False
+
+    targets = _actionable_daily_targets(names)
+    actionable_codes = {str(target["code"]) for target in targets}
+    for target in targets:
+        fund, fund_warnings, fund_issue, fund_severe = _simple_fund_signal(target, names, RESULTS_DIR, today)
+        actionable_funds.append(fund)
+        warnings.extend(fund_warnings)
+        has_issue = has_issue or fund_issue
+        severe_issue = severe_issue or fund_severe
+
+    watchlist_funds = _watchlist_funds(names, actionable_codes)
+    a_share_context, a_share_warning = _simple_a_share_context()
+    warnings.append(a_share_warning)
+    gp_context = _simple_gp_research_context()
+    warnings.append("GP/GA 验证未通过，不作为交易信号")
+
+    valid_funds = [
+        fund for fund in actionable_funds
+        if fund.get("available") and fund.get("buy_amount") is not None
+    ]
+    if not actionable_funds:
+        signal = "no_action"
+    elif not valid_funds:
+        signal = "unavailable"
+    elif severe_issue:
+        signal = "unavailable"
+    elif has_issue:
+        signal = "cautious"
+    elif all((_float_value(fund.get("buy_amount")) or 0.0) <= 0 for fund in valid_funds):
+        signal = "hold"
+    else:
+        signal = "execute"
+
+    signal_text = {
+        "execute": "今日按计划执行",
+        "cautious": "谨慎执行",
+        "hold": "暂无需要执行的基金操作",
+        "unavailable": "暂无有效信号",
+        "no_action": "暂无需要执行的基金操作",
+    }[signal]
+
+    return {
+        "available": signal != "unavailable",
+        "date": today.isoformat(),
+        "signal": signal,
+        "signal_text": signal_text,
+        "scope": "configured_or_held_funds",
+        "actionable_funds": actionable_funds,
+        "watchlist_funds": watchlist_funds,
+        "funds": actionable_funds,
+        "warnings": _dedupe_warnings(warnings),
+        "context": {
+            "a_share_market_state": a_share_context,
+            "gp_research": gp_context,
+        },
+    }
+
+
 @app.get("/api/daily_signals")
 def api_daily_signals():
     """所有基金最新每日信号（today_buy_amount.csv 汇总）。"""
-    results_dir = _ROOT / "results"
+    results_dir = RESULTS_DIR
     if not results_dir.exists():
         return {"count": 0, "items": []}
     items: list[dict] = []

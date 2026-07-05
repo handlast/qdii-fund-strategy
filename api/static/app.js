@@ -66,6 +66,7 @@ const _tabLoaders = {
   unified: () => { document.getElementById('ubt-status').textContent = '配置参数后点击"运行回测"'; },
   dual: () => {},
   daily: () => { loadDailyResult(); },
+  fetch: () => { loadDailyFetchPage(); },
   rolling: () => { loadRollingResult(); },
   engine: () => { loadEngineFundList(); },
 };
@@ -1278,11 +1279,32 @@ function initWs() {
   if (ws && ws.readyState === WebSocket.CONNECTING) return;  // already connecting, _pendingMsg will fire on open
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(`${proto}//${location.host}/ws/task`);
-  ws.onopen = () => { console.log('ws connected'); if (ws._pendingMsg) { ws.send(ws._pendingMsg); ws._pendingMsg = null; } };
+  ws.onopen = () => {
+    console.log('ws connected');
+    if (ws._pendingMsg) { ws.send(ws._pendingMsg); ws._pendingMsg = null; }
+    (ws._pendingMsgs || []).forEach(msg => ws.send(msg));
+    ws._pendingMsgs = [];
+  };
   ws.onclose = () => setTimeout(initWs, 3000);
   ws.onmessage = (e) => {
     try { handleWsMsg(JSON.parse(e.data)); } catch (err) { console.error('ws parse error:', err); }
   };
+}
+
+function sendWsPayload(payload) {
+  initWs();
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(payload);
+  } else if (ws) {
+    ws._pendingMsgs = ws._pendingMsgs || [];
+    ws._pendingMsgs.push(payload);
+  }
+}
+
+function taskUiName(taskName) {
+  if (taskName === 'gp_evolve') return 'factor_mine';
+  if (taskName === 'daily_pipeline') return 'daily_fetch';
+  return taskName;
 }
 
 // walkforward 实时权益曲线数据
@@ -2215,12 +2237,13 @@ function handleWsMsg(msg) {
   }
 
   if (msg.type === 'log') {
-    appendLog(taskName || tid, msg.line);
-    if (msg.progress != null) updateProgress(taskName || tid, msg.progress);
+    const uiLogName = taskUiName(taskName || tid);
+    appendLog(uiLogName, msg.line);
+    if (msg.progress != null) updateProgress(uiLogName, msg.progress);
   }
 
   if (msg.type === 'done') {
-    const uiName = (taskName === 'gp_evolve') ? 'factor_mine' : taskName;
+    const uiName = taskUiName(taskName);
     setStatus(uiName || tid, 'done');
     if (taskName === 'walkforward') {
       loadWalkforwardResult();
@@ -2244,6 +2267,11 @@ function handleWsMsg(msg) {
       loadDailyResult();
       const dailyBtn = document.getElementById('dailyRunBtn');
       if (dailyBtn) dailyBtn.disabled = false;
+    } else if (taskName === 'daily_fetch' || taskName === 'daily_pipeline') {
+      loadDailyFetchStatus(true);
+      if (taskName === 'daily_pipeline') loadDailyResult();
+      const fetchBtn = document.getElementById('dailyFetchRunBtn');
+      if (fetchBtn) fetchBtn.disabled = false;
     } else if (taskName === 'register') {
       loadFactors();
     } else if (taskName === 'ic_test') {
@@ -2266,11 +2294,11 @@ function handleWsMsg(msg) {
   }
 
   if (msg.type === 'error') {
-    const uiName = (taskName === 'gp_evolve') ? 'factor_mine' : taskName;
+    const uiName = taskUiName(taskName);
     setStatus(uiName || tid, 'error');
     appendLog(uiName || tid, '[ERROR] ' + msg.msg);
     // 恢复按钮
-    const btnMap = { ic_full: 'icRunBtn', ic_rolling: 'rollingRunBtn', factor_eval: 'evalRunBtn', ic_test: 'icTestRunBtn' };
+    const btnMap = { ic_full: 'icRunBtn', ic_rolling: 'rollingRunBtn', factor_eval: 'evalRunBtn', ic_test: 'icTestRunBtn', daily_fetch: 'dailyFetchRunBtn' };
     const btnId = btnMap[uiName];
     if (btnId) { const b = document.getElementById(btnId); if (b) b.disabled = false; }
     if (uiName === 'factor_eval') {
@@ -2636,11 +2664,13 @@ function wfRun() {
 
 async function loadDailyResult() {
   try {
-    const [data, aShareState, gpResearch] = await Promise.all([
+    const [simpleSignal, data, aShareState, gpResearch] = await Promise.all([
+      fetchJson(API + '/api/daily_signal/simple'),
       fetchJson(API + '/api/daily_signals'),
       fetchJson(API + '/api/a_share_market_state/latest'),
       fetchJson(API + '/api/research/a_share_market_state_gp'),
     ]);
+    drawDailySimpleSignal(simpleSignal);
     drawAShareMarketState(aShareState, gpResearch);
     if (!data) return;
     const items = data.items || [];
@@ -2650,6 +2680,79 @@ async function loadDailyResult() {
   } catch (e) {
     console.error('loadDailyResult:', e);
   }
+}
+
+function drawDailySimpleSignal(data) {
+  const el = document.getElementById('dailySimpleSignalCard');
+  if (!el) return;
+  const d = data || {};
+  const funds = Array.isArray(d.actionable_funds) ? d.actionable_funds : (Array.isArray(d.funds) ? d.funds : []);
+  const watchlist = Array.isArray(d.watchlist_funds) ? d.watchlist_funds : [];
+  const warnings = Array.isArray(d.warnings) ? d.warnings : [];
+  const context = d.context || {};
+  const aShare = context.a_share_market_state || {};
+  const gp = context.gp_research || {};
+  const signal = d.signal || 'unavailable';
+  const badgeText = signal === 'execute' ? '按计划执行'
+    : signal === 'cautious' ? '谨慎执行'
+    : signal === 'hold' ? '无操作'
+    : signal === 'no_action' ? '无操作'
+    : '暂无信号';
+  const badgeClass = signal === 'execute' ? 'pos' : (signal === 'hold' || signal === 'no_action' ? '' : 'neg');
+  const riskNote = warnings.find(w => String(w).includes('最新可得净值'))
+    || warnings.find(w => String(w).includes('净值'))
+    || '信号基于最新可得净值下的信号，不是盘中实时数据';
+  const actionText = f => {
+    const amount = f.buy_amount == null || isNaN(f.buy_amount) ? null : Number(f.buy_amount).toFixed(0);
+    if (f.action === 'buy') return amount == null ? '买入' : `买入 ${amount} 元`;
+    if (f.action === 'hold') return amount == null ? '持有' : `持有 ${amount} 元`;
+    if (f.action === 'pause') return amount == null ? '暂停' : `暂停 ${amount} 元`;
+    return '暂无有效信号';
+  };
+  const fundHtml = funds.length ? funds.map(f => {
+    return `<div style="display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;align-items:baseline;border-top:1px solid var(--border);padding-top:10px;min-width:240px">
+      <div style="min-width:0"><b>${htmlEscape(f.code || '-')}</b> <span style="color:var(--text2);font-size:12px">${htmlEscape(f.name || f.fund_name || '')}</span></div>
+      <div style="font-size:18px;font-weight:700;white-space:nowrap">${htmlEscape(actionText(f))}</div>
+      <div style="font-size:12px;color:var(--text2);white-space:nowrap">净值 ${htmlEscape(f.latest_nav_date || '-')}</div>
+    </div>`;
+  }).join('') : '<div style="color:var(--text2);border-top:1px solid var(--border);padding-top:10px">暂无需要执行的基金操作</div>';
+  const watchlistHtml = watchlist.length ? watchlist.map(f =>
+    `<div>${htmlEscape(f.code || '-')} ${htmlEscape(f.name || '')}：${htmlEscape(f.reason || '观察')}</div>`
+  ).join('') : '<div>无观察池候选</div>';
+  const lagHtml = funds.length ? funds.map(f =>
+    `<div>${htmlEscape(f.code || '-')}：净值 ${htmlEscape(f.latest_nav_date || '-')}，滞后 ${htmlEscape(f.data_lag_days ?? '-')} 天，${htmlEscape(f.reason || '')}</div>`
+  ).join('') : '<div>无可执行基金滞后数据</div>';
+  const aShareLine = `A股状态 ${aShare.regime || aShare.a_share_regime || '未使用'}，分数 ${fmt(aShare.score ?? aShare.a_share_score, 2)}，旁路观察，不改变买入金额`;
+  const gpLine = `GP/GA ${gp.status || 'failed'} / ${gp.reason || 'no_gp_rule'}，production_allowed=${gp.production_allowed === true}`;
+  el.innerHTML = `
+    <h3>今日总信号 <span class="status-badge status-pending">最新可得净值</span></h3>
+    <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px">
+      <div>
+        <div style="font-size:12px;color:var(--text2)">今日信号</div>
+        <div class="${badgeClass}" style="font-size:28px;font-weight:700;line-height:1.2">${htmlEscape(d.signal_text || badgeText)}</div>
+      </div>
+      <div style="font-size:12px;color:var(--text2);text-align:right">
+        <div>可执行基金 ${funds.length}</div>
+        <div>生成日期 ${htmlEscape(d.date || '-')}</div>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px">${fundHtml}</div>
+    <div style="font-size:12px;color:var(--text2);margin-top:12px">${htmlEscape(riskNote)}</div>
+    <details style="margin-top:8px;font-size:12px;color:var(--text2)">
+      <summary>细节</summary>
+      <div style="line-height:1.7;margin-top:6px">
+        <div style="font-weight:600;color:var(--text)">观察池</div>
+        ${watchlistHtml}
+        <div style="font-weight:600;color:var(--text);margin-top:6px">A股状态</div>
+        <div>${htmlEscape(aShareLine)}</div>
+        <div style="font-weight:600;color:var(--text);margin-top:6px">GP/GA</div>
+        <div>${htmlEscape(gpLine)}</div>
+        <div style="font-weight:600;color:var(--text);margin-top:6px">数据滞后</div>
+        ${lagHtml}
+        <div style="font-weight:600;color:var(--text);margin-top:6px">风险备注</div>
+        ${warnings.map(w => `<div>${htmlEscape(w)}</div>`).join('')}
+      </div>
+    </details>`;
 }
 
 function drawAShareMarketState(state, gpResearch) {
@@ -2774,6 +2877,201 @@ function dailyRun() {
   const payload = JSON.stringify({ action: 'start', task: 'daily_signal', args });
   if (ws && ws.readyState === WebSocket.OPEN) { ws.send(payload); } else { initWs(); ws._pendingMsg = payload; }
 }
+
+// ── 每日拉取 ────────────────────────────────────────────────────────────────
+
+let dailyFetchMeta = null;
+const DAILY_FETCH_LABELS = {
+  policy: '政策因子',
+  report_heat: '研报热力',
+  sector_density: '行业密度',
+  report_momentum: '研报动量',
+  market: '市场因子',
+};
+
+function localDateStr(d = new Date()) {
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function fmtTime(ts) {
+  if (!ts) return '-';
+  const d = new Date(ts * 1000);
+  if (isNaN(d.getTime())) return '-';
+  return d.toLocaleString('zh-CN', { hour12: false });
+}
+
+async function loadDailyFetchPage() {
+  const dateEl = document.getElementById('dailyFetchDate');
+  if (dateEl && !dateEl.value) dateEl.value = localDateStr();
+  await loadDailyFetchMeta();
+  await loadDailyFetchStatus();
+}
+
+async function loadDailyFetchMeta() {
+  const d = await fetchJson(API + '/api/daily_fetch/meta');
+  if (!d) return;
+  dailyFetchMeta = d;
+
+  const profileSel = document.getElementById('dailyFetchProfile');
+  if (profileSel && !profileSel.options.length) {
+    profileSel.innerHTML = (d.profiles || []).map(p => `<option value="${htmlEscape(p.name)}">${htmlEscape(p.name)}</option>`).join('');
+  }
+
+  const stepBox = document.getElementById('dailyFetchSteps');
+  if (stepBox && !stepBox.children.length) {
+    stepBox.innerHTML = (d.steps || []).map(step =>
+      `<label style="font-size:12px;color:var(--text2)"><input type="checkbox" value="${htmlEscape(step.id)}"> only ${htmlEscape(step.id)}</label>`
+    ).join('');
+  }
+
+  const tbody = document.querySelector('#dailyFetchStepTable tbody');
+  if (tbody) {
+    tbody.innerHTML = (d.steps || []).map(step => `<tr>
+      <td>${htmlEscape(step.id)}</td>
+      <td>${htmlEscape(step.group)}</td>
+      <td>${htmlEscape(step.timeout)}s</td>
+      <td>${htmlEscape(step.desc)}</td>
+    </tr>`).join('');
+  }
+}
+
+async function loadDailyFetchStatus(manual = false) {
+  const dateEl = document.getElementById('dailyFetchDate');
+  const date = dateEl?.value || localDateStr();
+  const [d, mem] = await Promise.all([
+    fetchJson(API + '/api/daily_fetch/status?date=' + encodeURIComponent(date) + '&runs_limit=10'),
+    fetchJson(API + '/api/system/memory'),
+  ]);
+  if (!d) {
+    if (manual) appendLog('daily_fetch', '状态请求失败');
+    return;
+  }
+
+  const outputs = d.outputs || [];
+  const okOutputs = outputs.filter(o => o.exists).length;
+  const groups = Object.keys(d.snapshot || {}).length;
+  const runs = d.latest_runs || [];
+  const last = runs[0];
+  const kpi = document.getElementById('dailyFetchKpi');
+  if (kpi) {
+    kpi.innerHTML = [
+      { label: '检查日期', value: d.date || date },
+      { label: '产物连通', value: `${okOutputs}/${outputs.length}`, cls: okOutputs === outputs.length && outputs.length ? 'pos' : 'neg' },
+      { label: '快照分组', value: groups },
+      {
+        label: '内存',
+        value: mem ? `${mem.percent}%` : '-',
+        cls: mem && mem.status === 'danger' ? 'neg' : (mem && mem.status === 'ok' ? 'pos' : ''),
+      },
+      { label: '最近运行', value: last ? `${last.ok_count || 0}/${(last.ok_count || 0) + (last.fail_count || 0)}` : '-' },
+    ].map(item => `<div class="kpi-item"><div class="label">${item.label}</div><div class="value ${item.cls || ''}">${item.value}</div></div>`).join('');
+  }
+
+  const outBody = document.querySelector('#dailyFetchOutputTable tbody');
+  if (outBody) {
+    outBody.innerHTML = outputs.map(o => `<tr>
+      <td>${htmlEscape(DAILY_FETCH_LABELS[o.name] || o.name)}</td>
+      <td class="${o.exists ? 'pos' : 'neg'}">${o.exists ? '已接通' : '缺失'}</td>
+      <td>${fmtTime(o.mtime)}</td>
+      <td style="font-size:12px;color:var(--text2)">${htmlEscape(o.path)}</td>
+    </tr>`).join('');
+  }
+
+  renderDailyFetchRuns(runs);
+}
+
+function renderDailyFetchRuns(runs) {
+  const tbody = document.querySelector('#dailyFetchRunTable tbody');
+  if (!tbody) return;
+  tbody.innerHTML = (runs || []).map(r => {
+    const total = (r.ok_count || 0) + (r.fail_count || 0);
+    const ok = !r.fail_count;
+    return `<tr>
+      <td style="font-size:12px">${htmlEscape(r.id || '')}</td>
+      <td>${htmlEscape(r.profile || '')}</td>
+      <td>${htmlEscape(r.target_date || '')}</td>
+      <td class="${ok ? 'pos' : 'neg'}">${r.ok_count || 0}/${total || 0}</td>
+      <td>${fmt(r.elapsed_sec || 0, 1)}s</td>
+      <td>${(r.changes || []).length}</td>
+      <td><button class="btn btn-sm" data-run-id="${htmlEscape(r.id || '')}">详情</button></td>
+    </tr>`;
+  }).join('');
+}
+
+async function showDailyFetchRun(runId) {
+  if (!runId) return;
+  const d = await fetchJson(API + '/api/daily_fetch/runs/' + encodeURIComponent(runId));
+  const logEl = document.getElementById('log-daily_fetch');
+  if (logEl) { logEl.innerHTML = ''; logEl.style.display = 'block'; }
+  if (!d || d.error) {
+    appendLog('daily_fetch', d?.error || '运行详情加载失败');
+    return;
+  }
+  appendLog('daily_fetch', `运行 ${d.id}  ${d.profile || ''}  ${d.target_date || ''}`);
+  appendLog('daily_fetch', `结果 ${d.ok_count || 0} ok / ${d.fail_count || 0} failed, ${fmt(d.elapsed_sec || 0, 1)}s`);
+  (d.steps || []).forEach(step => {
+    appendLog('daily_fetch', `[${step.ok ? 'ok' : 'fail'}] ${step.step_id} ${fmt(step.elapsed_sec || 0, 1)}s`);
+    if (step.log_path) appendLog('daily_fetch', `  full log: ${step.log_path}`);
+    (step.stdout_tail || []).slice(-3).forEach(line => appendLog('daily_fetch', '  ' + line));
+    (step.stderr_tail || []).slice(-3).forEach(line => appendLog('daily_fetch', '  ' + line));
+    if (step.error) appendLog('daily_fetch', '  ' + step.error);
+  });
+  if ((d.changes || []).length) {
+    appendLog('daily_fetch', 'factor changes:');
+    d.changes.forEach(change => appendLog('daily_fetch', '  ' + change));
+  }
+}
+
+async function dailyFetchRun() {
+  const btn = document.getElementById('dailyFetchRunBtn');
+  const logEl = document.getElementById('log-daily_fetch');
+  if (logEl) { logEl.innerHTML = ''; logEl.style.display = 'none'; }
+  updateProgress('daily_fetch', 0);
+  setStatus('daily_fetch', 'running');
+  if (btn) btn.disabled = true;
+
+  const checkedSteps = Array.from(document.querySelectorAll('#dailyFetchSteps input:checked')).map(x => x.value);
+  const body = {
+    profile: document.getElementById('dailyFetchProfile')?.value || 'daily',
+    days: Number(document.getElementById('dailyFetchDays')?.value || 1),
+    min_reports: Number(document.getElementById('dailyFetchMinReports')?.value || 3),
+    skip_llm: !!document.getElementById('dailyFetchSkipLlm')?.checked,
+    skip_market: !!document.getElementById('dailyFetchSkipMarket')?.checked,
+    fail_fast: !!document.getElementById('dailyFetchFailFast')?.checked,
+    run_signal: !!document.getElementById('dailyFetchRunSignal')?.checked,
+    signal_fund: document.getElementById('dailyFetchSignalFund')?.value?.trim() || '',
+  };
+  if (checkedSteps.length) body.only_steps = checkedSteps;
+
+  try {
+    const r = await fetch(API + '/api/daily_fetch/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) throw new Error(d.error || '启动失败');
+
+    const taskName = d.task_name || 'daily_fetch';
+    window._pendingTaskName = taskName;
+    window._taskNameMap = window._taskNameMap || {};
+    window._taskNameMap[d.task_id] = taskName;
+    sendWsPayload(JSON.stringify({ action: 'subscribe', task_id: d.task_id }));
+    appendLog('daily_fetch', `已启动 ${taskName}: ${d.task_id}`);
+    appendLog('daily_fetch', `args: ${(d.args || []).join(' ')}`);
+    await loadDailyFetchStatus();
+  } catch (e) {
+    setStatus('daily_fetch', 'error');
+    appendLog('daily_fetch', '[ERROR] ' + e.message);
+    if (btn) btn.disabled = false;
+  }
+}
+
+document.querySelector('#dailyFetchRunTable tbody')?.addEventListener('click', e => {
+  const btn = e.target.closest('button[data-run-id]');
+  if (btn) showDailyFetchRun(btn.dataset.runId);
+});
 
 // ── 基金深度分析（NAV+买卖点 / 评分 / 持仓 / 分布）───────────────────────────
 

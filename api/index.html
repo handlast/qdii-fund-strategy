@@ -19,7 +19,7 @@
   body { background: var(--bg); color: var(--text); font-family: -apple-system, 'Segoe UI', sans-serif; }
   .header { padding: 16px 24px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 16px; }
   .header h1 { font-size: 18px; font-weight: 600; }
-  .tabs { display: flex; gap: 4px; }
+  .tabs { display: flex; gap: 4px; flex-wrap: wrap; }
   .tab { padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--text2); }
   .tab.active { background: var(--accent); color: #fff; }
   .tab:hover { background: var(--border); }
@@ -56,6 +56,7 @@
   .task-desc { font-size: 12px; color: var(--text2); margin-bottom: 8px; }
   .task-args { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; }
   .task-args input, .task-args select { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; font-size: 12px; width: 120px; }
+  .task-args input[type="checkbox"] { width: auto; }
   .btn { padding: 6px 16px; border-radius: 6px; border: none; cursor: pointer; font-size: 13px; font-weight: 500; }
   .btn-sm { font-size: 11px; padding: 2px 8px; }
   .btn-warn { background: var(--yellow); color: #000; }
@@ -118,6 +119,7 @@
     <div class="tab" data-tab="unified">统一回测</div>
     <div class="tab" data-tab="ic">IC 测试</div>
     <div class="tab" data-tab="daily">每日信号</div>
+    <div class="tab" data-tab="fetch">每日拉取</div>
     <div class="tab" data-tab="rolling">滚动 IC</div>
     <div class="tab" data-tab="engine">策略引擎</div>
     <div class="tab" data-tab="eval">因子评价</div>
@@ -584,6 +586,10 @@
 
   <!-- 每日信号 -->
   <div class="section" id="sec-daily">
+    <div class="card" id="dailySimpleSignalCard" style="margin-bottom:16px">
+      <h3>今日总信号 <span class="status-badge status-pending">只读</span></h3>
+      <div style="font-size:13px;color:var(--text2)">加载中...</div>
+    </div>
     <div class="card" id="aShareMarketStateCard" style="margin-bottom:16px">
       <h3>A股市场状态 <span class="status-badge status-pending">只读</span></h3>
       <div style="font-size:13px;color:var(--text2)">加载中...</div>
@@ -629,6 +635,63 @@
     <div class="grid grid-2" style="margin-top:16px">
       <div class="card"><h3>评分分布</h3><div class="chart" id="chart-daily-score-dist"></div></div>
       <div class="card"><h3>信号历史</h3><div class="chart" id="chart-daily-history"></div></div>
+    </div>
+  </div>
+
+  <!-- 每日拉取 -->
+  <div class="section" id="sec-fetch">
+    <div class="kpi" id="dailyFetchKpi"></div>
+    <div class="grid grid-2">
+      <div class="card">
+        <h3>每日拉取运行 <span class="status-badge status-pending" id="st-daily_fetch">空闲</span></h3>
+        <div class="task-args" style="flex-wrap:wrap">
+          <label for="dailyFetchProfile" style="font-size:12px;color:var(--text2)">profile</label>
+          <select id="dailyFetchProfile"></select>
+          <label for="dailyFetchDays" style="font-size:12px;color:var(--text2)">days</label>
+          <input id="dailyFetchDays" type="number" min="1" max="3650" value="1" style="width:72px">
+          <label for="dailyFetchMinReports" style="font-size:12px;color:var(--text2)">min reports</label>
+          <input id="dailyFetchMinReports" type="number" min="1" max="100" value="3" style="width:72px">
+          <label style="font-size:12px;color:var(--text2)"><input id="dailyFetchSkipLlm" type="checkbox"> 跳过LLM</label>
+          <label style="font-size:12px;color:var(--text2)"><input id="dailyFetchSkipMarket" type="checkbox"> 跳过市场</label>
+          <label style="font-size:12px;color:var(--text2)"><input id="dailyFetchFailFast" type="checkbox"> 快速失败</label>
+          <label style="font-size:12px;color:var(--text2)"><input id="dailyFetchRunSignal" type="checkbox" checked> 完成后运行每日信号</label>
+          <input id="dailyFetchSignalFund" placeholder="留空=当前持仓" style="width:130px">
+        </div>
+        <div class="task-args" id="dailyFetchSteps" style="flex-wrap:wrap"></div>
+        <div class="task-args">
+          <button class="btn btn-run" id="dailyFetchRunBtn" onclick="dailyFetchRun()">运行</button>
+          <button class="btn" id="dailyFetchRefreshBtn" onclick="loadDailyFetchStatus(true)">刷新状态</button>
+          <input id="dailyFetchDate" class="search-input" style="width:130px" placeholder="YYYY-MM-DD">
+        </div>
+        <div class="progress-bar"><div class="progress-fill" id="pb-daily_fetch"></div></div>
+        <div class="log-terminal" id="log-daily_fetch" style="display:none;max-height:220px"></div>
+      </div>
+      <div class="card">
+        <h3>步骤注册表</h3>
+        <div style="max-height:320px;overflow:auto">
+          <table id="dailyFetchStepTable"><thead><tr>
+            <th>step</th><th>group</th><th>timeout</th><th>说明</th>
+          </tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </div>
+    <div class="grid grid-2" style="margin-top:16px">
+      <div class="card">
+        <h3>产物状态</h3>
+        <div style="max-height:360px;overflow:auto">
+          <table id="dailyFetchOutputTable"><thead><tr>
+            <th>产物</th><th>状态</th><th>更新时间</th><th>路径</th>
+          </tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+      <div class="card">
+        <h3>运行历史</h3>
+        <div style="max-height:360px;overflow:auto">
+          <table id="dailyFetchRunTable"><thead><tr>
+            <th>运行</th><th>profile</th><th>日期</th><th>结果</th><th>耗时</th><th>变化</th><th></th>
+          </tr></thead><tbody></tbody></table>
+        </div>
+      </div>
     </div>
   </div>
 
