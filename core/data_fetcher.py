@@ -790,8 +790,40 @@ def normalize_sp500_breadth_csv(path: str | Path | None) -> pd.DataFrame | None:
     ), "标普500市场宽度", col_map)
 
 
-def merge_optional_market_data(market: pd.DataFrame, other: pd.DataFrame) -> pd.DataFrame:
-    return pd.merge_asof(market.sort_values("date"), other.sort_values("date"), on="date", direction="backward")
+def merge_optional_market_data(
+    market: pd.DataFrame,
+    other: pd.DataFrame,
+    max_staleness_days: int | None = None,
+) -> pd.DataFrame:
+    overlap = [col for col in other.columns if col != "date" and col in market.columns]
+    other_for_merge = other.copy()
+    marker_col = "__source_date"
+    while marker_col in other_for_merge.columns or marker_col in market.columns:
+        marker_col = f"_{marker_col}"
+    other_for_merge[marker_col] = pd.to_datetime(other_for_merge["date"])
+    merged = pd.merge_asof(
+        market.sort_values("date"),
+        other_for_merge.sort_values("date"),
+        on="date",
+        direction="backward",
+        suffixes=("", "__new"),
+    )
+    if max_staleness_days is not None and marker_col in merged.columns:
+        stale = (pd.to_datetime(merged["date"]) - pd.to_datetime(merged[marker_col])).dt.days > int(max_staleness_days)
+        for col in other.columns:
+            if col == "date":
+                continue
+            target_col = f"{col}__new" if col in overlap else col
+            if target_col in merged.columns:
+                merged.loc[stale.fillna(True), target_col] = np.nan
+    for col in overlap:
+        new_col = f"{col}__new"
+        if new_col in merged.columns:
+            merged[col] = merged[new_col].combine_first(merged[col])
+            merged = merged.drop(columns=[new_col])
+    if marker_col in merged.columns:
+        merged = merged.drop(columns=[marker_col])
+    return merged
 
 
 # ── 社保基金持仓 ─────────────────────────────────────────────────────────────
@@ -918,7 +950,7 @@ def fetch_market_data(
             valuation = normalize_sp500_valuation_csv(valuation_csv)
             if valuation is not None:
                 valuation = apply_availability_lag(valuation, local_data_lag_days)
-                market = merge_optional_market_data(market, valuation)
+                market = merge_optional_market_data(market, valuation, max_staleness_days=95)
                 print(f"已并入标普500估值数据：{len(valuation)} 条。")
         except Exception as exc:
             print(f"标普500估值 CSV 读取失败，估值项将使用可用数据或中性分：{exc}")
@@ -926,7 +958,7 @@ def fetch_market_data(
             breadth = normalize_sp500_breadth_csv(breadth_csv)
             if breadth is not None:
                 breadth = apply_availability_lag(breadth, local_data_lag_days)
-                market = merge_optional_market_data(market, breadth)
+                market = merge_optional_market_data(market, breadth, max_staleness_days=7)
                 print(f"已并入标普500市场宽度数据：{len(breadth)} 条。")
         except Exception as exc:
             print(f"标普500市场宽度 CSV 读取失败，宽度项将使用中性分：{exc}")
@@ -1044,7 +1076,7 @@ def fetch_market_data(
     try:
         shiller = fetch_shiller_valuation()
         shiller = apply_availability_lag(shiller, shiller_data_lag_days)
-        market = merge_optional_market_data(market, shiller)
+        market = merge_optional_market_data(market, shiller, max_staleness_days=95)
         print(f"已自动并入 Shiller 标普500估值数据：{len(shiller)} 条。")
     except Exception as exc:
         print(f"Shiller 标普500估值获取失败，估值项将使用 CSV 或中性分：{exc}")
@@ -1052,7 +1084,7 @@ def fetch_market_data(
         valuation = normalize_sp500_valuation_csv(valuation_csv)
         if valuation is not None:
             valuation = apply_availability_lag(valuation, local_data_lag_days)
-            market = merge_optional_market_data(market, valuation)
+            market = merge_optional_market_data(market, valuation, max_staleness_days=95)
             print(f"已并入标普500估值数据：{len(valuation)} 条。")
     except Exception as exc:
         print(f"标普500估值 CSV 读取失败，估值项将使用可用数据或中性分：{exc}")
@@ -1060,7 +1092,7 @@ def fetch_market_data(
         breadth = normalize_sp500_breadth_csv(breadth_csv)
         if breadth is not None:
             breadth = apply_availability_lag(breadth, local_data_lag_days)
-            market = merge_optional_market_data(market, breadth)
+            market = merge_optional_market_data(market, breadth, max_staleness_days=7)
             print(f"已并入标普500市场宽度数据：{len(breadth)} 条。")
     except Exception as exc:
         print(f"标普500市场宽度 CSV 读取失败，宽度项将使用中性分：{exc}")
