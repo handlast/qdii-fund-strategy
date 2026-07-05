@@ -61,15 +61,19 @@ Confirmed commits:
 - Do not rewrite the failed GP/GA result into trading advice, a buy/sell hint, a risk-on/risk-off recommendation, or a shadow-mode candidate.
 - A-share market state remains outside shadow mode, production allocation, `daily_strategy` buy amount logic, and any 012922/021842 order-sizing path.
 
-## Dynamic Simple Daily Signal
+## Simple Daily Signal
 
-- `GET /api/daily_signal/simple` is a read-only lazy summary for daily review.
-- Its actionable target pool is dynamic: current held funds from positions data first, then explicitly configured daily funds from `core.config.FUNDS`.
+- `GET /api/daily_signal/simple` is the read-only lazy daily summary endpoint.
+- It gives one daily user-facing signal while keeping fund selection dynamic.
+- Target scope is not hardcoded to 012922/021842.
+- `actionable_funds` may only come from current holdings or explicitly configured daily funds in `core.config.FUNDS`.
+- Current holdings should be read before configured daily funds, using positions data such as `positions.db`, holding CSV files, or position history.
 - Existing `*_today_buy_amount.csv` and `*_latest_recommendation.csv` files are read only as signal outputs; the endpoint must not run fetch, backfill, daily pipeline, LLM/news, or any network flow.
-- Watchlist and `dynamic_pool.json` entries are observation-only. They may appear under `watchlist_funds`, but must not receive a real `buy_amount` unless they are also held or explicitly configured for daily signals.
-- A-share market state in this endpoint remains context only with `is_trading_signal=false` and `affects_buy_amount=false`.
-- GP/GA research remains failed/no-production context only and must not create trading advice.
-- If there are no held funds and no configured daily funds, the endpoint returns `signal=no_action` / `暂无需要执行的基金操作` instead of recommending a new fund.
+- `dynamic_pool.json` and watchlist funds are observation-only. They may appear under `watchlist_funds`, but must not generate real `buy_amount` unless they are also held or explicitly configured for daily signals.
+- A-share market state and GP/GA research results are context/warnings only.
+- They must not affect `signal`, `action`, or `buy_amount`, and must not create trading advice.
+- If there are no held funds and no configured daily funds, return no-action/unavailable instead of recommending a new fund.
+- The UI card is for display only and must not imply automated trading.
 
 ## A-Share Fund Timing Research
 
