@@ -149,3 +149,48 @@ def test_main_signals_fast_daily_passes_strategy_flag_without_heavy_tasks(monkey
     all_args = " ".join(" ".join(command) for _label, command in calls)
     assert "market_fetch.py" not in all_args
     assert "batch_llm_score.py" not in all_args
+
+
+def test_main_signals_only_bypasses_daily_fetch_and_passes_fast_daily(monkeypatch) -> None:
+    calls: list[tuple[str, list[str]]] = []
+
+    def fake_stream(label: str, command: list[str]) -> int:
+        calls.append((label, command))
+        return 0
+
+    target = daily_pipeline.SignalTarget(
+        code="012922",
+        name="A fund",
+        output_prefix="a",
+        extra_args=(),
+        source="request",
+    )
+
+    monkeypatch.setattr(daily_pipeline, "_stream_command", fake_stream)
+    monkeypatch.setattr(daily_pipeline, "resolve_signal_targets", lambda signal_fund="": (target,))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "daily_pipeline.py",
+            "signals",
+            "--signals-only",
+            "--signal-fund",
+            "012922",
+            "--fast-daily",
+        ],
+    )
+
+    rc = daily_pipeline.main()
+
+    assert rc == 0
+    assert [label for label, _command in calls] == ["daily_signal:012922", "position_snapshot"]
+    assert "--fast-daily" in calls[0][1]
+    assert calls[1][1][-2:] == ["--fund", "012922"]
+    all_args = " ".join(" ".join(command) for _label, command in calls)
+    assert "daily_fetch.py" not in all_args
+    assert "market_fetch.py" not in all_args
+    assert "batch_llm_score.py" not in all_args
+    assert "news" not in all_args
+    assert "report_fetch" not in all_args
+    assert "report_mine" not in all_args

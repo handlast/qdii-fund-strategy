@@ -50,6 +50,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Pass --fast-daily to daily_strategy.py when running signal generation",
     )
+    parser.add_argument(
+        "--signals-only",
+        action="store_true",
+        help="Run signal generation directly without daily_fetch; only valid with the signals profile",
+    )
     return parser.parse_args()
 
 
@@ -346,6 +351,12 @@ def _run_daily_signals(targets: tuple[SignalTarget, ...], fast_daily: bool = Fal
 
 def main() -> int:
     args = parse_args()
+
+    if args.signals_only:
+        if args.profile != "signals":
+            print("[pipeline] --signals-only is only valid with the signals profile", flush=True)
+            return 2
+        return _run_daily_signals(resolve_signal_targets(args.signal_fund), fast_daily=args.fast_daily)
 
     fetch_cmd = [
         sys.executable,
