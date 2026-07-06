@@ -16,6 +16,10 @@
 - 日期范围：2021-07-01 ~ 2026-06-24
 - 编码：UTF-8-BOM
 - 当前 `fund/nav/{code}.csv` 不包含 `nav_type`、`acc_nav` 或 `adjusted_nav`。执行份额计算可使用单位净值；收益、回撤、动量、IC、TFR 等研究指标在补齐复权/累计净值前应标记为 `unit_nav_unadjusted_research_only`。
+- 口径约定：`nav` 等同 `unit_nav`，不是累计净值，也不是确认过的复权净值。
+- 研究收益口径选择规则：收益、回撤、动量、IC、TFR 等指标应优先使用 `adjusted_nav`，其次 `acc_nav`，最后才降级到 `unit_nav`/`nav`。
+- 降级含义：当 return basis 为 `unit_nav_unadjusted` 时，`dividend_adjusted=false`，表示分红/除权导致的单位净值跳变可能被误计为策略收益或亏损，历史研究结论应保守标记为未复权研究口径。
+- 执行口径：成交份额、买入/卖出金额换算必须使用 `unit_nav`/`nav`，即使同一数据帧存在 `adjusted_nav`。
 
 ---
 

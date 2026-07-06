@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from core.config import DATA_DIR
+from core.metrics import NAV_CANDIDATE_COLUMNS, select_nav_series, validate_nav_dataframe
 
 log = logging.getLogger(__name__)
 
@@ -19,6 +20,40 @@ log = logging.getLogger(__name__)
 
 HISTORICAL_DIR = DATA_DIR / "historical"
 NAV_DIR = HISTORICAL_DIR / "nav"
+
+def load_nav_data(
+    min_len: int = 60, max_funds: int = 0,
+) -> dict[str, pd.DataFrame]:
+    # max_funds > 0 时只加载行数最多的 N 只基金（先扫描行数再加载）。
+    if max_funds > 0:
+        file_lens: list[tuple[Path, int]] = []
+        for f in NAV_DIR.glob('*.csv'):
+            try:
+                with open(f, encoding='utf-8', errors='replace') as fh:
+                    n = sum(1 for _ in fh) - 1
+                if n >= min_len:
+                    file_lens.append((f, n))
+            except Exception:
+                continue
+        file_lens.sort(key=lambda x: x[1], reverse=True)
+        selected = file_lens[:max_funds]
+    else:
+        selected = [(f, 0) for f in NAV_DIR.glob('*.csv')]
+
+    nav_data: dict[str, pd.DataFrame] = {}
+    for f, _ in selected:
+        try:
+            df = validate_nav_dataframe(pd.read_csv(f), context=f'load_nav_data:{f}')
+            if len(df) >= min_len:
+                selection = select_nav_series(df, usage='return_metric', context=f'load_nav_data:{f}')
+                df.attrs['return_nav_selection'] = selection.to_metadata()
+                df.attrs['return_basis'] = selection.return_basis
+                df.attrs['dividend_adjusted'] = selection.dividend_adjusted
+                nav_data[f.stem] = df
+        except Exception:
+            continue
+    return nav_data
+
 
 # ── 因子方向映射 ──────────────────────────────────────────────────────────────
 
@@ -57,16 +92,29 @@ SKIP_JSON_FIELDS = frozenset({"date", "top_sectors", "active_sectors"})
 
 # ── NAV因子计算 ───────────────────────────────────────────────────────────────
 
-def compute_nav_factors(nav: np.ndarray, min_nav: int = 252) -> dict[str, float]:
+def compute_nav_factors(
+    nav: np.ndarray | pd.Series | pd.DataFrame,
+    min_nav: int = 252,
+) -> dict[str, float]:
     """从NAV序列计算30个因子。
 
     Args:
-        nav: 净值序列（按日期升序）。
+        nav: 净值序列（按日期升序）。传入含 date/NAV 候选列的 DataFrame 时，
+            使用 return_metric/momentum 口径选择规则。
         min_nav: 最少天数，不足返回空dict。
 
     Returns:
         {因子名: 值} 字典，或空dict（数据不足）。
     """
+    if isinstance(nav, pd.DataFrame) and 'date' in nav.columns and any(c in nav.columns for c in NAV_CANDIDATE_COLUMNS):
+        selection = select_nav_series(nav, usage='momentum', context='compute_nav_factors')
+        nav_arr = selection.series.to_numpy(dtype=float)
+    elif isinstance(nav, pd.Series):
+        nav_arr = pd.to_numeric(nav, errors='coerce').to_numpy(dtype=float)
+    else:
+        nav_arr = np.asarray(nav, dtype=float)
+
+    nav = nav_arr[np.isfinite(nav_arr)]
     n = len(nav)
     if n < min_nav:
         return {}
