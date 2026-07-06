@@ -318,6 +318,7 @@ def run_t_trading(
     redeem_cost_bps: float = 50.0,
     short_redemption_days: int = 0,
     short_redemption_cost_bps: float | None = None,
+    fee_schedule: pd.DataFrame | None = None,
     redeem_suspensions: dict[str, object] | None = None,
     purchase_suspensions: dict[str, object] | None = None,
     buy_suspensions: dict[str, object] | None = None,
@@ -343,6 +344,7 @@ def run_t_trading(
         redeem_cost_bps: 卖出/赎回成本基点。
         short_redemption_days: 短赎惩罚持有天数阈值，0表示禁用。
         short_redemption_cost_bps: 短赎费率基点，None表示禁用。
+        fee_schedule: 申购/赎回费率表。None时完全沿用旧标量手续费行为。
         redeem_suspensions: {code: {date_str, ...}} 或 {code: {date_str: True}}。
         purchase_suspensions: 暂停申购日，格式同 redeem_suspensions。
         buy_suspensions: purchase_suspensions 的别名，便于研究数据源命名。
@@ -401,7 +403,11 @@ def run_t_trading(
         min_buy_amount=10.0,  # ponytail: 做T场景小额买入
     )
 
-    portfolio = Portfolio(cash=initial_cash, initial_cash=initial_cash)
+    portfolio = Portfolio(
+        cash=initial_cash,
+        initial_cash=initial_cash,
+        fee_schedule=fee_schedule,
+    )
     results: list[DayResult] = []
     prev_value = initial_cash
     pending_signals: dict[str, DailySignal] = {}
@@ -419,6 +425,7 @@ def run_t_trading(
         ),
         "short_redemption_days": short_redemption_days,
         "short_redemption_cost_bps": short_redemption_cost_bps,
+        "fee_schedule_enabled": fee_schedule is not None,
         "redeem_constraints_enabled": bool(redeem_suspensions),
         "purchase_restrictions_enabled": purchase_restrictions_enabled,
         "min_redeem_constraints_enabled": min_redeem_constraints_enabled,

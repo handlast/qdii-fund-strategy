@@ -9,6 +9,8 @@ import logging
 from datetime import date as Date
 from dataclasses import dataclass, field
 
+import pandas as pd
+
 log = logging.getLogger(__name__)
 
 _EPS = 1e-12
@@ -22,6 +24,85 @@ def _holding_days(buy_date: str, sell_date: str) -> int:
         ).days
     except ValueError:
         return 0
+
+
+def _is_empty_cell(value: object) -> bool:
+    return value is None or bool(pd.isna(value))
+
+
+def _as_float_or_none(value: object) -> float | None:
+    if _is_empty_cell(value):
+        return None
+    return float(value)
+
+
+def _interval_contains(value: float, min_value: object, max_value: object) -> bool:
+    lower = _as_float_or_none(min_value)
+    upper = _as_float_or_none(max_value)
+    if lower is not None and value < lower:
+        return False
+    if upper is not None and value >= upper:
+        return False
+    return True
+
+
+def _schedule_date_matches(row: pd.Series, execution_date: str) -> bool:
+    date = pd.to_datetime(execution_date, errors="coerce")
+    effective_from = pd.to_datetime(row.get("effective_from"), errors="coerce")
+    effective_to = pd.to_datetime(row.get("effective_to"), errors="coerce")
+
+    if pd.isna(date) or pd.isna(effective_from):
+        return False
+
+    date = pd.Timestamp(date).normalize()
+    effective_from = pd.Timestamp(effective_from).normalize()
+    if date < effective_from:
+        return False
+
+    if not pd.isna(effective_to) and date >= pd.Timestamp(effective_to).normalize():
+        return False
+    return True
+
+
+def _find_fee_schedule_row(
+    fee_schedule: pd.DataFrame | None,
+    *,
+    code: str,
+    side: str,
+    execution_date: str,
+    amount: float | None = None,
+    holding_days: int | None = None,
+) -> tuple[float, float] | None:
+    if fee_schedule is None or fee_schedule.empty:
+        return None
+
+    for _, row in fee_schedule.iterrows():
+        if str(row.get("fund_code", "")) != str(code):
+            continue
+        if str(row.get("side", "")).strip().lower() != side:
+            continue
+        if not _schedule_date_matches(row, execution_date):
+            continue
+        if side == "subscribe":
+            if amount is None:
+                continue
+            if not _interval_contains(amount, row.get("amount_min"), row.get("amount_max")):
+                continue
+        elif side == "redeem":
+            if holding_days is None:
+                continue
+            if not _interval_contains(
+                float(holding_days),
+                row.get("holding_days_min"),
+                row.get("holding_days_max"),
+            ):
+                continue
+
+        fee_bps = _as_float_or_none(row.get("fee_bps")) or 0.0
+        fixed_fee = _as_float_or_none(row.get("fixed_fee")) or 0.0
+        return fee_bps, fixed_fee
+
+    return None
 
 
 # ── 数据结构 ─────────────────────────────────────────────────────────────────
@@ -109,6 +190,7 @@ class Portfolio:
     positions: dict[str, Position] = field(default_factory=dict)
     trades: list[Trade] = field(default_factory=list)
     initial_cash: float = 100000.0
+    fee_schedule: pd.DataFrame | None = None
 
     @property
     def total_market_value(self) -> float:
@@ -166,6 +248,7 @@ class Portfolio:
         date: str,
         cost_bps: float = 20.0,
         min_buy_amount: float = 100.0,
+        fee_schedule: pd.DataFrame | None = None,
     ) -> Trade | None:
         """买入基金。
 
@@ -177,6 +260,7 @@ class Portfolio:
             date: 日期。
             cost_bps: 交易成本（基点）。
             min_buy_amount: 最低买入金额（默认100，做T场景可传10）。
+            fee_schedule: 申购费率表。None时使用组合级费率表，再无匹配则回退cost_bps。
 
         Returns:
             Trade 记录，或 None（现金不足或参数无效）。
@@ -188,7 +272,19 @@ class Portfolio:
         if amount < min_buy_amount:
             return None
 
-        cost = amount * cost_bps / 10000
+        schedule = fee_schedule if fee_schedule is not None else self.fee_schedule
+        scheduled_fee = _find_fee_schedule_row(
+            schedule,
+            code=code,
+            side="subscribe",
+            execution_date=date,
+            amount=amount,
+        )
+        if scheduled_fee is None:
+            cost = amount * cost_bps / 10000
+        else:
+            fee_bps, fixed_fee = scheduled_fee
+            cost = amount * fee_bps / 10000 + fixed_fee
         net_amount = amount - cost
         shares = net_amount / nav
 
@@ -233,6 +329,7 @@ class Portfolio:
         reason: str = "",
         short_redemption_days: int = 0,
         short_redemption_cost_bps: float | None = None,
+        fee_schedule: pd.DataFrame | None = None,
     ) -> Trade | None:
         """卖出基金（按比例）。
 
@@ -245,6 +342,7 @@ class Portfolio:
             reason: 卖出原因。
             short_redemption_days: 短赎持有天数阈值，0表示禁用。
             short_redemption_cost_bps: 短赎费率（基点）。
+            fee_schedule: 赎回费率表。None时使用组合级费率表，再无匹配则回退旧标量规则。
 
         Returns:
             Trade 记录，或 None（无持仓或参数无效）。
@@ -271,20 +369,33 @@ class Portfolio:
 
         remaining = sell_shares
         cost = 0.0
+        schedule = fee_schedule if fee_schedule is not None else self.fee_schedule
         for lot in pos.lots:
             if remaining <= _EPS:
                 break
             lot_shares = min(lot.shares, remaining)
             if lot_shares <= _EPS:
                 continue
-            lot_cost_bps = cost_bps
-            if (
-                short_redemption_days > 0
-                and short_redemption_cost_bps is not None
-                and _holding_days(lot.buy_date, date) < short_redemption_days
-            ):
-                lot_cost_bps = short_redemption_cost_bps
-            cost += lot_shares * nav * lot_cost_bps / 10000
+            holding_days = _holding_days(lot.buy_date, date)
+            scheduled_fee = _find_fee_schedule_row(
+                schedule,
+                code=code,
+                side="redeem",
+                execution_date=date,
+                holding_days=holding_days,
+            )
+            if scheduled_fee is None:
+                lot_cost_bps = cost_bps
+                fixed_fee = 0.0
+                if (
+                    short_redemption_days > 0
+                    and short_redemption_cost_bps is not None
+                    and holding_days < short_redemption_days
+                ):
+                    lot_cost_bps = short_redemption_cost_bps
+            else:
+                lot_cost_bps, fixed_fee = scheduled_fee
+            cost += lot_shares * nav * lot_cost_bps / 10000 + fixed_fee
             lot.shares -= lot_shares
             remaining -= lot_shares
 

@@ -23,6 +23,25 @@ def make_nav_frame(dates, navs):
     return pd.DataFrame({"date": pd.to_datetime(list(dates)), "nav": list(navs)})
 
 
+def make_fee_schedule(rows):
+    return pd.DataFrame(
+        rows,
+        columns=[
+            "fund_code",
+            "side",
+            "effective_from",
+            "effective_to",
+            "amount_min",
+            "amount_max",
+            "holding_days_min",
+            "holding_days_max",
+            "fee_bps",
+            "fixed_fee",
+            "source",
+        ],
+    )
+
+
 def test_empty_position_buy():
     """空仓 + 评分<35 → 买入。"""
     sig = generate_t_signal(
@@ -369,6 +388,185 @@ def test_run_t_trading_uses_regular_redeem_fee_after_short_period(monkeypatch):
     assert abs(sell.amount - 29.85) < 1e-12
 
 
+def test_run_t_trading_applies_subscribe_fee_schedule_by_amount_tier(monkeypatch):
+    """申购按 execution_date + gross amount 命中 [min, max) 金额分档。"""
+    nav_df = make_nav_frame(["2026-07-01", "2026-07-02"], [1.0, 1.0])
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+    fee_schedule = make_fee_schedule([
+        {
+            "fund_code": "TEST",
+            "side": "subscribe",
+            "effective_from": "2026-07-01",
+            "effective_to": None,
+            "amount_min": 0.0,
+            "amount_max": 200.0,
+            "fee_bps": 10.0,
+            "fixed_fee": 0.0,
+            "source": "test",
+        },
+        {
+            "fund_code": "TEST",
+            "side": "subscribe",
+            "effective_from": "2026-07-01",
+            "effective_to": None,
+            "amount_min": 200.0,
+            "amount_max": None,
+            "fee_bps": 30.0,
+            "fixed_fee": 0.0,
+            "source": "test",
+        },
+    ])
+
+    small_results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-02"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=999.0,
+        fee_schedule=fee_schedule,
+        t_scores={"TEST": {"2026-07-01": 20.0}},
+    )
+    boundary_results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-02"),
+        initial_cash=1000.0,
+        base_buy_amount=200.0,
+        cost_bps=999.0,
+        fee_schedule=fee_schedule,
+        t_scores={"TEST": {"2026-07-01": 20.0}},
+    )
+
+    small_buy = [trade for day in small_results for trade in day.trades][0]
+    boundary_buy = [trade for day in boundary_results for trade in day.trades][0]
+    assert abs(small_buy.cost - 0.10) < 1e-12
+    assert abs(small_buy.shares - 99.90) < 1e-12
+    assert abs(boundary_buy.cost - 0.60) < 1e-12
+    assert abs(boundary_buy.shares - 199.40) < 1e-12
+    assert boundary_results[-1].diagnostics["assumptions"]["fee_schedule_enabled"] is True
+
+
+def test_run_t_trading_applies_redeem_fee_schedule_by_holding_days(monkeypatch):
+    """赎回按 execution_date + FIFO lot holding_days 命中持有天数分档。"""
+    fee_schedule = make_fee_schedule([
+        {
+            "fund_code": "TEST",
+            "side": "redeem",
+            "effective_from": "2026-07-01",
+            "effective_to": None,
+            "holding_days_min": 0.0,
+            "holding_days_max": 7.0,
+            "fee_bps": 150.0,
+            "fixed_fee": 0.0,
+            "source": "test",
+        },
+        {
+            "fund_code": "TEST",
+            "side": "redeem",
+            "effective_from": "2026-07-01",
+            "effective_to": None,
+            "holding_days_min": 7.0,
+            "holding_days_max": None,
+            "fee_bps": 50.0,
+            "fixed_fee": 0.0,
+            "source": "test",
+        },
+    ])
+
+    short_nav_df = make_nav_frame(
+        ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-04"],
+        [1.0, 1.0, 1.0, 1.0],
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: short_nav_df)
+    short_results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-04"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=999.0,
+        short_redemption_days=7,
+        short_redemption_cost_bps=999.0,
+        fee_schedule=fee_schedule,
+        t_scores={"TEST": {"2026-07-01": 20.0, "2026-07-03": 80.0}},
+    )
+
+    full_nav_df = make_nav_frame(pd.date_range("2026-07-01", "2026-07-09", freq="D"), [1.0] * 9)
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: full_nav_df)
+    full_results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-09"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=999.0,
+        short_redemption_days=7,
+        short_redemption_cost_bps=999.0,
+        fee_schedule=fee_schedule,
+        t_scores={"TEST": {"2026-07-01": 20.0, "2026-07-08": 80.0}},
+    )
+
+    short_sell = [trade for day in short_results for trade in day.trades][1]
+    full_sell = [trade for day in full_results for trade in day.trades][1]
+    assert short_sell.date == "2026-07-04"
+    assert abs(short_sell.shares - 30.0) < 1e-12
+    assert abs(short_sell.cost - 0.45) < 1e-12
+    assert full_sell.date == "2026-07-09"
+    assert abs(full_sell.shares - 30.0) < 1e-12
+    assert abs(full_sell.cost - 0.15) < 1e-12
+
+
+def test_run_t_trading_fee_schedule_no_match_falls_back_to_scalar_fees(monkeypatch):
+    """schedule 未匹配时，申购和短赎都回退旧标量手续费。"""
+    nav_df = make_nav_frame(
+        ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-04"],
+        [1.0, 1.0, 1.0, 1.0],
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+    fee_schedule = make_fee_schedule([
+        {
+            "fund_code": "OTHER",
+            "side": "subscribe",
+            "effective_from": "2026-07-01",
+            "effective_to": None,
+            "amount_min": 0.0,
+            "amount_max": None,
+            "fee_bps": 1.0,
+            "fixed_fee": 0.0,
+            "source": "test",
+        },
+        {
+            "fund_code": "OTHER",
+            "side": "redeem",
+            "effective_from": "2026-07-01",
+            "effective_to": None,
+            "holding_days_min": 0.0,
+            "holding_days_max": None,
+            "fee_bps": 1.0,
+            "fixed_fee": 0.0,
+            "source": "test",
+        },
+    ])
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-04"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=20.0,
+        redeem_cost_bps=50.0,
+        short_redemption_days=7,
+        short_redemption_cost_bps=150.0,
+        fee_schedule=fee_schedule,
+        t_scores={"TEST": {"2026-07-01": 20.0, "2026-07-03": 80.0}},
+    )
+
+    buy, sell = [trade for day in results for trade in day.trades]
+    assert abs(buy.cost - 0.20) < 1e-12
+    assert abs(buy.shares - 99.80) < 1e-12
+    assert abs(sell.shares - 29.94) < 1e-12
+    assert abs(sell.cost - 0.4491) < 1e-12
+
+
 def test_run_t_trading_skips_sell_when_redeem_suspended(monkeypatch):
     """暂停赎回日的卖出信号不成交，并记录 skipped reason。"""
     nav_df = make_nav_frame(
@@ -542,6 +740,9 @@ if __name__ == "__main__":
         test_run_t_trading_day_result_positions_are_deep_copied,
         test_run_t_trading_applies_short_redemption_fee_by_lot,
         test_run_t_trading_uses_regular_redeem_fee_after_short_period,
+        test_run_t_trading_applies_subscribe_fee_schedule_by_amount_tier,
+        test_run_t_trading_applies_redeem_fee_schedule_by_holding_days,
+        test_run_t_trading_fee_schedule_no_match_falls_back_to_scalar_fees,
         test_run_t_trading_skips_sell_when_redeem_suspended,
         test_run_t_trading_skips_buy_when_purchase_suspended,
         test_run_t_trading_buy_suspensions_alias_skips_buy,
