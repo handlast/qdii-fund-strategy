@@ -8,6 +8,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.config import BacktestConfig
+from core.trading.position import Trade
 from scripts import research_dca_t_bridge as bridge
 from strategies import daily_strategy
 
@@ -310,6 +311,174 @@ def test_threshold_grid_keeps_zero_trade_reason(monkeypatch) -> None:
     assert row["n_trades"] == 0
     assert row["no_trade_reason"] == "no_entry_trigger_sell_only_empty_position"
     assert row["diagnostic_reason"] == "no_entry_trigger_sell_only_empty_position"
+
+
+def test_scale_sanity_grid_expands_legal_combinations() -> None:
+    grid = bridge.build_scale_sanity_grid(
+        cash_grid=(10000.0, 100000.0),
+        buy_amount_grid=(10.0,),
+        cost_bps_grid=(0.0, 20.0),
+        scale_thresholds=((50.0, 60.0), (65.0, 65.0), (70.0, 60.0)),
+    )
+
+    assert len(grid) == 4
+    assert all(row["t_buy_score"] < row["t_sell_score"] for row in grid)
+    assert {row["cost_bps"] for row in grid} == {0.0, 20.0}
+
+
+def test_scale_sanity_buy_amount_to_cash_pct() -> None:
+    grid = bridge.build_scale_sanity_grid(
+        cash_grid=(100000.0,),
+        buy_amount_grid=(100.0,),
+        cost_bps_grid=(0.0,),
+        scale_thresholds=((50.0, 60.0),),
+    )
+
+    assert len(grid) == 1
+    assert grid[0]["buy_amount_to_cash_pct"] == 0.001
+
+
+def test_scale_sanity_summarizes_trade_amount_cost_and_unit_metrics() -> None:
+    trade_buy = Trade(
+        date="2026-07-01",
+        code="TEST",
+        action="buy",
+        amount=100.0,
+        shares=99.8,
+        nav=1.0,
+        cost=0.2,
+        reason="buy",
+    )
+    trade_sell = Trade(
+        date="2026-07-02",
+        code="TEST",
+        action="sell",
+        amount=60.0,
+        shares=60.0,
+        nav=1.0,
+        cost=0.1,
+        reason="sell",
+    )
+    results = [
+        bridge.DayResult("2026-07-01", 100010.0, 99900.0, {}, [trade_buy], 0.0, {}),
+        bridge.DayResult("2026-07-02", 100020.0, 99960.0, {}, [trade_sell], 0.0, {}),
+    ]
+    diagnostics_summary = {"trade_outcome": {"direct_cause": "trades_present"}}
+
+    row = bridge.summarize_scale_sanity_results(
+        results,
+        diagnostics_summary,
+        fund_code="TEST",
+        date_range=("2026-07-01", "2026-07-02"),
+        initial_cash=100000.0,
+        base_buy_amount=100.0,
+        cost_bps=20.0,
+        t_buy_score=50.0,
+        t_sell_score=60.0,
+    )
+
+    assert row["total_trade_amount"] == 160.0
+    assert abs(row["total_cost"] - 0.3) < 1e-12
+    assert row["pnl"] == 20.0
+    assert abs(row["return_per_trade"] - 0.0001) < 1e-12
+    assert row["pnl_per_10k_cash"] == 2.0
+
+
+def test_scale_sanity_outputs_required_metrics(tmp_path: Path, monkeypatch) -> None:
+    scored = pd.DataFrame(
+        {
+            "date": ["2026-07-01", "2026-07-02"],
+            "execution_score": [50.0, 40.0],
+        }
+    )
+    nav_df = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2026-07-01", "2026-07-02"]),
+            "nav": [1.0, 1.01],
+        }
+    )
+
+    def fake_load_fund_nav(code):
+        return nav_df
+
+    def fake_run_t_trading(
+        fund_codes,
+        date_range,
+        initial_cash=100000.0,
+        *,
+        base_buy_amount=10.0,
+        t_scores=None,
+        **kwargs,
+    ):
+        trade = Trade(
+            date="2026-07-01",
+            code=fund_codes[0],
+            action="buy",
+            amount=base_buy_amount,
+            shares=base_buy_amount,
+            nav=1.0,
+            cost=base_buy_amount * kwargs["cost_bps"] / 10000,
+            reason="buy",
+        )
+        return [bridge.DayResult("2026-07-01", initial_cash + 1.0, initial_cash - base_buy_amount, {}, [trade], 0.0, {})]
+
+    monkeypatch.setattr(bridge, "load_fund_nav", fake_load_fund_nav)
+    monkeypatch.setattr(bridge, "run_t_trading", fake_run_t_trading)
+
+    scale = bridge.run_scale_sanity(
+        scored,
+        "TEST",
+        ("2026-07-01", "2026-07-02"),
+        cash_grid=(100000.0,),
+        buy_amount_grid=(100.0,),
+        cost_bps_grid=(20.0,),
+        scale_thresholds=((50.0, 60.0),),
+        out_dir=tmp_path,
+    )
+
+    row = scale.iloc[0]
+    assert row["pnl_per_10k_cash"] == 0.1
+    assert abs(row["return_per_trade"] - 0.00001) < 1e-12
+    assert row["total_trade_amount"] == 100.0
+    assert row["total_cost"] == 0.2
+    assert (tmp_path / "TEST_scale_sanity.csv").exists()
+    assert (tmp_path / "TEST_scale_sanity_summary.json").exists()
+
+
+def test_scale_sanity_does_not_write_production_daily_outputs(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(daily_strategy, "RESULTS_DIR", tmp_path)
+    scored = pd.DataFrame(
+        {
+            "date": ["2026-07-01"],
+            "execution_score": [50.0],
+        }
+    )
+    nav_df = pd.DataFrame({"date": pd.to_datetime(["2026-07-01"]), "nav": [1.0]})
+
+    def fake_load_fund_nav(code):
+        return nav_df
+
+    def fake_run_t_trading(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(bridge, "load_fund_nav", fake_load_fund_nav)
+    monkeypatch.setattr(bridge, "run_t_trading", fake_run_t_trading)
+
+    research_dir = tmp_path / "research"
+    bridge.run_scale_sanity(
+        scored,
+        "TEST",
+        ("2026-07-01", "2026-07-01"),
+        cash_grid=(100000.0,),
+        buy_amount_grid=(10.0,),
+        cost_bps_grid=(0.0,),
+        scale_thresholds=((50.0, 60.0),),
+        out_dir=research_dir,
+    )
+
+    assert (research_dir / "TEST_scale_sanity.csv").exists()
+    assert not list(tmp_path.glob("*daily_suggestion.csv"))
+    assert not list(tmp_path.glob("*today_buy_amount.csv"))
 
 
 def test_research_transform_is_not_written_to_production_daily_outputs(tmp_path: Path, monkeypatch) -> None:

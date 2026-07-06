@@ -37,6 +37,7 @@ Confirmed commits:
 - Trigger coverage diagnostics are research-only and may be written under `results\research\dca_t_bridge_diagnostics`.
 - Diagnostics may report score distribution, buy/sell trigger coverage, NAV/score date coverage, and a direct no-trade cause label. They must not be treated as return evidence or production approval.
 - Threshold grid runs are research-only offline diagnostics. They may compare T buy/sell thresholds for trigger coverage, trade count, exposure, turnover, drawdown, and return noise, but must not record recommended thresholds or production advice.
+- Scale sanity runs are research-only offline diagnostics. They may vary initial cash, T base buy amount, explicit buy/sell cost bps, and already selected threshold pairs to check whether tiny returns are amount-scale noise, cost sensitivity, or min-buy / position-cap effects. They must not record recommended thresholds, production settings, or shadow-mode candidates.
 
 ## GitHub Sync State
 
@@ -126,6 +127,25 @@ Confirmed commits:
   - project memory records the no-trading boundary
 - There is no current approval to connect A-share state, GP, or GA to live allocation, shadow mode, or buy amounts.
 - The default next step is not more production wiring. If future work continues, it should start as research-only and stay separately scoped.
+
+## Backtest Integrity And Fund Factor Plan
+
+- Backtest framework integrity has priority over factor mining and parameter optimization. Do not treat any strategy return as reliable until signal timing, execution timing, NAV visibility, fee/slippage assumptions, cash-flow accounting, and baseline comparisons are audited.
+- The intended high-level strategy structure is layered:
+  - policy, official-news, and domestic industry signals route or select domestic fund pools;
+  - overseas macro and market signals route or select QDII fund pools;
+  - daily factors, NAV/K-line structure, and technical indicators may drive research-only T-trading signals;
+  - fund manager, fund scale, holdings, style drift, concentration, fee, and long-horizon risk/return quality are slow fund-selection factors, not direct daily T triggers.
+- Fund factors must be classified by usable frequency before integration:
+  - slow factors: fund manager, fund company, scale, holdings, style drift, long-term drawdown control, fee, and peer-rank stability; use for fund quality and eligibility.
+  - medium-speed factors: policy signals, official media confirmation, industry research, sector prosperity, overseas macro, FX, rates, credit spreads, VIX, and major overseas index trends; use for theme routing and fund-pool selection.
+  - fast factors: NAV trend, moving averages, momentum, drawdown position, volatility, RSI, Bollinger position, MACD-style trend confirmation, consecutive up/down days, and unusual NAV moves; use only for daily signal or research-only T logic after timing checks.
+- "Main force" style inputs must be converted into observable fund-appropriate proxies before research use. Valid proxy families include ETF volume/turnover, ETF premium/discount, ETF share changes, fund share changes, purchase/redemption status, QDII premium/limit state, and linked index/sector flow proxies. Do not use vague stock-style main-force labels as factors.
+- CCTV/news/official-source inputs should be treated as source credibility, official confirmation, policy strength, affected industry, and implementation-probability features. They are not truth or buy/sell labels by themselves.
+- Industry research reports may become research-only factors only after extraction records source, date, affected sector, direction, confidence, and publication lag. Research report views must be validated with coverage, IC, and out-of-sample stability before entering any selection logic.
+- Daily signals may ingest factors only through explicit factor inputs with documented lag, polarity, missing-data behavior, and tests. DCA `execution_score` remains high-score-buy-more; T `t_score` remains low-score-buy/high-score-sell.
+- Factor mining and parameter optimization should start only after a backtest integrity audit passes. The expected sequence is: audit backtest framework -> lock baselines -> build factor dictionary -> run coverage/IC/stability checks -> connect to research-only selection or T studies -> walk-forward/holdout validation -> research-only shadow observation -> explicit approval before any production connection.
+- Optimization should look for stable parameter regions across time, funds, costs, and neighboring parameter values, not a single best historical point.
 
 ## Future Research Direction
 

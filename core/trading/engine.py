@@ -260,6 +260,7 @@ def run_t_trading(
     take_profit_pct: float = 0.08,
     sell_pct: float = 0.30,
     cost_bps: float = 20.0,
+    redeem_cost_bps: float = 50.0,
     t_scores: dict[str, dict[str, float]] | None = None,
 ) -> list[DayResult]:
     """运行做T评分驱动回测。
@@ -277,6 +278,7 @@ def run_t_trading(
         take_profit_pct: 止盈线。
         sell_pct: 减仓比例。
         cost_bps: 交易成本基点。
+        redeem_cost_bps: 卖出/赎回成本基点。
         t_scores: {code: {date_str: score}} 外部传入的做T评分。
             若为None，则用NAV动量近似（120日收益率百分位）。
 
@@ -318,6 +320,7 @@ def run_t_trading(
         take_profit_pct=take_profit_pct,
         stop_loss_pct=stop_loss_pct,
         cost_bps=cost_bps,
+        redeem_cost_bps=redeem_cost_bps,
         min_buy_amount=10.0,  # ponytail: 做T场景小额买入
     )
 

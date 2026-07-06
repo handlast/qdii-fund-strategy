@@ -64,6 +64,7 @@ An offline research bridge may test whether lagged daily DCA execution scores ca
 - Direct wiring ban: `dca_execution_score` must not be passed directly as `t_score`; the explicit transform and separate research naming are required.
 - Diagnostic boundary: the bridge may write research-only diagnostics under `results/research/dca_t_bridge_diagnostics/`, including `research_t_score` distribution, default T trigger coverage (`buy=35`, `sell=65` unless overridden in the research script), NAV/score date coverage, and a no-trade cause label. These diagnostics are plumbing and trigger-coverage evidence only; they are not a return conclusion and do not approve production wiring.
 - Threshold-grid boundary: the bridge may run an offline threshold grid that varies T buy/sell thresholds only for coverage and backtest diagnostics. Grid outputs must not be described as recommended thresholds, production settings, or shadow-mode candidates without a future explicit approval.
+- Scale-sanity boundary: the bridge may run an offline cash / base-buy-amount / cost-bps grid to test whether tiny DCA-to-T returns are explained by position scale, transaction costs, or min-buy / max-position constraints. Scale-sanity outputs are research diagnostics only and must not be written into production daily outputs, recommended thresholds, production settings, shadow mode, or order sizing without a future explicit approval.
 
 ## T-Trading Integration Preconditions
 
