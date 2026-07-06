@@ -385,6 +385,7 @@ def test_run_t_trading_skips_sell_when_redeem_suspended(monkeypatch):
         cost_bps=0.0,
         redeem_cost_bps=50.0,
         redeem_suspensions={"TEST": {"2026-07-04"}},
+        min_redeem_amount=999.0,
         t_scores={"TEST": {"2026-07-01": 20.0, "2026-07-03": 80.0}},
     )
 
@@ -394,6 +395,131 @@ def test_run_t_trading_skips_sell_when_redeem_suspended(monkeypatch):
     assert skipped_day.diagnostics["skipped_trades"][0]["reason"] == "redeem_suspended"
     assert skipped_day.diagnostics["skipped_trades"][0]["code"] == "TEST"
     assert skipped_day.diagnostics["assumptions"]["redeem_constraints_enabled"] is True
+    assert abs(skipped_day.positions["TEST"].shares - 100.0) < 1e-12
+
+
+def test_run_t_trading_skips_buy_when_purchase_suspended(monkeypatch):
+    """暂停申购日的买入信号不成交，并记录 purchase_suspended。"""
+    nav_df = make_nav_frame(["2026-07-01", "2026-07-02"], [1.0, 1.0])
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-02"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        purchase_suspensions={"TEST": {"2026-07-02"}},
+        t_scores={"TEST": {"2026-07-01": 20.0}},
+    )
+
+    trades = [trade for day in results for trade in day.trades]
+    skipped_day = next(day for day in results if day.date == "2026-07-02")
+    assert trades == []
+    assert skipped_day.diagnostics["skipped_trades"][0]["reason"] == "purchase_suspended"
+    assert skipped_day.diagnostics["skipped_trades"][0]["action"] == "buy"
+    assert skipped_day.diagnostics["assumptions"]["purchase_restrictions_enabled"] is True
+    assert skipped_day.positions == {}
+
+
+def test_run_t_trading_buy_suspensions_alias_skips_buy(monkeypatch):
+    """buy_suspensions 作为 purchase_suspensions 的别名生效。"""
+    nav_df = make_nav_frame(["2026-07-01", "2026-07-02"], [1.0, 1.0])
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-02"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        buy_suspensions={"TEST": {"2026-07-02"}},
+        t_scores={"TEST": {"2026-07-01": 20.0}},
+    )
+
+    skipped_day = next(day for day in results if day.date == "2026-07-02")
+    assert [trade for day in results for trade in day.trades] == []
+    assert skipped_day.diagnostics["skipped_trades"][0]["reason"] == "purchase_suspended"
+    assert skipped_day.diagnostics["assumptions"]["purchase_restrictions_enabled"] is True
+
+
+def test_run_t_trading_purchase_suspension_does_not_block_sell(monkeypatch):
+    """暂停申购日只拦买入，不影响卖出成交。"""
+    nav_df = make_nav_frame(
+        ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-04"],
+        [1.0, 1.0, 1.0, 1.0],
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-04"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=0.0,
+        purchase_suspensions={"TEST": {"2026-07-04"}},
+        t_scores={"TEST": {"2026-07-01": 20.0, "2026-07-03": 80.0}},
+    )
+
+    trades = [trade for day in results for trade in day.trades]
+    sell_day = next(day for day in results if day.date == "2026-07-04")
+    assert [trade.action for trade in trades] == ["buy", "sell"]
+    assert sell_day.diagnostics["skipped_trades"] == []
+    assert abs(trades[1].shares - 30.0) < 1e-12
+
+
+def test_run_t_trading_skips_sell_below_min_redeem_amount(monkeypatch):
+    """低于最低赎回金额时卖出不成交。"""
+    nav_df = make_nav_frame(
+        ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-04"],
+        [1.0, 1.0, 1.0, 1.0],
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-04"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=0.0,
+        min_redeem_amount=31.0,
+        t_scores={"TEST": {"2026-07-01": 20.0, "2026-07-03": 80.0}},
+    )
+
+    trades = [trade for day in results for trade in day.trades]
+    skipped_day = next(day for day in results if day.date == "2026-07-04")
+    assert [trade.action for trade in trades] == ["buy"]
+    assert skipped_day.diagnostics["skipped_trades"][0]["reason"] == "below_min_redeem_amount"
+    assert skipped_day.diagnostics["assumptions"]["min_redeem_constraints_enabled"] is True
+    assert abs(skipped_day.positions["TEST"].shares - 100.0) < 1e-12
+
+
+def test_run_t_trading_skips_sell_below_min_redeem_shares(monkeypatch):
+    """低于最低赎回份额时卖出不成交。"""
+    nav_df = make_nav_frame(
+        ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-04"],
+        [1.0, 1.0, 1.0, 1.0],
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-04"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=0.0,
+        min_redeem_shares=31.0,
+        t_scores={"TEST": {"2026-07-01": 20.0, "2026-07-03": 80.0}},
+    )
+
+    trades = [trade for day in results for trade in day.trades]
+    skipped_day = next(day for day in results if day.date == "2026-07-04")
+    assert [trade.action for trade in trades] == ["buy"]
+    assert skipped_day.diagnostics["skipped_trades"][0]["reason"] == "below_min_redeem_shares"
+    assert skipped_day.diagnostics["assumptions"]["min_redeem_constraints_enabled"] is True
     assert abs(skipped_day.positions["TEST"].shares - 100.0) < 1e-12
 
 
@@ -417,6 +543,11 @@ if __name__ == "__main__":
         test_run_t_trading_applies_short_redemption_fee_by_lot,
         test_run_t_trading_uses_regular_redeem_fee_after_short_period,
         test_run_t_trading_skips_sell_when_redeem_suspended,
+        test_run_t_trading_skips_buy_when_purchase_suspended,
+        test_run_t_trading_buy_suspensions_alias_skips_buy,
+        test_run_t_trading_purchase_suspension_does_not_block_sell,
+        test_run_t_trading_skips_sell_below_min_redeem_amount,
+        test_run_t_trading_skips_sell_below_min_redeem_shares,
     ]
     passed = 0
     failed = 0

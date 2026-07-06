@@ -59,7 +59,7 @@ Confirmed commits:
   - model short-redemption penalties such as holding-period-dependent redeem fees;
   - represent purchase/redeem suspension, purchase limits, minimum sell amount, and other fund execution constraints where data is available;
   - keep outputs clearly marked as research-only if any of these constraints are still approximated.
-- Existing T research outputs after `ac84257` are execution-timing realistic, but they are still not full real-world executable results because lot-level short-redemption penalties and fund purchase/redeem constraints are not fully modeled.
+- Existing T research outputs after `ac84257` are execution-timing realistic, but they are still not full real-world executable results. Lot-level short-redemption fees, redeem suspension, purchase suspension, and minimum redeem constraints only apply when explicitly supplied to the research backtest; purchase limits, QDII quota limits, settlement lag, full fee schedules, and NAV return integrity remain open.
 - DCA historical backtests remain model-amount backtests unless historical purchase status, minimum purchase, and daily limit constraints are explicitly applied. Until then, summaries should be interpreted as `model_only_without_historical_purchase_constraints`.
 - NAV return integrity remains an open audit item. The data layer should record NAV type metadata, distinguish unit NAV from accumulated or adjusted NAV where available, and avoid treating dividend-driven unit NAV drops as strategy loss without an explicit choice.
 - Any future DCA-to-T diagnostics, grid, or scale-sanity output must state the active execution assumptions: next-NAV execution, cost bps, redeem cost bps, whether short-redemption penalties are modeled, and whether purchase/redeem constraints are active.
@@ -70,8 +70,10 @@ Confirmed commits:
 - T sells consume lots FIFO. If short-redemption modeling is enabled, lots held for fewer than the configured `short_redemption_days` use `short_redemption_cost_bps`; older lots use ordinary `redeem_cost_bps`.
 - `run_t_trading` remains backward compatible: short-redemption fees are disabled unless `short_redemption_days > 0` and `short_redemption_cost_bps` is provided.
 - `run_t_trading` can take per-fund redeem suspension dates. A sell signal on a suspended execution date is skipped, the pending signal is removed, and diagnostics record `reason=redeem_suspended`.
-- T `DayResult.diagnostics["assumptions"]` records `next_nav_execution`, `cost_bps`, `redeem_cost_bps`, short-redemption settings, and whether redeem constraints are enabled.
-- This is still a minimal research backtest foundation. It does not yet model purchase suspension, purchase limits, minimum redeem amount, QDII quota limits, confirmed share settlement lag, or full fund-specific fee schedules, and it does not approve production, shadow mode, or parameter optimization.
+- `run_t_trading` can take per-fund purchase suspension dates through `purchase_suspensions` or `buy_suspensions`. A buy signal on a suspended execution date is skipped, the pending signal is removed, diagnostics record `reason=purchase_suspended`, and sell signals are not blocked by purchase suspension.
+- `run_t_trading` supports `min_redeem_amount` and `min_redeem_shares`. If the execution-day sell amount or sell shares are below the configured threshold, the sell is skipped and diagnostics record `below_min_redeem_amount` or `below_min_redeem_shares`.
+- T `DayResult.diagnostics["assumptions"]` records `next_nav_execution`, `cost_bps`, `redeem_cost_bps`, short-redemption settings, whether redeem constraints are enabled, whether purchase restrictions are enabled, and whether minimum redeem constraints are enabled.
+- These purchase and minimum-redeem rules are research/backtest execution constraints only. This is still a minimal research backtest foundation; it does not yet model purchase limits, QDII quota limits, confirmed share settlement lag, full fund-specific fee schedules, NAV adjustment/dividend choices, and it does not approve production, shadow mode, parameter optimization, or real trading wiring.
 
 ## GitHub Sync State
 

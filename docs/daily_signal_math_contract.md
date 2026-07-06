@@ -42,9 +42,11 @@ T-trading adapters must use names such as `t_score` or `t_heat_score`. Daily DCA
 - `execution_date` NAV may be used only for execution price, portfolio marking, and trade records on that execution day.
 - External `t_scores` are keyed by `signal_date`; the backtest engine is responsible for carrying actionable signals forward to the next NAV execution date.
 - If a `signal_date` has no later NAV date in the requested range, the signal remains unexecuted and must not be converted into a same-day fill.
-- T backtests must record active execution assumptions in diagnostics or summary output, including next-NAV execution, buy cost bps, redeem cost bps, whether short-redemption penalties are enabled, and whether redeem constraints are enabled.
+- T backtests must record active execution assumptions in diagnostics or summary output, including next-NAV execution, buy cost bps, redeem cost bps, whether short-redemption penalties are enabled, whether redeem constraints are enabled, whether purchase restrictions are enabled, and whether minimum redeem constraints are enabled.
 - When enabled, T backtests model short-redemption fees from FIFO buy lots. Lots held for fewer than the configured short-redemption days use the configured short-redemption cost bps; older lots use ordinary `redeem_cost_bps`.
 - When a fund/date is marked redeem-suspended, T sell signals for that execution date must be skipped and diagnostics must record the skipped reason. This remains a backtest execution constraint, not production trading approval.
+- When a fund/date is marked purchase-suspended, T buy signals for that execution date must be skipped and diagnostics must record `purchase_suspended`; sell signals are not blocked by purchase suspension. This remains a research/backtest execution constraint, not production trading approval.
+- When configured, `min_redeem_amount` and `min_redeem_shares` block T sell execution below the configured threshold and diagnostics must record `below_min_redeem_amount` or `below_min_redeem_shares`. These are research/backtest execution constraints, not production trading approval.
 
 ## `resonance_score`
 

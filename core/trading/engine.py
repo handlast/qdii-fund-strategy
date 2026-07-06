@@ -137,9 +137,17 @@ def _is_redeem_suspended(
     code: str,
     date_str: str,
 ) -> bool:
-    if not redeem_suspensions:
+    return _is_suspended_on(redeem_suspensions, code, date_str)
+
+
+def _is_suspended_on(
+    suspensions: dict[str, object] | None,
+    code: str,
+    date_str: str,
+) -> bool:
+    if not suspensions:
         return False
-    dates = redeem_suspensions.get(code)
+    dates = suspensions.get(code)
     if dates is None:
         return False
     if isinstance(dates, dict):
@@ -147,6 +155,10 @@ def _is_redeem_suspended(
     if isinstance(dates, (set, list, tuple)):
         return date_str in {str(d)[:10] for d in dates}
     return False
+
+
+def _positive_constraint(value: float | None) -> bool:
+    return value is not None and value > 0
 
 
 # ── 引擎 ─────────────────────────────────────────────────────────────────────
@@ -307,6 +319,10 @@ def run_t_trading(
     short_redemption_days: int = 0,
     short_redemption_cost_bps: float | None = None,
     redeem_suspensions: dict[str, object] | None = None,
+    purchase_suspensions: dict[str, object] | None = None,
+    buy_suspensions: dict[str, object] | None = None,
+    min_redeem_amount: float | None = None,
+    min_redeem_shares: float | None = None,
     t_scores: dict[str, dict[str, float]] | None = None,
 ) -> list[DayResult]:
     """运行做T评分驱动回测。
@@ -328,6 +344,10 @@ def run_t_trading(
         short_redemption_days: 短赎惩罚持有天数阈值，0表示禁用。
         short_redemption_cost_bps: 短赎费率基点，None表示禁用。
         redeem_suspensions: {code: {date_str, ...}} 或 {code: {date_str: True}}。
+        purchase_suspensions: 暂停申购日，格式同 redeem_suspensions。
+        buy_suspensions: purchase_suspensions 的别名，便于研究数据源命名。
+        min_redeem_amount: 最低赎回金额，None表示禁用。
+        min_redeem_shares: 最低赎回份额，None表示禁用。
         t_scores: {code: {date_str: score}} 外部传入的做T评分。
             若为None，则用NAV动量近似（120日收益率百分位）。
 
@@ -386,6 +406,10 @@ def run_t_trading(
     prev_value = initial_cash
     pending_signals: dict[str, DailySignal] = {}
     pending_signal_meta: dict[str, dict[str, Any]] = {}
+    purchase_restrictions_enabled = bool(purchase_suspensions or buy_suspensions)
+    min_redeem_amount_enabled = _positive_constraint(min_redeem_amount)
+    min_redeem_shares_enabled = _positive_constraint(min_redeem_shares)
+    min_redeem_constraints_enabled = min_redeem_amount_enabled or min_redeem_shares_enabled
     assumptions: dict[str, Any] = {
         "next_nav_execution": True,
         "cost_bps": cost_bps,
@@ -396,6 +420,10 @@ def run_t_trading(
         "short_redemption_days": short_redemption_days,
         "short_redemption_cost_bps": short_redemption_cost_bps,
         "redeem_constraints_enabled": bool(redeem_suspensions),
+        "purchase_restrictions_enabled": purchase_restrictions_enabled,
+        "min_redeem_constraints_enabled": min_redeem_constraints_enabled,
+        "min_redeem_amount": min_redeem_amount,
+        "min_redeem_shares": min_redeem_shares,
     }
 
     for date_str in trading_days:
@@ -454,6 +482,59 @@ def run_t_trading(
                     "signal_reason": sig.reason,
                 })
                 continue
+            if sig.action == "buy" and (
+                _is_suspended_on(purchase_suspensions, code, date_str)
+                or _is_suspended_on(buy_suspensions, code, date_str)
+            ):
+                skipped_trades.append({
+                    "date": date_str,
+                    "code": code,
+                    "action": sig.action,
+                    "reason": "purchase_suspended",
+                    "signal_date": str(meta.get("signal_date", "")),
+                    "signal_reason": sig.reason,
+                })
+                continue
+            if sig.action == "sell" and min_redeem_constraints_enabled:
+                pos = portfolio.get_position(code)
+                nav = execution_navs.get(code)
+                if pos is not None and not pos.is_empty and nav is not None and nav > 0:
+                    sell_shares = pos.shares * sig.sell_pct
+                    sell_amount = sell_shares * nav
+                    if (
+                        min_redeem_amount_enabled
+                        and min_redeem_amount is not None
+                        and sell_amount < min_redeem_amount
+                    ):
+                        skipped_trades.append({
+                            "date": date_str,
+                            "code": code,
+                            "action": sig.action,
+                            "reason": "below_min_redeem_amount",
+                            "signal_date": str(meta.get("signal_date", "")),
+                            "signal_reason": sig.reason,
+                            "attempted_amount": sell_amount,
+                            "attempted_shares": sell_shares,
+                            "min_redeem_amount": min_redeem_amount,
+                        })
+                        continue
+                    if (
+                        min_redeem_shares_enabled
+                        and min_redeem_shares is not None
+                        and sell_shares < min_redeem_shares
+                    ):
+                        skipped_trades.append({
+                            "date": date_str,
+                            "code": code,
+                            "action": sig.action,
+                            "reason": "below_min_redeem_shares",
+                            "signal_date": str(meta.get("signal_date", "")),
+                            "signal_reason": sig.reason,
+                            "attempted_amount": sell_amount,
+                            "attempted_shares": sell_shares,
+                            "min_redeem_shares": min_redeem_shares,
+                        })
+                        continue
             executable_signals.append(sig)
             executed_codes.append(code)
         executed_meta = {code: pending_signal_meta.get(code, {}) for code in executed_codes}
