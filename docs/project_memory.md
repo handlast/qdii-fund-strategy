@@ -75,7 +75,7 @@ Confirmed commits:
 
 ## Current Research Route After T Constraint Foundation
 
-- As of 2026-07-06 before this memory update, local `master` has advanced through `16542af Add T trading fee schedule support`; earlier sync notes that stop at `bd1e636` or `f94f5e5` are stale.
+- As of 2026-07-06, local `master` and `origin/master` are aligned through `7dcb2e9 Document fee schedule and validation route`; earlier sync notes that stop at `16542af`, `bd1e636`, or `f94f5e5` are stale.
 - The T-trading cost/constraint foundation remains research/backtest infrastructure only. It does not approve production, shadow mode, parameter optimization, or real trading wiring.
 - The next priority remains backtest integrity, not production wiring or factor mining.
 - Remaining high-priority integrity work is adjusted/accumulated NAV data coverage, real fund constraint coverage, share confirmation and settlement lag, locked baselines, and portfolio-level validation.
@@ -114,10 +114,21 @@ Confirmed commits:
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
-- As of 2026-07-06 before this memory update, local `master` includes `16542af Add T trading fee schedule support`; the next push should advance `origin/master` through that fee-schedule commit and this memory-only follow-up.
-- Earlier sync notes that stopped at `bd1e636 Add T trading purchase and redeem constraints` or `f94f5e5 Document TFR research boundaries` are stale.
+- As of 2026-07-06, local `master` and `origin/master` are aligned through `7dcb2e9 Document fee schedule and validation route`.
+- Earlier sync notes that stopped at `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
 - GitHub authentication was completed with `gh auth login` as user `handlast`.
 - The broader working tree still contains many pre-existing dirty and untracked files; future commits must stay narrow and must not use `git add -A`.
+
+## Frontend API Exposure Audit
+
+- `api/server.py` is the FastAPI backend for `api/static/app.js`. `tools/dashboard.py` is a separate zero-dependency dashboard with its own embedded frontend and should not be mixed into the FastAPI exposure audit unless explicitly merging dashboards.
+- The FastAPI frontend already calls the main overview, NAV, daily signal, daily fetch, TFR, A-share state, policy batch, IC test, cache build, GP register, and backtest routes.
+- Backend routes present but not directly exposed in `api/static/app.js` include several diagnostic or legacy endpoints: `/api/factor_sources`, `/api/ga_ic_test`, legacy `/api/ic_test`, `/api/factor_cache/factors`, `/api/cache/status`, `/api/factor_cache/uncached`, and `/api/factor_cache/build_missing`.
+- Advanced IC evaluation POST routes `/api/ic/multi_period`, `/api/ic/quantile`, `/api/ic/group`, and `/api/ic/full_eval` exist, but the current frontend primarily uses the WebSocket `factor_eval` task plus `/api/ic/eval_results`; these direct REST routes are not exposed as standalone controls.
+- Portfolio/trading read endpoints `/api/trades` and `/api/portfolio_nav` exist in FastAPI, but `api/static/app.js` does not currently present them; they are candidates for a read-only portfolio validation panel once portfolio-level baseline assumptions are stable.
+- Policy component endpoints `/api/policy/sector_trend`, `/api/policy/heatmap`, `/api/policy/report_sentiment`, and `/api/policy/events` are mostly superseded in the current frontend by `/api/policy/batch`; expose them only if a separate debug or drilldown panel is needed.
+- Generic task REST routes `/api/tasks`, `/api/task/{task_id}`, and `/api/task/start/{task_name}` exist, while the frontend mostly uses `/ws/task` plus task-specific starters. A future task-center panel could expose them read-only first.
+- Do not expose research, GA/GP, IC, or task-start endpoints as production recommendations. Any new frontend exposure must label research-only routes clearly and must not affect `buy_amount`, shadow mode, or production trading.
 
 ## Market And Macro Data
 

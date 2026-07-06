@@ -9,16 +9,20 @@
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | date | str | 日期，YYYY-MM-DD |
-| nav | float | 单位净值（当前未确认复权；当前代码按单位净值处理） |
-| daily_return | float | 日收益率（%），如 1.10 表示 +1.1%；当前未确认复权收益口径 |
+| nav | float | legacy alias，等于 `unit_nav`；不是累计净值，也不是确认过的复权净值 |
+| unit_nav | float | 单位净值；`fetch_fund_nav_from_akshare()` 的主净值字段 |
+| acc_nav | float | 可选累计净值；仅当 AkShare `累计净值走势` 对返回日期完整正数覆盖时出现 |
+| daily_return_pct | float | 可选日增长率（%），来自 AkShare `单位净值走势` 的 `日增长率` |
+| daily_return | float | 历史文件中的日收益率（%），如 1.10 表示 +1.1%；当前未确认复权收益口径 |
 
 - 文件数：1982（每只基金一个文件）
 - 日期范围：2021-07-01 ~ 2026-06-24
 - 编码：UTF-8-BOM
-- 当前 `fund/nav/{code}.csv` 不包含 `nav_type`、`acc_nav` 或 `adjusted_nav`。执行份额计算可使用单位净值；收益、回撤、动量、IC、TFR 等研究指标在补齐复权/累计净值前应标记为 `unit_nav_unadjusted_research_only`。
-- 口径约定：`nav` 等同 `unit_nav`，不是累计净值，也不是确认过的复权净值。
+- 当前已落地的 `fund/nav/{code}.csv` 可能仍只有 `date`、`nav` 和 `daily_return`；新抓取接口输出至少包含 `date`、`nav`、`unit_nav`，并可能包含 `daily_return_pct` 和 `acc_nav`。
+- 口径约定：`nav` 等同 `unit_nav`，只是旧调用兼容字段；不是累计净值，也不是确认过的复权净值。
+- `adjusted_nav` 当前仍未提供，不能用 `unit_nav` 复制或填 0 伪造。ETF/LOF 场内价格 qfq/hfq 不能混入开放式基金 NAV。
 - 研究收益口径选择规则：收益、回撤、动量、IC、TFR 等指标应优先使用 `adjusted_nav`，其次 `acc_nav`，最后才降级到 `unit_nav`/`nav`。
-- 降级含义：当 return basis 为 `unit_nav_unadjusted` 时，`dividend_adjusted=false`，表示分红/除权导致的单位净值跳变可能被误计为策略收益或亏损，历史研究结论应保守标记为未复权研究口径。
+- 降级含义：当没有 `acc_nav` 且 return basis 为 `unit_nav_unadjusted` 时，研究收益仍应标记为 `unit_nav_unadjusted_research_only`，`dividend_adjusted=false`，表示分红/除权导致的单位净值跳变可能被误计为策略收益或亏损。
 - 执行口径：成交份额、买入/卖出金额换算必须使用 `unit_nav`/`nav`，即使同一数据帧存在 `adjusted_nav`。
 
 ---

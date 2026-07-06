@@ -105,6 +105,17 @@ def _with_retry(
 
 # ── 基金净值 ─────────────────────────────────────────────────────────────────
 
+def _parse_open_fund_nav_history(raw: pd.DataFrame, value_col: str, output_col: str) -> pd.DataFrame:
+    df = raw.rename(columns={"净值日期": "date", value_col: output_col}).copy()
+    if "date" not in df.columns or output_col not in df.columns:
+        raise RuntimeError(f"基金净值数据缺少必要字段：date/{output_col}")
+    df["date"] = pd.to_datetime(df["date"], errors="coerce").dt.normalize()
+    df[output_col] = pd.to_numeric(df[output_col], errors="coerce")
+    df = df[["date", output_col]].dropna(subset=["date", output_col])
+    df = df[df[output_col] > 0]
+    return df.drop_duplicates("date").sort_values("date").reset_index(drop=True)
+
+
 def fetch_fund_nav_from_akshare(fund_code: str) -> pd.DataFrame:
     try:
         import akshare as ak
@@ -115,13 +126,58 @@ def fetch_fund_nav_from_akshare(fund_code: str) -> pd.DataFrame:
     if raw is None or raw.empty:
         raise RuntimeError(f"未获取到基金 {fund_code} 的单位净值走势")
 
-    df = raw.rename(columns={"净值日期": "date", "单位净值": "nav", "日增长率": "daily_return_pct"}).copy()
-    df["date"] = pd.to_datetime(df["date"])
-    df["nav"] = pd.to_numeric(df["nav"], errors="coerce")
-    df = df[["date", "nav"]].dropna().drop_duplicates("date").sort_values("date")
+    df = _parse_open_fund_nav_history(raw, "单位净值", "unit_nav")
+    if "日增长率" in raw.columns:
+        daily_return = raw.rename(columns={"净值日期": "date", "日增长率": "daily_return_pct"}).copy()
+        daily_return["date"] = pd.to_datetime(daily_return["date"], errors="coerce").dt.normalize()
+        daily_return["daily_return_pct"] = pd.to_numeric(
+            daily_return["daily_return_pct"].astype(str).str.replace("%", "", regex=False),
+            errors="coerce",
+        )
+        daily_return = daily_return[["date", "daily_return_pct"]].dropna(subset=["date"]).drop_duplicates("date")
+        df = df.merge(daily_return, on="date", how="left")
+    df["nav"] = df["unit_nav"]
+    unit_cols = ["date", "nav", "unit_nav"]
+    if "daily_return_pct" in df.columns:
+        unit_cols.append("daily_return_pct")
+    df = df[unit_cols].dropna(subset=["date", "unit_nav"]).drop_duplicates("date").sort_values("date")
     if df.empty:
         raise RuntimeError(f"基金 {fund_code} 的净值数据为空或无法解析")
-    return df.reset_index(drop=True)
+
+    acc_nav_available = False
+    try:
+        raw_acc = _with_retry(
+            ak.fund_open_fund_info_em,
+            symbol=fund_code,
+            indicator="累计净值走势",
+            period="成立来",
+            retries=0,
+            timeout_sec=45,
+            label=f"基金累计净值{fund_code}",
+        )
+        if raw_acc is None or raw_acc.empty:
+            raise RuntimeError("累计净值走势为空")
+        acc_df = _parse_open_fund_nav_history(raw_acc, "累计净值", "acc_nav")
+        merged = df.merge(acc_df[["date", "acc_nav"]], on="date", how="left")
+        acc_values = pd.to_numeric(merged["acc_nav"], errors="coerce")
+        if acc_values.notna().all() and (acc_values > 0).all():
+            df = merged
+            acc_nav_available = True
+        else:
+            log.info("基金 %s 累计净值覆盖不足，返回单位净值口径", fund_code)
+    except Exception as exc:
+        log.info("基金 %s 累计净值获取失败，返回单位净值口径: %s", fund_code, exc)
+
+    result = df.reset_index(drop=True)
+    result.attrs.update({
+        "nav_type": "unit_nav",
+        "return_basis": "acc_nav" if acc_nav_available else "unit_nav_unadjusted",
+        "source_indicator": "单位净值走势",
+        "unit_nav_source_indicator": "单位净值走势",
+        "acc_nav_source_indicator": "累计净值走势" if acc_nav_available else "",
+        "acc_nav_available": acc_nav_available,
+    })
+    return result
 
 
 # ── 基金申购状态 ─────────────────────────────────────────────────────────────
