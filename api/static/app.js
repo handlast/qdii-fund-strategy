@@ -18,6 +18,64 @@ async function fetchJson(url) {
   } catch { return null; }
 }
 
+let _factorSourceMetaLoaded = false;
+let _factorSourceMeta = null;
+
+function localFactorSourceMeta(factors) {
+  const counts = {};
+  Object.values(factors || {}).forEach(f => {
+    const source = f?.source || 'unknown';
+    counts[source] = (counts[source] || 0) + 1;
+  });
+  return {
+    total: Object.keys(factors || {}).length,
+    sources: Object.entries(counts)
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+function normalizeFactorSourceMeta(data) {
+  if (!data || !Array.isArray(data.sources)) return null;
+  const sources = data.sources.map(s => ({
+    name: String(s.name || s.source || ''),
+    count: Number(s.count),
+  })).filter(s => s.name);
+  if (!sources.length) return null;
+  const total = Number.isFinite(Number(data.total)) ? Number(data.total) :
+    sources.reduce((sum, s) => sum + (Number.isFinite(s.count) ? s.count : 0), 0);
+  return { total, sources };
+}
+
+async function loadFactorSourceMeta(factors) {
+  const fallback = localFactorSourceMeta(factors);
+  if (!_factorSourceMetaLoaded) {
+    _factorSourceMeta = normalizeFactorSourceMeta(await fetchJson(API + '/api/factor_sources'));
+    _factorSourceMetaLoaded = true;
+  }
+  if (!_factorSourceMeta) return fallback;
+  const localNames = new Set(fallback.sources.map(s => s.name));
+  const sources = _factorSourceMeta.sources.filter(s => !localNames.size || localNames.has(s.name));
+  if (!sources.length) return fallback;
+  const total = localNames.size ? sources.reduce((sum, s) => sum + (Number.isFinite(s.count) ? s.count : 0), 0) : _factorSourceMeta.total;
+  return { total, sources };
+}
+
+function fillSourceSelect(sel, meta, allValue, allLabel) {
+  if (!sel) return;
+  sel.innerHTML = '';
+  const all = document.createElement('option');
+  all.value = allValue;
+  all.textContent = Number.isFinite(meta?.total) ? `${allLabel} (${meta.total})` : allLabel;
+  sel.appendChild(all);
+  (meta?.sources || []).forEach(s => {
+    const o = document.createElement('option');
+    o.value = s.name;
+    o.textContent = Number.isFinite(s.count) ? `${s.name} (${s.count})` : s.name;
+    sel.appendChild(o);
+  });
+}
+
 // ── ECharts 实例管理 ────────────────────────────────────────────────────────
 
 /** 所有图表实例，用于全局 resize */
@@ -63,6 +121,7 @@ const _tabLoaders = {
   policy: () => { loadFactorCoverage(); loadPolicyBatch(); loadLlmScores(); loadCorrelation(); loadPolicyRadar(); },
   ga: () => { loadGaResult(); loadGaFactors(); },
   wf: () => { loadWfResult(); },
+  portfolio: () => { loadPortfolioValidation(); },
   unified: () => { document.getElementById('ubt-status').textContent = '配置参数后点击"运行回测"'; },
   dual: () => {},
   daily: () => { loadDailyResult(); },
@@ -174,9 +233,8 @@ async function loadFactors() {
   factorData = await fetchJson(API + '/api/factors');
   if (!factorData) return;
   const factors = factorData.factors || {};
-  const sources = [...new Set(Object.values(factors).map(f => f.source || 'unknown'))].sort();
   const sel = document.getElementById('factorSource');
-  sources.forEach(s => { const o = document.createElement('option'); o.value = s; o.textContent = s; sel.appendChild(o); });
+  fillSourceSelect(sel, await loadFactorSourceMeta(factors), 'all', '全部来源');
   sel.addEventListener('change', renderFactorTable);
   document.getElementById('factorSort').addEventListener('change', renderFactorTable);
   renderFactorTable();
@@ -555,11 +613,10 @@ async function loadBacktestFactors() {
     mean_ic: f.mean_ic, icir: f.icir, ic_status: f.ic_status,
   }));
   // 填充来源下拉
-  const sources = [...new Set(_btFactors.map(f => f.source))].sort();
   const sel = document.getElementById('btFactorSource');
   if (sel) {
-    sel.innerHTML = '<option value="">全部来源</option>' +
-      sources.map(s => `<option value="${s}">${s}</option>`).join('');
+    const factorsByName = Object.fromEntries(_btFactors.map(f => [f.name, f]));
+    fillSourceSelect(sel, await loadFactorSourceMeta(factorsByName), '', '全部来源');
   }
   renderBtFactors();
 }
@@ -3473,8 +3530,7 @@ async function loadIcTestFactors() {
   // 填充来源下拉
   const srcSel = document.getElementById('icTestSourceFilter');
   if (srcSel && srcSel.options.length <= 1) {
-    const sources = [...new Set(Object.values(d.factors).map(f => f.source))].sort();
-    sources.forEach(s => { const o = document.createElement('option'); o.value = s; o.textContent = s; srcSel.appendChild(o); });
+    fillSourceSelect(srcSel, await loadFactorSourceMeta(d.factors), 'all', '全部来源');
   }
   const counts = d.status_counts || {};
   const cntEl = document.getElementById('icTestStatusCounts');
@@ -3852,6 +3908,122 @@ async function clearCache() {
     const d = await r.json();
     if (d.ok) { document.getElementById('cacheStatus').textContent = '缓存已清空'; }
   } catch { document.getElementById('cacheStatus').textContent = '请求失败'; }
+}
+
+// ── 组合验证 / 交易流水（只读研究展示） ─────────────────────────────────────
+
+function numValue(v) {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function tradeActionClass(action) {
+  const s = String(action || '').toLowerCase();
+  if (s.includes('buy') || s.includes('买')) return 'pos';
+  if (s.includes('sell') || s.includes('卖')) return 'neg';
+  return '';
+}
+
+async function loadPortfolioValidation() {
+  const status = document.getElementById('portfolioValidationStatus');
+  if (status) status.textContent = '加载中...';
+  const [tradesData, navData] = await Promise.all([
+    fetchJson(API + '/api/trades'),
+    fetchJson(API + '/api/portfolio_nav'),
+  ]);
+  if (!tradesData && !navData) {
+    if (status) status.textContent = '接口请求失败';
+    drawPortfolioTrades([]);
+    drawPortfolioNav([]);
+    drawPortfolioKpi([], []);
+    return;
+  }
+  const trades = tradesData?.items || [];
+  const navRows = navData?.data || [];
+  if (status) status.textContent = `交易 ${tradesData?.count ?? trades.length} 笔 / 净值 ${navData?.count ?? navRows.length} 日`;
+  drawPortfolioKpi(trades, navRows);
+  drawPortfolioNav(navRows);
+  drawPortfolioTrades(trades);
+}
+
+function drawPortfolioKpi(trades, rows) {
+  const el = document.getElementById('portfolioKpi');
+  if (!el) return;
+  const series = (rows || []).map(r => ({
+    date: r.date || r.trade_date || '',
+    value: numValue(r.portfolio_value ?? r.nav ?? r.value),
+  })).filter(r => r.date && r.value != null);
+  const last = series[series.length - 1];
+  const base = series[0]?.value;
+  const latestNorm = last && base ? last.value / base : null;
+  el.innerHTML = [
+    { label: '净值日数', value: series.length },
+    { label: '交易笔数', value: trades.length },
+    { label: '最新日期', value: last?.date || '-' },
+    { label: '最新归一化', value: latestNorm == null ? '-' : fmt(latestNorm, 4) },
+    { label: '验证口径', value: 'research-only' },
+  ].map(k => `<div class="kpi-item"><div class="label">${k.label}</div><div class="value">${k.value}</div></div>`).join('');
+}
+
+function drawPortfolioNav(rows) {
+  const points = (rows || []).map(r => ({
+    date: r.date || r.trade_date || '',
+    value: numValue(r.portfolio_value ?? r.nav ?? r.value),
+  })).filter(r => r.date && r.value != null);
+  if (!points.length) {
+    updateChart('chartPortfolioNav', {
+      title: { text: '无组合净值数据', left: 'center', top: 'middle', textStyle: { color: '#8b949e', fontSize: 14 } },
+    });
+    return;
+  }
+  const dates = points.map(p => p.date);
+  const values = points.map(p => p.value);
+  const base = values[0] || 1;
+  const normalized = values.map(v => v / base);
+  const ds = downsample(dates, normalized, 500);
+  updateChart('chartPortfolioNav', {
+    title: { text: '只读验证: unit_nav_unadjusted_research_only', textStyle: { color: '#8b949e', fontSize: 12 }, left: 60, top: 0 },
+    tooltip: { trigger: 'axis', formatter: ps => ps.map(p => `${p.name}: ${p.value}`).join('<br/>') },
+    legend: { data: ['组合净值(归一化, research-only)'], textStyle: { color: '#8b949e' }, top: 18 },
+    xAxis: { type: 'category', data: ds.dates, axisLabel: { color: '#8b949e', fontSize: 10 } },
+    yAxis: { type: 'value', name: '归一化', axisLabel: { color: '#8b949e' }, scale: true },
+    series: [{
+      name: '组合净值(归一化, research-only)',
+      type: 'line',
+      showSymbol: false,
+      lineStyle: { width: 2, color: '#58a6ff' },
+      areaStyle: { color: 'rgba(88,166,255,0.08)' },
+      data: ds.values.map(v => +v.toFixed(4)),
+    }],
+    grid: { left: 60, right: 20, top: 52, bottom: 30 },
+    dataZoom: [DZ_INSIDE],
+  });
+}
+
+function drawPortfolioTrades(trades) {
+  const tbody = document.querySelector('#portfolioTrades tbody');
+  if (!tbody) return;
+  const count = document.getElementById('portfolioTradeCount');
+  if (count) count.textContent = `(${trades.length} 笔)`;
+  if (!trades.length) {
+    tbody.innerHTML = '<tr><td colspan="9" style="color:var(--text2)">无交易流水</td></tr>';
+    return;
+  }
+  tbody.innerHTML = trades.map(t => {
+    const action = t.action || '-';
+    return `<tr>
+      <td>${htmlEscape(t.date || '-')}</td>
+      <td>${htmlEscape(t.code || '-')}</td>
+      <td>${htmlEscape(t.fund_name || '')}</td>
+      <td class="${tradeActionClass(action)}">${htmlEscape(action)}</td>
+      <td>${fmt(t.amount, 2)}</td>
+      <td>${fmt(t.shares, 4)}</td>
+      <td>${fmt(t.nav, 4)}</td>
+      <td>${fmt(t.cost, 2)}</td>
+      <td style="font-size:11px;color:var(--text2)">${htmlEscape(t.reason || '')}</td>
+    </tr>`;
+  }).join('');
 }
 
 // ── 策略对比 ────────────────────────────────────────────────────────────────

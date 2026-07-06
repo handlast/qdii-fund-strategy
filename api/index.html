@@ -113,6 +113,7 @@
     <div class="tab" data-tab="factors">因子库</div>
     <div class="tab" data-tab="nav">NAV 曲线</div>
     <div class="tab" data-tab="backtest">回测</div>
+    <div class="tab" data-tab="portfolio">组合验证</div>
     <div class="tab" data-tab="policy">政策因子</div>
     <div class="tab" data-tab="ga">GA 因子挖掘</div>
     <div class="tab" data-tab="wf">Walk-Forward</div>
@@ -226,6 +227,23 @@
     <div class="card"><h3>交易记录 <span id="btTradeCount" style="color:var(--text2)"></span></h3>
       <div style="max-height:400px;overflow:auto"><table id="btTrades"><thead><tr>
         <th>日期</th><th>操作</th><th>金额</th><th>NAV</th><th>原因</th>
+      </tr></thead><tbody></tbody></table></div>
+    </div>
+  </div>
+
+  <!-- 组合验证 / 交易流水 -->
+  <div class="section" id="sec-portfolio">
+    <div class="card" style="margin-bottom:16px">
+      <h3>组合验证 / 交易流水 <span class="status-badge status-pending">只读验证</span> <span class="status-badge status-pending">research-only</span> <span id="portfolioValidationStatus" style="color:var(--text2);font-size:12px;margin-left:8px"></span></h3>
+      <div style="font-size:12px;color:var(--text2);line-height:1.7">
+        当前展示只读取 <code>/api/trades</code> 与 <code>/api/portfolio_nav</code>，最多证明 <code>unit_nav_unadjusted_research_only</code> 管线可读；不是生产收益证明，不影响 <code>buy_amount</code>。
+      </div>
+    </div>
+    <div class="kpi" id="portfolioKpi"></div>
+    <div class="card" style="margin-bottom:16px"><h3>组合净值曲线 <span class="status-badge status-pending">unit_nav_unadjusted_research_only</span></h3><div class="chart-lg" id="chartPortfolioNav"></div></div>
+    <div class="card"><h3>交易流水 <span id="portfolioTradeCount" style="color:var(--text2)"></span></h3>
+      <div style="max-height:420px;overflow:auto"><table id="portfolioTrades"><thead><tr>
+        <th>日期</th><th>代码</th><th>名称</th><th>操作</th><th>金额</th><th>份额</th><th>NAV</th><th>成本</th><th>原因</th>
       </tr></thead><tbody></tbody></table></div>
     </div>
   </div>

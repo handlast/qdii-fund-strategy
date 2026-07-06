@@ -111,6 +111,14 @@ Confirmed commits:
 - All optimization and factor mining remain research-only and must not enter `buy_amount`, shadow mode, or production.
 - Next priority should be `acc_nav` data access/backfill, then settlement/confirmation lag, then portfolio-level baseline validation.
 
+### Acc NAV Small Batch Backfill Boundary
+
+- `scripts\backfill_acc_nav.py` is the controlled small-batch accumulated-NAV entry. It defaults to dry-run and writes only when `--write` is explicitly supplied.
+- The initial allowed fund codes are fixed to `012922`, `021842`, and `017641`; this is not a full 1979/1982-file backfill entry.
+- Write target is limited to `data\historical\nav\{code}.csv`; it does not synchronize `data\raw\fund\nav` and must not write `results\**`.
+- The entry reuses `core.data_fetcher.fetch_fund_nav_from_akshare()` and requires `date`, `nav`, `unit_nav`, complete positive `acc_nav`, unique ascending dates, `nav == unit_nav`, and fetched row count not below any existing file.
+- It must not create `adjusted_nav`, generate `daily_return`, or synthesize `acc_nav` from `unit_nav` without the fetcher marking the cumulative NAV source.
+
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
@@ -123,9 +131,10 @@ Confirmed commits:
 
 - `api/server.py` is the FastAPI backend for `api/static/app.js`. `tools/dashboard.py` is a separate zero-dependency dashboard with its own embedded frontend and should not be mixed into the FastAPI exposure audit unless explicitly merging dashboards.
 - The FastAPI frontend already calls the main overview, NAV, daily signal, daily fetch, TFR, A-share state, policy batch, IC test, cache build, GP register, and backtest routes.
-- Backend routes present but not directly exposed in `api/static/app.js` include several diagnostic or legacy endpoints: `/api/factor_sources`, `/api/ga_ic_test`, legacy `/api/ic_test`, `/api/factor_cache/factors`, `/api/cache/status`, `/api/factor_cache/uncached`, and `/api/factor_cache/build_missing`.
+- Backend routes present but not directly exposed in `api/static/app.js` include several diagnostic or legacy endpoints: `/api/ga_ic_test`, legacy `/api/ic_test`, `/api/factor_cache/factors`, `/api/cache/status`, `/api/factor_cache/uncached`, and `/api/factor_cache/build_missing`.
+- `/api/factor_sources` is front-end consumed only for factor source dropdown counts, with local fallback from `/api/factors` or `/api/ic/factors`; it must not change GA, IC, or factor calculation logic.
 - Advanced IC evaluation POST routes `/api/ic/multi_period`, `/api/ic/quantile`, `/api/ic/group`, and `/api/ic/full_eval` exist, but the current frontend primarily uses the WebSocket `factor_eval` task plus `/api/ic/eval_results`; these direct REST routes are not exposed as standalone controls.
-- Portfolio/trading read endpoints `/api/trades` and `/api/portfolio_nav` exist in FastAPI, but `api/static/app.js` does not currently present them; they are candidates for a read-only portfolio validation panel once portfolio-level baseline assumptions are stable.
+- Portfolio/trading read endpoints `/api/trades` and `/api/portfolio_nav` are exposed only in the read-only "组合验证 / 交易流水" frontend panel. The panel is research-only, can at most show `unit_nav_unadjusted_research_only`, is not production return evidence, and must not affect `buy_amount`, shadow mode, or production trading.
 - Policy component endpoints `/api/policy/sector_trend`, `/api/policy/heatmap`, `/api/policy/report_sentiment`, and `/api/policy/events` are mostly superseded in the current frontend by `/api/policy/batch`; expose them only if a separate debug or drilldown panel is needed.
 - Generic task REST routes `/api/tasks`, `/api/task/{task_id}`, and `/api/task/start/{task_name}` exist, while the frontend mostly uses `/ws/task` plus task-specific starters. A future task-center panel could expose them read-only first.
 - Do not expose research, GA/GP, IC, or task-start endpoints as production recommendations. Any new frontend exposure must label research-only routes clearly and must not affect `buy_amount`, shadow mode, or production trading.
