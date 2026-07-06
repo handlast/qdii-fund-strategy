@@ -1,0 +1,61 @@
+# Daily Signal Math Contract
+
+Last updated: 2026-07-06
+
+This document is the authoritative contract for daily signal math definitions and boundaries.
+
+## Layered Architecture Contract
+
+The daily strategy path is separated into five layers:
+
+- `factor input`: deterministic inputs used by the model, such as NAV-derived features and legacy daily factors. Factor inputs are not orders, not buy/sell advice, and not position sizing decisions.
+- `signal`: the model score layer. `compute_score()` produces the daily `score` from eligible factor inputs. Daily DCA score polarity is high score = buy more, low score = buy less or pause.
+- `sizing`: the amount-conversion layer. The lagged daily execution score is converted into daily amount fields such as `dynamic_model_amount`, `pause_dynamic_amount`, `primary_buy_amount`, and final `buy_amount`.
+- `execution`: the trade-day layer. It uses the lagged `execution_score`, known execution-day constraints, and available order context to produce an executable daily DCA amount.
+- `risk overlay`: constraints or guards that may cap, pause, or otherwise restrict execution. Risk overlays must not silently reverse score polarity or make research-only sidecars affect production sizing.
+
+## Daily DCA Score Definitions
+
+- `score`: daily DCA model score. Higher `score` means buy more; lower `score` means buy less or pause.
+- `execution_score`: lagged daily DCA execution score used on the execution day. Higher `execution_score` means buy more. It preserves the daily DCA polarity after signal-to-execution lagging.
+- `dynamic_model_amount`: model-derived daily amount produced from the daily DCA sizing path before later pause, primary-buy, and final-order constraints are applied.
+- `pause_dynamic_amount`: daily amount after pause logic has been applied to the dynamic model amount.
+- `primary_buy_amount`: primary daily buy amount selected for the fund/order path before final presentation or order-output constraints.
+- `buy_amount`: final daily DCA buy amount exposed by the daily strategy output. It is the production-facing amount field and must only be affected by approved daily strategy inputs, sizing, execution, and risk overlay rules.
+
+## T-Trading Score Definitions
+
+`generate_t_signal` currently uses the opposite trading polarity from daily DCA:
+
+- Low T score means buy or add.
+- High T score means sell or reduce.
+
+This conflicts with the daily `execution_score` polarity, where high score means buy more. Therefore daily `execution_score` must not be passed directly into T-trading logic. Any T integration must use separately named T scores and explicitly documented polarity.
+
+## `resonance_score`
+
+- `resonance_score` is a legacy factor input.
+- It comes from `daily_factors.resonance_score`.
+- It may enter `compute_score()`.
+- It may affect the path `score -> execution_score -> buy_amount`.
+- When missing in the daily strategy path, it is neutralized to `50`.
+- It is not a new TFR observation layer.
+
+## Research-Only And Sidecar Boundaries
+
+The following are research-only or sidecar context unless a future explicit approval changes the contract:
+
+- TFR must not affect `buy_amount`.
+- A-share market state must not affect `buy_amount`.
+- GP/GA results must not affect `buy_amount`.
+- TFR, A-share market state, and GP/GA must not enter `daily_strategy`, shadow mode, or production trading before approval.
+
+## T-Trading Integration Preconditions
+
+Before any T-trading integration touches daily strategy wiring, all of the following must be true:
+
+- Naming isolation is explicit: use names such as `dca_execution_score` for daily DCA and `t_heat_score` or `t_entry_score` for T-trading.
+- Score polarity is explicit for every T score and every DCA score.
+- Signal day, execution day, and NAV visibility are explicitly documented.
+- T-trading has independent sizing, execution, and risk overlay definitions.
+- Research-only backtests and tests pass before any integration into daily strategy, shadow mode, or production trading.

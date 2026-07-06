@@ -19,6 +19,14 @@ Confirmed commits:
 - `5cdbada Guard stale optional market data merges`
 - `c0bc241 Add fund signal argument baseline`
 
+## Daily Signal Math Contract
+
+- `docs\daily_signal_math_contract.md` is the authoritative contract for daily signal math definitions.
+- Daily DCA uses high score = buy more; T-trading uses low score = buy/add and high score = sell/reduce.
+- Do not directly reuse daily `execution_score` as a T-trading input.
+- `resonance_score` is a legacy factor input and may affect `buy_amount` through `score -> execution_score -> buy_amount`.
+- TFR, A-share market state, and GP/GA currently do not affect `buy_amount`.
+
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
