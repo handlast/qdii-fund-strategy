@@ -56,7 +56,7 @@ Confirmed commits:
 - After the T-trading cost/constraint foundation, the next priority remains backtest framework integrity. Do not start factor mining, parameter optimization, shadow mode, or production wiring until the remaining High findings are addressed or explicitly accepted as research-only limitations.
 - Remaining high-priority repair areas are NAV return integrity, real fund purchase/redeem restrictions, share confirmation and settlement lag, complete fund fee tables, locked baselines, and portfolio-level validation.
 - Existing T research outputs after `ac84257` are execution-timing realistic, but they are still not full real-world executable results. Lot-level short-redemption fees, redeem suspension, purchase suspension, and minimum redeem constraints only apply when explicitly supplied to the research backtest; purchase limits, QDII quota limits, settlement lag, full fee schedules, and NAV return integrity remain open.
-- DCA historical backtests remain model-amount backtests unless historical purchase status, minimum purchase, and daily limit constraints are explicitly applied. Until then, summaries should be interpreted as `model_only_without_historical_purchase_constraints`.
+- DCA historical backtests can apply historical purchase status, minimum purchase, daily limit, and cash budget when `purchase_constraints` is explicitly supplied. Default `purchase_constraints=None` preserves old model-amount behavior.
 - NAV return integrity remains an open audit item. The data layer should record NAV type metadata, distinguish unit NAV from accumulated or adjusted NAV where available, and avoid treating dividend-driven unit NAV drops as strategy loss without an explicit choice.
 - Any future DCA-to-T diagnostics, grid, or scale-sanity output must state the active execution assumptions: next-NAV execution, cost bps, redeem cost bps, whether short-redemption penalties are modeled, and whether purchase/redeem constraints are active.
 
@@ -77,8 +77,8 @@ Confirmed commits:
 - The T-trading cost/constraint foundation remains research/backtest infrastructure only. It does not approve production, shadow mode, parameter optimization, or real trading wiring.
 - The next priority remains backtest integrity, not production wiring or factor mining.
 - Remaining high-priority integrity work is NAV return integrity, real fund purchase/redeem restrictions, share confirmation and settlement lag, complete fund fee tables, locked baselines, and portfolio-level validation.
-- DCA historical backtests remain `model_only_without_historical_purchase_constraints`.
-- `run_backtest` and `run_strategy` historical amount paths do not apply date-aligned `purchase_status`, `min_purchase_amount`, or `daily_purchase_limit` across historical rows.
+- DCA historical backtests now accept date-aligned `purchase_constraints` in `run_strategy` and `run_backtest`; default `purchase_constraints=None` preserves old unconstrained behavior.
+- Historical constraints apply `purchase_status`, `daily_purchase_limit`, cash budget, and `min_purchase_amount` in that order after the model amount is produced.
 - Latest recommendation output has `cap_latest_amount_by_purchase_limit` and `purchase_execution_status`, but this only covers the latest row and does not make historical backtests constrained.
 - Minimal historical purchase-constraint input should be a `purchase_constraints` DataFrame aligned by `date` and `fund_code`, with `purchase_status`, `min_purchase_amount`, `daily_purchase_limit`, and optional metadata such as `source` and `report_date`.
 - Before parameter optimization, lock NAV basis, signal/execution timing, fees, trading constraints, cash flows, benchmark, capital scale, and output metrics.
@@ -95,6 +95,18 @@ Confirmed commits:
 - Execution-layer trade shares should continue to use `unit_nav`.
 - Research metrics such as return, drawdown, momentum, IC, and TFR should prefer `adjusted_nav`, then `acc_nav`, and only fall back to `unit_nav` with a `unit_nav_unadjusted` marker.
 - Until fixed, historical backtests and research outputs are `unit_nav_unadjusted_research_only`, especially for dividend-paying funds where returns, drawdowns, IC, TFR, and DCA/T conclusions can be distorted.
+
+### NAV And DCA Constraint Foundations
+
+- NAV integrity minimum foundation is complete: unified validation, `NavSelection`, return-basis selection, and `unit_nav_unadjusted` fallback marking.
+- Current raw NAV is still mostly `unit_nav`; `adjusted_nav` and `acc_nav` are not backfilled, so many historical studies still fall back to `unit_nav_unadjusted`.
+- DCA historical `purchase_constraints` is wired into `run_strategy` and `run_backtest`; default `purchase_constraints=None` keeps old behavior.
+- Historical constraint order is fixed: `model_amount -> purchase_status -> daily_purchase_limit -> cash_budget -> min_purchase_amount`.
+- Latest-only `purchase_execution_status` still serves only the latest recommendation and does not represent historical backtests.
+- `fee_schedule` read-only design is complete but not implemented; next step can add a `fee_schedule` DataFrame with fallback to existing scalar fees.
+- Portfolio validation read-only design is complete; portfolio-level validation should wait until NAV basis and DCA constraints are stable.
+- This is still not production-ready: `adjusted_nav` and `acc_nav` data, full fee tables, confirmed shares and settlement delay, QDII quota, and portfolio-level baseline validation are not complete.
+- All optimization and factor mining remain research-only and must not enter `buy_amount`, shadow mode, or production.
 
 ## GitHub Sync State
 
