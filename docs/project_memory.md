@@ -54,8 +54,8 @@ Confirmed commits:
 ## Backtest Integrity Follow-Up Priorities
 
 - After the T-trading cost/constraint foundation, the next priority remains backtest framework integrity. Do not start factor mining, parameter optimization, shadow mode, or production wiring until the remaining High findings are addressed or explicitly accepted as research-only limitations.
-- Remaining high-priority repair areas are NAV return integrity, real fund purchase/redeem restrictions, share confirmation and settlement lag, complete fund fee tables, locked baselines, and portfolio-level validation.
-- Existing T research outputs after `ac84257` are execution-timing realistic, but they are still not full real-world executable results. Lot-level short-redemption fees, redeem suspension, purchase suspension, and minimum redeem constraints only apply when explicitly supplied to the research backtest; purchase limits, QDII quota limits, settlement lag, full fee schedules, and NAV return integrity remain open.
+- Remaining high-priority repair areas are adjusted/accumulated NAV data coverage, real fund constraint coverage, share confirmation and settlement lag, locked baselines, and portfolio-level validation.
+- Existing T research outputs after `ac84257` are execution-timing realistic, but they are still not full real-world executable results. Lot-level short-redemption fees, redeem suspension, purchase suspension, minimum redeem constraints, and `fee_schedule` only apply when explicitly supplied to the research backtest; QDII quota limits, settlement lag, confirmation lag, complete real fee-table coverage, and NAV return integrity remain open.
 - DCA historical backtests can apply historical purchase status, minimum purchase, daily limit, and cash budget when `purchase_constraints` is explicitly supplied. Default `purchase_constraints=None` preserves old model-amount behavior.
 - NAV return integrity remains an open audit item. The data layer should record NAV type metadata, distinguish unit NAV from accumulated or adjusted NAV where available, and avoid treating dividend-driven unit NAV drops as strategy loss without an explicit choice.
 - Any future DCA-to-T diagnostics, grid, or scale-sanity output must state the active execution assumptions: next-NAV execution, cost bps, redeem cost bps, whether short-redemption penalties are modeled, and whether purchase/redeem constraints are active.
@@ -68,15 +68,17 @@ Confirmed commits:
 - `run_t_trading` can take per-fund redeem suspension dates. A sell signal on a suspended execution date is skipped, the pending signal is removed, and diagnostics record `reason=redeem_suspended`.
 - `run_t_trading` can take per-fund purchase suspension dates through `purchase_suspensions` or `buy_suspensions`. A buy signal on a suspended execution date is skipped, the pending signal is removed, diagnostics record `reason=purchase_suspended`, and sell signals are not blocked by purchase suspension.
 - `run_t_trading` supports `min_redeem_amount` and `min_redeem_shares`. If the execution-day sell amount or sell shares are below the configured threshold, the sell is skipped and diagnostics record `below_min_redeem_amount` or `below_min_redeem_shares`.
-- T `DayResult.diagnostics["assumptions"]` records `next_nav_execution`, `cost_bps`, `redeem_cost_bps`, short-redemption settings, whether redeem constraints are enabled, whether purchase restrictions are enabled, and whether minimum redeem constraints are enabled.
-- These purchase and minimum-redeem rules are research/backtest execution constraints only. This is still a minimal research backtest foundation; it does not yet model purchase limits, QDII quota limits, confirmed share settlement lag, full fund-specific fee schedules, NAV adjustment/dividend choices, and it does not approve production, shadow mode, parameter optimization, or real trading wiring.
+- `run_t_trading` supports optional `fee_schedule` for subscribe/redeem fees: rows match fund, side, execution date, gross subscribe amount or FIFO lot holding days; amount/holding-day tiers and effective dates are half-open; `fixed_fee` is supported; no-match rows fall back to scalar fees.
+- T `DayResult.diagnostics["assumptions"]` records `next_nav_execution`, `cost_bps`, `redeem_cost_bps`, short-redemption settings, whether `fee_schedule` is enabled, whether redeem constraints are enabled, whether purchase restrictions are enabled, and whether minimum redeem constraints are enabled.
+- Current T-side foundation includes signal/execution date separation, FIFO lots, short-redemption fees, subscribe/redeem suspensions, minimum redeem amount/share checks, `fee_schedule`, and diagnostics assumptions.
+- These purchase, redeem, minimum-redeem, and fee-schedule rules are research/backtest execution constraints only. This is still a minimal research backtest foundation; it does not yet model QDII quota limits, confirmed-share or settlement/confirmation lag, complete real fee-table coverage, adjusted/accumulated NAV backfill, and it does not approve production, shadow mode, parameter optimization, or real trading wiring.
 
 ## Current Research Route After T Constraint Foundation
 
-- As of 2026-07-06, local `master` and `origin/master` have advanced at least through `bd1e636 Add T trading purchase and redeem constraints`; earlier GitHub sync notes that stop at `f94f5e5` are stale.
+- As of 2026-07-06 before this memory update, local `master` has advanced through `16542af Add T trading fee schedule support`; earlier sync notes that stop at `bd1e636` or `f94f5e5` are stale.
 - The T-trading cost/constraint foundation remains research/backtest infrastructure only. It does not approve production, shadow mode, parameter optimization, or real trading wiring.
 - The next priority remains backtest integrity, not production wiring or factor mining.
-- Remaining high-priority integrity work is NAV return integrity, real fund purchase/redeem restrictions, share confirmation and settlement lag, complete fund fee tables, locked baselines, and portfolio-level validation.
+- Remaining high-priority integrity work is adjusted/accumulated NAV data coverage, real fund constraint coverage, share confirmation and settlement lag, locked baselines, and portfolio-level validation.
 - DCA historical backtests now accept date-aligned `purchase_constraints` in `run_strategy` and `run_backtest`; default `purchase_constraints=None` preserves old unconstrained behavior.
 - Historical constraints apply `purchase_status`, `daily_purchase_limit`, cash budget, and `min_purchase_amount` in that order after the model amount is produced.
 - Latest recommendation output has `cap_latest_amount_by_purchase_limit` and `purchase_execution_status`, but this only covers the latest row and does not make historical backtests constrained.
@@ -84,7 +86,7 @@ Confirmed commits:
 - Before parameter optimization, lock NAV basis, signal/execution timing, fees, trading constraints, cash flows, benchmark, capital scale, and output metrics.
 - Future optimization must use walk-forward, holdout, rolling-window, and sensitivity-grid checks, preferring stable parameter regions over a single best historical point.
 - DCA optimization should focus on amount mapping; T optimization may only study research-only add/reduce triggers; fund-selection optimization may only study pool eligibility and candidate weights.
-- All optimization conclusions default to research-only and must not enter `buy_amount`, shadow mode, or production.
+- All optimization conclusions default to research-only and must not enter `buy_amount`, shadow mode, or production. No parameter optimization, factor mining, shadow mode, or production wiring is allowed from the current foundation.
 
 ### NAV Basis Integrity
 
@@ -98,21 +100,22 @@ Confirmed commits:
 
 ### NAV And DCA Constraint Foundations
 
-- NAV integrity minimum foundation is complete: unified validation, `NavSelection`, return-basis selection, and `unit_nav_unadjusted` fallback marking.
-- Current raw NAV is still mostly `unit_nav`; `adjusted_nav` and `acc_nav` are not backfilled, so many historical studies still fall back to `unit_nav_unadjusted`.
-- DCA historical `purchase_constraints` is wired into `run_strategy` and `run_backtest`; default `purchase_constraints=None` keeps old behavior.
+- NAV integrity foundation is partially complete: unified validation, `NavSelection`, return-basis selection, and `unit_nav_unadjusted` fallback marking are in place.
+- Current raw NAV is still mostly `unit_nav`; `adjusted_nav` and `acc_nav` data access/backfill are not complete, so many historical studies still fall back to `unit_nav_unadjusted`.
+- DCA historical `purchase_constraints` has basic wiring in `run_strategy` and `run_backtest`; default `purchase_constraints=None` keeps old behavior.
 - Historical constraint order is fixed: `model_amount -> purchase_status -> daily_purchase_limit -> cash_budget -> min_purchase_amount`.
 - Latest-only `purchase_execution_status` still serves only the latest recommendation and does not represent historical backtests.
-- `fee_schedule` read-only design is complete but not implemented; next step can add a `fee_schedule` DataFrame with fallback to existing scalar fees.
-- Portfolio validation read-only design is complete; portfolio-level validation should wait until NAV basis and DCA constraints are stable.
-- This is still not production-ready: `adjusted_nav` and `acc_nav` data, full fee tables, confirmed shares and settlement delay, QDII quota, and portfolio-level baseline validation are not complete.
+- `fee_schedule` minimum implementation is complete for T backtests: subscribe/redeem schedule rows, half-open tiers, effective dates, `fixed_fee`, and fallback to scalar fees.
+- Portfolio validation read-only design is complete. Current validation can at most prove the `unit_nav_unadjusted_research_only` pipeline; credible portfolio-return validation must wait until NAV basis, fee handling, and constraints are more stable.
+- This is still not production-ready: `adjusted_nav` and `acc_nav` data, full real fee-table coverage, confirmed shares and settlement/confirmation delay, QDII quota, and portfolio-level baseline validation are not complete.
 - All optimization and factor mining remain research-only and must not enter `buy_amount`, shadow mode, or production.
+- Next priority should be `acc_nav` data access/backfill, then settlement/confirmation lag, then portfolio-level baseline validation.
 
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
-- As of 2026-07-06 before the NAV/integrity documentation update, local `master` was pushed successfully to `origin/master` through commit `bd1e636 Add T trading purchase and redeem constraints`.
-- Earlier sync notes that stopped at `f94f5e5 Document TFR research boundaries` are stale.
+- As of 2026-07-06 before this memory update, local `master` includes `16542af Add T trading fee schedule support`; the next push should advance `origin/master` through that fee-schedule commit and this memory-only follow-up.
+- Earlier sync notes that stopped at `bd1e636 Add T trading purchase and redeem constraints` or `f94f5e5 Document TFR research boundaries` are stale.
 - GitHub authentication was completed with `gh auth login` as user `handlast`.
 - The broader working tree still contains many pre-existing dirty and untracked files; future commits must stay narrow and must not use `git add -A`.
 
