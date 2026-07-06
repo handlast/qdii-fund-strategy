@@ -75,7 +75,7 @@ Confirmed commits:
 
 ## Current Research Route After T Constraint Foundation
 
-- As of 2026-07-06, local `master` and `origin/master` are aligned through `7dcb2e9 Document fee schedule and validation route`; earlier sync notes that stop at `16542af`, `bd1e636`, or `f94f5e5` are stale.
+- As of 2026-07-06, local `master` and `origin/master` are aligned through `3611fae Backfill accumulated NAV for pilot funds`; earlier sync notes that stop at `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
 - The T-trading cost/constraint foundation remains research/backtest infrastructure only. It does not approve production, shadow mode, parameter optimization, or real trading wiring.
 - The next priority remains backtest integrity, not production wiring or factor mining.
 - Remaining high-priority integrity work is adjusted/accumulated NAV data coverage, real fund constraint coverage, share confirmation and settlement lag, locked baselines, and portfolio-level validation.
@@ -92,7 +92,8 @@ Confirmed commits:
 
 - Current main data flow treats `nav` as unit NAV, not accumulated NAV or confirmed adjusted NAV.
 - `fetch_fund_nav_from_akshare` uses AkShare `indicator="单位净值走势"` and renames `单位净值` to `nav`.
-- Local raw files `data/raw/fund/nav/012922.csv` and `data/raw/fund/nav/021842.csv` currently contain `date`, `nav`, and `daily_return`; they do not contain `nav_type`, `acc_nav`, or `adjusted_nav`.
+- `data/raw/fund/nav` is the local raw/legacy unit-NAV layer; current Git tracked file count there is 0. Legacy local files may contain `date`, `nav`, and `daily_return`, but they do not provide confirmed `nav_type`, `acc_nav`, or `adjusted_nav` coverage.
+- The only tracked accumulated-NAV samples are the force-add pilot files under `data/historical/nav`: `012922.csv`, `017641.csv`, and `021842.csv`. They contain `date`, `nav`, `unit_nav`, `daily_return_pct`, and `acc_nav`; they do not contain `adjusted_nav`, and `nav == unit_nav`.
 - `docs/raw_data_dictionary.md` must not describe fund `nav` as adjusted unless the source and transform are confirmed. Current code should be documented as unit NAV / unconfirmed adjusted basis.
 - Execution-layer trade shares should continue to use `unit_nav`.
 - Research metrics such as return, drawdown, momentum, IC, and TFR should prefer `adjusted_nav`, then `acc_nav`, and only fall back to `unit_nav` with a `unit_nav_unadjusted` marker.
@@ -101,13 +102,13 @@ Confirmed commits:
 ### NAV And DCA Constraint Foundations
 
 - NAV integrity foundation is partially complete: unified validation, `NavSelection`, return-basis selection, and `unit_nav_unadjusted` fallback marking are in place.
-- Current raw NAV is still mostly `unit_nav`; `adjusted_nav` and `acc_nav` data access/backfill are not complete, so many historical studies still fall back to `unit_nav_unadjusted`.
+- Current raw NAV is still mostly `unit_nav`; `adjusted_nav` is not provided, and `acc_nav` coverage is limited to the three tracked pilot samples, so many historical studies still fall back to `unit_nav_unadjusted`.
 - DCA historical `purchase_constraints` has basic wiring in `run_strategy` and `run_backtest`; default `purchase_constraints=None` keeps old behavior.
 - Historical constraint order is fixed: `model_amount -> purchase_status -> daily_purchase_limit -> cash_budget -> min_purchase_amount`.
 - Latest-only `purchase_execution_status` still serves only the latest recommendation and does not represent historical backtests.
 - `fee_schedule` minimum implementation is complete for T backtests: subscribe/redeem schedule rows, half-open tiers, effective dates, `fixed_fee`, and fallback to scalar fees.
 - Portfolio validation read-only design is complete. Current validation can at most prove the `unit_nav_unadjusted_research_only` pipeline; credible portfolio-return validation must wait until NAV basis, fee handling, and constraints are more stable.
-- This is still not production-ready: `adjusted_nav` and `acc_nav` data, full real fee-table coverage, confirmed shares and settlement/confirmation delay, QDII quota, and portfolio-level baseline validation are not complete.
+- This is still not production-ready: `adjusted_nav`, full `acc_nav` coverage, full real fee-table coverage, confirmed shares and settlement/confirmation delay, QDII quota, and portfolio-level baseline validation are not complete.
 - All optimization and factor mining remain research-only and must not enter `buy_amount`, shadow mode, or production.
 - Next priority should be `acc_nav` data access/backfill, then settlement/confirmation lag, then portfolio-level baseline validation.
 
@@ -119,11 +120,21 @@ Confirmed commits:
 - The entry reuses `core.data_fetcher.fetch_fund_nav_from_akshare()` and requires `date`, `nav`, `unit_nav`, complete positive `acc_nav`, unique ascending dates, `nav == unit_nav`, and fetched row count not below any existing file.
 - It must not create `adjusted_nav`, generate `daily_return`, or synthesize `acc_nav` from `unit_nav` without the fetcher marking the cumulative NAV source.
 
+### Acc NAV Pilot Version Strategy
+
+- The three accumulated-NAV pilot CSVs were force-add tracked despite the broader `data/historical/` ignore rule: `data/historical/nav/012922.csv`, `data/historical/nav/017641.csv`, and `data/historical/nav/021842.csv`.
+- Pilot verification passed for all three files: `012922` has 1045 rows, `021842` has 469 rows, and `017641` has 769 rows; each has latest date 2026-07-03 and complete positive `acc_nav`.
+- Pilot columns are `date`, `nav`, `unit_nav`, `daily_return_pct`, and `acc_nav`; there is no `adjusted_nav`, and `nav == unit_nav`.
+- `data/historical/nav` remains ignored as a whole. The pilot files are tracked exceptions used as schema/regression samples, not evidence that full historical NAV has been committed.
+- Default long-term strategy: do not put full `data/historical/nav` into ordinary Git. Keep full NAV data ignored and manage it with manifest/checksum records plus rerunnable scripts.
+- This pilot state is not a full 1979/1982 NAV backfill and is not production return evidence. It only improves limited accumulated-NAV coverage for research validation.
+- The research boundary remains intact: any output that falls back to unit NAV must stay marked `unit_nav_unadjusted_research_only`, and the pilot `acc_nav` samples do not approve production, shadow mode, parameter optimization, or real trading wiring.
+
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
-- As of 2026-07-06, local `master` and `origin/master` are aligned through `7dcb2e9 Document fee schedule and validation route`.
-- Earlier sync notes that stopped at `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
+- As of 2026-07-06, local `master` and `origin/master` are aligned through `3611fae Backfill accumulated NAV for pilot funds`.
+- Earlier sync notes that stopped at `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
 - GitHub authentication was completed with `gh auth login` as user `handlast`.
 - The broader working tree still contains many pre-existing dirty and untracked files; future commits must stay narrow and must not use `git add -A`.
 

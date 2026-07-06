@@ -1,25 +1,27 @@
 # 数据字段注册表
 
-> 自动生成于 2026-07-01，覆盖 `data/raw/` 下全部 15 个数据目录。
+> 自动生成于 2026-07-01，覆盖 `data/raw/` 下全部 15 个数据目录；NAV 段已补充 `data/historical/nav` pilot 样本层说明。
 
 ---
 
-## 1. 基金净值 — `fund/nav/{code}.csv`
+## 1. 基金净值 — `data/raw/fund/nav/{code}.csv` 与 `data/historical/nav/{code}.csv`
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | date | str | 日期，YYYY-MM-DD |
 | nav | float | legacy alias，等于 `unit_nav`；不是累计净值，也不是确认过的复权净值 |
 | unit_nav | float | 单位净值；`fetch_fund_nav_from_akshare()` 的主净值字段 |
-| acc_nav | float | 可选累计净值；仅当 AkShare `累计净值走势` 对返回日期完整正数覆盖时出现 |
+| acc_nav | float | 可选累计净值；仅当 AkShare `累计净值走势` 对返回日期完整正数覆盖时出现，不等同于 `adjusted_nav` |
 | daily_return_pct | float | 可选日增长率（%），来自 AkShare `单位净值走势` 的 `日增长率` |
 | daily_return | float | 历史文件中的日收益率（%），如 1.10 表示 +1.1%；当前未确认复权收益口径 |
 
-- 文件数：1982（每只基金一个文件）
-- 日期范围：2021-07-01 ~ 2026-06-24
-- 编码：UTF-8-BOM
-- 当前已落地的 `fund/nav/{code}.csv` 可能仍只有 `date`、`nav` 和 `daily_return`；新抓取接口输出至少包含 `date`、`nav`、`unit_nav`，并可能包含 `daily_return_pct` 和 `acc_nav`。
+- `data/raw/fund/nav` 是 raw 层目录；当前 Git tracked 文件数为 0。本地 raw 层主要是 legacy unit-nav 文件，旧快照曾统计约 1982 个文件、日期范围 2021-07-01 ~ 2026-06-24，但这不是当前 repo 入库范围。
+- 本地 legacy raw 文件可能仍只有 `date`、`nav` 和 `daily_return`；新抓取接口输出至少包含 `date`、`nav`、`unit_nav`，并可能包含 `daily_return_pct` 和 `acc_nav`。
+- `data/historical/nav` 是历史 NAV 输出/样本层；该目录整体仍被 `data/historical/` ignore，当前 repo 只 force-add tracked 3 个 pilot acc_nav CSV：`012922.csv`、`017641.csv`、`021842.csv`。
+- 3 个 pilot CSV 字段包含 `date`、`nav`、`unit_nav`、`daily_return_pct`、`acc_nav`；复核状态为 `012922` 1045 行、`021842` 469 行、`017641` 769 行，latest_date 均为 2026-07-03，`acc_nav` 完整正数，且 `nav == unit_nav`。
+- 编码：CSV 使用 UTF-8-BOM。
 - 口径约定：`nav` 等同 `unit_nav`，只是旧调用兼容字段；不是累计净值，也不是确认过的复权净值。
+- `acc_nav` 仅表示 AkShare 累计净值走势对相同日期有完整正数覆盖；它不是 `adjusted_nav`，也不能证明全量 `data/historical/nav` 已入库。
 - `adjusted_nav` 当前仍未提供，不能用 `unit_nav` 复制或填 0 伪造。ETF/LOF 场内价格 qfq/hfq 不能混入开放式基金 NAV。
 - 研究收益口径选择规则：收益、回撤、动量、IC、TFR 等指标应优先使用 `adjusted_nav`，其次 `acc_nav`，最后才降级到 `unit_nav`/`nav`。
 - 降级含义：当没有 `acc_nav` 且 return basis 为 `unit_nav_unadjusted` 时，研究收益仍应标记为 `unit_nav_unadjusted_research_only`，`dividend_adjusted=false`，表示分红/除权导致的单位净值跳变可能被误计为策略收益或亏损。
