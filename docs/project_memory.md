@@ -42,6 +42,15 @@ Confirmed commits:
 - DCA-to-T bridge/grid/scale-sanity return outputs produced before the T signal/execution separation fix are pre-fix and not execution-realistic. They need to be rerun before any return, drawdown, turnover, or scale conclusion is cited.
 - This fix scope is limited to research/backtest timing integrity. It does not change `daily_strategy` production `buy_amount`, production daily signals, shadow mode, factor mining, or parameter optimization.
 
+### Post-Fix DCA To T Rerun
+
+- After `ac84257`, T backtests execute signals on the next available NAV date.
+- Post-fix diagnostics for 012922 over 2026-01-01 to 2026-06-30 still show no default entry trigger: buy 0/113, sell 7/113, n_trades=0.
+- Post-fix threshold grid produced trades in 16/16 combinations, n_trades 57-108, total_return 0.00408% to 0.09076%, max_drawdown -0.03592% to -0.00166%.
+- Post-fix scale sanity produced trades in 81/81 combinations, total_return 0.000395% to 12.1299%, max_drawdown down to -2.9433%.
+- The evidence remains research-only. Returns are mainly threshold/exposure/scale effects, not production-ready alpha.
+- Do not enter factor mining, parameter optimization, shadow mode, or production based on this result.
+
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
