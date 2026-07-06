@@ -1,6 +1,6 @@
 # Project Memory
 
-Last updated: 2026-07-05
+Last updated: 2026-07-06
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
@@ -18,6 +18,14 @@ Confirmed commits:
 - `33de7ad Clarify daily fetch signal boundaries`
 - `5cdbada Guard stale optional market data merges`
 - `c0bc241 Add fund signal argument baseline`
+
+## GitHub Sync State
+
+- Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
+- As of 2026-07-05, local `master` was pushed successfully to `origin/master` through commit `f94f5e5 Document TFR research boundaries`.
+- The push advanced GitHub from `a7a6dee` to `f94f5e5`.
+- GitHub authentication was completed with `gh auth login` as user `handlast`.
+- The broader working tree still contains many pre-existing dirty and untracked files; future commits must stay narrow and must not use `git add -A`.
 
 ## Market And Macro Data
 
@@ -129,6 +137,25 @@ Confirmed commits:
   - credit_spread, VIX, and crude_oil_vol are better treated as risk-pressure or reversal explanation variables than direct trading signals.
   - Proxy-heavy or sample-insufficient items must not be traded: sp500_breadth/RSP-SPY proxy breadth, SPY/QQQ/Nasdaq/local ETF/global growth proxies with train/test sign flips, sp500_valuation/CAPE/PE with too little test sample, and 港股科技 tests without a confirmed local HSTECH proxy.
 - Production boundary: until a route passes portfolio-level backtest, research-only shadow observation, and explicit user approval, TFR must not affect `buy_amount`, `daily_strategy`, shadow mode, trading suggestions, or any 012922/021842 order-sizing path.
+
+## TFR Observation History
+
+- TFR observation history is complete as a research-only feature.
+- Confirmed implementation commit:
+  - `7410995 Add TFR observation history API`
+- Backend interfaces:
+  - `GET /api/tfr/daily_observation/history`
+  - `GET /api/tfr/daily_observation?record=1`
+- Snapshot path:
+  - `results\research\tfr_observation_history\YYYY-MM-DD.json`
+- Ordinary `GET /api/tfr/daily_observation` does not write snapshot files.
+- Snapshot files contain only observation status and pending outcome fields.
+- Snapshot files must not contain `buy_amount` or trading actions.
+- Fixed production boundary:
+  - `production_allowed=false`
+  - `is_trading_signal=false`
+  - `affects_buy_amount=false`
+- The feature remains research-only and must not affect `daily_strategy`, `buy_amount`, trading advice, or any 012922/021842 order-sizing path.
 
 ## A-Share Fund Timing Research
 
