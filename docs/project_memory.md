@@ -356,3 +356,4 @@ Confirmed commits:
 - Do not run full data backfills or slow network-heavy jobs by default.
 - Do not clean or delete CSV outputs as part of unrelated research.
 - Do not commit research outputs or code unless the user explicitly asks for a commit and the staged range is reviewed.
+- Pilot NAV manifest/checksum 已建立，仅覆盖 tracked 的 012922/017641/021842 三个 pilot CSV，仍不代表全量 NAV 入库。
