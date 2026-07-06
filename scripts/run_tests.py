@@ -6,6 +6,7 @@
     python scripts/run_tests.py              # 运行全部测试
     python scripts/run_tests.py --fix        # 运行并尝试自主修复
     python scripts/run_tests.py --check-keywords  # 只校验关键词
+    python scripts/run_tests.py --check-nav-manifest  # 只校验 NAV manifest
 """
 
 from __future__ import annotations
@@ -111,12 +112,30 @@ def check_policy_output() -> dict:
     }
 
 
+def check_nav_manifest() -> dict:
+    """校验 pilot NAV manifest。"""
+    result = subprocess.run(
+        ["python", "scripts\\build_nav_manifest.py", "--check"],
+        capture_output=True, text=True, cwd=str(_ROOT),
+        timeout=60,
+    )
+    output = result.stdout + result.stderr
+    return {
+        "timestamp": datetime.now().isoformat(),
+        "check": "nav_manifest",
+        "success": result.returncode == 0,
+        "returncode": result.returncode,
+        "output": output.strip(),
+    }
+
+
 def main() -> None:
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--fix", action="store_true", help="失败时尝试自主修复")
     parser.add_argument("--check-keywords", action="store_true", help="只校验关键词")
     parser.add_argument("--check-policy", action="store_true", help="只校验政策输出")
+    parser.add_argument("--check-nav-manifest", action="store_true", help="只校验 NAV manifest")
     parser.add_argument("--test-path", default="tests/", help="测试路径")
     args = parser.parse_args()
 
@@ -135,6 +154,16 @@ def main() -> None:
         print(f"政策输出校验: {'PASS' if r['success'] else 'FAIL'}")
         for m in r["messages"]:
             print(f"  {m}")
+        if not r["success"]:
+            save_error_log(r)
+            sys.exit(1)
+        return
+
+    if args.check_nav_manifest:
+        r = check_nav_manifest()
+        print(f"NAV manifest校验: {'PASS' if r['success'] else 'FAIL'}")
+        if r["output"]:
+            print(r["output"])
         if not r["success"]:
             save_error_log(r)
             sys.exit(1)

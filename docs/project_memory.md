@@ -1,6 +1,6 @@
 # Project Memory
 
-Last updated: 2026-07-06
+Last updated: 2026-07-07
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
@@ -75,7 +75,7 @@ Confirmed commits:
 
 ## Current Research Route After T Constraint Foundation
 
-- As of 2026-07-06, local `master` and `origin/master` are aligned through `3611fae Backfill accumulated NAV for pilot funds`; earlier sync notes that stop at `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
+- As of 2026-07-07, local `master` and `origin/master` are aligned through `42e9369 Clarify NAV data documentation boundaries`; earlier sync notes that stop at `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
 - The T-trading cost/constraint foundation remains research/backtest infrastructure only. It does not approve production, shadow mode, parameter optimization, or real trading wiring.
 - The next priority remains backtest integrity, not production wiring or factor mining.
 - Remaining high-priority integrity work is adjusted/accumulated NAV data coverage, real fund constraint coverage, share confirmation and settlement lag, locked baselines, and portfolio-level validation.
@@ -127,14 +127,28 @@ Confirmed commits:
 - Pilot columns are `date`, `nav`, `unit_nav`, `daily_return_pct`, and `acc_nav`; there is no `adjusted_nav`, and `nav == unit_nav`.
 - `data/historical/nav` remains ignored as a whole. The pilot files are tracked exceptions used as schema/regression samples, not evidence that full historical NAV has been committed.
 - Default long-term strategy: do not put full `data/historical/nav` into ordinary Git. Keep full NAV data ignored and manage it with manifest/checksum records plus rerunnable scripts.
+- `docs/nav_historical_manifest.csv` and `scripts/build_nav_manifest.py` are the pilot NAV manifest/checksum closure. They cover only the three tracked pilot CSVs and `python scripts\build_nav_manifest.py --check` is the fixed local check for accidental pilot data drift.
+- `scripts\run_tests.py --check-nav-manifest` is the local test-runner entry for the same fixed manifest check. It calls `python scripts\build_nav_manifest.py --check` and does not change the default pytest path or other test commands.
 - This pilot state is not a full 1979/1982 NAV backfill and is not production return evidence. It only improves limited accumulated-NAV coverage for research validation.
 - The research boundary remains intact: any output that falls back to unit NAV must stay marked `unit_nav_unadjusted_research_only`, and the pilot `acc_nav` samples do not approve production, shadow mode, parameter optimization, or real trading wiring.
+
+### Recent Closed Work
+
+- `bffc980 Add accumulated NAV fetch support`: `fetch_fund_nav_from_akshare()` now returns `date`, `nav`, and `unit_nav`; `nav == unit_nav`; `daily_return_pct` is optional; `acc_nav` is included only when AkShare cumulative NAV has complete positive coverage; failures or partial coverage fall back to unit-only without creating `adjusted_nav`.
+- `0930c63 Expose read-only portfolio validation frontend`: the frontend consumes `/api/factor_sources` for source counts with local fallback, and exposes `/api/trades` plus `/api/portfolio_nav` only in a read-only research panel. The panel is not production return evidence and must not affect `buy_amount`, shadow mode, or production trading.
+- `b1bba6b Add guarded accumulated NAV backfill entry`: `scripts\backfill_acc_nav.py` is the explicit dry-run/write-separated pilot backfill entry for `012922`, `021842`, and `017641`; it must not replace the old full raw backfill path or run as a silent full-data job.
+- `3611fae Backfill accumulated NAV for pilot funds`: the three pilot CSVs under `data/historical/nav` were force-add tracked after validation; they remain exceptions inside an otherwise ignored data layer.
+- `4d7de9f Document accumulated NAV data version strategy`: docs record the pilot-versus-full-data boundary, the force-add exception, and the default strategy of manifest/checksum plus rerunnable scripts rather than committing full NAV data.
+- `e9d717a Add pilot NAV manifest checksum`: `docs/nav_historical_manifest.csv` and `scripts/build_nav_manifest.py` establish a rerunnable checksum manifest for the three tracked pilot CSVs; this is the current closure point for NAV pilot data integrity.
+- `42e9369 Clarify NAV data documentation boundaries`: `docs/api_registry.md` and `docs/data_dictionary.md` record the pilot-manifest boundary without implying full historical NAV coverage or production return validation.
+- Current local closure adds `scripts\run_tests.py --check-nav-manifest` as the test-runner entry for `python scripts\build_nav_manifest.py --check`; it is a local checksum guard only and does not affect `buy_amount`, shadow mode, or trading-side logic.
+- These closures do not authorize full NAV ingestion into Git, production trading, shadow mode, parameter optimization, or claims of production-grade portfolio returns.
 
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
-- As of 2026-07-06, local `master` and `origin/master` are aligned through `3611fae Backfill accumulated NAV for pilot funds`.
-- Earlier sync notes that stopped at `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
+- As of 2026-07-07, local `master` and `origin/master` are aligned through `42e9369 Clarify NAV data documentation boundaries`.
+- Earlier sync notes that stopped at `e9d717a Add pilot NAV manifest checksum`, `3611fae Backfill accumulated NAV for pilot funds`, `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
 - GitHub authentication was completed with `gh auth login` as user `handlast`.
 - The broader working tree still contains many pre-existing dirty and untracked files; future commits must stay narrow and must not use `git add -A`.
 
