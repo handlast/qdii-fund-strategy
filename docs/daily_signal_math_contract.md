@@ -52,6 +52,17 @@ The following are research-only or sidecar context unless a future explicit appr
 - GP/GA results must not affect `buy_amount`.
 - TFR, A-share market state, and GP/GA must not enter `daily_strategy`, shadow mode, or production trading before approval.
 
+### Research-Only DCA-To-T Bridge
+
+An offline research bridge may test whether lagged daily DCA execution scores can be transformed into T-trading scores before calling `run_t_trading(..., t_scores=...)`.
+
+- Source name: `dca_execution_score`; this is the already-lagged daily DCA execution score. Its polarity is high score = buy more.
+- Output name: `research_t_score`; this is a research-only T score. Its polarity is low score = buy/add and high score = sell/reduce.
+- Transform rule: `research_t_score = 100 - dca_execution_score`.
+- Timing boundary: the bridge may only consume already-lagged DCA execution scores. It must not compute same-day T scores from current-day NAV, same-day unknown market data, or any other future-information input.
+- Production boundary: `research_t_score` must not be written into production daily outputs, must not affect `buy_amount`, and must not enter `daily_strategy`, shadow mode, production trading, or order sizing without a future explicit approval.
+- Direct wiring ban: `dca_execution_score` must not be passed directly as `t_score`; the explicit transform and separate research naming are required.
+
 ## T-Trading Integration Preconditions
 
 Before any T-trading integration touches daily strategy wiring, all of the following must be true:

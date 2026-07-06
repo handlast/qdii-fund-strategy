@@ -27,6 +27,14 @@ Confirmed commits:
 - `resonance_score` is a legacy factor input and may affect `buy_amount` through `score -> execution_score -> buy_amount`.
 - TFR, A-share market state, and GP/GA currently do not affect `buy_amount`.
 
+## Research-Only DCA To T Bridge
+
+- `scripts\research_dca_t_bridge.py` is research-only.
+- It transforms `dca_execution_score` into `research_t_score = 100 - dca_execution_score`.
+- `research_t_score` may be passed to `run_t_trading(..., t_scores=...)`.
+- It must not affect `daily_strategy`, `buy_amount`, production trading, or shadow mode.
+- Smoke run for 012922 produced no trades; this validates plumbing only, not strategy efficacy.
+
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
