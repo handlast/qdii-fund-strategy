@@ -55,6 +55,11 @@ run_portfolio_daily.bat
 │   └── fx_tracker.py        # 结汇跟踪
 ├── scripts/                 # 调试/探针工具
 ├── docs/                    # 文档
+│   ├── README.md            # 本文件：项目概览
+│   ├── data_dictionary.md   # 内部数据字典（pipeline/factor/DB/positions）
+│   ├── raw_data_dictionary.md # 原始数据字段注册表（data/raw/ 全部接口）
+│   ├── factor_library.md    # 因子库（~25个因子，5个信号类型）
+│   └── daily_strategy_manual.md # 策略手册（每日策略/做T/选基/风控）
 ├── portfolio.py             # 组合汇总入口
 ├── run_*.bat                # 批处理脚本
 ├── data/                    # 缓存数据（gitignore）

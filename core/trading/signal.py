@@ -262,7 +262,7 @@ def generate_t_signal(
     position: Position | None,
     nav: float,
     nav_change_pct: float,
-    execution_score: float,
+    t_score: float,
     date: str,
     code: str,
     portfolio_value: float,
@@ -278,13 +278,13 @@ def generate_t_signal(
 ) -> DailySignal:
     """做T策略信号适配器。
 
-    将系统A的0-100评分驱动策略适配为系统B的DailySignal格式。
+    将做T专用0-100评分驱动策略适配为系统B的DailySignal格式。
 
     Args:
         position: 当前持仓（None 表示空仓）。
         nav: 当日净值。
         nav_change_pct: 当日涨跌幅。
-        execution_score: 执行评分（0~100，越低越该买）。
+        t_score: 做T评分（0~100，越低越该买，越高越该卖）。
         date: 日期。
         code: 基金代码。
         portfolio_value: 组合总资产。
@@ -300,26 +300,26 @@ def generate_t_signal(
     Returns:
         DailySignal。
     """
-    # ponytail: execution_score/100 → factor_score 映射，保持接口统一
+    # ponytail: t_score/100 → factor_score 映射，保持接口统一
     # 注意：做T逻辑里评分越低越该买，而factor_score越高越该买
-    # 所以这里取反：factor_score = 1 - execution_score/100
-    factor_score = max(0.0, min(1.0, 1.0 - execution_score / 100.0))
+    # 所以这里取反：factor_score = 1 - t_score/100
+    factor_score = max(0.0, min(1.0, 1.0 - t_score / 100.0))
 
     is_empty = position is None or position.is_empty
 
     # ── 空仓：评分<35 → 买入 ──
     if is_empty:
-        if execution_score < t_buy_score:
+        if t_score < t_buy_score:
             return DailySignal(
                 code=code, date=date, action="buy",
                 amount=base_buy_amount, sell_pct=0.0,
-                reason=f"T建仓 评分={execution_score:.1f}<{t_buy_score:.0f}",
+                reason=f"T建仓 评分={t_score:.1f}<{t_buy_score:.0f}",
                 factor_score=factor_score, nav_change_pct=nav_change_pct,
             )
         return DailySignal(
             code=code, date=date, action="hold",
             amount=0.0, sell_pct=0.0,
-            reason=f"T空仓等待 评分={execution_score:.1f}>={t_buy_score:.0f}",
+            reason=f"T空仓等待 评分={t_score:.1f}>={t_buy_score:.0f}",
             factor_score=factor_score, nav_change_pct=nav_change_pct,
         )
 
@@ -345,24 +345,24 @@ def generate_t_signal(
         )
 
     # 3. 高分减仓：评分>65 → 卖30%
-    if execution_score > t_sell_score:
+    if t_score > t_sell_score:
         pos_pct = position.market_value / portfolio_value if portfolio_value > 0 else 0
         if position.market_value * sell_pct >= min_sell_amount:
             return DailySignal(
                 code=code, date=date, action="sell",
                 amount=0.0, sell_pct=sell_pct,
-                reason=f"T卖 评分={execution_score:.1f}>{t_sell_score:.0f} 减仓{sell_pct:.0%}",
+                reason=f"T卖 评分={t_score:.1f}>{t_sell_score:.0f} 减仓{sell_pct:.0%}",
                 factor_score=factor_score, nav_change_pct=nav_change_pct,
             )
 
     # 4. 低分加仓：评分<35 → 买10元
-    if execution_score < t_buy_score:
+    if t_score < t_buy_score:
         pos_pct = position.market_value / portfolio_value if portfolio_value > 0 else 0
         if pos_pct < max_position_pct:
             return DailySignal(
                 code=code, date=date, action="buy",
                 amount=base_buy_amount, sell_pct=0.0,
-                reason=f"T买 评分={execution_score:.1f}<{t_buy_score:.0f} 加仓{base_buy_amount:.0f}元",
+                reason=f"T买 评分={t_score:.1f}<{t_buy_score:.0f} 加仓{base_buy_amount:.0f}元",
                 factor_score=factor_score, nav_change_pct=nav_change_pct,
             )
 
@@ -370,6 +370,6 @@ def generate_t_signal(
     return DailySignal(
         code=code, date=date, action="hold",
         amount=0.0, sell_pct=0.0,
-        reason=f"T持有 评分={execution_score:.1f}",
+        reason=f"T持有 评分={t_score:.1f}",
         factor_score=factor_score, nav_change_pct=nav_change_pct,
     )

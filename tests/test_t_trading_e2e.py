@@ -1,0 +1,243 @@
+"""做T模块端到端测试：验证 generate_t_signal → execute_daily 完整链路。"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from core.trading.signal import generate_t_signal, DailySignal
+from core.trading.executor import TradingConfig, execute_daily
+from core.trading.position import Portfolio, Position
+
+
+def make_position(code="TEST", shares=1000, cost=1.0, nav=1.0):
+    """快速构造持仓。"""
+    pos = Position(code=code, name=code, shares=shares, cost_basis=cost, current_nav=nav, max_nav=nav)
+    return pos
+
+
+def test_empty_position_buy():
+    """空仓 + 评分<35 → 买入。"""
+    sig = generate_t_signal(
+        position=None, nav=1.0, nav_change_pct=0.0,
+        t_score=20.0, date="2026-07-01", code="TEST",
+        portfolio_value=100000.0,
+    )
+    assert sig.action == "buy", f"期望 buy, 实际 {sig.action}"
+    assert sig.amount == 10.0, f"期望金额 10.0, 实际 {sig.amount}"
+    assert "T建仓" in sig.reason
+    print("  [PASS] 空仓+评分20 → 买入")
+
+
+def test_empty_position_hold():
+    """空仓 + 评分>=35 → 持有。"""
+    sig = generate_t_signal(
+        position=None, nav=1.0, nav_change_pct=0.0,
+        t_score=50.0, date="2026-07-01", code="TEST",
+        portfolio_value=100000.0,
+    )
+    assert sig.action == "hold", f"期望 hold, 实际 {sig.action}"
+    assert "T空仓等待" in sig.reason
+    print("  [PASS] 空仓+评分50 → 持有")
+
+
+def test_sell_high_score():
+    """有持仓 + 评分>65 → 卖出30%。"""
+    pos = make_position(shares=1000, cost=1.0, nav=1.0)
+    sig = generate_t_signal(
+        position=pos, nav=1.0, nav_change_pct=0.0,
+        t_score=70.0, date="2026-07-01", code="TEST",
+        portfolio_value=100000.0,
+    )
+    assert sig.action == "sell", f"期望 sell, 实际 {sig.action}"
+    assert sig.sell_pct == 0.30, f"期望卖出比例 0.30, 实际 {sig.sell_pct}"
+    assert "T卖" in sig.reason
+    print("  [PASS] 有持仓+评分70 → 卖出30%")
+
+
+def test_stop_loss():
+    """有持仓 + 浮亏<=-12% → 止损清仓。"""
+    # 成本1.0，当前0.87 → 浮亏-13%
+    pos = make_position(shares=1000, cost=1.0, nav=0.87)
+    sig = generate_t_signal(
+        position=pos, nav=0.87, nav_change_pct=-0.02,
+        t_score=50.0, date="2026-07-01", code="TEST",
+        portfolio_value=100000.0,
+    )
+    assert sig.action == "sell", f"期望 sell, 实际 {sig.action}"
+    assert sig.sell_pct == 1.0, f"期望清仓 1.0, 实际 {sig.sell_pct}"
+    assert "T止损" in sig.reason
+    print("  [PASS] 浮亏-13% → 止损清仓")
+
+
+def test_take_profit():
+    """有持仓 + 浮盈>=8% → 止盈卖出50%。"""
+    # 成本1.0，当前1.10 → 浮盈+10%
+    pos = make_position(shares=1000, cost=1.0, nav=1.10)
+    sig = generate_t_signal(
+        position=pos, nav=1.10, nav_change_pct=0.01,
+        t_score=50.0, date="2026-07-01", code="TEST",
+        portfolio_value=100000.0,
+    )
+    assert sig.action == "sell", f"期望 sell, 实际 {sig.action}"
+    assert sig.sell_pct == 0.50, f"期望卖出比例 0.50, 实际 {sig.sell_pct}"
+    assert "T止盈" in sig.reason
+    print("  [PASS] 浮盈+10% → 止盈卖出50%")
+
+
+def test_buy_low_score_with_position():
+    """有持仓 + 评分<35 → 加仓。"""
+    pos = make_position(shares=1000, cost=1.0, nav=1.0)
+    sig = generate_t_signal(
+        position=pos, nav=1.0, nav_change_pct=-0.01,
+        t_score=25.0, date="2026-07-01", code="TEST",
+        portfolio_value=100000.0,
+    )
+    assert sig.action == "buy", f"期望 buy, 实际 {sig.action}"
+    assert sig.amount == 10.0, f"期望金额 10.0, 实际 {sig.amount}"
+    assert "T买" in sig.reason
+    print("  [PASS] 有持仓+评分25 → 加仓10元")
+
+
+def test_hold_mid_score():
+    """有持仓 + 35<=评分<=65 + 无盈亏 → 持有。"""
+    pos = make_position(shares=1000, cost=1.0, nav=1.0)
+    sig = generate_t_signal(
+        position=pos, nav=1.0, nav_change_pct=0.0,
+        t_score=50.0, date="2026-07-01", code="TEST",
+        portfolio_value=100000.0,
+    )
+    assert sig.action == "hold", f"期望 hold, 实际 {sig.action}"
+    assert "T持有" in sig.reason
+    print("  [PASS] 有持仓+评分50 → 持有")
+
+
+def test_stop_loss_priority_over_take_profit():
+    """止损优先于止盈：浮亏-12%即使评分高也应止损。"""
+    pos = make_position(shares=1000, cost=1.0, nav=0.87)
+    sig = generate_t_signal(
+        position=pos, nav=0.87, nav_change_pct=-0.03,
+        t_score=80.0, date="2026-07-01", code="TEST",
+        portfolio_value=100000.0,
+    )
+    assert sig.action == "sell" and sig.sell_pct == 1.0, "止损应优先"
+    assert "T止损" in sig.reason
+    print("  [PASS] 止损优先于高评分卖出")
+
+
+def test_execute_daily_integration():
+    """端到端：generate_t_signal → execute_daily → Portfolio 状态验证。"""
+    portfolio = Portfolio(cash=10000.0, initial_cash=10000.0)
+    config = TradingConfig(base_buy_amount=10.0, cost_bps=20.0, min_buy_amount=10.0)
+    navs = {"TEST": 1.0}
+
+    # 场景1：空仓+低分 → 买入
+    sig_buy = generate_t_signal(
+        position=None, nav=1.0, nav_change_pct=0.0,
+        t_score=20.0, date="2026-07-01", code="TEST",
+        portfolio_value=10000.0,
+    )
+    trades = execute_daily(portfolio, [sig_buy], config, navs=navs)
+    assert len(trades) == 1, f"期望1笔交易, 实际 {len(trades)}"
+    assert trades[0].action == "buy"
+    assert "TEST" in portfolio.positions
+    pos = portfolio.positions["TEST"]
+    assert pos.shares > 0
+    print(f"  [PASS] 买入后: 份额={pos.shares:.2f}, 现金={portfolio.cash:.2f}")
+
+    # 场景2：模拟浮盈 → 止盈
+    portfolio.update_nav("TEST", 1.10)  # 涨10%
+    sig_tp = generate_t_signal(
+        position=portfolio.get_position("TEST"), nav=1.10, nav_change_pct=0.01,
+        t_score=50.0, date="2026-07-02", code="TEST",
+        portfolio_value=portfolio.total_value,
+    )
+    assert sig_tp.action == "sell" and "止盈" in sig_tp.reason
+    trades2 = execute_daily(portfolio, [sig_tp], config, navs={"TEST": 1.10})
+    assert len(trades2) == 1
+    assert trades2[0].action == "sell"
+    print(f"  [PASS] 止盈后: 份额={portfolio.positions['TEST'].shares:.2f}, 现金={portfolio.cash:.2f}")
+
+    # 场景3：模拟浮亏 → 止损
+    portfolio.update_nav("TEST", 0.85)  # 从成本跌到0.85
+    sig_sl = generate_t_signal(
+        position=portfolio.get_position("TEST"), nav=0.85, nav_change_pct=-0.05,
+        t_score=50.0, date="2026-07-03", code="TEST",
+        portfolio_value=portfolio.total_value,
+    )
+    assert sig_sl.action == "sell" and sig_sl.sell_pct == 1.0
+    trades3 = execute_daily(portfolio, [sig_sl], config, navs={"TEST": 0.85})
+    assert len(trades3) == 1
+    # 止损后应该清仓
+    assert "TEST" not in portfolio.positions or portfolio.positions["TEST"].is_empty
+    print(f"  [PASS] 止损后: 清仓完成, 现金={portfolio.cash:.2f}")
+
+
+def test_min_sell_amount_guard():
+    """持仓市值*卖出比例 < min_sell_amount 时不触发高分减仓。"""
+    # 极小持仓：10份，净值1.0，市值=10元，30%=3元 < 10元最小卖出
+    pos = make_position(shares=10, cost=1.0, nav=1.0)
+    sig = generate_t_signal(
+        position=pos, nav=1.0, nav_change_pct=0.0,
+        t_score=70.0, date="2026-07-01", code="TEST",
+        portfolio_value=100000.0, min_sell_amount=10.0,
+    )
+    # 市值10 * 0.3 = 3 < 10 min_sell_amount → 不卖，降级到加仓或持有
+    assert sig.action != "sell" or "T卖" not in sig.reason, \
+        f"小额不应触发高分减仓, 实际: {sig.action} {sig.reason}"
+    print("  [PASS] 小额持仓不触发高分减仓")
+
+
+def test_t_score_factor_score_mapping_is_internal_sort_key():
+    """验证 t_score → factor_score 只用于做T内部买入排序。"""
+    # t_score 0 → factor=1.0 (做T低分买入优先，不代表DCA execution_score)
+    sig0 = generate_t_signal(
+        position=None, nav=1.0, nav_change_pct=0.0,
+        t_score=0.0, date="2026-07-01", code="TEST",
+        portfolio_value=100000.0,
+    )
+    assert abs(sig0.factor_score - 1.0) < 0.01, f"评分0→factor应≈1.0, 实际{sig0.factor_score}"
+
+    # t_score 100 → factor=0.0 (做T高分卖出/降优先，不代表DCA execution_score)
+    sig100 = generate_t_signal(
+        position=None, nav=1.0, nav_change_pct=0.0,
+        t_score=100.0, date="2026-07-01", code="TEST",
+        portfolio_value=100000.0,
+    )
+    assert abs(sig100.factor_score - 0.0) < 0.01, f"评分100→factor应≈0.0, 实际{sig100.factor_score}"
+
+    # t_score 50 → factor=0.5
+    sig50 = generate_t_signal(
+        position=None, nav=1.0, nav_change_pct=0.0,
+        t_score=50.0, date="2026-07-01", code="TEST",
+        portfolio_value=100000.0,
+    )
+    assert abs(sig50.factor_score - 0.5) < 0.01, f"评分50→factor应≈0.5, 实际{sig50.factor_score}"
+    print("  [PASS] t_score 内部映射正确 (0→1, 100→0, 50→0.5)")
+
+
+if __name__ == "__main__":
+    tests = [
+        test_empty_position_buy,
+        test_empty_position_hold,
+        test_sell_high_score,
+        test_stop_loss,
+        test_take_profit,
+        test_buy_low_score_with_position,
+        test_hold_mid_score,
+        test_stop_loss_priority_over_take_profit,
+        test_execute_daily_integration,
+        test_min_sell_amount_guard,
+        test_t_score_factor_score_mapping_is_internal_sort_key,
+    ]
+    passed = 0
+    failed = 0
+    for t in tests:
+        try:
+            t()
+            passed += 1
+        except Exception as e:
+            print(f"  [FAIL] {t.__name__}: {e}")
+            failed += 1
+    print(f"\n结果: {passed} 通过, {failed} 失败, 共 {len(tests)} 个测试")
+    sys.exit(1 if failed else 0)

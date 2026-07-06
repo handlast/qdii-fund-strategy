@@ -260,7 +260,7 @@ def run_t_trading(
     take_profit_pct: float = 0.08,
     sell_pct: float = 0.30,
     cost_bps: float = 20.0,
-    execution_scores: dict[str, dict[str, float]] | None = None,
+    t_scores: dict[str, dict[str, float]] | None = None,
 ) -> list[DayResult]:
     """运行做T评分驱动回测。
 
@@ -277,7 +277,7 @@ def run_t_trading(
         take_profit_pct: 止盈线。
         sell_pct: 减仓比例。
         cost_bps: 交易成本基点。
-        execution_scores: {code: {date_str: score}} 外部传入的评分。
+        t_scores: {code: {date_str: score}} 外部传入的做T评分。
             若为None，则用NAV动量近似（120日收益率百分位）。
 
     Returns:
@@ -354,14 +354,14 @@ def run_t_trading(
                     nav_changes[code] = navs[code] / prev_nav - 1.0
 
         # 评分：外部传入 or 用120日收益率截面百分位
-        exec_scores: dict[str, float] = {}
-        if execution_scores:
+        t_scores_by_code: dict[str, float] = {}
+        if t_scores:
             for code in fund_codes:
-                if code in execution_scores:
-                    exec_scores[code] = execution_scores[code].get(date_str, 50.0)
+                if code in t_scores:
+                    t_scores_by_code[code] = t_scores[code].get(date_str, 50.0)
 
         # 没有外部评分的基金，用120日收益率百分位排名
-        unrated = [c for c in fund_codes if c not in exec_scores]
+        unrated = [c for c in fund_codes if c not in t_scores_by_code]
         if unrated:
             raw_rets: dict[str, float] = {}
             for code in unrated:
@@ -375,11 +375,11 @@ def run_t_trading(
             sorted_codes = sorted(raw_rets, key=lambda c: raw_rets[c])
             n = len(sorted_codes)
             for i, c in enumerate(sorted_codes):
-                exec_scores[c] = i / max(n - 1, 1) * 100
+                t_scores_by_code[c] = i / max(n - 1, 1) * 100
             # 不足120天的给中位数
             for code in unrated:
-                if code not in exec_scores:
-                    exec_scores[code] = 50.0
+                if code not in t_scores_by_code:
+                    t_scores_by_code[code] = 50.0
 
         # 生成信号 + 执行
         signals = []
@@ -391,7 +391,7 @@ def run_t_trading(
                 position=portfolio.get_position(code),
                 nav=nav,
                 nav_change_pct=nav_changes.get(code, 0.0),
-                execution_score=exec_scores.get(code, 50.0),
+                t_score=t_scores_by_code.get(code, 50.0),
                 date=date_str,
                 code=code,
                 portfolio_value=portfolio.total_value,
@@ -416,7 +416,7 @@ def run_t_trading(
             positions=dict(portfolio.positions),
             trades=trades,
             daily_return=round(daily_ret, 6),
-            factor_scores=exec_scores,
+            factor_scores=t_scores_by_code,
         ))
 
     return results

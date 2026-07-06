@@ -46,6 +46,56 @@
 | `policy_real_28d` | 28日真政策均数 | `mean(real_7d, 28d)` | ↑ |
 | `policy_momentum_28d` | 28日动量 | `mean(momentum, 28d)` | ↑ |
 
+### 关键词密度因子（日频）
+
+来源：CCTV新闻原始内容 → 关键词匹配
+
+数据路径：`factor/mined/keyword_factors_daily.csv`
+
+| 因子ID | 名称 | 计算方式 | 方向 |
+|--------|------|----------|------|
+| `kw_subsidy_hits` | 补贴命中 | 标题+内容含补贴/补助/财政支持关键词数 | ↑ |
+| `kw_tax_hits` | 税收命中 | 标题+内容含减税/免税/税收优惠关键词数 | ↑ |
+| `kw_bond_hits` | 专项债命中 | 标题+内容含专项债/地方债关键词数 | ↑ |
+| `kw_political_hits` | 政治信号 | 标题+内容含政治局/国务院/中央关键词数 | ↑ |
+| `kw_monetary_hits` | 货币政策 | 标题+内容含降准/降息/MLF关键词数 | ↑ |
+| `kw_regulation_hits` | 监管信号 | 标题+内容含监管/规范/整顿关键词数 | ↓ |
+| `kw_reform_hits` | 改革信号 | 标题+内容含改革/开放/试点关键词数 | ↑ |
+| `kw_infrastructure_hits` | 基建信号 | 标题+内容含基建/新基建关键词数 | ↑ |
+| `kw_consumption_hits` | 消费信号 | 标题+内容含消费/内需关键词数 | ↑ |
+| `kw_technology_hits` | 科技信号 | 标题+内容含科技/芯片/AI关键词数 | ↑ |
+| `kw_energy_hits` | 能源信号 | 标题+内容含能源/新能源/碳中和关键词数 | ↑ |
+| `kw_bullish_hits` | 看多词数 | 标题+内容含利好/支持/鼓励等关键词数 | ↑ |
+| `kw_bearish_hits` | 看空词数 | 标题+内容含利空/限制/收紧等关键词数 | ↓ |
+| `kw_sentiment_ratio` | 情绪比率 | `bullish / (bullish + bearish)` | ↑ |
+
+### 跨日模式因子（日频）
+
+来源：factor/daily 聚合 → 跨日计算
+
+数据路径：`factor/mined/cross_day_factors.csv`
+
+| 因子ID | 名称 | 计算方式 | 方向 |
+|--------|------|----------|------|
+| `policy_acceleration` | 政策加速度 | `real_count[t] - real_count[t-1]` | ↑ 加速利好 |
+| `composite_momentum_7d` | 7日综合动量 | `mean(composite, 7d).diff()` | ↑ 动量增强 |
+| `sector_concentration` | 行业集中度 | `1 / active_sector_count` | ↑ 集中利好 |
+| `policy_streak` | 政策持续天数 | 连续有真政策的天数 | ↑ 持续性 |
+| `score_volatility_7d` | 7日分数波动 | `std(total_score, 7d)` | ↓ 稳定性 |
+| `real_fake_ratio` | 真假比率 | `real_count / (real + fake)` | ↑ 政策纯度 |
+
+### 行业轮动因子（日频×行业）
+
+来源：factor/daily active_sectors → 行业维度展开
+
+数据路径：`factor/mined/sector_rotation_daily.csv`
+
+| 因子ID | 名称 | 计算方式 | 方向 |
+|--------|------|----------|------|
+| `sector.present` | 当日出现 | 该行业当日是否有政策信号 | ↑ |
+| `sector.streak` | 连续天数 | 该行业连续出现的天数 | ↑ 持续性 |
+| `sector.is_new` | 新出现 | 该行业是否当日新出现 | ↑ 新催化 |
+
 ---
 
 ## 二、研报热力因子（日频）

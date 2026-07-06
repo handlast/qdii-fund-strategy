@@ -32,6 +32,8 @@ The daily strategy path is separated into five layers:
 
 This conflicts with the daily `execution_score` polarity, where high score means buy more. Therefore daily `execution_score` must not be passed directly into T-trading logic. Any T integration must use separately named T scores and explicitly documented polarity.
 
+T-trading adapters must use names such as `t_score` or `t_heat_score`. Daily DCA `execution_score` must not be accepted as a T score without an explicit research-only transform that documents timing, polarity, and non-production scope.
+
 ## `resonance_score`
 
 - `resonance_score` is a legacy factor input.
