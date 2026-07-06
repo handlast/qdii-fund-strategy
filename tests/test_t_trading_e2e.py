@@ -310,6 +310,91 @@ def test_run_t_trading_day_result_positions_are_deep_copied(monkeypatch):
     final_day = results[-1]
     assert abs(buy_day.positions["TEST"].shares - 100.0) < 1e-12
     assert abs(final_day.positions["TEST"].shares - 70.0) < 1e-12
+    assert abs(buy_day.positions["TEST"].lots[0].shares - 100.0) < 1e-12
+    assert abs(final_day.positions["TEST"].lots[0].shares - 70.0) < 1e-12
+
+
+def test_run_t_trading_applies_short_redemption_fee_by_lot(monkeypatch):
+    """持有不足7天卖出时，按短赎费率收费。"""
+    nav_df = make_nav_frame(
+        ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-04"],
+        [1.0, 1.0, 1.0, 1.0],
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-04"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=50.0,
+        short_redemption_days=7,
+        short_redemption_cost_bps=150.0,
+        t_scores={"TEST": {"2026-07-01": 20.0, "2026-07-03": 80.0}},
+    )
+
+    trades = [trade for day in results for trade in day.trades]
+    sell = trades[1]
+    assert sell.date == "2026-07-04"
+    assert abs(sell.shares - 30.0) < 1e-12
+    assert abs(sell.cost - 0.45) < 1e-12
+    assert abs(sell.amount - 29.55) < 1e-12
+    assert results[-1].diagnostics["assumptions"]["short_redemption_enabled"] is True
+
+
+def test_run_t_trading_uses_regular_redeem_fee_after_short_period(monkeypatch):
+    """持有满7天卖出时，只收普通赎回费。"""
+    dates = pd.date_range("2026-07-01", "2026-07-09", freq="D")
+    nav_df = make_nav_frame(dates, [1.0] * len(dates))
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-09"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=50.0,
+        short_redemption_days=7,
+        short_redemption_cost_bps=150.0,
+        t_scores={"TEST": {"2026-07-01": 20.0, "2026-07-08": 80.0}},
+    )
+
+    trades = [trade for day in results for trade in day.trades]
+    sell = trades[1]
+    assert sell.date == "2026-07-09"
+    assert abs(sell.shares - 30.0) < 1e-12
+    assert abs(sell.cost - 0.15) < 1e-12
+    assert abs(sell.amount - 29.85) < 1e-12
+
+
+def test_run_t_trading_skips_sell_when_redeem_suspended(monkeypatch):
+    """暂停赎回日的卖出信号不成交，并记录 skipped reason。"""
+    nav_df = make_nav_frame(
+        ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-04"],
+        [1.0, 1.0, 1.0, 1.0],
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-04"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=50.0,
+        redeem_suspensions={"TEST": {"2026-07-04"}},
+        t_scores={"TEST": {"2026-07-01": 20.0, "2026-07-03": 80.0}},
+    )
+
+    trades = [trade for day in results for trade in day.trades]
+    skipped_day = next(day for day in results if day.date == "2026-07-04")
+    assert [trade.action for trade in trades] == ["buy"]
+    assert skipped_day.diagnostics["skipped_trades"][0]["reason"] == "redeem_suspended"
+    assert skipped_day.diagnostics["skipped_trades"][0]["code"] == "TEST"
+    assert skipped_day.diagnostics["assumptions"]["redeem_constraints_enabled"] is True
+    assert abs(skipped_day.positions["TEST"].shares - 100.0) < 1e-12
 
 
 if __name__ == "__main__":
@@ -325,6 +410,13 @@ if __name__ == "__main__":
         test_execute_daily_integration,
         test_min_sell_amount_guard,
         test_t_score_factor_score_mapping_is_internal_sort_key,
+        test_run_t_trading_executes_signal_on_next_nav_day,
+        test_run_t_trading_uses_execution_date_nav_for_shares,
+        test_run_t_trading_fallback_score_excludes_signal_date_nav,
+        test_run_t_trading_day_result_positions_are_deep_copied,
+        test_run_t_trading_applies_short_redemption_fee_by_lot,
+        test_run_t_trading_uses_regular_redeem_fee_after_short_period,
+        test_run_t_trading_skips_sell_when_redeem_suspended,
     ]
     passed = 0
     failed = 0

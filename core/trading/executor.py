@@ -47,6 +47,8 @@ class TradingConfig:
     #   货币基金: 0bp
     cost_bps: float = 20.0             # 申购/买入成本（基点），折扣后的OTC基金默认
     redeem_cost_bps: float = 50.0      # 赎回/卖出成本（基点），OTC基金默认
+    short_redemption_days: int = 0     # 短赎惩罚持有天数阈值，0表示关闭
+    short_redemption_cost_bps: float | None = None  # 短赎费率（基点）
     min_buy_amount: float = 100.0      # 最低买入金额（做T场景传10）
 
     def validate(self) -> list[str]:
@@ -80,6 +82,15 @@ class TradingConfig:
             errors.append(f"cost_bps 必须 >= 0: {self.cost_bps}")
         if self.redeem_cost_bps < 0:
             errors.append(f"redeem_cost_bps 必须 >= 0: {self.redeem_cost_bps}")
+        if self.short_redemption_days < 0:
+            errors.append(f"short_redemption_days 必须 >= 0: {self.short_redemption_days}")
+        if (
+            self.short_redemption_cost_bps is not None
+            and self.short_redemption_cost_bps < 0
+        ):
+            errors.append(
+                f"short_redemption_cost_bps 必须 >= 0: {self.short_redemption_cost_bps}"
+            )
         if self.max_portfolio_drawdown >= 0 or self.max_portfolio_drawdown <= -1:
             errors.append(f"max_portfolio_drawdown 必须在 (-1, 0): {self.max_portfolio_drawdown}")
         return errors
@@ -130,6 +141,8 @@ def execute_daily(
         trade = portfolio.sell(
             code=sig.code, pct=sig.sell_pct, nav=nav,
             date=sig.date, cost_bps=config.redeem_cost_bps, reason=sig.reason,
+            short_redemption_days=config.short_redemption_days,
+            short_redemption_cost_bps=config.short_redemption_cost_bps,
         )
         if trade:
             trades.append(trade)

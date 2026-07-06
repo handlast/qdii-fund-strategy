@@ -132,6 +132,23 @@ def _visible_nav_context(nav_s: pd.Series, as_of: pd.Timestamp) -> tuple[float |
     return current_nav, nav_date, nav_change_pct
 
 
+def _is_redeem_suspended(
+    redeem_suspensions: dict[str, object] | None,
+    code: str,
+    date_str: str,
+) -> bool:
+    if not redeem_suspensions:
+        return False
+    dates = redeem_suspensions.get(code)
+    if dates is None:
+        return False
+    if isinstance(dates, dict):
+        return bool(dates.get(date_str))
+    if isinstance(dates, (set, list, tuple)):
+        return date_str in {str(d)[:10] for d in dates}
+    return False
+
+
 # ── 引擎 ─────────────────────────────────────────────────────────────────────
 
 
@@ -287,6 +304,9 @@ def run_t_trading(
     sell_pct: float = 0.30,
     cost_bps: float = 20.0,
     redeem_cost_bps: float = 50.0,
+    short_redemption_days: int = 0,
+    short_redemption_cost_bps: float | None = None,
+    redeem_suspensions: dict[str, object] | None = None,
     t_scores: dict[str, dict[str, float]] | None = None,
 ) -> list[DayResult]:
     """运行做T评分驱动回测。
@@ -305,6 +325,9 @@ def run_t_trading(
         sell_pct: 减仓比例。
         cost_bps: 交易成本基点。
         redeem_cost_bps: 卖出/赎回成本基点。
+        short_redemption_days: 短赎惩罚持有天数阈值，0表示禁用。
+        short_redemption_cost_bps: 短赎费率基点，None表示禁用。
+        redeem_suspensions: {code: {date_str, ...}} 或 {code: {date_str: True}}。
         t_scores: {code: {date_str: score}} 外部传入的做T评分。
             若为None，则用NAV动量近似（120日收益率百分位）。
 
@@ -353,6 +376,8 @@ def run_t_trading(
         stop_loss_pct=stop_loss_pct,
         cost_bps=cost_bps,
         redeem_cost_bps=redeem_cost_bps,
+        short_redemption_days=short_redemption_days,
+        short_redemption_cost_bps=short_redemption_cost_bps,
         min_buy_amount=10.0,  # ponytail: 做T场景小额买入
     )
 
@@ -361,6 +386,17 @@ def run_t_trading(
     prev_value = initial_cash
     pending_signals: dict[str, DailySignal] = {}
     pending_signal_meta: dict[str, dict[str, Any]] = {}
+    assumptions: dict[str, Any] = {
+        "next_nav_execution": True,
+        "cost_bps": cost_bps,
+        "redeem_cost_bps": redeem_cost_bps,
+        "short_redemption_enabled": (
+            short_redemption_days > 0 and short_redemption_cost_bps is not None
+        ),
+        "short_redemption_days": short_redemption_days,
+        "short_redemption_cost_bps": short_redemption_cost_bps,
+        "redeem_constraints_enabled": bool(redeem_suspensions),
+    }
 
     for date_str in trading_days:
         dt = pd.Timestamp(date_str)
@@ -402,8 +438,25 @@ def run_t_trading(
                 portfolio.update_nav(code, nav)
 
         executable_codes = [code for code in fund_codes if code in pending_signals and code in execution_navs]
-        executable_signals = [replace(pending_signals[code], date=date_str) for code in executable_codes]
-        executed_meta = {code: pending_signal_meta.get(code, {}) for code in executable_codes}
+        executable_signals: list[DailySignal] = []
+        executed_codes: list[str] = []
+        skipped_trades: list[dict[str, Any]] = []
+        for code in executable_codes:
+            sig = replace(pending_signals[code], date=date_str)
+            meta = pending_signal_meta.get(code, {})
+            if sig.action == "sell" and _is_redeem_suspended(redeem_suspensions, code, date_str):
+                skipped_trades.append({
+                    "date": date_str,
+                    "code": code,
+                    "action": sig.action,
+                    "reason": "redeem_suspended",
+                    "signal_date": str(meta.get("signal_date", "")),
+                    "signal_reason": sig.reason,
+                })
+                continue
+            executable_signals.append(sig)
+            executed_codes.append(code)
+        executed_meta = {code: pending_signal_meta.get(code, {}) for code in executed_codes}
         trades = execute_daily(
             portfolio,
             executable_signals,
@@ -501,6 +554,8 @@ def run_t_trading(
             "pending_signal_nav_date_by_code": {
                 code: meta.get("signal_nav_date") for code, meta in pending_signal_meta.items()
             },
+            "skipped_trades": skipped_trades,
+            "assumptions": assumptions,
         }
 
         results.append(DayResult(

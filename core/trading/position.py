@@ -6,12 +6,34 @@
 from __future__ import annotations
 
 import logging
+from datetime import date as Date
 from dataclasses import dataclass, field
 
 log = logging.getLogger(__name__)
 
+_EPS = 1e-12
+
+
+def _holding_days(buy_date: str, sell_date: str) -> int:
+    try:
+        return (
+            Date.fromisoformat(str(sell_date)[:10])
+            - Date.fromisoformat(str(buy_date)[:10])
+        ).days
+    except ValueError:
+        return 0
+
 
 # ── 数据结构 ─────────────────────────────────────────────────────────────────
+
+
+@dataclass
+class PositionLot:
+    """单笔买入形成的持仓 lot。"""
+    buy_date: str
+    shares: float
+    cost_basis: float
+    nav: float
 
 
 @dataclass
@@ -31,6 +53,7 @@ class Position:
     consecutive_down: int = 0         # 连续下跌天数
     max_nav: float = 0.0              # 持仓期间最高净值（跟踪止盈用）
     first_buy_date: str = ""          # 首次买入日期
+    lots: list[PositionLot] = field(default_factory=list)
 
     @property
     def market_value(self) -> float:
@@ -53,6 +76,17 @@ class Position:
     def is_empty(self) -> bool:
         """是否空仓。"""
         return self.shares <= 0
+
+    def refresh_cost_basis_from_lots(self) -> None:
+        """用剩余 lots 刷新加权成本价。"""
+        self.lots = [lot for lot in self.lots if lot.shares > _EPS]
+        lot_shares = sum(lot.shares for lot in self.lots)
+        if lot_shares > _EPS:
+            self.cost_basis = (
+                sum(lot.shares * lot.cost_basis for lot in self.lots) / lot_shares
+            )
+        elif self.shares <= _EPS:
+            self.cost_basis = 0.0
 
 
 @dataclass
@@ -172,6 +206,12 @@ class Portfolio:
         pos.last_buy_date = date
         if not pos.first_buy_date:
             pos.first_buy_date = date
+        pos.lots.append(PositionLot(
+            buy_date=date,
+            shares=shares,
+            cost_basis=nav,
+            nav=nav,
+        ))
 
         self.cash -= amount
 
@@ -191,6 +231,8 @@ class Portfolio:
         date: str,
         cost_bps: float = 20.0,
         reason: str = "",
+        short_redemption_days: int = 0,
+        short_redemption_cost_bps: float | None = None,
     ) -> Trade | None:
         """卖出基金（按比例）。
 
@@ -201,6 +243,8 @@ class Portfolio:
             date: 日期。
             cost_bps: 交易成本（基点）。
             reason: 卖出原因。
+            short_redemption_days: 短赎持有天数阈值，0表示禁用。
+            short_redemption_cost_bps: 短赎费率（基点）。
 
         Returns:
             Trade 记录，或 None（无持仓或参数无效）。
@@ -215,18 +259,54 @@ class Portfolio:
 
         sell_shares = pos.shares * pct
         sell_amount = sell_shares * nav
-        cost = sell_amount * cost_bps / 10000
+
+        if not pos.lots and pos.shares > _EPS:
+            lot_date = pos.first_buy_date or pos.last_buy_date or date
+            pos.lots.append(PositionLot(
+                buy_date=lot_date,
+                shares=pos.shares,
+                cost_basis=pos.cost_basis,
+                nav=pos.cost_basis or nav,
+            ))
+
+        remaining = sell_shares
+        cost = 0.0
+        for lot in pos.lots:
+            if remaining <= _EPS:
+                break
+            lot_shares = min(lot.shares, remaining)
+            if lot_shares <= _EPS:
+                continue
+            lot_cost_bps = cost_bps
+            if (
+                short_redemption_days > 0
+                and short_redemption_cost_bps is not None
+                and _holding_days(lot.buy_date, date) < short_redemption_days
+            ):
+                lot_cost_bps = short_redemption_cost_bps
+            cost += lot_shares * nav * lot_cost_bps / 10000
+            lot.shares -= lot_shares
+            remaining -= lot_shares
+
+        if remaining > _EPS:
+            cost += remaining * nav * cost_bps / 10000
+
         net_amount = sell_amount - cost
 
-        pos.shares -= sell_shares
+        pos.shares = max(0.0, pos.shares - sell_shares)
         pos.total_redeemed += net_amount
         pos.sell_count += 1
         pos.last_sell_date = date
 
         self.cash += net_amount
 
-        if pos.is_empty:
+        if pos.shares <= _EPS:
+            pos.shares = 0.0
+            pos.lots.clear()
+            pos.cost_basis = 0.0
             del self.positions[code]
+        else:
+            pos.refresh_cost_basis_from_lots()
 
         trade = Trade(
             date=date, code=code, action="sell",

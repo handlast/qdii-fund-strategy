@@ -51,6 +51,28 @@ Confirmed commits:
 - The evidence remains research-only. Returns are mainly threshold/exposure/scale effects, not production-ready alpha.
 - Do not enter factor mining, parameter optimization, shadow mode, or production based on this result.
 
+## Backtest Integrity Follow-Up Priorities
+
+- After the post-fix DCA-to-T rerun, the next priority remains backtest framework integrity. Do not start factor mining, parameter optimization, shadow mode, or production wiring until the remaining High findings are addressed or explicitly accepted as research-only limitations.
+- The next concrete repair area is T-trading cost and trading constraints:
+  - add lot-level holding dates for T positions;
+  - model short-redemption penalties such as holding-period-dependent redeem fees;
+  - represent purchase/redeem suspension, purchase limits, minimum sell amount, and other fund execution constraints where data is available;
+  - keep outputs clearly marked as research-only if any of these constraints are still approximated.
+- Existing T research outputs after `ac84257` are execution-timing realistic, but they are still not full real-world executable results because lot-level short-redemption penalties and fund purchase/redeem constraints are not fully modeled.
+- DCA historical backtests remain model-amount backtests unless historical purchase status, minimum purchase, and daily limit constraints are explicitly applied. Until then, summaries should be interpreted as `model_only_without_historical_purchase_constraints`.
+- NAV return integrity remains an open audit item. The data layer should record NAV type metadata, distinguish unit NAV from accumulated or adjusted NAV where available, and avoid treating dividend-driven unit NAV drops as strategy loss without an explicit choice.
+- Any future DCA-to-T diagnostics, grid, or scale-sanity output must state the active execution assumptions: next-NAV execution, cost bps, redeem cost bps, whether short-redemption penalties are modeled, and whether purchase/redeem constraints are active.
+
+### T-Trading Cost And Constraint Foundation
+
+- `run_t_trading` now keeps lot-level T positions: each buy creates a FIFO lot with `buy_date`, `shares`, `cost_basis`, and `nav`.
+- T sells consume lots FIFO. If short-redemption modeling is enabled, lots held for fewer than the configured `short_redemption_days` use `short_redemption_cost_bps`; older lots use ordinary `redeem_cost_bps`.
+- `run_t_trading` remains backward compatible: short-redemption fees are disabled unless `short_redemption_days > 0` and `short_redemption_cost_bps` is provided.
+- `run_t_trading` can take per-fund redeem suspension dates. A sell signal on a suspended execution date is skipped, the pending signal is removed, and diagnostics record `reason=redeem_suspended`.
+- T `DayResult.diagnostics["assumptions"]` records `next_nav_execution`, `cost_bps`, `redeem_cost_bps`, short-redemption settings, and whether redeem constraints are enabled.
+- This is still a minimal research backtest foundation. It does not yet model purchase suspension, purchase limits, minimum redeem amount, QDII quota limits, confirmed share settlement lag, or full fund-specific fee schedules, and it does not approve production, shadow mode, or parameter optimization.
+
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
