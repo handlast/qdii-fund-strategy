@@ -2664,13 +2664,16 @@ function wfRun() {
 
 async function loadDailyResult() {
   try {
-    const [simpleSignal, data, aShareState, gpResearch] = await Promise.all([
+    const [simpleSignal, data, aShareState, gpResearch, tfrObservation, tfrHistory] = await Promise.all([
       fetchJson(API + '/api/daily_signal/simple'),
       fetchJson(API + '/api/daily_signals'),
       fetchJson(API + '/api/a_share_market_state/latest'),
       fetchJson(API + '/api/research/a_share_market_state_gp'),
+      fetchJson(API + '/api/tfr/daily_observation'),
+      fetchJson(API + '/api/tfr/daily_observation/history'),
     ]);
     drawDailySimpleSignal(simpleSignal);
+    drawTfrDailyObservation(tfrObservation, tfrHistory);
     drawAShareMarketState(aShareState, gpResearch);
     if (!data) return;
     const items = data.items || [];
@@ -2753,6 +2756,74 @@ function drawDailySimpleSignal(data) {
         ${warnings.map(w => `<div>${htmlEscape(w)}</div>`).join('')}
       </div>
     </details>`;
+}
+
+function ensureTfrDailyObservationCard() {
+  let el = document.getElementById('tfrDailyObservationCard');
+  if (el) return el;
+  const anchor = document.getElementById('dailySimpleSignalCard');
+  if (!anchor || !anchor.parentNode) return null;
+  el = document.createElement('div');
+  el.className = 'card';
+  el.id = 'tfrDailyObservationCard';
+  el.style.marginBottom = '16px';
+  anchor.insertAdjacentElement('afterend', el);
+  return el;
+}
+
+function drawTfrDailyObservation(data, historyData) {
+  const el = ensureTfrDailyObservationCard();
+  if (!el) return;
+  const d = data || {};
+  const h = historyData || {};
+  const routes = Array.isArray(d.routes) ? d.routes : [];
+  const historyCount = Number(h.total_count || h.history_count || 0);
+  const historyLine = historyCount > 0
+    ? `观察历史：已记录 ${historyCount} 天；5D/20D/60D 后验待样本成熟`
+    : '尚未记录观察历史';
+  const guardrails = [
+    '仅研究观察',
+    '不改变买入金额',
+    '不构成交易建议',
+  ];
+  const statusLabel = status => ({
+    active: 'active',
+    neutral: 'neutral',
+    risk: 'risk',
+    unavailable: 'unavailable',
+  }[status] || 'unavailable');
+  const statusCls = status => status === 'active' ? 'pos' : (status === 'risk' || status === 'unavailable' ? 'neg' : '');
+  const routeHtml = routes.length ? routes.map(route => {
+    const evidence = Array.isArray(route.evidence) ? route.evidence.slice(0, 3) : [];
+    const caveats = Array.isArray(route.caveats) ? route.caveats.slice(0, 2) : [];
+    return `<div style="border-top:1px solid var(--border);padding-top:10px;min-width:240px">
+      <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap">
+        <div style="min-width:0">
+          <div style="font-weight:700">${htmlEscape(route.route_name || route.route_id || '-')}</div>
+          <div style="font-size:12px;color:var(--text2)">${htmlEscape(route.fund_pool || '-')} · ${htmlEscape(route.latest_signal_date || '-')}</div>
+        </div>
+        <span class="status-badge status-pending ${statusCls(route.status)}">${htmlEscape(statusLabel(route.status))}</span>
+      </div>
+      <div style="font-size:12px;color:var(--text2);line-height:1.7;margin-top:6px">
+        ${evidence.map(item => `<div>${htmlEscape(item)}</div>`).join('') || '<div>暂无可用证据</div>'}
+        ${caveats.map(item => `<div>caveat：${htmlEscape(item)}</div>`).join('')}
+      </div>
+    </div>`;
+  }).join('') : '<div style="color:var(--text2);border-top:1px solid var(--border);padding-top:10px">暂无 TFR 观察路由</div>';
+  el.innerHTML = `
+    <h3>靶向因子今日观察 <span class="status-badge status-pending">research-only</span></h3>
+    <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:10px">
+      <div style="font-size:13px;color:var(--text2);line-height:1.7">${htmlEscape(d.summary_text || 'TFR 观察不可用；不改变买入金额。')}</div>
+      <div style="font-size:12px;color:var(--text2);text-align:right">
+        <div>as_of ${htmlEscape(d.as_of || '-')}</div>
+        <div>routes ${routes.length}</div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      ${guardrails.map(text => `<span class="status-badge status-pending">${htmlEscape(text)}</span>`).join('')}
+    </div>
+    <div style="font-size:12px;color:var(--text2);margin-bottom:10px">${htmlEscape(historyLine)}</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px">${routeHtml}</div>`;
 }
 
 function drawAShareMarketState(state, gpResearch) {

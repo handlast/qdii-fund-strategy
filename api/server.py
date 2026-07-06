@@ -11,7 +11,7 @@ import logging
 import re
 import sqlite3
 import time
-from datetime import date as dt_date, timedelta
+from datetime import date as dt_date, datetime as dt_datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +62,106 @@ _A_SHARE_GP_LOOSE_RULE = (
     "style_score >= 1.1998z 半额（宽松口径失败结果；存在少投现金垫失真风险）"
 )
 _A_SHARE_DISPLAY_SUFFIX = "旁路观察；不改变买入金额；历史与 GP/GA 验证未证明其可作为稳定买入信号"
+_TFR_FALSE_FLAGS = {
+    "is_trading_signal": False,
+    "affects_buy_amount": False,
+    "production_allowed": False,
+}
+_TFR_DATE_STEM = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_TFR_OUTCOME_WINDOWS = ("5D", "20D", "60D")
+_TFR_A_SHARE_ROUTE_DEFS = [
+    {
+        "route_id": "a_share_tech_growth",
+        "route_name": "A股科技成长",
+        "fund_pool": "科技成长",
+        "keywords": [
+            "科技",
+            "半导体",
+            "芯片",
+            "人工智能",
+            "AI",
+            "数字经济",
+            "软件",
+            "电子",
+            "通信",
+            "计算机",
+            "科创",
+            "创新",
+            "高端制造",
+        ],
+        "caveats": [
+            "仅观察科技成长基金池，不输出买入建议。",
+            "政策与研报热度可能混入泛创新标签，需要后续 5D/20D/60D 后验观察。",
+        ],
+    },
+    {
+        "route_id": "a_share_financial_dividend_cycle",
+        "route_name": "A股金融红利周期",
+        "fund_pool": "金融/红利/周期",
+        "keywords": [
+            "央企",
+            "国资",
+            "国企",
+            "红利",
+            "银行",
+            "保险",
+            "券商",
+            "证券",
+            "非银金融",
+            "周期",
+            "有色",
+            "煤炭",
+            "地产",
+            "基建",
+        ],
+        "caveats": [
+            "仅观察金融/红利/周期基金池，不输出买入建议。",
+            "央国企和红利周期更偏慢变量，短期状态不能写成风险偏好指令。",
+        ],
+    },
+]
+_TFR_QDII_ROUTE_DEFS = [
+    {
+        "route_id": "qdii_us_tech_cross_market",
+        "route_name": "QDII美国科技跨市场",
+        "fund_pool": "美国科技/纳指 QDII",
+        "source_ids": ["qqq_proxy", "dxy", "us10y", "tips10y", "vix", "credit_spread"],
+        "caveats": [
+            "QQQ/Nasdaq/SPY 只能作为本地 proxy，不是真实指数验证。",
+            "QDII NAV 存在海外日历、汇率和净值披露滞后，不能按当日交易信号使用。",
+        ],
+    },
+    {
+        "route_id": "qdii_global_growth_cross_market",
+        "route_name": "QDII全球成长跨市场",
+        "fund_pool": "全球成长/全球配置 QDII",
+        "source_ids": ["dxy", "usdcny", "us10y", "tips10y", "credit_spread", "vix"],
+        "caveats": [
+            "宏观变量只解释环境压力，不区分当地市场收益和人民币汇率贡献。",
+            "不混同股票型成长 QDII 与债券/配置型 QDII 的真实收益目标。",
+        ],
+    },
+    {
+        "route_id": "qdii_hk_tech_fx_rate",
+        "route_name": "QDII港股科技汇率利率",
+        "fund_pool": "港股科技/港股互联网 QDII",
+        "source_ids": ["usdcny", "dxy", "us10y", "tips10y"],
+        "caveats": [
+            "缺本地 HSTECH proxy 时，不能声称验证了真实恒生科技因子。",
+            "不能用 A 股 market_state 替代港股科技指数环境。",
+        ],
+    },
+    {
+        "route_id": "qdii_commodity_risk",
+        "route_name": "QDII商品风险",
+        "fund_pool": "商品/油气/黄金 QDII",
+        "source_ids": ["crude_oil", "dxy", "vix", "credit_spread"],
+        "caveats": [
+            "商品/油气/黄金 QDII 小池只能 smoke observation，不能 robust IC。",
+            "风险压力变量用于解释环境，不构成商品基金买卖建议。",
+        ],
+    },
+]
 
 app = FastAPI(title="QDII 因子仪表盘", default_response_class=OrjsonResponse)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -741,6 +841,615 @@ def _load_a_share_gp_report() -> tuple[dict[str, Any], Path | None]:
     if PROJECT_MEMORY_MD.exists():
         return {}, PROJECT_MEMORY_MD
     return {}, None
+
+
+def _tfr_flags() -> dict[str, bool]:
+    return dict(_TFR_FALSE_FLAGS)
+
+
+def _tfr_latest_date_json(source_name: str, directory: Path) -> tuple[dict[str, Any], Path | None, list[str]]:
+    warnings: list[str] = []
+    if not directory.exists():
+        return {}, None, [f"{source_name} 本地目录缺失：{_relative_path(directory)}"]
+    try:
+        files = [path for path in directory.glob("*.json") if path.is_file()]
+    except OSError as exc:
+        return {}, None, [f"{source_name} 本地目录读取失败：{exc}"]
+
+    candidates: list[tuple[dt_date, Path]] = []
+    for path in files:
+        if not _TFR_DATE_STEM.match(path.stem):
+            continue
+        try:
+            candidates.append((dt_date.fromisoformat(path.stem), path))
+        except ValueError:
+            continue
+    for _date_value, path in sorted(candidates, key=lambda item: item[0], reverse=True):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError) as exc:
+            warnings.append(f"{source_name} 跳过坏日期 JSON：{_relative_path(path)} ({exc})")
+            continue
+        if isinstance(payload, dict):
+            return payload, path, warnings
+        warnings.append(f"{source_name} 跳过非对象日期 JSON：{_relative_path(path)}")
+    if not candidates:
+        warnings.append(f"{source_name} 未找到 YYYY-MM-DD.json")
+    return {}, None, warnings
+
+
+def _tfr_daily_json_sources() -> tuple[dict[str, dict[str, Any]], list[str]]:
+    source_dirs = {
+        "policy": DATA / "factor" / "daily",
+        "report_heat": DATA / "factor" / "daily" / "report_heat",
+        "sector_density": DATA / "factor" / "daily" / "sector_density",
+        "report_momentum": DATA / "factor" / "daily" / "report_momentum",
+        "market": DATA / "factor" / "daily" / "market",
+        "a_share_market_state": DATA / "factor" / "daily" / "a_share_market_state",
+    }
+    sources: dict[str, dict[str, Any]] = {}
+    warnings: list[str] = []
+    for name, directory in source_dirs.items():
+        payload, path, source_warnings = _tfr_latest_date_json(name, directory)
+        sources[name] = {"payload": payload, "path": path}
+        warnings.extend(source_warnings)
+    return sources, warnings
+
+
+def _tfr_payload_date(payload: dict[str, Any], path: Path | None) -> str | None:
+    text = str(payload.get("date") or "").strip()
+    if text:
+        return text[:10]
+    if path is not None and _TFR_DATE_STEM.match(path.stem):
+        return path.stem
+    return None
+
+
+def _tfr_text_list(value: Any) -> list[str]:
+    if isinstance(value, list):
+        result: list[str] = []
+        for item in value:
+            if isinstance(item, dict):
+                text = item.get("sector") or item.get("name") or item.get("title")
+            else:
+                text = item
+            if text is not None and str(text).strip():
+                result.append(str(text).strip())
+        return result
+    if isinstance(value, dict):
+        return [str(key).strip() for key in value if str(key).strip()]
+    text = str(value or "").strip()
+    if not text:
+        return []
+    return [part.strip() for part in re.split(r"[,，;；/\s]+", text) if part.strip()]
+
+
+def _tfr_keyword_hits(text: Any, keywords: list[str]) -> list[str]:
+    haystack = str(text or "").lower()
+    return [keyword for keyword in keywords if keyword.lower() in haystack]
+
+
+def _tfr_format_number(value: Any, digits: int = 3) -> str:
+    number = _float_value(value)
+    if number is None:
+        return "-"
+    return f"{number:.{digits}f}".rstrip("0").rstrip(".")
+
+
+def _tfr_pct(value: Any) -> str:
+    number = _float_value(value)
+    if number is None:
+        return "-"
+    return f"{number * 100:.2f}%"
+
+
+def _tfr_policy_evidence(payload: dict[str, Any], path: Path | None, keywords: list[str]) -> list[str]:
+    date_text = _tfr_payload_date(payload, path) or "-"
+    evidence: list[str] = []
+    active_sectors = _tfr_text_list(payload.get("active_sectors"))
+    sector_hits = sorted({hit for sector in active_sectors for hit in _tfr_keyword_hits(sector, keywords)})
+    if sector_hits:
+        evidence.append(f"policy {date_text}: active_sectors 命中 {', '.join(sector_hits[:4])}")
+
+    items = payload.get("items")
+    if isinstance(items, list):
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            title_hits = _tfr_keyword_hits(item.get("title"), keywords)
+            item_sectors = _tfr_text_list(item.get("sectors"))
+            item_sector_hits = sorted(
+                {hit for sector in item_sectors for hit in _tfr_keyword_hits(sector, keywords)}
+            )
+            hits = sorted(set(title_hits + item_sector_hits))
+            if not hits:
+                continue
+            direction = item.get("direction") or "unknown"
+            classification = item.get("classification") or "unknown"
+            score = _tfr_format_number(item.get("adjusted_score"), 2)
+            evidence.append(
+                f"policy {date_text}: 命中 {', '.join(hits[:4])}; "
+                f"direction={direction}; classification={classification}; adjusted_score={score}"
+            )
+            break
+    return evidence
+
+
+def _tfr_report_heat_evidence(payload: dict[str, Any], path: Path | None, keywords: list[str]) -> list[str]:
+    top_sectors = payload.get("top_sectors")
+    if not isinstance(top_sectors, dict):
+        return []
+    date_text = _tfr_payload_date(payload, path) or "-"
+    matches: list[str] = []
+    for sector, count in top_sectors.items():
+        if _tfr_keyword_hits(sector, keywords):
+            matches.append(f"{sector}={count}")
+    if not matches:
+        return []
+    return [
+        f"report_heat {date_text}: top_sectors {', '.join(matches[:3])}; "
+        f"bull_ratio={_tfr_format_number(payload.get('bull_ratio'), 2)}"
+    ]
+
+
+def _tfr_sector_density_evidence(payload: dict[str, Any], path: Path | None, keywords: list[str]) -> list[str]:
+    sectors = payload.get("sectors")
+    if not isinstance(sectors, list):
+        return []
+    date_text = _tfr_payload_date(payload, path) or "-"
+    evidence: list[str] = []
+    for row in sectors:
+        if not isinstance(row, dict):
+            continue
+        sector = str(row.get("sector") or "")
+        if not _tfr_keyword_hits(sector, keywords):
+            continue
+        evidence.append(
+            f"sector_density {date_text}: {sector} report_count={_tfr_format_number(row.get('report_count'), 0)}, "
+            f"heat_7d={_tfr_format_number(row.get('heat_7d'), 3)}, "
+            f"momentum={_tfr_format_number(row.get('momentum'), 3)}"
+        )
+        if len(evidence) >= 2:
+            break
+    return evidence
+
+
+def _tfr_report_momentum_evidence(
+    payload: dict[str, Any],
+    path: Path | None,
+    has_route_hit: bool,
+) -> list[str]:
+    if not has_route_hit:
+        return []
+    date_text = _tfr_payload_date(payload, path) or "-"
+    return [
+        f"report_momentum {date_text}: coverage={_tfr_format_number(payload.get('coverage_count'), 0)}, "
+        f"upgrades={_tfr_format_number(payload.get('rating_upgrades'), 0)}, "
+        f"downgrades={_tfr_format_number(payload.get('rating_downgrades'), 0)}"
+    ]
+
+
+def _tfr_a_share_evidence_for_source(
+    source_name: str,
+    payload: dict[str, Any],
+    path: Path | None,
+    keywords: list[str],
+    has_route_hit: bool,
+) -> list[str]:
+    if source_name == "policy":
+        return _tfr_policy_evidence(payload, path, keywords)
+    if source_name == "report_heat":
+        return _tfr_report_heat_evidence(payload, path, keywords)
+    if source_name == "sector_density":
+        return _tfr_sector_density_evidence(payload, path, keywords)
+    if source_name == "report_momentum":
+        return _tfr_report_momentum_evidence(payload, path, has_route_hit)
+    return []
+
+
+def _tfr_build_a_share_route(
+    route_def: dict[str, Any],
+    sources: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    source_names = ["policy", "report_heat", "sector_density", "report_momentum"]
+    keywords = list(route_def["keywords"])
+    signal_sources: list[str] = []
+    dates: list[str] = []
+    evidence: list[str] = []
+    found_count = 0
+
+    for source_name in source_names:
+        source = sources.get(source_name) or {}
+        payload = source.get("payload")
+        path = source.get("path")
+        if not isinstance(payload, dict) or not payload or not isinstance(path, Path):
+            continue
+        found_count += 1
+        date_text = _tfr_payload_date(payload, path)
+        if date_text:
+            dates.append(date_text)
+            signal_sources.append(f"{source_name}:{date_text}")
+        source_evidence = _tfr_a_share_evidence_for_source(
+            source_name,
+            payload,
+            path,
+            keywords,
+            bool(evidence),
+        )
+        evidence.extend(source_evidence)
+
+    if found_count == 0:
+        status = "unavailable"
+        status_text = "本地 A 股 policy/report 日期 JSON 不可用，route 暂不可观察。"
+    elif evidence:
+        status = "active"
+        status_text = "本地 research-only 源命中该基金池路由；仅做观察，不改变买入金额。"
+    else:
+        status = "neutral"
+        status_text = "本地源可读，但未发现该路由的明确关键词命中；保持观察。"
+        evidence = [f"已读取 {found_count} 个 A 股日期 JSON 源，但未命中 {route_def['route_name']} 关键词。"]
+
+    source_status = "unavailable" if found_count == 0 else ("complete" if found_count == len(source_names) else "partial")
+    caveats = list(route_def["caveats"])
+    if source_status == "partial":
+        caveats.append("部分 A 股源缺失，route 按 partial observation 展示。")
+    return {
+        "route_id": route_def["route_id"],
+        "route_name": route_def["route_name"],
+        "fund_pool": route_def["fund_pool"],
+        "status": status,
+        "source_status": source_status,
+        "status_text": status_text,
+        "latest_signal_date": max(dates) if dates else None,
+        "signal_sources": signal_sources,
+        "evidence": evidence[:3],
+        "caveats": caveats,
+        **_tfr_flags(),
+    }
+
+
+def _tfr_csv_specs() -> dict[str, dict[str, Any]]:
+    macro = DATA / "raw" / "market" / "macro"
+    etf = DATA / "raw" / "market" / "etf"
+    return {
+        "dxy": {
+            "label": "DXY",
+            "paths": [macro / "dxy.csv"],
+            "columns": ["value", "dxy", "close"],
+        },
+        "usdcny": {
+            "label": "USD/CNY",
+            "paths": [macro / "usdcny.csv"],
+            "columns": ["usdcny", "value", "close"],
+        },
+        "us10y": {
+            "label": "US10Y",
+            "paths": [macro / "us10y.csv", macro / "us10y_ak.csv"],
+            "columns": ["value", "us10y", "close", "yield"],
+        },
+        "tips10y": {
+            "label": "TIPS10Y",
+            "paths": [macro / "tips10y.csv"],
+            "columns": ["us10y_real_yield", "value", "tips10y", "close"],
+        },
+        "vix": {
+            "label": "VIX",
+            "paths": [macro / "vix.csv"],
+            "columns": ["value", "vix", "close"],
+        },
+        "credit_spread": {
+            "label": "credit_spread",
+            "paths": [macro / "credit_spread.csv"],
+            "columns": ["value", "credit_spread", "spread"],
+        },
+        "crude_oil": {
+            "label": "crude_oil",
+            "paths": [macro / "crude_oil.csv"],
+            "columns": ["value", "crude_oil", "close"],
+        },
+        "qqq_proxy": {
+            "label": "QQQ/Nasdaq proxy",
+            "paths": [etf / "qqq.csv", etf / "nasdaq.csv", etf / "spy.csv"],
+            "columns": ["qqq_close", "close", "value"],
+            "proxy": True,
+        },
+    }
+
+
+def _tfr_select_existing_path(paths: list[Path]) -> Path:
+    for path in paths:
+        if path.exists() and path.is_file():
+            return path
+    return paths[0]
+
+
+def _tfr_read_csv_metric(source_id: str, spec: dict[str, Any]) -> dict[str, Any]:
+    paths = list(spec["paths"])
+    path = _tfr_select_existing_path(paths)
+    metric: dict[str, Any] = {
+        "source_id": source_id,
+        "label": spec["label"],
+        "source_file": _relative_path(path),
+        "available": False,
+        "proxy": bool(spec.get("proxy")),
+    }
+    if not path.exists():
+        metric["reason"] = "missing"
+        return metric
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as fh:
+            reader = csv.DictReader(fh)
+            rows = [row for row in reader if row]
+            fieldnames = reader.fieldnames or []
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        metric["reason"] = f"read_failed: {exc}"
+        return metric
+
+    value_col = next((col for col in spec["columns"] if col in fieldnames), None)
+    if value_col is None:
+        value_col = next((col for col in fieldnames if col.lower() != "date"), None)
+    if value_col is None:
+        metric["reason"] = "no_numeric_column"
+        return metric
+
+    series: list[tuple[dt_date, float]] = []
+    for row in rows:
+        date_value = _parse_date_value(row.get("date"))
+        value = _float_value(row.get(value_col))
+        if date_value is not None and value is not None:
+            series.append((date_value, value))
+    series.sort(key=lambda item: item[0])
+    if not series:
+        metric["reason"] = "no_valid_rows"
+        return metric
+
+    latest_date, latest_value = series[-1]
+    values = [value for _date_value, value in series]
+    metric.update(
+        {
+            "available": True,
+            "date": latest_date.isoformat(),
+            "value": latest_value,
+            "column": value_col,
+            "rows": len(series),
+        }
+    )
+    for window in (20, 60):
+        if len(values) > window and values[-window - 1] != 0:
+            metric[f"change_{window}d"] = values[-1] / values[-window - 1] - 1
+    if len(values) > 20:
+        recent = values[-21:]
+        returns = [
+            recent[i] / recent[i - 1] - 1
+            for i in range(1, len(recent))
+            if recent[i - 1] != 0
+        ]
+        if returns:
+            metric["vol_20d"] = float(np.std(returns, ddof=0))
+    return metric
+
+
+def _tfr_qdii_metrics() -> dict[str, dict[str, Any]]:
+    return {
+        source_id: _tfr_read_csv_metric(source_id, spec)
+        for source_id, spec in _tfr_csv_specs().items()
+    }
+
+
+def _tfr_metric_evidence(source_id: str, metric: dict[str, Any]) -> str | None:
+    if not metric.get("available"):
+        return None
+    label = str(metric.get("label") or source_id)
+    date_text = str(metric.get("date") or "-")
+    value = _tfr_format_number(metric.get("value"), 4)
+    if source_id == "dxy":
+        return f"{label} {date_text}: value={value}, 60D={_tfr_pct(metric.get('change_60d'))}"
+    if source_id == "crude_oil":
+        return f"{label} {date_text}: value={value}, crude_oil_vol_20d={_tfr_pct(metric.get('vol_20d'))}"
+    if source_id == "qqq_proxy":
+        return f"{label} {date_text}: value={value}, 20D={_tfr_pct(metric.get('change_20d'))} (proxy)"
+    if source_id in {"us10y", "tips10y", "usdcny", "vix", "credit_spread"}:
+        return f"{label} {date_text}: value={value}, 20D={_tfr_pct(metric.get('change_20d'))}"
+    return f"{label} {date_text}: value={value}"
+
+
+def _tfr_qdii_status(route_id: str, metrics: dict[str, dict[str, Any]], found_count: int) -> tuple[str, str]:
+    if found_count == 0:
+        return "unavailable", "本地 QDII 宏观/index proxy 源不可用，route 暂不可观察。"
+
+    vix_value = _float_value(metrics.get("vix", {}).get("value"))
+    credit_change = _float_value(metrics.get("credit_spread", {}).get("change_20d"))
+    dxy_change = _float_value(metrics.get("dxy", {}).get("change_60d"))
+    crude_vol = _float_value(metrics.get("crude_oil", {}).get("vol_20d"))
+    qqq_change = _float_value(metrics.get("qqq_proxy", {}).get("change_20d"))
+    risk_pressure = (
+        (vix_value is not None and vix_value >= 25)
+        or (credit_change is not None and credit_change > 0.03)
+        or (dxy_change is not None and dxy_change > 0.02)
+        or (route_id == "qdii_commodity_risk" and crude_vol is not None and crude_vol > 0.03)
+    )
+    if risk_pressure:
+        return "risk", "本地宏观风险压力偏高；仅解释环境，不构成交易信号。"
+    if route_id == "qdii_us_tech_cross_market" and qqq_change is not None and qqq_change > 0:
+        return "active", "本地 proxy 与宏观源可读，适合 research-only 跟踪美国科技 QDII 环境。"
+    return "neutral", "本地宏观源可读，当前作为 research-only 环境观察。"
+
+
+def _tfr_has_hk_tech_proxy() -> bool:
+    etf_dir = DATA / "raw" / "market" / "etf"
+    names = ["hstech.csv", "hang_seng_tech.csv", "hengsheng_tech.csv", "hk_tech.csv"]
+    return any((etf_dir / name).exists() for name in names)
+
+
+def _tfr_build_qdii_route(
+    route_def: dict[str, Any],
+    metrics: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    source_ids = list(route_def["source_ids"])
+    available_metrics = [metrics.get(source_id, {}) for source_id in source_ids if metrics.get(source_id, {}).get("available")]
+    dates = [str(metric.get("date")) for metric in available_metrics if metric.get("date")]
+    signal_sources = [
+        f"{metric.get('source_id')}:{metric.get('date')}"
+        for metric in available_metrics
+        if metric.get("source_id") and metric.get("date")
+    ]
+    evidence = [
+        item
+        for item in (_tfr_metric_evidence(source_id, metrics.get(source_id, {})) for source_id in source_ids)
+        if item
+    ]
+    status, status_text = _tfr_qdii_status(route_def["route_id"], metrics, len(available_metrics))
+    source_status = (
+        "unavailable"
+        if not available_metrics
+        else ("complete" if len(available_metrics) == len(source_ids) else "partial")
+    )
+    missing = [
+        str(_tfr_csv_specs().get(source_id, {}).get("label") or source_id)
+        for source_id in source_ids
+        if not metrics.get(source_id, {}).get("available")
+    ]
+    caveats = list(route_def["caveats"])
+    if route_def["route_id"] == "qdii_hk_tech_fx_rate" and not _tfr_has_hk_tech_proxy():
+        caveats.append("当前未发现本地 HSTECH proxy 文件，不能声称验证了真实恒生科技因子。")
+    if missing:
+        caveats.append(f"缺少本地源：{', '.join(missing)}；按 partial observation 降级。")
+    return {
+        "route_id": route_def["route_id"],
+        "route_name": route_def["route_name"],
+        "fund_pool": route_def["fund_pool"],
+        "status": status,
+        "source_status": source_status,
+        "status_text": status_text,
+        "latest_signal_date": max(dates) if dates else None,
+        "signal_sources": signal_sources,
+        "evidence": evidence[:3] if evidence else ["未读到可用本地宏观/index proxy 源。"],
+        "caveats": caveats,
+        **_tfr_flags(),
+    }
+
+
+def _build_tfr_daily_observation() -> dict[str, Any]:
+    daily_sources, warnings = _tfr_daily_json_sources()
+    qdii_metrics = _tfr_qdii_metrics()
+    routes = [
+        *(_tfr_build_a_share_route(route_def, daily_sources) for route_def in _TFR_A_SHARE_ROUTE_DEFS),
+        *(_tfr_build_qdii_route(route_def, qdii_metrics) for route_def in _TFR_QDII_ROUTE_DEFS),
+    ]
+    route_dates = [str(route.get("latest_signal_date")) for route in routes if route.get("latest_signal_date")]
+    available = any(route.get("status") != "unavailable" for route in routes)
+    observe_count = sum(1 for route in routes if route.get("status") in {"active", "risk"})
+    summary_text = (
+        f"今日有 {observe_count} 条 research-only 路由值得观察；不改变买入金额。"
+        if available
+        else "本地 TFR 观察源不足；所有 route 暂不可用，不改变买入金额。"
+    )
+    guardrail_warning = "TFR Daily Observation 仅研究观察，不构成交易建议，不改变买入金额。"
+    return {
+        "available": available,
+        "as_of": max(route_dates) if route_dates else dt_date.today().isoformat(),
+        **_tfr_flags(),
+        "summary_text": summary_text,
+        "routes": routes,
+        "warnings": _dedupe_warnings([guardrail_warning, *warnings]),
+    }
+
+
+def _tfr_observation_history_dir() -> Path:
+    return RESULTS_DIR / "research" / "tfr_observation_history"
+
+
+def _tfr_pending_outcomes() -> dict[str, dict[str, str]]:
+    return {window: {"status": "pending"} for window in _TFR_OUTCOME_WINDOWS}
+
+
+def _tfr_snapshot_route(route: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "route_id": route.get("route_id"),
+        "status": route.get("status") or "unavailable",
+        "status_text": route.get("status_text") or "",
+        "latest_signal_date": route.get("latest_signal_date"),
+        "evidence": list(route.get("evidence") or []),
+        "caveats": list(route.get("caveats") or []),
+        "pending_outcomes": _tfr_pending_outcomes(),
+        **_tfr_flags(),
+    }
+
+
+def _build_tfr_observation_snapshot(observation: dict[str, Any]) -> dict[str, Any]:
+    routes = observation.get("routes") if isinstance(observation.get("routes"), list) else []
+    return {
+        "available": bool(observation.get("available")),
+        "as_of": str(observation.get("as_of") or dt_date.today().isoformat())[:10],
+        "generated_at": dt_datetime.now(timezone.utc).isoformat(),
+        **_tfr_flags(),
+        "routes": [_tfr_snapshot_route(route) for route in routes if isinstance(route, dict)],
+        "pending_outcomes": _tfr_pending_outcomes(),
+    }
+
+
+def _write_tfr_observation_snapshot(observation: dict[str, Any]) -> dict[str, Any]:
+    snapshot = _build_tfr_observation_snapshot(observation)
+    history_dir = _tfr_observation_history_dir()
+    history_dir.mkdir(parents=True, exist_ok=True)
+    as_of = str(snapshot.get("as_of") or dt_date.today().isoformat())[:10]
+    if not _TFR_DATE_STEM.match(as_of):
+        as_of = dt_date.today().isoformat()
+    path = history_dir / f"{as_of}.json"
+    path.write_text(
+        json.dumps(snapshot, ensure_ascii=False, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    return {"recorded": True, "snapshot_path": _relative_path(path)}
+
+
+def _read_tfr_observation_history(limit: int = 30) -> dict[str, Any]:
+    history_dir = _tfr_observation_history_dir()
+    if not history_dir.exists():
+        return {
+            "available": False,
+            **_tfr_flags(),
+            "history": [],
+            "history_count": 0,
+            "total_count": 0,
+            "history_dir": _relative_path(history_dir),
+        }
+    try:
+        files = [
+            path
+            for path in history_dir.glob("*.json")
+            if path.is_file() and _TFR_DATE_STEM.match(path.stem)
+        ]
+    except OSError:
+        files = []
+    history: list[dict[str, Any]] = []
+    for path in sorted(files, key=lambda item: item.stem, reverse=True)[:limit]:
+        payload = _read_json(path)
+        if not isinstance(payload, dict):
+            continue
+        routes = payload.get("routes") if isinstance(payload.get("routes"), list) else []
+        history.append(
+            {
+                "available": bool(payload.get("available")),
+                "as_of": str(payload.get("as_of") or path.stem)[:10],
+                "generated_at": payload.get("generated_at"),
+                **_tfr_flags(),
+                "routes": [
+                    _tfr_snapshot_route(route)
+                    for route in routes
+                    if isinstance(route, dict)
+                ],
+                "pending_outcomes": _tfr_pending_outcomes(),
+            }
+        )
+    return {
+        "available": bool(history),
+        **_tfr_flags(),
+        "history": history,
+        "history_count": len(history),
+        "total_count": len(files),
+        "history_dir": _relative_path(history_dir),
+    }
 
 
 def _error(msg: str, status: int = 404) -> JSONResponse:
@@ -2515,6 +3224,28 @@ def api_research_a_share_market_state_gp():
         "summary_text": "GP/GA 研究未通过样本外和收紧口径验证；当前不允许进入生产或 shadow mode。",
         "report_path": _relative_path(report_path) if report_path else None,
     }
+
+
+@app.get("/api/tfr/daily_observation")
+def api_tfr_daily_observation(record: int = Query(default=0, ge=0, le=1)):
+    """靶向因子今日观察；只读 research-only route card，不作为交易信号。"""
+    observation = _build_tfr_daily_observation()
+    if record:
+        try:
+            observation.update(_write_tfr_observation_snapshot(observation))
+        except OSError as exc:
+            observation["recorded"] = False
+            observation["snapshot_error"] = str(exc)
+            observation["warnings"] = _dedupe_warnings(
+                list(observation.get("warnings") or []) + [f"TFR 观察历史写入失败：{exc}"]
+            )
+    return observation
+
+
+@app.get("/api/tfr/daily_observation/history")
+def api_tfr_daily_observation_history(limit: int = Query(default=30, ge=1, le=365)):
+    """靶向因子观察历史；只读 research-only snapshots，不作为交易信号。"""
+    return _read_tfr_observation_history(limit)
 
 
 @app.get("/api/daily_signal/simple")
