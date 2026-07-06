@@ -9,8 +9,9 @@ import argparse
 import copy
 import logging
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -21,7 +22,7 @@ sys.path.insert(0, str(_ROOT))
 from core.metrics import load_nav_dataframe, calc_sharpe, calc_max_drawdown, NAV_DIR
 from core.factor_utils import compute_nav_factors
 from core.trading.executor import TradingConfig, run_daily_signals, execute_daily
-from core.trading.signal import generate_t_signal
+from core.trading.signal import DailySignal, generate_t_signal
 from core.trading.position import Portfolio, Position, Trade
 
 log = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ class DayResult:
     trades: list[Trade]
     daily_return: float
     factor_scores: dict[str, float]
+    diagnostics: dict[str, Any] = field(default_factory=dict)
 
 
 # ── 数据加载 ─────────────────────────────────────────────────────────────────
@@ -104,6 +106,30 @@ def normalize_factor_scores(
         return {c: (v - min_v) / span for c, v in raw_scores.items()}
 
     return {c: i / (n - 1) for i, c in enumerate(sorted_codes)}
+
+
+def _nav_on_date(nav_s: pd.Series, dt: pd.Timestamp) -> tuple[float, str] | None:
+    """Return the NAV published for exactly this date."""
+    rows = nav_s[nav_s.index == dt]
+    if rows.empty:
+        return None
+    return float(rows.iloc[-1]), rows.index[-1].strftime("%Y-%m-%d")
+
+
+def _visible_nav_context(nav_s: pd.Series, as_of: pd.Timestamp) -> tuple[float | None, str | None, float]:
+    """Return latest NAV/change visible before as_of, never including as_of."""
+    sub = nav_s[nav_s.index < as_of]
+    if sub.empty:
+        return None, None, 0.0
+
+    current_nav = float(sub.iloc[-1])
+    nav_date = sub.index[-1].strftime("%Y-%m-%d")
+    nav_change_pct = 0.0
+    if len(sub) >= 2:
+        prev_nav = float(sub.iloc[-2])
+        if prev_nav > 0:
+            nav_change_pct = current_nav / prev_nav - 1.0
+    return current_nav, nav_date, nav_change_pct
 
 
 # ── 引擎 ─────────────────────────────────────────────────────────────────────
@@ -291,16 +317,22 @@ def run_t_trading(
     for code in fund_codes:
         df = load_fund_nav(code)
         if df is not None:
-            nav_data[code] = df
-            nav_series[code] = df.set_index("date")["nav"]
+            clean = df.copy()
+            clean["date"] = pd.to_datetime(clean["date"], errors="coerce").dt.normalize()
+            clean["nav"] = pd.to_numeric(clean["nav"], errors="coerce")
+            clean = clean.dropna(subset=["date", "nav"]).sort_values("date")
+            clean = clean.drop_duplicates(subset=["date"], keep="last")
+            if not clean.empty:
+                nav_data[code] = clean
+                nav_series[code] = clean.set_index("date")["nav"].sort_index()
 
     if not nav_data:
         log.error("无有效基金NAV数据")
         return []
 
     all_dates: set[str] = set()
-    for df in nav_data.values():
-        for dt in df["date"]:
+    for nav_s in nav_series.values():
+        for dt in nav_s.index:
             all_dates.add(dt.strftime("%Y-%m-%d"))
 
     start_dt = pd.Timestamp(date_range[0])
@@ -327,34 +359,61 @@ def run_t_trading(
     portfolio = Portfolio(cash=initial_cash, initial_cash=initial_cash)
     results: list[DayResult] = []
     prev_value = initial_cash
+    pending_signals: dict[str, DailySignal] = {}
+    pending_signal_meta: dict[str, dict[str, Any]] = {}
 
     for date_str in trading_days:
         dt = pd.Timestamp(date_str)
 
-        # 更新NAV
-        for code in list(portfolio.positions.keys()):
-            nav_s = nav_series.get(code)
-            if nav_s is None:
-                continue
-            mask = nav_s.index <= dt
-            if mask.any():
-                portfolio.update_nav(code, float(nav_s[mask].iloc[-1]))
-
-        # 当日净值和涨跌幅
-        navs: dict[str, float] = {}
+        # 信号只看 signal_date 之前已可见的 NAV；不包含 execution_date 当日 NAV。
+        signal_portfolio = copy.deepcopy(portfolio)
+        signal_navs: dict[str, float] = {}
+        signal_nav_dates: dict[str, str] = {}
         nav_changes: dict[str, float] = {}
         for code in fund_codes:
             nav_s = nav_series.get(code)
             if nav_s is None:
                 continue
-            mask = nav_s.index <= dt
-            if not mask.any():
+            signal_nav, signal_nav_date, nav_change_pct = _visible_nav_context(nav_s, dt)
+            if signal_nav is None:
                 continue
-            navs[code] = float(nav_s[mask].iloc[-1])
-            if mask.sum() >= 2:
-                prev_nav = float(nav_s[mask].iloc[-2])
-                if prev_nav > 0:
-                    nav_changes[code] = navs[code] / prev_nav - 1.0
+            signal_navs[code] = signal_nav
+            signal_nav_dates[code] = signal_nav_date or ""
+            nav_changes[code] = nav_change_pct
+            if signal_portfolio.get_position(code) is not None:
+                signal_portfolio.update_nav(code, signal_nav)
+
+        # 执行只使用 execution_date 当天真实存在的 NAV，不用前值补齐成交。
+        execution_navs: dict[str, float] = {}
+        execution_nav_dates: dict[str, str] = {}
+        for code in fund_codes:
+            nav_s = nav_series.get(code)
+            if nav_s is None:
+                continue
+            current = _nav_on_date(nav_s, dt)
+            if current is None:
+                continue
+            execution_navs[code], execution_nav_dates[code] = current
+
+        # 更新真实组合到执行日 NAV，并执行上一信号日留下的 pending 信号。
+        for code in list(portfolio.positions.keys()):
+            nav = execution_navs.get(code)
+            if nav is not None:
+                portfolio.update_nav(code, nav)
+
+        executable_codes = [code for code in fund_codes if code in pending_signals and code in execution_navs]
+        executable_signals = [replace(pending_signals[code], date=date_str) for code in executable_codes]
+        executed_meta = {code: pending_signal_meta.get(code, {}) for code in executable_codes}
+        trades = execute_daily(
+            portfolio,
+            executable_signals,
+            config,
+            navs=execution_navs,
+            initial_cash=initial_cash,
+        )
+        for code in executable_codes:
+            pending_signals.pop(code, None)
+            pending_signal_meta.pop(code, None)
 
         # 评分：外部传入 or 用120日收益率截面百分位
         t_scores_by_code: dict[str, float] = {}
@@ -363,7 +422,7 @@ def run_t_trading(
                 if code in t_scores:
                     t_scores_by_code[code] = t_scores[code].get(date_str, 50.0)
 
-        # 没有外部评分的基金，用120日收益率百分位排名
+        # 没有外部评分的基金，用 signal_date 之前的120日收益率百分位排名。
         unrated = [c for c in fund_codes if c not in t_scores_by_code]
         if unrated:
             raw_rets: dict[str, float] = {}
@@ -371,7 +430,7 @@ def run_t_trading(
                 nav_s = nav_series.get(code)
                 if nav_s is None:
                     continue
-                sub = nav_s[nav_s.index <= dt]
+                sub = nav_s[nav_s.index < dt]
                 if len(sub) >= 120:
                     raw_rets[code] = float(sub.iloc[-1] / sub.iloc[-120] - 1)
             # Percentile rank to 0-100
@@ -384,20 +443,26 @@ def run_t_trading(
                 if code not in t_scores_by_code:
                     t_scores_by_code[code] = 50.0
 
-        # 生成信号 + 执行
-        signals = []
+        # 生成今日信号，挂到下一次该基金有 NAV 的日期执行。
         for code in fund_codes:
-            nav = navs.get(code, 0.0)
-            if nav <= 0:
+            if code in pending_signals:
+                continue
+            signal_position = signal_portfolio.get_position(code)
+            nav = signal_navs.get(code)
+            if nav is None and signal_position is not None:
+                nav = signal_position.current_nav
+            if nav is None and t_scores and code in t_scores:
+                nav = 1.0
+            if nav is None or nav <= 0:
                 continue
             sig = generate_t_signal(
-                position=portfolio.get_position(code),
+                position=signal_position,
                 nav=nav,
                 nav_change_pct=nav_changes.get(code, 0.0),
                 t_score=t_scores_by_code.get(code, 50.0),
                 date=date_str,
                 code=code,
-                portfolio_value=portfolio.total_value,
+                portfolio_value=signal_portfolio.total_value,
                 base_buy_amount=base_buy_amount,
                 t_buy_score=t_buy_score,
                 t_sell_score=t_sell_score,
@@ -405,21 +470,48 @@ def run_t_trading(
                 take_profit_pct=take_profit_pct,
                 sell_pct=sell_pct,
             )
-            signals.append(sig)
-
-        trades = execute_daily(portfolio, signals, config, navs=navs, initial_cash=initial_cash)
+            if sig.action in {"buy", "sell"}:
+                pending_signals[code] = sig
+                pending_signal_meta[code] = {
+                    "signal_date": date_str,
+                    "signal_nav_date": signal_nav_dates.get(code),
+                    "t_score": t_scores_by_code.get(code, 50.0),
+                    "action": sig.action,
+                }
 
         daily_ret = (portfolio.total_value / prev_value - 1.0) if prev_value > 0 else 0.0
         prev_value = portfolio.total_value
+        diagnostics: dict[str, Any] = {
+            "signal_date": date_str,
+            "execution_date": date_str,
+            "signal_nav_date_by_code": signal_nav_dates,
+            "execution_nav_date_by_code": execution_nav_dates,
+            "executed_signal_date_by_code": {
+                code: str(meta.get("signal_date", "")) for code, meta in executed_meta.items()
+            },
+            "executed_signal_nav_date_by_code": {
+                code: meta.get("signal_nav_date") for code, meta in executed_meta.items()
+            },
+            "executed_t_score_by_code": {
+                code: meta.get("t_score") for code, meta in executed_meta.items()
+            },
+            "pending_signal_date_by_code": {
+                code: str(meta.get("signal_date", "")) for code, meta in pending_signal_meta.items()
+            },
+            "pending_signal_nav_date_by_code": {
+                code: meta.get("signal_nav_date") for code, meta in pending_signal_meta.items()
+            },
+        }
 
         results.append(DayResult(
             date=date_str,
             portfolio_value=round(portfolio.total_value, 2),
             cash=round(portfolio.cash, 2),
-            positions=dict(portfolio.positions),
+            positions=copy.deepcopy(portfolio.positions),
             trades=trades,
             daily_return=round(daily_ret, 6),
             factor_scores=t_scores_by_code,
+            diagnostics=diagnostics,
         ))
 
     return results

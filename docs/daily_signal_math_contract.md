@@ -34,6 +34,15 @@ This conflicts with the daily `execution_score` polarity, where high score means
 
 T-trading adapters must use names such as `t_score` or `t_heat_score`. Daily DCA `execution_score` must not be accepted as a T score without an explicit research-only transform that documents timing, polarity, and non-production scope.
 
+## T-Trading Backtest Timing Contract
+
+- T backtests must separate `signal_date` and `execution_date`.
+- A signal generated for date `t` may only use information visible before `t`, including NAV history strictly earlier than `signal_date` for fallback NAV-derived T scores.
+- A T signal must execute on the next available NAV date for that fund. It must not use the `signal_date` NAV as both signal input and fill price.
+- `execution_date` NAV may be used only for execution price, portfolio marking, and trade records on that execution day.
+- External `t_scores` are keyed by `signal_date`; the backtest engine is responsible for carrying actionable signals forward to the next NAV execution date.
+- If a `signal_date` has no later NAV date in the requested range, the signal remains unexecuted and must not be converted into a same-day fill.
+
 ## `resonance_score`
 
 - `resonance_score` is a legacy factor input.
@@ -65,6 +74,7 @@ An offline research bridge may test whether lagged daily DCA execution scores ca
 - Diagnostic boundary: the bridge may write research-only diagnostics under `results/research/dca_t_bridge_diagnostics/`, including `research_t_score` distribution, default T trigger coverage (`buy=35`, `sell=65` unless overridden in the research script), NAV/score date coverage, and a no-trade cause label. These diagnostics are plumbing and trigger-coverage evidence only; they are not a return conclusion and do not approve production wiring.
 - Threshold-grid boundary: the bridge may run an offline threshold grid that varies T buy/sell thresholds only for coverage and backtest diagnostics. Grid outputs must not be described as recommended thresholds, production settings, or shadow-mode candidates without a future explicit approval.
 - Scale-sanity boundary: the bridge may run an offline cash / base-buy-amount / cost-bps grid to test whether tiny DCA-to-T returns are explained by position scale, transaction costs, or min-buy / max-position constraints. Scale-sanity outputs are research diagnostics only and must not be written into production daily outputs, recommended thresholds, production settings, shadow mode, or order sizing without a future explicit approval.
+- Pre-fix DCA-to-T bridge, threshold-grid, and scale-sanity returns produced before T signal/execution date separation are not execution-realistic and must be rerun before being used as return evidence.
 
 ## T-Trading Integration Preconditions
 

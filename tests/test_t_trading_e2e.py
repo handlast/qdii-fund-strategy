@@ -3,8 +3,11 @@
 import sys
 from pathlib import Path
 
+import pandas as pd
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from core.trading import engine as trading_engine
 from core.trading.signal import generate_t_signal, DailySignal
 from core.trading.executor import TradingConfig, execute_daily
 from core.trading.position import Portfolio, Position
@@ -14,6 +17,10 @@ def make_position(code="TEST", shares=1000, cost=1.0, nav=1.0):
     """快速构造持仓。"""
     pos = Position(code=code, name=code, shares=shares, cost_basis=cost, current_nav=nav, max_nav=nav)
     return pos
+
+
+def make_nav_frame(dates, navs):
+    return pd.DataFrame({"date": pd.to_datetime(list(dates)), "nav": list(navs)})
 
 
 def test_empty_position_buy():
@@ -214,6 +221,95 @@ def test_t_score_factor_score_mapping_is_internal_sort_key():
     )
     assert abs(sig50.factor_score - 0.5) < 0.01, f"评分50→factor应≈0.5, 实际{sig50.factor_score}"
     print("  [PASS] t_score 内部映射正确 (0→1, 100→0, 50→0.5)")
+
+
+def test_run_t_trading_executes_signal_on_next_nav_day(monkeypatch):
+    """2026-07-01 信号只能在下一 NAV 日 2026-07-02 成交。"""
+    nav_df = make_nav_frame(["2026-07-01", "2026-07-02"], [1.0, 1.1])
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-02"),
+        initial_cash=1000.0,
+        base_buy_amount=110.0,
+        cost_bps=0.0,
+        t_scores={"TEST": {"2026-07-01": 20.0, "2026-07-02": 50.0}},
+    )
+
+    trades = [trade for day in results for trade in day.trades]
+    assert len(trades) == 1
+    assert trades[0].date == "2026-07-02"
+    assert results[0].trades == []
+    assert results[1].diagnostics["executed_signal_date_by_code"]["TEST"] == "2026-07-01"
+
+
+def test_run_t_trading_uses_execution_date_nav_for_shares(monkeypatch):
+    """买入份额按 execution_date NAV=1.1 计算，不按 signal_date NAV=1.0。"""
+    nav_df = make_nav_frame(["2026-07-01", "2026-07-02"], [1.0, 1.1])
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-02"),
+        initial_cash=1000.0,
+        base_buy_amount=110.0,
+        cost_bps=0.0,
+        t_scores={"TEST": {"2026-07-01": 20.0}},
+    )
+
+    trade = [trade for day in results for trade in day.trades][0]
+    assert trade.nav == 1.1
+    assert abs(trade.shares - 100.0) < 1e-12
+
+
+def test_run_t_trading_fallback_score_excludes_signal_date_nav(monkeypatch):
+    """fallback T score 只用 signal_date 之前的 NAV；首日当日 NAV 不会触发同日买入。"""
+    prior_dates = pd.date_range(end="2026-06-30", periods=119, freq="D")
+    nav_df = pd.DataFrame(
+        {
+            "date": list(prior_dates) + pd.to_datetime(["2026-07-01", "2026-07-02"]).tolist(),
+            "nav": [1.0] * 119 + [2.0, 2.1],
+        }
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-02"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        t_scores=None,
+    )
+
+    assert results[0].factor_scores["TEST"] == 50.0
+    assert results[0].trades == []
+    assert [trade for day in results for trade in day.trades] == []
+
+
+def test_run_t_trading_day_result_positions_are_deep_copied(monkeypatch):
+    """买入日 positions 快照不应被后续卖出修改。"""
+    nav_df = make_nav_frame(
+        ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-04"],
+        [1.0, 1.0, 1.0, 1.0],
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-04"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=0.0,
+        t_scores={"TEST": {"2026-07-01": 20.0, "2026-07-03": 80.0}},
+    )
+
+    buy_day = next(day for day in results if day.date == "2026-07-02")
+    final_day = results[-1]
+    assert abs(buy_day.positions["TEST"].shares - 100.0) < 1e-12
+    assert abs(final_day.positions["TEST"].shares - 70.0) < 1e-12
 
 
 if __name__ == "__main__":

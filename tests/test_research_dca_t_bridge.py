@@ -8,6 +8,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.config import BacktestConfig
+from core.trading import engine as trading_engine
 from core.trading.position import Trade
 from scripts import research_dca_t_bridge as bridge
 from strategies import daily_strategy
@@ -79,6 +80,40 @@ def test_run_research_bridge_passes_transformed_t_scores(monkeypatch) -> None:
     assert captured["t_scores"] == {"TEST": {"2026-07-01": 20.0, "2026-07-02": 80.0}}
     assert captured["kwargs"]["t_buy_score"] == 30.0
     assert captured["kwargs"]["t_sell_score"] == 70.0
+
+
+def test_research_bridge_transformed_signal_executes_on_next_nav_day(monkeypatch) -> None:
+    scored = pd.DataFrame(
+        {
+            "date": ["2026-07-01"],
+            "execution_score": [80.0],
+        }
+    )
+    nav_df = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2026-07-01", "2026-07-02"]),
+            "nav": [1.0, 1.1],
+        }
+    )
+
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results, research_t_scores = bridge.run_research_bridge(
+        scored,
+        "TEST",
+        ("2026-07-01", "2026-07-02"),
+        initial_cash=1000.0,
+        base_buy_amount=110.0,
+        cost_bps=0.0,
+        diagnostics=False,
+    )
+
+    trades = [trade for day in results for trade in day.trades]
+    assert research_t_scores == {"TEST": {"2026-07-01": 20.0}}
+    assert len(trades) == 1
+    assert trades[0].date == "2026-07-02"
+    assert trades[0].nav == 1.1
+    assert abs(trades[0].shares - 100.0) < 1e-12
 
 
 def test_diagnostics_counts_known_buy_sell_triggers() -> None:

@@ -38,6 +38,9 @@ Confirmed commits:
 - Diagnostics may report score distribution, buy/sell trigger coverage, NAV/score date coverage, and a direct no-trade cause label. They must not be treated as return evidence or production approval.
 - Threshold grid runs are research-only offline diagnostics. They may compare T buy/sell thresholds for trigger coverage, trade count, exposure, turnover, drawdown, and return noise, but must not record recommended thresholds or production advice.
 - Scale sanity runs are research-only offline diagnostics. They may vary initial cash, T base buy amount, explicit buy/sell cost bps, and already selected threshold pairs to check whether tiny returns are amount-scale noise, cost sensitivity, or min-buy / position-cap effects. They must not record recommended thresholds, production settings, or shadow-mode candidates.
+- T backtest signal/execution date separation is required: `t_scores` are aligned by `signal_date`, signals may only use information visible before `signal_date`, and actionable T signals execute on the next available NAV date for that fund.
+- DCA-to-T bridge/grid/scale-sanity return outputs produced before the T signal/execution separation fix are pre-fix and not execution-realistic. They need to be rerun before any return, drawdown, turnover, or scale conclusion is cited.
+- This fix scope is limited to research/backtest timing integrity. It does not change `daily_strategy` production `buy_amount`, production daily signals, shadow mode, factor mining, or parameter optimization.
 
 ## GitHub Sync State
 
