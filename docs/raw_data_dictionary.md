@@ -9,12 +9,13 @@
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | date | str | 日期，YYYY-MM-DD |
-| nav | float | 单位净值（复权后） |
-| daily_return | float | 日收益率（%），如 1.10 表示 +1.1% |
+| nav | float | 单位净值（当前未确认复权；当前代码按单位净值处理） |
+| daily_return | float | 日收益率（%），如 1.10 表示 +1.1%；当前未确认复权收益口径 |
 
 - 文件数：1982（每只基金一个文件）
 - 日期范围：2021-07-01 ~ 2026-06-24
 - 编码：UTF-8-BOM
+- 当前 `fund/nav/{code}.csv` 不包含 `nav_type`、`acc_nav` 或 `adjusted_nav`。执行份额计算可使用单位净值；收益、回撤、动量、IC、TFR 等研究指标在补齐复权/累计净值前应标记为 `unit_nav_unadjusted_research_only`。
 
 ---
 
