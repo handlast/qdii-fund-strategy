@@ -391,6 +391,200 @@ def build_execution_score(scored_df: pd.DataFrame, cfg: BacktestConfig) -> pd.Se
     return scored_df["score"].shift(lag_days).fillna(50.0)
 
 
+_PURCHASE_BLOCK_STATUS_KEYWORDS = ("暂停", "关闭", "不可")
+_PURCHASE_OPTIONAL_CONSTRAINT_COLUMNS = (
+    "source",
+    "report_date",
+    "fund_name",
+    "redeem_status",
+    "purchase_fee_pct",
+    "daily_purchase_limit_interface",
+    "purchase_limit_source",
+)
+
+
+def _normalize_constraint_fund_code(value: object) -> str:
+    if pd.isna(value):
+        return ""
+    if isinstance(value, (int, np.integer)):
+        return f"{int(value):06d}"
+    if isinstance(value, (float, np.floating)) and np.isfinite(value) and float(value).is_integer():
+        return f"{int(value):06d}"
+    text = str(value).strip()
+    numeric = pd.to_numeric(pd.Series([text]), errors="coerce").iloc[0]
+    if pd.notna(numeric) and float(numeric).is_integer() and text.replace(".", "", 1).isdigit():
+        return f"{int(numeric):06d}"
+    return text.zfill(6) if text.isdigit() else text
+
+
+def _normalize_purchase_constraints(
+    purchase_constraints: pd.DataFrame,
+    fund_code: str,
+) -> pd.DataFrame:
+    base_columns = [
+        "_purchase_constraint_date",
+        "purchase_constraint_fund_code",
+        "purchase_constraint_status",
+        "purchase_constraint_daily_limit",
+        "purchase_constraint_min_purchase_amount",
+    ]
+    if purchase_constraints.empty:
+        return pd.DataFrame(columns=base_columns)
+    missing = {"date", "fund_code"} - set(purchase_constraints.columns)
+    if missing:
+        raise ValueError(f"purchase_constraints 缺少字段: {', '.join(sorted(missing))}")
+
+    constraints = purchase_constraints.copy()
+    for column in ("purchase_status", "daily_purchase_limit", "min_purchase_amount"):
+        if column not in constraints.columns:
+            constraints[column] = np.nan
+
+    constraints["_purchase_constraint_date"] = pd.to_datetime(
+        constraints["date"],
+        errors="coerce",
+    ).dt.normalize()
+    constraints["purchase_constraint_fund_code"] = constraints["fund_code"].map(_normalize_constraint_fund_code)
+    target_fund_code = _normalize_constraint_fund_code(fund_code)
+    constraints = constraints[
+        constraints["_purchase_constraint_date"].notna()
+        & constraints["purchase_constraint_fund_code"].eq(target_fund_code)
+    ].copy()
+    if constraints.empty:
+        return pd.DataFrame(columns=base_columns)
+
+    constraints["purchase_constraint_status"] = constraints["purchase_status"]
+    constraints["purchase_constraint_daily_limit"] = pd.to_numeric(
+        constraints["daily_purchase_limit"],
+        errors="coerce",
+    )
+    constraints["purchase_constraint_min_purchase_amount"] = pd.to_numeric(
+        constraints["min_purchase_amount"],
+        errors="coerce",
+    )
+    keep_columns = list(base_columns)
+    for column in _PURCHASE_OPTIONAL_CONSTRAINT_COLUMNS:
+        if column in constraints.columns:
+            prefixed = f"purchase_constraint_{column}"
+            constraints[prefixed] = constraints[column]
+            keep_columns.append(prefixed)
+    return (
+        constraints.sort_values("_purchase_constraint_date")
+        .drop_duplicates(["_purchase_constraint_date", "purchase_constraint_fund_code"], keep="last")
+        .loc[:, keep_columns]
+    )
+
+
+def _purchase_status_blocks(status: object) -> bool:
+    text = "" if pd.isna(status) else str(status).strip()
+    return any(keyword in text for keyword in _PURCHASE_BLOCK_STATUS_KEYWORDS)
+
+
+def _set_purchase_reason(daily: pd.DataFrame, idx: object, reason: str, skipped: bool = False) -> None:
+    daily.loc[idx, "purchase_constraint_reason"] = reason
+    if skipped:
+        daily.loc[idx, "purchase_skip_reason"] = reason
+
+
+def _apply_min_purchase_constraint(daily: pd.DataFrame) -> None:
+    min_purchase = pd.to_numeric(
+        daily["purchase_constraint_min_purchase_amount"],
+        errors="coerce",
+    )
+    amount = pd.to_numeric(daily["amount"], errors="coerce").fillna(0.0)
+    blocked = amount.gt(0) & min_purchase.gt(0) & amount.lt(min_purchase)
+    if not bool(blocked.any()):
+        return
+    daily.loc[blocked, "amount"] = 0.0
+    daily.loc[blocked, "blocked_by_min_purchase"] = True
+    for idx in daily.index[blocked]:
+        reason = f"低于历史购买起点{float(min_purchase.loc[idx]):.0f}元，不买"
+        _set_purchase_reason(daily, idx, reason, skipped=True)
+
+
+def _apply_purchase_constraints(
+    daily: pd.DataFrame,
+    cfg: BacktestConfig,
+    purchase_constraints: pd.DataFrame,
+    cash_budget: float,
+) -> pd.DataFrame:
+    constraints = _normalize_purchase_constraints(purchase_constraints, cfg.fund_code)
+    out = daily.copy()
+    out["model_amount"] = pd.to_numeric(out["amount"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    out["amount"] = out["model_amount"]
+    out["_purchase_constraint_date"] = pd.to_datetime(out["date"], errors="coerce").dt.normalize()
+    out = out.merge(constraints, on="_purchase_constraint_date", how="left")
+    out = out.drop(columns=["_purchase_constraint_date"])
+    out["purchase_constraint_matched"] = out["purchase_constraint_fund_code"].notna()
+    out["blocked_by_purchase_status"] = False
+    out["capped_by_daily_limit"] = False
+    out["capped_by_cash_budget"] = False
+    out["blocked_by_min_purchase"] = False
+    out["purchase_constraint_reason"] = ""
+    out["purchase_skip_reason"] = ""
+
+    blocked_status = out["purchase_constraint_status"].map(_purchase_status_blocks)
+    out.loc[blocked_status, "amount"] = 0.0
+    out.loc[blocked_status, "blocked_by_purchase_status"] = True
+    for idx in out.index[blocked_status]:
+        status = str(out.loc[idx, "purchase_constraint_status"]).strip() or "不可申购"
+        _set_purchase_reason(out, idx, f"历史申购状态为{status}，不买", skipped=True)
+
+    limits = pd.to_numeric(out["purchase_constraint_daily_limit"], errors="coerce")
+    amount = pd.to_numeric(out["amount"], errors="coerce").fillna(0.0)
+    capped_by_limit = limits.gt(0) & amount.gt(limits)
+    out.loc[capped_by_limit, "amount"] = limits.loc[capped_by_limit]
+    out.loc[capped_by_limit, "capped_by_daily_limit"] = True
+    for idx in out.index[capped_by_limit]:
+        _set_purchase_reason(out, idx, f"超过历史日限额{float(limits.loc[idx]):.0f}元，已截断")
+
+    if pd.notna(cash_budget) and float(cash_budget) > 0:
+        remaining_budget = float(cash_budget)
+        capped_amounts: list[float] = []
+        budget_remaining: list[float] = []
+        capped_by_budget: list[bool] = []
+        min_blocked: list[bool] = []
+        min_purchase = pd.to_numeric(out["purchase_constraint_min_purchase_amount"], errors="coerce")
+        for idx, raw_amount in pd.to_numeric(out["amount"], errors="coerce").fillna(0.0).items():
+            requested_amount = max(float(raw_amount), 0.0)
+            available_amount = remaining_budget / (1.0 + float(cfg.fee_rate)) if cfg.fee_rate > 0 else remaining_budget
+            buy_amount = float(min(requested_amount, max(available_amount, 0.0)))
+            was_budget_capped = buy_amount < requested_amount
+            min_amount = min_purchase.loc[idx]
+            was_min_blocked = bool(
+                buy_amount > 0
+                and pd.notna(min_amount)
+                and float(min_amount) > 0
+                and buy_amount < float(min_amount)
+            )
+            if was_min_blocked:
+                buy_amount = 0.0
+            else:
+                fee_amount = buy_amount * float(cfg.fee_rate)
+                remaining_budget = max(remaining_budget - buy_amount - fee_amount, 0.0)
+            capped_amounts.append(buy_amount)
+            budget_remaining.append(remaining_budget)
+            capped_by_budget.append(was_budget_capped)
+            min_blocked.append(was_min_blocked)
+
+        out["amount"] = capped_amounts
+        out["budget_remaining"] = budget_remaining
+        out["capped_by_cash_budget"] = capped_by_budget
+        out["blocked_by_min_purchase"] = out["blocked_by_min_purchase"] | pd.Series(min_blocked, index=out.index)
+        for idx in out.index[out["capped_by_cash_budget"] & ~out["blocked_by_min_purchase"]]:
+            _set_purchase_reason(out, idx, "受现金预算约束，已截断")
+        for idx in out.index[out["blocked_by_min_purchase"]]:
+            min_amount = pd.to_numeric(
+                pd.Series([out.loc[idx, "purchase_constraint_min_purchase_amount"]]),
+                errors="coerce",
+            ).iloc[0]
+            reason = f"低于历史购买起点{float(min_amount):.0f}元，不买"
+            _set_purchase_reason(out, idx, reason, skipped=True)
+    else:
+        _apply_min_purchase_constraint(out)
+
+    return out
+
+
 def build_risk_alerts(scored_df: pd.DataFrame, cfg: BacktestConfig, purchase_status: dict[str, object] | None = None) -> pd.DataFrame:
     if scored_df.empty:
         return pd.DataFrame()
@@ -449,7 +643,12 @@ def build_risk_alerts(scored_df: pd.DataFrame, cfg: BacktestConfig, purchase_sta
     return out.tail(max(1, int(cfg.alert_max_rows))).reset_index(drop=True)
 
 
-def run_strategy(df: pd.DataFrame, spec: StrategySpec, cfg: BacktestConfig) -> tuple[dict, pd.DataFrame]:
+def run_strategy(
+    df: pd.DataFrame,
+    spec: StrategySpec,
+    cfg: BacktestConfig,
+    purchase_constraints: pd.DataFrame | None = None,
+) -> tuple[dict, pd.DataFrame]:
     """执行单个定投策略。"""
     daily = df[["date", "nav", "score"]].copy()
     daily["nav_return"] = daily["nav"].pct_change(fill_method=None)
@@ -487,7 +686,9 @@ def run_strategy(df: pd.DataFrame, spec: StrategySpec, cfg: BacktestConfig) -> t
         daily["amount"] = daily["amount"].clip(upper=float(spec.daily_cap))
 
     cash_budget = pd.to_numeric(pd.Series([cfg.cash_budget]), errors="coerce").iloc[0]
-    if pd.notna(cash_budget) and float(cash_budget) > 0:
+    if purchase_constraints is not None:
+        daily = _apply_purchase_constraints(daily, cfg, purchase_constraints, cash_budget)
+    elif pd.notna(cash_budget) and float(cash_budget) > 0:
         remaining_budget = float(cash_budget)
         capped_amounts: list[float] = []
         budget_remaining: list[float] = []
@@ -534,7 +735,11 @@ def run_strategy(df: pd.DataFrame, spec: StrategySpec, cfg: BacktestConfig) -> t
     return summary, daily
 
 
-def run_backtest(scored_df: pd.DataFrame, cfg: BacktestConfig) -> tuple[pd.DataFrame, pd.DataFrame]:
+def run_backtest(
+    scored_df: pd.DataFrame,
+    cfg: BacktestConfig,
+    purchase_constraints: pd.DataFrame | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     execution_score = (
         scored_df["execution_score"]
         if "execution_score" in scored_df.columns
@@ -554,7 +759,7 @@ def run_backtest(scored_df: pd.DataFrame, cfg: BacktestConfig) -> tuple[pd.DataF
     summaries = []
     daily_parts = []
     for spec in strategies:
-        summary, daily = run_strategy(scored_df, spec, cfg)
+        summary, daily = run_strategy(scored_df, spec, cfg, purchase_constraints=purchase_constraints)
         summaries.append(summary)
         daily["strategy"] = spec.name
         daily_parts.append(daily)
