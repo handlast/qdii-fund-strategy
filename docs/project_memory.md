@@ -371,3 +371,11 @@ Confirmed commits:
 - Do not clean or delete CSV outputs as part of unrelated research.
 - Do not commit research outputs or code unless the user explicitly asks for a commit and the staged range is reviewed.
 - Pilot NAV manifest/checksum 已建立，仅覆盖 tracked 的 012922/017641/021842 三个 pilot CSV，仍不代表全量 NAV 入库。
+
+## Portfolio Baseline Checker Closure
+
+- `scripts/check_portfolio_baseline.py --check` adds a read-only portfolio baseline checker over `tests/fixtures/portfolio_validation` only; it is a local regression guard, not a data backfill, network job, shadow-mode hook, or production trading path.
+- The fixture is an immediate-confirm research baseline with `return_basis=unit_nav_unadjusted_research_only`, `production_allowed=false`, and `execution_timing=current_immediate_confirm_research_baseline`.
+- The checker validates fixture math for cash, position value from `positions * nav`, fees, portfolio value, daily return, open-position count, and trade count. Passing this fixture does not prove production returns or adjusted/accumulated NAV correctness.
+- This closure does not change `buy_amount`, shadow mode, production trading, `daily_strategy`, or any core trading logic.
+- Settlement lag remains unimplemented. The only completed settlement-lag work is the read-only test-surface design; the next priority is test-first settlement lag, not factor mining or parameter optimization.

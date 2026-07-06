@@ -1,0 +1,17 @@
+{
+  "name": "portfolio_baseline_validation",
+  "initial_cash": 1000.0,
+  "return_basis": "unit_nav_unadjusted_research_only",
+  "production_allowed": false,
+  "execution_timing": "current_immediate_confirm_research_baseline",
+  "fee_assumptions": {
+    "buy_rate": 0.001,
+    "sell_rate": 0.001,
+    "min_fee": 0.0
+  },
+  "files": {
+    "nav": "nav.csv",
+    "trades": "trades.csv",
+    "expected_daily_nav": "expected_daily_nav.csv"
+  }
+}
