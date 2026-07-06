@@ -34,6 +34,9 @@ Confirmed commits:
 - `research_t_score` may be passed to `run_t_trading(..., t_scores=...)`.
 - It must not affect `daily_strategy`, `buy_amount`, production trading, or shadow mode.
 - Smoke run for 012922 produced no trades; this validates plumbing only, not strategy efficacy.
+- Trigger coverage diagnostics are research-only and may be written under `results\research\dca_t_bridge_diagnostics`.
+- Diagnostics may report score distribution, buy/sell trigger coverage, NAV/score date coverage, and a direct no-trade cause label. They must not be treated as return evidence or production approval.
+- Threshold grid runs are research-only offline diagnostics. They may compare T buy/sell thresholds for trigger coverage, trade count, exposure, turnover, drawdown, and return noise, but must not record recommended thresholds or production advice.
 
 ## GitHub Sync State
 
