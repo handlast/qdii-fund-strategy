@@ -1106,6 +1106,20 @@ def format_summary_for_console(summary_df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+_EXECUTION_REASON_OVERRIDE_KEYS = (
+    "blocked_by_purchase_status",
+    "blocked_by_min_purchase",
+    "capped_by_daily_limit",
+)
+
+
+def _today_buy_reason(model_reason: object, primary_execution: dict[str, object]) -> object:
+    execution_reason = primary_execution.get("execution_reason", "")
+    if any(bool(primary_execution.get(key)) for key in _EXECUTION_REASON_OVERRIDE_KEYS):
+        return execution_reason if str(execution_reason).strip() else model_reason
+    return model_reason if str(model_reason).strip() else execution_reason
+
+
 def save_outputs(
     scored_df: pd.DataFrame,
     summary_df: pd.DataFrame,
@@ -1346,6 +1360,8 @@ def save_outputs(
     primary_execution = purchase_execution_status(primary_model_amount, purchase_status)
     dynamic_execution = purchase_execution_status(dynamic_model_amount, purchase_status)
     pause_execution = purchase_execution_status(pause_model_amount, purchase_status)
+    latest_pause_reason = latest_row["暂停原因"].iloc[0] if "暂停原因" in latest_row.columns else ""
+    today_reason = _today_buy_reason(latest_pause_reason, primary_execution)
     latest_recommendation = pd.DataFrame(
         [
             {
@@ -1362,7 +1378,7 @@ def save_outputs(
                 "pause_buy_amount": pause_buy_amount,
                 "cash_budget": cfg.cash_budget if cfg.cash_budget is not None else np.nan,
                 "pause_state": latest_row["暂停状态"].iloc[0] if "暂停状态" in latest_row.columns else "",
-                "pause_reason": latest_row["暂停原因"].iloc[0] if "暂停原因" in latest_row.columns else "",
+                "pause_reason": latest_pause_reason,
                 "anti_smile_guard_active": latest_row["anti_smile_guard_active"].iloc[0]
                 if "anti_smile_guard_active" in latest_row.columns
                 else False,
@@ -1413,11 +1429,9 @@ def save_outputs(
                 "model_amount": primary_model_amount,
                 "strategy": primary_strategy_name(cfg),
                 "pause_state": latest_row["暂停状态"].iloc[0] if "暂停状态" in latest_row.columns else "",
-                "reason": (
-                    latest_row["暂停原因"].iloc[0]
-                    if "暂停原因" in latest_row.columns and str(latest_row["暂停原因"].iloc[0]).strip()
-                    else primary_execution["execution_reason"]
-                ),
+                "reason": today_reason,
+                "model_reason": latest_pause_reason,
+                "execution_reason": primary_execution["execution_reason"],
                 "anti_smile": latest_row["anti_smile_guard_active"].iloc[0]
                 if "anti_smile_guard_active" in latest_row.columns
                 else False,
