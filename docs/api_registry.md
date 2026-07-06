@@ -1,12 +1,12 @@
 # 数据接口注册表
 
-> 最后更新: 2026-07-01
+> 最后更新: 2026-07-07
 
 ## 目录
 
 | # | 接口 | 数据源 | 脚本 | 存储路径 | 条数 | 频率 |
 |---|------|--------|------|----------|------|------|
-| 1 | 基金净值 | akshare | `scripts/fetch_10y_data.py` | `data/raw/fund/nav/{code}.csv` | 1982只 | 日频 |
+| 1 | 基金净值 | akshare | `scripts/fetch_10y_data.py` | `data/raw/fund/nav/{code}.csv`; pilot: `data/historical/nav/{code}.csv` | raw/local快照1982只；tracked pilot 3只 | 日频 |
 | 2 | 基金经理 | akshare | `scripts/fetch_extra_factors.py` | `data/raw/fund/manager/all_managers.csv` | 1份 | 快照 |
 | 3 | 基金评级 | akshare | `scripts/fetch_extra_factors.py` | `data/raw/fund/rating/all_ratings.csv` | 1份 | 快照 |
 | 4 | A股K线 | akshare | `scripts/market_fetch.py` | `data/raw/market/stock/{code}.csv` | 1749只 | 日频 |
@@ -28,8 +28,15 @@
 
 - **数据源**: `akshare.fund_open_fund_rank_em` → 逐只 `fund_open_fund_info_em`
 - **脚本**: `scripts/fetch_10y_data.py`
-- **存储**: `data/raw/fund/nav/{code}.csv` (每只基金一个文件)
-- **覆盖**: 1982只基金, 2021-07-01 ~ 2026-06-30
+- **存储**:
+  - Raw/local snapshot: `data/raw/fund/nav/{code}.csv` (每只基金一个文件)
+  - Historical pilot: `data/historical/nav/{code}.csv`
+- **覆盖边界**:
+  - `data/raw/fund/nav/{code}.csv` 的 1982 只描述的是旧本地 raw 快照口径，不代表 repo tracked 文件范围。
+  - Raw NAV 字段和覆盖口径以 `docs/raw_data_dictionary.md` 为准。
+  - 不要把 `data/raw/fund/nav/` 或完整 `data/historical/nav/` 理解为已经全量纳入 Git。
+  - historical NAV 当前只按 `docs/nav_historical_manifest.csv` 覆盖 3 个 tracked pilot CSV：`012922`、`017641`、`021842`。
+  - pilot CSV 包含 `acc_nav`，但 `acc_nav` 不是 `adjusted_nav`；pilot manifest 不构成生产收益证明。
 - **字段**:
 
 | 字段 | 类型 | 含义 |

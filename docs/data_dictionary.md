@@ -1,7 +1,7 @@
 # 数据字典
 
 > LLM 读此文件即可理解所有数据结构，无需追代码。
-> 更新日期：2026-06-29
+> 更新日期：2026-07-07
 
 ---
 
@@ -11,8 +11,8 @@
 data/
 ├── positions.db              # SQLite 主库（交易/快照/因子/新闻/研报/基金评级/风险指标/经理）
 ├── positions/                # CSV 备份（每只基金一个ledger+一个position）
-├── historical/               # 历史回测数据
-│   ├── nav/                  # 1979只基金NAV时序（每只一个CSV）
+├── historical/               # 历史回测数据（全量historical/nav默认ignored）
+│   ├── nav/                  # NAV输出层；repo当前只tracked 3个pilot acc_nav CSV
 │   ├── regimes.csv           # 宏观regime分类（月频）
 │   ├── funds_universe.csv    # 基金池（code, name, type）
 │   ├── managers.csv          # 基金经理原始数据（从东方财富拉取）
@@ -56,15 +56,28 @@ data/
 
 ## 一、历史NAV数据 (`historical/nav/*.csv`)
 
-每只基金一个文件，文件名=基金代码（如 `000001.csv`）。
+`data/historical/nav/` 是历史 NAV 输出层，但当前不是完整入库目录：
+
+- 该目录整体仍被 `.gitignore` 中的 `data/historical/` 忽略，普通 Git 不承载全量 NAV CSV。
+- 当前 repo 只 force-add/tracked 3 个 pilot acc_nav CSV：`data/historical/nav/012922.csv`、`data/historical/nav/017641.csv`、`data/historical/nav/021842.csv`。
+- 3 个 pilot CSV 由 `docs/nav_historical_manifest.csv` 管理 checksum、行数、日期范围、字段、唯一性和单调性校验。
+- full NAV 数据后续不进入普通 Git；边界和完整性靠 manifest/checksum + 可重跑脚本管理。
+- pilot CSV / manifest 是数据管线样本和完整性校验口径，不构成生产收益证明。
+
+pilot CSV 文件名=基金代码（如 `012922.csv`），当前字段为：
 
 | 列名 | 类型 | 含义 |
 |------|------|------|
 | date | date | 净值日期 |
-| nav | float | 单位净值 |
+| nav | float | 单位净值；pilot 中与 `unit_nav` 相同 |
+| unit_nav | float | 单位净值 |
 | daily_return_pct | float | 日收益率（%），如0.1表示+0.1% |
+| acc_nav | float | 累计净值；来自 AkShare 累计净值走势的完整正数覆盖 |
 
-注意：部分基金为**周频**更新（非日频），日期间隔不固定。
+注意：
+
+- `acc_nav` 不等于 `adjusted_nav`；当前 pilot manifest 中 `has_adjusted_nav=false`，不得把 `acc_nav` 当作复权净值或分红调整后的收益证明。
+- 部分基金可能为**周频**更新（非日频），日期间隔不固定。
 
 ---
 
