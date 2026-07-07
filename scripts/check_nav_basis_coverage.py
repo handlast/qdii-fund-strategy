@@ -64,6 +64,18 @@ def _normalize_code(value: object) -> str:
     return text.zfill(6) if text.isdigit() else text
 
 
+def _truthy(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "y"}
+
+
+def _codes(rows: list[dict[str, Any]]) -> list[str]:
+    return sorted(
+        code for row in rows if (code := _normalize_code(row.get("code")))
+    )
+
+
 def _read_dict_csv(path: Path) -> list[dict[str, str]]:
     if not path.exists():
         return []
@@ -277,6 +289,42 @@ def build_coverage_rows(
         else:
             rows.append(_row_from_missing_file(code, source, in_manifest, in_universe, name))
     return rows
+
+
+def build_coverage_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    unit_only_rows = [
+        row
+        for row in rows
+        if str(row.get("nav_basis_used") or "") in {"unit_nav", "nav"}
+        and _truthy(row.get("degraded"))
+    ]
+    unit_only_in_universe_rows = [
+        row for row in unit_only_rows if _truthy(row.get("in_universe"))
+    ]
+    unit_only_out_universe_rows = [
+        row for row in unit_only_rows if not _truthy(row.get("in_universe"))
+    ]
+    acc_complete_rows = [
+        row for row in rows if _truthy(row.get("acc_nav_complete_positive"))
+    ]
+    adjusted_complete_rows = [
+        row for row in rows if _truthy(row.get("adjusted_nav_complete_positive"))
+    ]
+    missing_in_universe_rows = [
+        row
+        for row in rows
+        if _truthy(row.get("in_universe"))
+        and not _truthy(row.get("has_nav_file"))
+    ]
+
+    return {
+        "unit_only_in_universe": len(unit_only_in_universe_rows),
+        "unit_only_out_universe": len(unit_only_out_universe_rows),
+        "acc_nav_complete_codes": _codes(acc_complete_rows),
+        "adjusted_nav_complete_codes": _codes(adjusted_complete_rows),
+        "missing_in_universe": len(missing_in_universe_rows),
+        "missing_in_universe_codes": _codes(missing_in_universe_rows),
+    }
 
 
 def _format_value(value: object) -> str:

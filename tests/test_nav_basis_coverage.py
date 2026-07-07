@@ -228,6 +228,48 @@ def test_manifest_file_and_universe_sources_are_reconciled(tmp_path: Path) -> No
     assert by_code["000010"]["in_universe"] is False
 
 
+def test_coverage_summary_buckets_unit_only_in_and_out_of_universe(tmp_path: Path) -> None:
+    _write_nav(
+        tmp_path / "nav" / "000013.csv",
+        [{"date": "2026-01-01", "unit_nav": "1.00"}],
+    )
+    _write_nav(
+        tmp_path / "nav" / "000014.csv",
+        [{"date": "2026-01-01", "nav": "1.00"}],
+    )
+    _write_nav(
+        tmp_path / "nav" / "000015.csv",
+        [
+            {"date": "2026-01-01", "unit_nav": "1.00", "acc_nav": "1.00"},
+            {"date": "2026-01-02", "unit_nav": "0.99", "acc_nav": "1.02"},
+        ],
+    )
+    _write_nav(
+        tmp_path / "nav" / "000016.csv",
+        [
+            {"date": "2026-01-01", "unit_nav": "1.00", "adjusted_nav": "1.00"},
+            {"date": "2026-01-02", "unit_nav": "0.99", "adjusted_nav": "1.02"},
+        ],
+    )
+
+    rows = _rows(
+        tmp_path,
+        universe_rows=[
+            {"code": "000013", "name": "Unit In Universe", "type": "qdii"},
+            {"code": "000017", "name": "Missing In Universe", "type": "qdii"},
+        ],
+    )
+
+    summary = coverage.build_coverage_summary(rows)
+
+    assert summary["unit_only_in_universe"] == 1
+    assert summary["unit_only_out_universe"] == 1
+    assert summary["acc_nav_complete_codes"] == ["000015"]
+    assert summary["adjusted_nav_complete_codes"] == ["000016"]
+    assert summary["missing_in_universe"] == 1
+    assert summary["missing_in_universe_codes"] == ["000017"]
+
+
 def test_fund_names_json_used_when_universe_name_missing(tmp_path: Path) -> None:
     _write_nav(
         tmp_path / "nav" / "000010.csv",

@@ -37,9 +37,19 @@ ALLOWED_STATUSES = {
     "unit_only_degraded",
     "out_of_universe_candidate",
     "blocked_no_adjusted_nav",
+    "manual_confirm_required",
+    "freeze_missing_nav",
+    "exclude_candidate",
+    "qdii_market_contract_unresolved",
 }
 
 ACC_OR_ADJUSTED = {"acc_nav", "adjusted_nav"}
+NEVER_APPROVED_STATUSES = {
+    "manual_confirm_required",
+    "freeze_missing_nav",
+    "exclude_candidate",
+    "qdii_market_contract_unresolved",
+}
 
 
 class GuardError(RuntimeError):
@@ -297,6 +307,11 @@ def evaluate_guard(
             errors.append(
                 f"{policy.code}: only approved_acc_nav_pilot may be dry-run approved"
             )
+        if policy.status in NEVER_APPROVED_STATUSES:
+            if policy.approved_for_backfill_dry_run:
+                errors.append(f"{policy.code}: {policy.status} cannot be dry-run approved")
+            if policy.approved_for_production:
+                errors.append(f"{policy.code}: {policy.status} cannot approve production")
 
         if policy.approved_for_backfill_dry_run:
             if row is None:

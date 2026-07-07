@@ -33,6 +33,8 @@ SUMMARY_FIELDS = (
     "adjusted_nav_complete_count",
     "acc_nav_complete_count",
     "unit_only_degraded_count",
+    "unit_only_in_universe",
+    "unit_only_out_universe",
     "factor_mining_allowed",
     "optimization_allowed",
     "shadow_allowed",
@@ -42,6 +44,7 @@ SUMMARY_FIELDS = (
     "qdii_universe_missing_nav_codes",
     "approved_acc_nav_pilot_codes",
     "out_of_universe_candidate_codes",
+    "detailed_blockers",
     "blockers",
     "status",
 )
@@ -100,16 +103,26 @@ def build_credibility_summary_from_rows(
         for row in universe_rows
         if not _truthy(row.get("has_nav_file"))
     ]
+    coverage_summary = coverage.build_coverage_summary(coverage_rows)
 
     blockers: list[str] = []
+    detailed_blockers: list[str] = []
     if production_allowed_rows:
         blockers.append("production_allowed_true")
     if not adjusted_complete_rows:
         blockers.append("missing_adjusted_nav_source")
+        detailed_blockers.append("no_approved_adjusted_nav_source")
+    if acc_complete_rows and not adjusted_complete_rows:
+        detailed_blockers.append("acc_nav_research_basis_only")
     if unit_only_degraded_rows:
         blockers.append("unit_only_degraded_nav")
+    if int(coverage_summary["unit_only_in_universe"]) > 0:
+        detailed_blockers.append("unit_only_in_universe_remediation_queue")
+    if int(coverage_summary["unit_only_out_universe"]) > 0:
+        detailed_blockers.append("unit_only_out_of_universe_legacy_observed")
     if universe_missing_nav_rows:
         blockers.append("qdii_universe_missing_nav")
+        detailed_blockers.append("frozen_universe_missing_nav_policy")
     if policy_error:
         blockers.append("allowlist_policy_invalid")
     elif guard_errors:
@@ -122,6 +135,8 @@ def build_credibility_summary_from_rows(
         "adjusted_nav_complete_count": len(adjusted_complete_rows),
         "acc_nav_complete_count": len(acc_complete_rows),
         "unit_only_degraded_count": len(unit_only_degraded_rows),
+        "unit_only_in_universe": coverage_summary["unit_only_in_universe"],
+        "unit_only_out_universe": coverage_summary["unit_only_out_universe"],
         "factor_mining_allowed": False,
         "optimization_allowed": False,
         "shadow_allowed": False,
@@ -131,6 +146,7 @@ def build_credibility_summary_from_rows(
         "qdii_universe_missing_nav_codes": _codes(universe_missing_nav_rows),
         "approved_acc_nav_pilot_codes": _policy_codes(policy_rows, "approved_acc_nav_pilot"),
         "out_of_universe_candidate_codes": _policy_codes(policy_rows, "out_of_universe_candidate"),
+        "detailed_blockers": sorted(set(detailed_blockers)),
         "blockers": blockers,
         "status": STATUS_BLOCKED if blockers else STATUS_RESEARCH_ONLY,
     }

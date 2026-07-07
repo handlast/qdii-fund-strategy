@@ -123,6 +123,19 @@ def test_allowlist_policy_schema_and_no_production_approval() -> None:
     assert all(row.status for row in rows)
     assert all(row.reason for row in rows)
     assert all(row.approved_for_production is False for row in rows)
+    assert sorted(
+        row.code for row in rows
+        if row.status == "approved_acc_nav_pilot"
+        and row.approved_for_backfill_dry_run
+    ) == ["012922", "021842"]
+    assert [
+        row.code for row in rows
+        if row.status == "out_of_universe_candidate"
+    ] == ["017641"]
+    missing_rows = [row for row in rows if row.code in MISSING_NAV_CODES]
+    assert sorted(row.code for row in missing_rows) == MISSING_NAV_CODES
+    assert all(row.status == "universe_missing_nav" for row in missing_rows)
+    assert all(row.approved_for_backfill_dry_run is False for row in missing_rows)
 
 
 def test_approved_pilots_pass_dry_run_guard() -> None:
@@ -181,6 +194,60 @@ def test_candidate_request_fails_even_when_policy_observes_it() -> None:
 
     assert not result.ok
     assert "requested code 017641 is not approved for backfill dry-run" in result.summary
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        "manual_confirm_required",
+        "freeze_missing_nav",
+        "exclude_candidate",
+        "qdii_market_contract_unresolved",
+    ],
+)
+def test_new_policy_statuses_do_not_auto_approve_dry_run(status: str) -> None:
+    rows = [_coverage_row("000020", nav_basis_used="", has_nav_file=False, acc_complete=False)]
+    policies = [
+        _policy(
+            "000020",
+            status,
+            approved=True,
+            expected="missing_nav_file",
+        )
+    ]
+
+    result = guard.evaluate_guard(rows, policies)
+
+    assert not result.ok
+    assert "only approved_acc_nav_pilot may be dry-run approved" in result.summary
+    assert f"{status} cannot be dry-run approved" in result.summary
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        "manual_confirm_required",
+        "freeze_missing_nav",
+        "exclude_candidate",
+        "qdii_market_contract_unresolved",
+    ],
+)
+def test_new_policy_statuses_cannot_approve_production(status: str) -> None:
+    rows = [_coverage_row("000021", nav_basis_used="", has_nav_file=False, acc_complete=False)]
+    policies = [
+        _policy(
+            "000021",
+            status,
+            production=True,
+            expected="missing_nav_file",
+        )
+    ]
+
+    result = guard.evaluate_guard(rows, policies)
+
+    assert not result.ok
+    assert "policy contains approved_for_production=true rows: 000021" in result.summary
+    assert f"{status} cannot approve production" in result.summary
 
 
 def test_production_allowed_or_production_grade_claim_fails() -> None:

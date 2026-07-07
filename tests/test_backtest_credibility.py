@@ -125,6 +125,56 @@ def test_unit_only_nav_creates_blocker(tmp_path: Path) -> None:
     assert summary["status"] == credibility.STATUS_BLOCKED
 
 
+def test_detailed_blockers_preserve_legacy_blockers(tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+    _write_nav(
+        paths["nav_dir"] / "000101.csv",
+        [{"date": "2026-01-01", "unit_nav": "1.00"}],
+    )
+    _write_universe(
+        paths["universe"],
+        [
+            {"code": "000101", "name": "Unit Universe", "type": "qdii"},
+            {"code": "000102", "name": "Missing Universe", "type": "qdii"},
+        ],
+    )
+    _write_policy(
+        paths["policy"],
+        [
+            {
+                "code": "000102",
+                "fund_name": "Missing Universe",
+                "universe_status": "frozen_universe_missing_nav",
+                "status": "universe_missing_nav",
+                "approved_for_backfill_dry_run": "false",
+                "approved_for_production": "false",
+                "expected_nav_basis": "missing_nav_file",
+                "reason": "fixture",
+            }
+        ],
+    )
+
+    summary = credibility.build_credibility_summary(
+        manifest_path=paths["manifest"],
+        nav_dir=paths["nav_dir"],
+        funds_universe_path=paths["universe"],
+        fund_names_path=paths["names"],
+        allowlist_policy_path=paths["policy"],
+    )
+
+    assert {
+        "missing_adjusted_nav_source",
+        "unit_only_degraded_nav",
+        "qdii_universe_missing_nav",
+    } <= set(summary["blockers"])
+    assert {
+        "no_approved_adjusted_nav_source",
+        "unit_only_in_universe_remediation_queue",
+        "frozen_universe_missing_nav_policy",
+    } <= set(summary["detailed_blockers"])
+    assert summary["status"] == credibility.STATUS_BLOCKED
+
+
 def test_adjusted_nav_missing_creates_blocker(tmp_path: Path) -> None:
     paths = _paths(tmp_path)
     _write_nav(
@@ -145,6 +195,15 @@ def test_adjusted_nav_missing_creates_blocker(tmp_path: Path) -> None:
 
     assert summary["adjusted_nav_complete_count"] == 0
     assert "missing_adjusted_nav_source" in summary["blockers"]
+    assert summary["status"] == credibility.STATUS_BLOCKED
+
+
+def test_zero_adjusted_nav_adds_no_approved_source_detail(tmp_path: Path) -> None:
+    summary = _summary(tmp_path)
+
+    assert summary["adjusted_nav_complete_count"] == 0
+    assert "missing_adjusted_nav_source" in summary["blockers"]
+    assert "no_approved_adjusted_nav_source" in summary["detailed_blockers"]
     assert summary["status"] == credibility.STATUS_BLOCKED
 
 
@@ -170,6 +229,34 @@ def test_acc_nav_complete_without_adjusted_nav_does_not_pass_production(tmp_path
     assert summary["production_allowed_count"] == 0
     assert "missing_adjusted_nav_source" in summary["blockers"]
     assert summary["status"] != "PRODUCTION_PASS"
+
+
+def test_acc_nav_complete_adds_research_only_detail_not_production(tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+    _write_nav(
+        paths["nav_dir"] / "000103.csv",
+        [
+            {"date": "2026-01-01", "unit_nav": "1.00", "acc_nav": "1.00"},
+            {"date": "2026-01-02", "unit_nav": "0.99", "acc_nav": "1.02"},
+        ],
+    )
+
+    summary = credibility.build_credibility_summary(
+        manifest_path=paths["manifest"],
+        nav_dir=paths["nav_dir"],
+        funds_universe_path=paths["universe"],
+        fund_names_path=paths["names"],
+        allowlist_policy_path=paths["policy"],
+    )
+
+    assert summary["acc_nav_complete_count"] == 1
+    assert "acc_nav_research_basis_only" in summary["detailed_blockers"]
+    assert summary["factor_mining_allowed"] is False
+    assert summary["optimization_allowed"] is False
+    assert summary["shadow_allowed"] is False
+    assert summary["production_allowed"] is False
+    assert summary["production_allowed_count"] == 0
+    assert summary["status"] == credibility.STATUS_BLOCKED
 
 
 def test_universe_missing_nav_creates_blocker(tmp_path: Path) -> None:
@@ -205,6 +292,42 @@ def test_universe_missing_nav_creates_blocker(tmp_path: Path) -> None:
     assert summary["missing_nav_file_count"] == 1
     assert summary["qdii_universe_missing_nav_codes"] == ["000004"]
     assert "qdii_universe_missing_nav" in summary["blockers"]
+    assert summary["status"] == credibility.STATUS_BLOCKED
+
+
+def test_frozen_universe_missing_nav_adds_policy_detail(tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+    _write_universe(
+        paths["universe"],
+        [{"code": "000104", "name": "Missing QDII", "type": "qdii"}],
+    )
+    _write_policy(
+        paths["policy"],
+        [
+            {
+                "code": "000104",
+                "fund_name": "Missing QDII",
+                "universe_status": "frozen_universe_missing_nav",
+                "status": "universe_missing_nav",
+                "approved_for_backfill_dry_run": "false",
+                "approved_for_production": "false",
+                "expected_nav_basis": "missing_nav_file",
+                "reason": "fixture",
+            }
+        ],
+    )
+
+    summary = credibility.build_credibility_summary(
+        manifest_path=paths["manifest"],
+        nav_dir=paths["nav_dir"],
+        funds_universe_path=paths["universe"],
+        fund_names_path=paths["names"],
+        allowlist_policy_path=paths["policy"],
+    )
+
+    assert "qdii_universe_missing_nav" in summary["blockers"]
+    assert "frozen_universe_missing_nav_policy" in summary["detailed_blockers"]
+    assert summary["qdii_universe_missing_nav_codes"] == ["000104"]
     assert summary["status"] == credibility.STATUS_BLOCKED
 
 
