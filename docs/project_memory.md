@@ -118,18 +118,24 @@ Confirmed commits:
 - The note keeps `acc_nav` separate from `adjusted_nav` and keeps the allowlist separate from source-contract truth.
 - The credibility gate remains `BACKTEST_CREDIBILITY_BLOCKED`; `missing_adjusted_nav_source` remains active, `adjusted_nav_complete_count=0`, `adjusted_nav_complete_codes=[]`, and all allowed flags remain false.
 - The future taxonomy names in the note are vocabulary only and must not be emitted by the current real gate.
+- `662bb6f Document adjusted NAV source contract` is complete and synced to `origin/master`.
+- Today's NAV credibility work makes the blockers and governance route clearer; it does not make current backtest return results production-trustworthy.
+- The credible part is the read-only gate / policy boundary: it keeps factor mining, optimization, shadow mode, and production disabled while NAV basis blockers remain open.
 
-### Immediate TODO: Backtest Credibility Blocker Remediation Audit
+### Immediate TODO: In-Universe Unit-Only NAV Remediation Queue Audit
 
 - Start the next task as a read-only audit / planning pass, not an implementation that fetches data or changes trading logic.
-- The audit should decompose the current gate blockers into executable remediation paths:
-  - `missing_adjusted_nav_source`: identify whether a credible adjusted-NAV source exists, or whether the project should define a formally accepted acc-NAV research basis instead.
-  - `unit_only_degraded_nav`: classify the large legacy/unit-only NAV set into keep-with-degraded-marker, acc-NAV backfill candidate, adjusted-NAV candidate, exclude, or unknown.
-  - `qdii_universe_missing_nav`: decide for `026207`, `026247`, `026292`, `026439`, `026647`, and `026704` whether to backfill, exclude, or freeze as explicit missing blockers.
-- The audit should also inventory remaining market-contract blockers: QDII FX basis, dividends, splits, cross-market NAV publication lag, China+overseas trading calendars, fund-company settlement rules, and sales-channel rules.
+- Current gate status to preserve: `BACKTEST_CREDIBILITY_BLOCKED`, `adjusted_nav_complete_count=0`, `acc_nav_complete_count=3`, `unit_only_degraded_count=1977`, `unit_only_in_universe=127`, `unit_only_out_universe=1850`, and all allowed flags false.
+- Decompose only the 127 in-universe unit-only degraded NAV rows into actionable remediation subqueues:
+  - explicit QDII / likely future `acc_nav` candidate;
+  - manual identity confirmation;
+  - possible universe exclusion candidate;
+  - blocked pending adjusted source contract;
+  - missing name/type/policy conflicts.
+- Do not create a new policy CSV and do not change `docs\qdii_nav_backfill_allowlist.csv` during the audit.
 - Recommended remediation order:
-  1. First handle the in-universe unit-only remediation queue.
-  2. Then manually confirm the six frozen-universe missing-NAV funds and decide whether to backfill, exclude, or keep them as explicit blockers.
+  1. First split the 127 in-universe unit-only remediation queue.
+  2. Then manually confirm the six frozen-universe missing-NAV funds if needed.
   3. Then research an approved adjusted-NAV source or define a formal acc-NAV research basis.
   4. Only after local NAV credibility blockers are closed, handle QDII market-contract production blockers.
 - The output should be a concrete remediation plan with priorities, allowed files for the next implementation step, tests/gates to add, and the blocker each step is expected to reduce.
@@ -151,7 +157,7 @@ Confirmed commits:
 
 ## Current Research Route After T Constraint Foundation
 
-- As of 2026-07-07, local `master` and `origin/master` are aligned through `b7bd04f Add backtest credibility blocker taxonomy`; earlier sync notes that stop at `5d5cde5`, `6c24e693`, `42e9369`, `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
+- As of 2026-07-07, local `master` and `origin/master` are aligned through `662bb6f Document adjusted NAV source contract`; earlier sync notes that stop at `b7bd04f`, `5d5cde5`, `6c24e693`, `42e9369`, `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
 - The T-trading cost/constraint foundation remains research/backtest infrastructure only. It does not approve production, shadow mode, parameter optimization, or real trading wiring.
 - The next priority is credibility blocker remediation planning, not production wiring or factor mining.
 - Remaining high-priority integrity work is adjusted/accumulated NAV data coverage, real fund constraint coverage, real business-day/QDII fund-rule settlement calendars, locked baselines, and portfolio-level validation.
@@ -258,6 +264,11 @@ Confirmed commits:
 
 ### Recent Closed Work
 
+- `662bb6f Document adjusted NAV source contract`: added a short docs-only adjusted-NAV source contract note; no schema, parser, fixture, test, data source, backfill, or gate logic was added.
+- `8bb61ca Document adjusted NAV source feasibility`: recorded that no trusted or approved local `adjusted_nav` source exists and that the three complete `acc_nav` samples remain research-only.
+- `e7ba981 Document unit-only NAV remediation stratification`: documented the 1977 unit-only degraded NAV split into 127 in-universe remediation rows and 1850 out-of-universe legacy observed rows.
+- `550898d Document frozen-universe missing NAV triage`: recorded reason/notes-only policy triage for the six frozen-universe missing-NAV rows while preserving status and approval flags.
+- `6d9f966 Document backtest credibility blocker taxonomy`: documented the legacy blockers, detailed blockers, coverage snapshot, and policy boundary after the blocker taxonomy MVP.
 - `b7bd04f Add backtest credibility blocker taxonomy`: added detailed remediation blockers for adjusted-NAV source absence, acc-NAV research-only status, in-universe unit-only remediation, out-of-universe unit-only legacy observation, and frozen-universe missing-NAV policy while preserving the legacy blocked gate status.
 - `5d5cde5 Add backtest credibility gate for NAV return basis`: added a read-only backtest credibility gate that reports current local return evidence as `BACKTEST_CREDIBILITY_BLOCKED` and explicitly keeps factor mining, optimization, shadow mode, and production disabled.
 - `6c24e693 Gate acc NAV backfill with allowlist policy`: `scripts\backfill_acc_nav.py` now requires explicit `--codes` before any fetch/write path, supports no-network/no-write `--policy-only`, and enforces `docs\qdii_nav_backfill_allowlist.csv` before fetch or write.
@@ -280,8 +291,8 @@ Confirmed commits:
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
-- As of 2026-07-07, local `master` and `origin/master` are aligned through `b7bd04f Add backtest credibility blocker taxonomy`.
-- Earlier sync notes that stopped at `5d5cde5 Add backtest credibility gate for NAV return basis`, `6c24e693 Gate acc NAV backfill with allowlist policy`, `42e9369 Clarify NAV data documentation boundaries`, `e9d717a Add pilot NAV manifest checksum`, `3611fae Backfill accumulated NAV for pilot funds`, `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
+- As of 2026-07-07, local `master` and `origin/master` are aligned through `662bb6f Document adjusted NAV source contract`.
+- Earlier sync notes that stopped at `b7bd04f Add backtest credibility blocker taxonomy`, `5d5cde5 Add backtest credibility gate for NAV return basis`, `6c24e693 Gate acc NAV backfill with allowlist policy`, `42e9369 Clarify NAV data documentation boundaries`, `e9d717a Add pilot NAV manifest checksum`, `3611fae Backfill accumulated NAV for pilot funds`, `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
 - GitHub authentication was completed with `gh auth login` as user `handlast`.
 - The broader working tree still contains many pre-existing dirty and untracked files; future commits must stay narrow and must not use `git add -A`.
 
