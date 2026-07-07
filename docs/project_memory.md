@@ -131,6 +131,8 @@ Confirmed commits:
 - `017641` is kept as `out_of_universe_candidate`: complete positive `acc_nav`, observed by QDII/keyword evidence, but not silently added to the frozen universe and not approved for dry-run backfill requests.
 - `026207`, `026247`, `026292`, `026439`, `026647`, and `026704` are explicit `universe_missing_nav` blockers. Guard output must list them with `missing_nav_file`; missing universe NAV rows must not pass silently.
 - `approved_for_production` remains `false` for every policy row. Coverage `production_allowed=true`, requested codes outside the approved dry-run allowlist, production-grade claims when `adjusted_nav` complete coverage is zero, or unit-only NAV mislabeled as `acc_nav` / `adjusted_nav` must fail the guard.
+- `scripts\backfill_acc_nav.py` also enforces the allowlist policy before any fetch/write path. It no longer has implicit default fetch codes; fetch/write requires explicit `--codes`.
+- `scripts\backfill_acc_nav.py --policy-only` is a no-network / no-write preflight that may run without `--codes` to print overall policy summary, or with `--codes` to validate only requested codes.
 - Current coverage still has no approved production `adjusted_nav` source. This closure does not approve production returns, real backfill, shadow mode, DCA sizing changes, T-trading changes, `daily_strategy`, `api/**`, `core/trading/**`, factor mining, or parameter optimization.
 
 ### NAV And DCA Constraint Foundations
@@ -149,7 +151,9 @@ Confirmed commits:
 ### Acc NAV Small Batch Backfill Boundary
 
 - `scripts\backfill_acc_nav.py` is the controlled small-batch accumulated-NAV entry. It defaults to dry-run and writes only when `--write` is explicitly supplied.
-- The initial allowed fund codes are fixed to `012922`, `021842`, and `017641`; this is not a full 1979/1982-file backfill entry.
+- The entry is now gated by `docs\qdii_nav_backfill_allowlist.csv` before any fetch or write. `--codes` must be explicit for fetch/write; there is no default implicit fetch list.
+- `012922` and `021842` are dry-run approved pilots only. `017641` is an observed candidate and must not enter the fetch path unless a future explicit policy update approves it.
+- `--policy-only` performs allowlist/requested-code/coverage preflight only. It does not fetch, create directories, or write `data\**` / `results\**`.
 - Write target is limited to `data\historical\nav\{code}.csv`; it does not synchronize `data\raw\fund\nav` and must not write `results\**`.
 - The entry reuses `core.data_fetcher.fetch_fund_nav_from_akshare()` and requires `date`, `nav`, `unit_nav`, complete positive `acc_nav`, unique ascending dates, `nav == unit_nav`, and fetched row count not below any existing file.
 - It must not create `adjusted_nav`, generate `daily_return`, or synthesize `acc_nav` from `unit_nav` without the fetcher marking the cumulative NAV source.

@@ -120,6 +120,9 @@ NAV basis metadata is a research/backtest-only credibility contract. It describe
 - Current local coverage still has no complete positive `adjusted_nav` production source. If `adjusted_nav` complete coverage is zero, any production-grade claim must fail.
 - Unit-only or legacy `nav` coverage must not be relabeled as `acc_nav`, `adjusted_nav`, or production-grade return evidence.
 - The guard prints summaries to stdout, does not provide `--write`, does not run `scripts/backfill_acc_nav.py`, does not fetch network data, and does not write `data/**` or `results/**`.
+- `scripts/backfill_acc_nav.py` must run the same allowlist policy preflight before any fetch/write path. Fetch/write requires explicit `--codes`; there is no implicit default fetch list.
+- `scripts/backfill_acc_nav.py --policy-only` is a no-network / no-write preflight. Without `--codes` it prints the overall policy summary; with `--codes` it validates only the requested codes.
+- `--write` remains explicit opt-in and still requires allowlist approval first. `012922` and `021842` are dry-run approved pilots only; `017641` is a candidate and must not enter the fetch path.
 
 ## `resonance_score`
 

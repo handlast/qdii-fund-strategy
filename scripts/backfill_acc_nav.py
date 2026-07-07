@@ -10,6 +10,7 @@ import json
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Sequence
 
 import numpy as np
 import pandas as pd
@@ -20,11 +21,15 @@ if str(_ROOT) not in sys.path:
 
 from core.config import DATA_DIR
 from core.data_fetcher import fetch_fund_nav_from_akshare
+from scripts import check_acc_nav_backfill_guard as guard
 
-ALLOWED_CODES = ("012922", "021842", "017641")
-DEFAULT_CODES = ALLOWED_CODES
+DEFAULT_ALLOWLIST_POLICY = guard.DEFAULT_POLICY_PATH
 HISTORICAL_NAV_DIR = DATA_DIR / "historical" / "nav"
 OUTPUT_COLUMNS = ("date", "nav", "unit_nav", "daily_return_pct", "acc_nav")
+
+
+class BackfillPolicyError(ValueError):
+    """Raised when a requested backfill is blocked before any fetch."""
 
 
 @dataclass(frozen=True)
@@ -39,9 +44,13 @@ class BackfillResult:
     wrote: bool = False
 
 
-def _normalize_codes(codes: str | list[str] | tuple[str, ...] | None) -> list[str]:
+def _normalize_codes(
+    codes: str | Sequence[str] | None,
+    *,
+    require_codes: bool = True,
+) -> list[str]:
     if codes is None:
-        parts = list(DEFAULT_CODES)
+        parts: list[str] = []
     elif isinstance(codes, str):
         parts = [part.strip() for part in codes.split(",")]
     else:
@@ -54,13 +63,47 @@ def _normalize_codes(codes: str | list[str] | tuple[str, ...] | None) -> list[st
         code = code.zfill(6)
         if code not in normalized:
             normalized.append(code)
-    if not normalized:
-        raise ValueError("至少需要一个基金代码")
+    if require_codes and not normalized:
+        raise ValueError("必须显式提供 --codes；默认不会隐式抓取")
 
-    invalid = [code for code in normalized if code not in ALLOWED_CODES]
-    if invalid:
-        raise ValueError(f"本小批量入口只允许: {','.join(ALLOWED_CODES)}; 收到: {','.join(invalid)}")
     return normalized
+
+
+def _allowlist_policy_result(
+    codes: str | Sequence[str] | None = None,
+    *,
+    allowlist_policy: str | Path = DEFAULT_ALLOWLIST_POLICY,
+    require_codes: bool = True,
+) -> guard.GuardResult:
+    requested = _normalize_codes(codes, require_codes=require_codes)
+    policy_path = Path(allowlist_policy)
+    policy_rows = guard.read_policy(policy_path)
+    coverage_rows = guard.coverage.build_coverage_rows()
+    return guard.evaluate_guard(
+        coverage_rows,
+        policy_rows,
+        requested_codes=requested,
+        policy_path=policy_path,
+    )
+
+
+def _preflight_allowlist(
+    codes: str | Sequence[str] | None,
+    *,
+    allowlist_policy: str | Path = DEFAULT_ALLOWLIST_POLICY,
+) -> list[str]:
+    requested = _normalize_codes(codes, require_codes=True)
+    try:
+        result = _allowlist_policy_result(
+            requested,
+            allowlist_policy=allowlist_policy,
+            require_codes=True,
+        )
+    except (guard.GuardError, guard.coverage.CoverageError) as exc:
+        raise BackfillPolicyError(str(exc)) from exc
+    if not result.ok:
+        raise BackfillPolicyError(result.summary.strip())
+    return requested
 
 
 def _existing_rows(path: Path) -> int:
@@ -133,7 +176,7 @@ def _validate_frame(df: pd.DataFrame, existing_rows: int) -> tuple[pd.DataFrame 
     return out[keep_cols], latest_date, has_acc_nav, ""
 
 
-def backfill_one(fund_code: str, write: bool = False, nav_dir: Path | None = None) -> BackfillResult:
+def _backfill_one_after_policy(fund_code: str, write: bool = False, nav_dir: Path | None = None) -> BackfillResult:
     target_dir = nav_dir or HISTORICAL_NAV_DIR
     target_path = target_dir / f"{fund_code}.csv"
     existing_rows = _existing_rows(target_path)
@@ -171,27 +214,88 @@ def backfill_one(fund_code: str, write: bool = False, nav_dir: Path | None = Non
     )
 
 
-def run_backfill(
-    codes: str | list[str] | tuple[str, ...] | None = None,
+def backfill_one(
+    fund_code: str,
     write: bool = False,
     nav_dir: Path | None = None,
+    allowlist_policy: str | Path = DEFAULT_ALLOWLIST_POLICY,
+) -> BackfillResult:
+    code = _preflight_allowlist([fund_code], allowlist_policy=allowlist_policy)[0]
+    return _backfill_one_after_policy(code, write=write, nav_dir=nav_dir)
+
+
+def run_backfill(
+    codes: str | Sequence[str] | None = None,
+    write: bool = False,
+    nav_dir: Path | None = None,
+    allowlist_policy: str | Path = DEFAULT_ALLOWLIST_POLICY,
 ) -> list[BackfillResult]:
-    return [backfill_one(code, write=write, nav_dir=nav_dir) for code in _normalize_codes(codes)]
+    requested = _preflight_allowlist(codes, allowlist_policy=allowlist_policy)
+    return [_backfill_one_after_policy(code, write=write, nav_dir=nav_dir) for code in requested]
+
+
+def _print_policy_error(exc: Exception) -> None:
+    print(f"error: {exc}", file=sys.stderr)
+
+
+def _print_policy_only_error(exc: Exception) -> None:
+    sys.stdout.write(
+        "acc_nav backfill policy-only\n"
+        "writes: false\n"
+        "network: false\n"
+        "backfill_invoked: false\n"
+        "errors:\n"
+        f"  - {exc}\n"
+        "status: FAIL\n"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="小批量 acc_nav 回填；默认 dry-run，不写文件")
-    parser.add_argument("--codes", default=",".join(DEFAULT_CODES), help="基金代码，逗号分隔；仅允许 012922,021842,017641")
+    parser.add_argument("--codes", default=None, help="基金代码，逗号分隔；fetch/write 路径必须显式传入")
+    parser.add_argument(
+        "--allowlist-policy",
+        type=Path,
+        default=DEFAULT_ALLOWLIST_POLICY,
+        help="allowlist policy CSV，默认 docs/qdii_nav_backfill_allowlist.csv",
+    )
+    parser.add_argument(
+        "--policy-only",
+        action="store_true",
+        help="只做 allowlist / requested codes / coverage guard 校验；不 fetch、不写文件",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", dest="write", action="store_false", help="只检查和打印摘要，不写文件（默认）")
     mode.add_argument("--write", dest="write", action="store_true", help="显式写入 data/historical/nav")
     parser.set_defaults(write=False)
     args = parser.parse_args(argv)
 
+    if args.policy_only:
+        try:
+            result = _allowlist_policy_result(
+                args.codes,
+                allowlist_policy=args.allowlist_policy,
+                require_codes=False,
+            )
+        except (guard.GuardError, guard.coverage.CoverageError, ValueError) as exc:
+            _print_policy_only_error(exc)
+            return 1
+        sys.stdout.write(result.summary)
+        return 0 if result.ok else 1
+
+    if args.codes is None:
+        _print_policy_error(ValueError("必须显式提供 --codes；默认不会隐式抓取"))
+        return 2
+
     try:
-        results = run_backfill(args.codes, write=args.write)
-    except ValueError as exc:
-        parser.error(str(exc))
+        _preflight_allowlist(args.codes, allowlist_policy=args.allowlist_policy)
+        results = run_backfill(
+            args.codes,
+            write=args.write,
+            allowlist_policy=args.allowlist_policy,
+        )
+    except (BackfillPolicyError, ValueError) as exc:
+        _print_policy_error(exc)
         return 2
 
     for result in results:
