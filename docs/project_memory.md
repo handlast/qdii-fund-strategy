@@ -130,14 +130,16 @@ Confirmed commits:
 - All 127 rows have `source=nav_file+universe`, CSV fields `date|nav|daily_return_pct`, `nav_basis_used=nav`, and `degraded_reason=legacy_nav_column_unit_nav_unadjusted`.
 - All 127 rows are absent from the current `docs\qdii_nav_backfill_allowlist.csv`. This is not a conflict; it means these rows have not entered an explicit policy decision.
 - This audit does not modify `docs\qdii_nav_backfill_allowlist.csv`, add policy rows, approve dry-run backfill, or create a new policy CSV.
-- Queue split for the 127 in-universe unit-only rows:
-  - 60 explicit QDII / future `acc_nav` candidates. They are only candidates for a future accumulated-NAV review and are not dry-run approved. Representative examples: `000103` 国泰境外高收益债(QDII), `013309` 易方达恒生科技ETF联接(QDII)C, and `025175` 长城港股医疗保健精选混合发起(QDII)C.
-  - 16 manual identity confirmation rows: `000043`, `002393`, `003385`, `003387`, `004998`, `012228`, `022888`, `024773`, `025662`, `050015`, `070012`, `160141`, `164906`, `241001`, `501029`, and `501300`. Representative examples: `000043` 嘉实美国成长股票人民币, `004998` 长信全球债券人民币, and `164906` 交银中证海外中国互联网指数(LOF)A.
-  - 51 possible universe exclusion candidates. They cannot be silently retained or deleted; each needs an explicit universe decision. Representative examples: `005963` 宝盈人工智能股票C, `007942` 恒生前海恒扬纯债债券C, and `020357` 华夏半导体材料设备ETF联接C.
+- Queue split status for the 127 in-universe unit-only rows:
+  - 16 manual identity confirmation rows are reproducible hard facts: `000043`, `002393`, `003385`, `003387`, `004998`, `012228`, `022888`, `024773`, `025662`, `050015`, `070012`, `160141`, `164906`, `241001`, `501029`, and `501300`. All 16 are inside the 127 in-universe unit-only rows.
+  - The remaining pool after removing those 16 rows is a reproducible hard fact: 127 - 16 = 111 rows.
+  - The former 60 explicit-QDII / 51 possible-exclusion split is `pending_reproducible_rule`, not a locally reproducible classification result. The complete 51 code set is not present in local docs, scripts, tests, policy, or machine-readable data.
+  - `docs/project_memory.md` currently provides only representative 51 examples: `005963` 宝盈人工智能股票C, `007942` 恒生前海恒扬纯债债券C, and `020357` 华夏半导体材料设备ETF联接C. These examples must not be expanded into a fabricated 51-row table.
+  - `scripts\check_backtest_credibility.py` does not calculate the 60/51 split; it reads policy codes from the allowlist and reports gate/blocker status. A QDII keyword reverse rule produced 78/33, not 60/51, and would misclassify known exclusion sample `007942` to the retain side, so it is not an accepted reproducible split rule.
   - 127 blocked pending adjusted-source-contract rows. This is a covering layer, not a mutually exclusive queue; every row remains blocked by `missing_adjusted_nav_source` and the missing adjusted NAV source contract.
   - 0 missing name/type/policy conflict rows.
-- Even if a future review obtains complete `acc_nav` for any of the 60 explicit QDII candidates, that can only become research-basis evidence after policy approval; it still cannot clear `missing_adjusted_nav_source` or create production-grade adjusted NAV evidence.
-- Policy work must wait until the 16 manual identity rows and 51 possible universe-exclusion rows have explicit decisions. Any future policy patch for this set must keep all approval flags false.
+- Even if a future review obtains complete `acc_nav` for any confirmed row, that can only become research-basis evidence after explicit policy approval; it still cannot clear `missing_adjusted_nav_source` or create production-grade adjusted NAV evidence.
+- Policy work must wait until a reproducible classification rule is defined and explicit decisions exist. The 67 asserted uncertain rows remain prohibited from `docs\qdii_nav_backfill_allowlist.csv`; confirmed or uncertain rows must not receive dry-run or production approval from this docs-only record.
 - Until the adjusted NAV source contract exists and policy decisions are explicit, these 127 rows remain unit-only degraded blockers and must not feed factor mining, parameter optimization, shadow observation, production wiring, or production return claims.
 
 ### Backtest Opacity Rejection Principle
@@ -156,12 +158,13 @@ Confirmed commits:
 ### Immediate TODO: Frozen Universe Membership Decision Package
 
 - The next step is not backfill, factor mining, optimization, shadow mode, or production. It is a read-only decision package for frozen-universe membership.
-- Build a decision-window-ready table for the 67 uncertain in-universe unit-only rows: 16 manual identity confirmation rows plus 51 possible universe exclusion candidates.
-- The decision package should include `code`, `name`, current universe `type`, local NAV basis evidence, why identity or universe membership is uncertain, and a recommended decision bucket: keep-in-universe pending NAV basis, manual-confirm, or exclude-candidate pending confirmation.
+- A decision record may include the 16 manual identity confirmation rows as enumerated hard facts and the 111 remaining-pool rows as reproducible facts.
+- The 60/51 split must remain `pending_reproducible_rule` until a machine-checkable classification rule is agreed. Do not enter a row-by-row 51 possible-exclusion decision record before that rule exists.
+- The decision package should include `code`, `name`, current universe `type`, local NAV basis evidence, why identity or universe membership is uncertain, and a recommended decision bucket only for rows whose bucket is reproducible.
 - Do not write `docs\qdii_nav_backfill_allowlist.csv` for these 67 rows before human confirmation. The allowlist remains a clean backfill/policy guard truth source, not an unverified queue.
-- The 60 explicit-QDII unit-only rows may be handled after the 67 uncertain rows are decided, but they still remain docs-queue candidates only until a future explicit policy patch keeps all approval flags false.
-- If the decision package is documented, prefer `docs\project_memory.md` and avoid new policy CSVs. A future policy patch may be considered only after the decision window confirms identity/universe membership and the split is rechecked.
-- Any implementation after the decision package must keep the gate blocked unless concrete NAV basis evidence changes. `acc_nav` can only be research-only evidence and cannot clear `missing_adjusted_nav_source`.
+- Do not fabricate a 51-row table from fund names, keywords, or representative samples. The add-when condition is a finalized reproducible classification rule.
+- If the decision package is documented, prefer `docs\project_memory.md` and avoid new policy CSVs. A future policy patch may be considered only after the decision window confirms identity/universe membership and the split is rechecked by the finalized rule.
+- Any implementation after the decision package must keep the gate `BACKTEST_CREDIBILITY_BLOCKED` with `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false` unless concrete NAV basis evidence changes. `acc_nav` can only be research-only evidence and cannot clear `missing_adjusted_nav_source`.
 
 ### T-Trading Cost And Constraint Foundation
 
