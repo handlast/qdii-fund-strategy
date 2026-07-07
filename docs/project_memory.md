@@ -124,7 +124,7 @@ Confirmed commits:
 
 ### In-Universe Unit-Only NAV Remediation Queue Audit
 
-- This is a docs-only audit record against current HEAD `06a6f97` (`Update project memory after NAV credibility governance`). It does not change code, tests, data/results, allowlist policy, backfill behavior, factor mining, optimization, shadow mode, production, `daily_strategy`, DCA sizing, `core/trading/**`, or `api/**`.
+- This docs-only audit record is complete and synced in `b23de72 Document unit-only NAV queue and opacity rejection`. It does not change code, tests, data/results, allowlist policy, backfill behavior, factor mining, optimization, shadow mode, production, `daily_strategy`, DCA sizing, `core/trading/**`, or `api/**`.
 - The 127 in-universe unit-only degraded NAV rows have been audited as read-only evidence and cannot be released from the credibility gate.
 - Current gate status remains `BACKTEST_CREDIBILITY_BLOCKED`: `adjusted_nav_complete_count=0`, `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
 - All 127 rows have `source=nav_file+universe`, CSV fields `date|nav|daily_return_pct`, `nav_basis_used=nav`, and `degraded_reason=legacy_nav_column_unit_nav_unadjusted`.
@@ -153,6 +153,16 @@ Confirmed commits:
 - Blockers cannot be removed by docs-only work, assumption, naming, or intent. They require concrete evidence and, where applicable, code/tests/policy/data changes in an approved future scope.
 - Current effective gate status must remain `BACKTEST_CREDIBILITY_BLOCKED`, and current allowed flags must remain all false.
 
+### Immediate TODO: Frozen Universe Membership Decision Package
+
+- The next step is not backfill, factor mining, optimization, shadow mode, or production. It is a read-only decision package for frozen-universe membership.
+- Build a decision-window-ready table for the 67 uncertain in-universe unit-only rows: 16 manual identity confirmation rows plus 51 possible universe exclusion candidates.
+- The decision package should include `code`, `name`, current universe `type`, local NAV basis evidence, why identity or universe membership is uncertain, and a recommended decision bucket: keep-in-universe pending NAV basis, manual-confirm, or exclude-candidate pending confirmation.
+- Do not write `docs\qdii_nav_backfill_allowlist.csv` for these 67 rows before human confirmation. The allowlist remains a clean backfill/policy guard truth source, not an unverified queue.
+- The 60 explicit-QDII unit-only rows may be handled after the 67 uncertain rows are decided, but they still remain docs-queue candidates only until a future explicit policy patch keeps all approval flags false.
+- If the decision package is documented, prefer `docs\project_memory.md` and avoid new policy CSVs. A future policy patch may be considered only after the decision window confirms identity/universe membership and the split is rechecked.
+- Any implementation after the decision package must keep the gate blocked unless concrete NAV basis evidence changes. `acc_nav` can only be research-only evidence and cannot clear `missing_adjusted_nav_source`.
+
 ### T-Trading Cost And Constraint Foundation
 
 - `run_t_trading` now keeps lot-level T positions: each buy creates a FIFO lot with `buy_date`, `shares`, `cost_basis`, and `nav`.
@@ -168,9 +178,9 @@ Confirmed commits:
 
 ## Current Research Route After T Constraint Foundation
 
-- As of 2026-07-07, local `master` and `origin/master` are aligned through `06a6f97 Update project memory after NAV credibility governance`; earlier sync notes that stop at `662bb6f`, `b7bd04f`, `5d5cde5`, `6c24e693`, `42e9369`, `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
+- As of 2026-07-07, local `master` and `origin/master` are aligned through `b23de72 Document unit-only NAV queue and opacity rejection`; earlier sync notes that stop at `06a6f97`, `662bb6f`, `b7bd04f`, `5d5cde5`, `6c24e693`, `42e9369`, `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
 - The T-trading cost/constraint foundation remains research/backtest infrastructure only. It does not approve production, shadow mode, parameter optimization, or real trading wiring.
-- The next priority is credibility blocker remediation planning, not production wiring or factor mining.
+- The next priority is the frozen-universe membership decision package for the 67 uncertain in-universe unit-only rows, not production wiring or factor mining.
 - Remaining high-priority integrity work is adjusted/accumulated NAV data coverage, real fund constraint coverage, real business-day/QDII fund-rule settlement calendars, locked baselines, and portfolio-level validation.
 - DCA historical backtests now accept date-aligned `purchase_constraints` in `run_strategy` and `run_backtest`; default `purchase_constraints=None` preserves old unconstrained behavior.
 - Historical constraints apply `purchase_status`, `daily_purchase_limit`, cash budget, and `min_purchase_amount` in that order after the model amount is produced.
@@ -275,6 +285,7 @@ Confirmed commits:
 
 ### Recent Closed Work
 
+- `b23de72 Document unit-only NAV queue and opacity rejection`: documented the 127-row in-universe unit-only remediation queue and the opacity-rejection principle; only `docs\project_memory.md` changed.
 - `06a6f97 Update project memory after NAV credibility governance`: refreshed project memory after NAV credibility governance work while preserving the blocked gate and all false allowed flags.
 - `662bb6f Document adjusted NAV source contract`: added a short docs-only adjusted-NAV source contract note; no schema, parser, fixture, test, data source, backfill, or gate logic was added.
 - `8bb61ca Document adjusted NAV source feasibility`: recorded that no trusted or approved local `adjusted_nav` source exists and that the three complete `acc_nav` samples remain research-only.
@@ -303,8 +314,8 @@ Confirmed commits:
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
-- As of 2026-07-07, local `master` and `origin/master` are aligned through `06a6f97 Update project memory after NAV credibility governance`.
-- Earlier sync notes that stopped at `662bb6f Document adjusted NAV source contract`, `b7bd04f Add backtest credibility blocker taxonomy`, `5d5cde5 Add backtest credibility gate for NAV return basis`, `6c24e693 Gate acc NAV backfill with allowlist policy`, `42e9369 Clarify NAV data documentation boundaries`, `e9d717a Add pilot NAV manifest checksum`, `3611fae Backfill accumulated NAV for pilot funds`, `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
+- As of 2026-07-07, local `master` and `origin/master` are aligned through `b23de72 Document unit-only NAV queue and opacity rejection`.
+- Earlier sync notes that stopped at `06a6f97 Update project memory after NAV credibility governance`, `662bb6f Document adjusted NAV source contract`, `b7bd04f Add backtest credibility blocker taxonomy`, `5d5cde5 Add backtest credibility gate for NAV return basis`, `6c24e693 Gate acc NAV backfill with allowlist policy`, `42e9369 Clarify NAV data documentation boundaries`, `e9d717a Add pilot NAV manifest checksum`, `3611fae Backfill accumulated NAV for pilot funds`, `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
 - GitHub authentication was completed with `gh auth login` as user `handlast`.
 - The broader working tree still contains many pre-existing dirty and untracked files; future commits must stay narrow and must not use `git add -A`.
 
