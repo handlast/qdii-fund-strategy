@@ -1,6 +1,6 @@
 # Project Memory
 
-Last updated: 2026-07-07
+Last updated: 2026-07-08
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
@@ -155,16 +155,16 @@ Confirmed commits:
 - Blockers cannot be removed by docs-only work, assumption, naming, or intent. They require concrete evidence and, where applicable, code/tests/policy/data changes in an approved future scope.
 - Current effective gate status must remain `BACKTEST_CREDIBILITY_BLOCKED`, and current allowed flags must remain all false.
 
-### Immediate TODO: Frozen Universe Membership Decision Package
+### Immediate TODO: Reproducible Unit-Only Universe Split Rule Design
 
-- The next step is not backfill, factor mining, optimization, shadow mode, or production. It is a read-only decision package for frozen-universe membership.
-- A decision record may include the 16 manual identity confirmation rows as enumerated hard facts and the 111 remaining-pool rows as reproducible facts.
-- The 60/51 split must remain `pending_reproducible_rule` until a machine-checkable classification rule is agreed. Do not enter a row-by-row 51 possible-exclusion decision record before that rule exists.
-- The decision package should include `code`, `name`, current universe `type`, local NAV basis evidence, why identity or universe membership is uncertain, and a recommended decision bucket only for rows whose bucket is reproducible.
-- Do not write `docs\qdii_nav_backfill_allowlist.csv` for these 67 rows before human confirmation. The allowlist remains a clean backfill/policy guard truth source, not an unverified queue.
+- Current sync baseline is `a5be08d Document pending rule for unit-only universe split`.
+- The next step is not backfill, allowlist writing, factor mining, optimization, shadow mode, or production. It is a read-only rule-design pass for the 111-row remaining pool after the 16 reproducible manual-identity rows.
+- The 60/51 split must remain `pending_reproducible_rule` until a machine-checkable classification rule is agreed and rerun. Do not enter a row-by-row 51 possible-exclusion decision record before that rule exists.
+- A valid rule design should define the exact local evidence fields and deterministic conditions used to classify rows, then report the resulting bucket counts and mismatches against the prior asserted 60/51 split.
+- If no rule can reproduce the asserted split without misclassifying known examples, keep the split pending and report that mismatch. Do not tune a keyword rule merely to recover a desired count.
+- Do not write `docs\qdii_nav_backfill_allowlist.csv` for these rows. The allowlist remains a clean backfill/policy guard truth source, not an unverified queue.
 - Do not fabricate a 51-row table from fund names, keywords, or representative samples. The add-when condition is a finalized reproducible classification rule.
-- If the decision package is documented, prefer `docs\project_memory.md` and avoid new policy CSVs. A future policy patch may be considered only after the decision window confirms identity/universe membership and the split is rechecked by the finalized rule.
-- Any implementation after the decision package must keep the gate `BACKTEST_CREDIBILITY_BLOCKED` with `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false` unless concrete NAV basis evidence changes. `acc_nav` can only be research-only evidence and cannot clear `missing_adjusted_nav_source`.
+- Any future implementation after this rule-design pass must keep the gate `BACKTEST_CREDIBILITY_BLOCKED` with `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false` unless concrete NAV basis evidence changes. `acc_nav` can only be research-only evidence and cannot clear `missing_adjusted_nav_source`.
 
 ### T-Trading Cost And Constraint Foundation
 
@@ -181,9 +181,9 @@ Confirmed commits:
 
 ## Current Research Route After T Constraint Foundation
 
-- As of 2026-07-07, local `master` and `origin/master` are aligned through `b23de72 Document unit-only NAV queue and opacity rejection`; earlier sync notes that stop at `06a6f97`, `662bb6f`, `b7bd04f`, `5d5cde5`, `6c24e693`, `42e9369`, `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
+- As of 2026-07-08, local `master` and `origin/master` are aligned through `a5be08d Document pending rule for unit-only universe split`; earlier sync notes that stop at `b23de72`, `06a6f97`, `662bb6f`, `b7bd04f`, `5d5cde5`, `6c24e693`, `42e9369`, `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
 - The T-trading cost/constraint foundation remains research/backtest infrastructure only. It does not approve production, shadow mode, parameter optimization, or real trading wiring.
-- The next priority is the frozen-universe membership decision package for the 67 uncertain in-universe unit-only rows, not production wiring or factor mining.
+- The next priority is reproducible unit-only universe split rule design for the 111-row remaining pool, not production wiring or factor mining.
 - Remaining high-priority integrity work is adjusted/accumulated NAV data coverage, real fund constraint coverage, real business-day/QDII fund-rule settlement calendars, locked baselines, and portfolio-level validation.
 - DCA historical backtests now accept date-aligned `purchase_constraints` in `run_strategy` and `run_backtest`; default `purchase_constraints=None` preserves old unconstrained behavior.
 - Historical constraints apply `purchase_status`, `daily_purchase_limit`, cash budget, and `min_purchase_amount` in that order after the model amount is produced.
@@ -288,6 +288,7 @@ Confirmed commits:
 
 ### Recent Closed Work
 
+- `a5be08d Document pending rule for unit-only universe split`: recorded that the asserted 60/51 split is not locally reproducible, that the 16-row manual-identity set and 111-row remaining pool are the current reproducible facts, and that a rule-design pass must precede any 51-row decision record.
 - `b23de72 Document unit-only NAV queue and opacity rejection`: documented the 127-row in-universe unit-only remediation queue and the opacity-rejection principle; only `docs\project_memory.md` changed.
 - `06a6f97 Update project memory after NAV credibility governance`: refreshed project memory after NAV credibility governance work while preserving the blocked gate and all false allowed flags.
 - `662bb6f Document adjusted NAV source contract`: added a short docs-only adjusted-NAV source contract note; no schema, parser, fixture, test, data source, backfill, or gate logic was added.
@@ -317,8 +318,8 @@ Confirmed commits:
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
-- As of 2026-07-07, local `master` and `origin/master` are aligned through `b23de72 Document unit-only NAV queue and opacity rejection`.
-- Earlier sync notes that stopped at `06a6f97 Update project memory after NAV credibility governance`, `662bb6f Document adjusted NAV source contract`, `b7bd04f Add backtest credibility blocker taxonomy`, `5d5cde5 Add backtest credibility gate for NAV return basis`, `6c24e693 Gate acc NAV backfill with allowlist policy`, `42e9369 Clarify NAV data documentation boundaries`, `e9d717a Add pilot NAV manifest checksum`, `3611fae Backfill accumulated NAV for pilot funds`, `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
+- As of 2026-07-08, local `master` and `origin/master` are aligned through `a5be08d Document pending rule for unit-only universe split`.
+- Earlier sync notes that stopped at `b23de72 Document unit-only NAV queue and opacity rejection`, `06a6f97 Update project memory after NAV credibility governance`, `662bb6f Document adjusted NAV source contract`, `b7bd04f Add backtest credibility blocker taxonomy`, `5d5cde5 Add backtest credibility gate for NAV return basis`, `6c24e693 Gate acc NAV backfill with allowlist policy`, `42e9369 Clarify NAV data documentation boundaries`, `e9d717a Add pilot NAV manifest checksum`, `3611fae Backfill accumulated NAV for pilot funds`, `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
 - GitHub authentication was completed with `gh auth login` as user `handlast`.
 - The broader working tree still contains many pre-existing dirty and untracked files; future commits must stay narrow and must not use `git add -A`.
 
