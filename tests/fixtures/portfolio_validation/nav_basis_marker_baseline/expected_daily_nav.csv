@@ -1,0 +1,3 @@
+date,cash,confirmed_position_value,pending_subscription_amount,pending_redemption_receivable,total_value,fees,subscribe_fee,redeem_fee,short_redemption_fee,daily_return,n_positions,n_trades,nav_basis_used
+2026-06-01,899.90,100.00,0.00,0.00,999.90,0.10,0.10,0.00,0.00,-0.000100,1,1,unit_nav_unadjusted_research_only
+2026-06-02,899.90,110.00,0.00,0.00,1009.90,0.00,0.00,0.00,0.00,0.010001,1,0,unit_nav_unadjusted_research_only

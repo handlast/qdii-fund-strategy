@@ -65,6 +65,24 @@ T-trading adapters must use names such as `t_score` or `t_heat_score`. Daily DCA
 - When a fund/date is marked purchase-suspended, T buy signals for that execution date must be skipped and diagnostics must record `purchase_suspended`; sell signals are not blocked by purchase suspension. This remains a research/backtest execution constraint, not production trading approval.
 - When configured, `min_redeem_amount` and `min_redeem_shares` block T sell execution below the configured threshold and diagnostics must record `below_min_redeem_amount` or `below_min_redeem_shares`. These are research/backtest execution constraints, not production trading approval.
 
+## Portfolio Validation MVP Contract
+
+`scripts/check_portfolio_baseline.py --check` is a deterministic research/backtest accounting fixture validator. It is not a production data path, not a real-data fetch, not a shadow-mode hook, and not a full T-trading engine replay.
+
+- The checker validates `tests/fixtures/portfolio_validation` only. It must check the legacy root fixture and each direct scenario subdirectory fixture.
+- `production_allowed` must be `false`.
+- `return_basis` and `nav_basis_used` are credibility markers. Current accepted marker is `unit_nav_unadjusted_research_only`; it must not be relabeled as `adjusted_nav` or production-grade return evidence.
+- `cash` means available settled cash only.
+- `confirmed_position_value` means confirmed shares multiplied by the selected fixture NAV basis. Pending subscription shares must not enter this value or `n_positions` before `confirm_date`.
+- `pending_subscription_amount` records unconfirmed subscription principal after execution cash has been deducted. It does not enter `total_value`.
+- `pending_redemption_receivable` records unsettled net redemption proceeds. It enters `total_value` but not available `cash` before `settlement_date`.
+- `total_value = cash + confirmed_position_value + pending_redemption_receivable`.
+- `daily_return = total_value / previous_total_value - 1`; the first previous value is `initial_cash`.
+- `fees` is total daily fixture fee. `subscribe_fee`, `redeem_fee`, and `short_redemption_fee` are explicit fixture attribution fields when `fee_type` is present. Legacy fixtures without attribution fields remain compatible.
+- `n_trades` counts actual execution rows in `trades.csv` for that date.
+- `settlement_lag_basis`, `confirm_date`, and `settlement_date` in portfolio validation fixtures are expected-ledger assumptions. The checker does not resolve real QDII business calendars or fund-company settlement rules.
+- Passing the portfolio validation fixtures does not prove real QDII accounting, complete adjusted/accumulated NAV coverage, production return accuracy, or live execution readiness.
+
 ## `resonance_score`
 
 - `resonance_score` is a legacy factor input.

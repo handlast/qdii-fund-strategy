@@ -405,3 +405,16 @@ Confirmed commits:
 - Portfolio accounting semantics are unchanged: pending redemption receivable enters `total_value` but not available `cash`; confirmed shares only enter positions/lots after confirmation; lot `buy_date` remains the confirmation date; short-redemption holding period still starts from lot `buy_date`.
 - Diagnostics now record the lag basis, roll rule, business-day calendar enabled flag, and settlement holiday fixture count/status.
 - Next priority remains either portfolio-level validation or real fund-rule / business-day calendar design. Do not route this work into factor mining, parameter optimization, shadow mode, or production wiring.
+
+## Portfolio Validation MVP
+
+- Current local closure extends `scripts/check_portfolio_baseline.py --check` from one immediate-confirm fixture into a deterministic portfolio accounting fixture suite.
+- Scope stayed narrow: `scripts/check_portfolio_baseline.py`, `tests/test_portfolio_baseline_validation.py`, `tests/fixtures/portfolio_validation/**`, `docs/daily_signal_math_contract.md`, and `docs/project_memory.md`.
+- The checker discovers the legacy root fixture plus direct scenario subdirectories. A scenario subdirectory without `manifest.json` fails clearly instead of being silently ignored.
+- New scenario fixtures cover immediate confirmation, calendar-day confirmation/settlement lag, business-day fixture dates, short-redemption fee attribution, and NAV basis marker protection.
+- The accounting baseline validates `cash`, `confirmed_position_value`, `pending_subscription_amount`, `pending_redemption_receivable`, `total_value`, fee attribution, `daily_return`, `n_positions`, `n_trades`, and `nav_basis_used`.
+- `pending_subscription_amount` remains outside `total_value`; `pending_redemption_receivable` enters `total_value` but not available `cash`; confirmed shares only enter position value after `confirm_date`.
+- `production_allowed` must be `false`; `return_basis` and `nav_basis_used` must stay marked `unit_nav_unadjusted_research_only` for the current fixture set.
+- This is an expected-ledger portfolio accounting baseline, not a full T-trading engine replay, not real QDII settlement validation, not adjusted/accumulated NAV completeness, and not production return evidence.
+- This closure does not affect `buy_amount`, `daily_strategy`, shadow mode, production trading, `api/**`, `strategies/**`, `data/**`, `results/**`, or core trading engine paths.
+- The next priority still must not be factor mining, parameter optimization, shadow mode, or production wiring. Real QDII calendars, full fund-rule settlement, full adjusted/acc NAV coverage, and production-grade portfolio validation remain incomplete.

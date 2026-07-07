@@ -1,0 +1,3 @@
+execution_date,code,action,amount,shares,unit_nav,fee,fee_type,confirm_date,settlement_date
+2026-05-04,SHORT,buy,100.00,10,10.00,0.10,subscribe,2026-05-04,
+2026-05-06,SHORT,sell,55.00,5,11.00,0.55,short_redemption,,2026-05-06

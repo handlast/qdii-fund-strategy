@@ -1,0 +1,24 @@
+{
+  "name": "settlement_lag_baseline",
+  "initial_cash": 1000.0,
+  "production_allowed": false,
+  "return_basis": "unit_nav_unadjusted_research_only",
+  "nav_basis_used": "unit_nav_unadjusted_research_only",
+  "execution_timing": "fixture_execution_date_research_only",
+  "settlement_lag_basis": "calendar_days",
+  "subscribe_confirm_lag_days": 2,
+  "redeem_settlement_lag_days": 1,
+  "settlement_holidays": [],
+  "fee_assumptions": {
+    "source": "explicit_fixture_trade_fees"
+  },
+  "short_redemption": {
+    "enabled": false
+  },
+  "baseline_kind": "portfolio_accounting_research_baseline",
+  "files": {
+    "nav": "nav.csv",
+    "trades": "trades.csv",
+    "expected_daily_nav": "expected_daily_nav.csv"
+  }
+}

@@ -1,0 +1,3 @@
+execution_date,code,action,amount,shares,unit_nav,fee,fee_type,confirm_date,settlement_date
+2026-02-02,IMM,buy,100.00,10,10.00,0.10,subscribe,2026-02-02,
+2026-02-04,IMM,sell,60.00,5,12.00,0.06,redeem,,2026-02-04
