@@ -21,6 +21,10 @@ NAV_DIR = DATA_DIR / "historical" / "nav"
 NAV_CANDIDATE_COLUMNS = ("adjusted_nav", "acc_nav", "unit_nav", "nav")
 RETURN_NAV_PRIORITY = ("adjusted_nav", "acc_nav", "unit_nav", "nav")
 EXECUTION_NAV_PRIORITY = ("unit_nav", "nav")
+RETURN_BASIS_ADJUSTED_RESEARCH = "adjusted_nav_research_candidate"
+RETURN_BASIS_ACC_RESEARCH = "acc_nav_research_only"
+RETURN_BASIS_UNIT_RESEARCH = "unit_nav_unadjusted_research_only"
+RETURN_BASIS_NONE_RESEARCH = "no_usable_nav_research_only"
 RETURN_NAV_USAGES = frozenset({"return_metric", "drawdown", "momentum", "ic"})
 NAV_USAGES = RETURN_NAV_USAGES | {"execution_price"}
 NavUsage = Literal["execution_price", "return_metric", "drawdown", "momentum", "ic"]
@@ -71,6 +75,75 @@ class NavSelection:
 
 
 # ── NAV 加载 ─────────────────────────────────────────────────────────────────
+
+
+def _column_complete_positive(df: pd.DataFrame, column: str) -> bool:
+    if column not in df.columns or df.empty:
+        return False
+    values = pd.to_numeric(df[column], errors="coerce")
+    arr = values.to_numpy(dtype=float)
+    return bool(len(arr) and np.isfinite(arr).all() and (arr > 0).all())
+
+
+def classify_nav_basis(df: pd.DataFrame, context: str = "nav_basis") -> dict[str, object]:
+    """Classify available NAV return basis without promoting it to production.
+
+    This coverage helper is intentionally metadata-only. It mirrors the return
+    priority used by ``select_nav_series`` while making the research boundary
+    explicit for manifests and research inventories.
+    """
+    if not isinstance(df, pd.DataFrame):
+        raise TypeError(f"NAV basis classification failed ({context}): expected DataFrame")
+
+    columns = set(map(str, df.columns))
+    has_unit_nav = "unit_nav" in columns
+    has_acc_nav = "acc_nav" in columns
+    has_adjusted_nav = "adjusted_nav" in columns
+    acc_complete = _column_complete_positive(df, "acc_nav")
+    adjusted_complete = _column_complete_positive(df, "adjusted_nav")
+    unit_complete = _column_complete_positive(df, "unit_nav")
+    legacy_nav_complete = _column_complete_positive(df, "nav")
+
+    if adjusted_complete:
+        nav_basis_used = "adjusted_nav"
+        return_basis = RETURN_BASIS_ADJUSTED_RESEARCH
+        degraded = False
+        degraded_reason = ""
+    elif acc_complete:
+        nav_basis_used = "acc_nav"
+        return_basis = RETURN_BASIS_ACC_RESEARCH
+        degraded = True
+        degraded_reason = "missing_adjusted_nav"
+    elif unit_complete:
+        nav_basis_used = "unit_nav"
+        return_basis = RETURN_BASIS_UNIT_RESEARCH
+        degraded = True
+        degraded_reason = "missing_adjusted_and_acc_nav"
+    elif legacy_nav_complete:
+        nav_basis_used = "nav"
+        return_basis = RETURN_BASIS_UNIT_RESEARCH
+        degraded = True
+        degraded_reason = "legacy_nav_column_unit_nav_unadjusted"
+    else:
+        nav_basis_used = ""
+        return_basis = RETURN_BASIS_NONE_RESEARCH
+        degraded = True
+        degraded_reason = "no_complete_positive_nav_basis"
+
+    return {
+        "has_unit_nav": has_unit_nav,
+        "has_acc_nav": has_acc_nav,
+        "has_adjusted_nav": has_adjusted_nav,
+        "acc_nav_complete_positive": acc_complete,
+        "adjusted_nav_complete_positive": adjusted_complete,
+        "nav_basis_used": nav_basis_used,
+        "return_basis_candidate": return_basis,
+        "return_basis": return_basis,
+        "research_only": True,
+        "production_allowed": False,
+        "degraded": degraded,
+        "degraded_reason": degraded_reason,
+    }
 
 
 def _context_prefix(context: str | None) -> str:

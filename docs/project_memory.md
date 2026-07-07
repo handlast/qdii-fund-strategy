@@ -99,6 +99,17 @@ Confirmed commits:
 - Research metrics such as return, drawdown, momentum, IC, and TFR should prefer `adjusted_nav`, then `acc_nav`, and only fall back to `unit_nav` with a `unit_nav_unadjusted` marker.
 - Until fixed, historical backtests and research outputs are `unit_nav_unadjusted_research_only`, especially for dividend-paying funds where returns, drawdowns, IC, TFR, and DCA/T conclusions can be distorted.
 
+### QDII NAV Basis Coverage Metadata MVP
+
+- Current local closure adds an explicit research/backtest-only NAV basis coverage contract for the three tracked pilot NAV files and the QDII cross-market research loader.
+- `docs/nav_historical_manifest.csv` now records `adjusted_nav_complete_positive`, `nav_basis_used`, `return_basis_candidate`, `return_basis`, `research_only`, `production_allowed`, `degraded`, and `degraded_reason`.
+- The current pilot files have complete positive `acc_nav` and no `adjusted_nav`, so they are marked `nav_basis_used=acc_nav`, `return_basis=acc_nav_research_only`, `production_allowed=false`, `degraded=true`, and `degraded_reason=missing_adjusted_nav`.
+- QDII research `load_nav_wide()` now carries `nav_basis_by_code`, `return_basis_by_code`, basis counts, and degraded markers in metadata/inventory notes. Forward-return panels use the selected research basis from that loader, but this remains research-only.
+- Unit-only or legacy-`nav` files must be marked `unit_nav_unadjusted_research_only` and degraded. They must not be wrapped as adjusted returns or production-grade return evidence.
+- `acc_nav` is not `adjusted_nav`. Complete `acc_nav` coverage can support an `acc_nav_research_only` basis, but it does not close real dividend, split, FX, cross-market NAV lag, real holiday calendar, fund-company rule, or sales-channel rule gaps.
+- Execution price and trade-share math remain unit NAV. This metadata contract does not change settlement calendars, portfolio pending semantics, DCA sizing, T-trading execution, `daily_strategy`, shadow mode, production trading, factor mining, or parameter optimization.
+- No real network fetch, `data/**` backfill, or `results/**` research output is implied by this closure.
+
 ### NAV And DCA Constraint Foundations
 
 - NAV integrity foundation is partially complete: unified validation, `NavSelection`, return-basis selection, and `unit_nav_unadjusted` fallback marking are in place.

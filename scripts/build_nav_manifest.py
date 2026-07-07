@@ -17,6 +17,12 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import pandas as pd
+
+from core.metrics import classify_nav_basis
+
 DEFAULT_MANIFEST_PATH = ROOT / "docs" / "nav_historical_manifest.csv"
 PILOT_NAV_PATHS = (
     ROOT / "data" / "historical" / "nav" / "012922.csv",
@@ -35,6 +41,14 @@ MANIFEST_FIELDS = (
     "has_adjusted_nav",
     "nav_eq_unit_nav",
     "acc_nav_complete_positive",
+    "adjusted_nav_complete_positive",
+    "nav_basis_used",
+    "return_basis_candidate",
+    "return_basis",
+    "research_only",
+    "production_allowed",
+    "degraded",
+    "degraded_reason",
     "date_unique",
     "date_monotonic",
     "sha256",
@@ -152,6 +166,7 @@ def build_manifest_rows() -> list[dict[str, str]]:
         columns, rows = _read_csv(path)
         start_date, end_date, date_unique, date_monotonic = _date_flags(rows)
         column_set = set(columns)
+        basis = classify_nav_basis(pd.DataFrame(rows, columns=columns), context=f"manifest:{_rel_path(path)}")
 
         manifest_rows.append(
             {
@@ -161,16 +176,22 @@ def build_manifest_rows() -> list[dict[str, str]]:
                 "start_date": start_date,
                 "end_date": end_date,
                 "columns": "|".join(columns),
-                "has_unit_nav": _bool("unit_nav" in column_set),
-                "has_acc_nav": _bool("acc_nav" in column_set),
-                "has_adjusted_nav": _bool("adjusted_nav" in column_set),
+                "has_unit_nav": _bool(bool(basis["has_unit_nav"])),
+                "has_acc_nav": _bool(bool(basis["has_acc_nav"])),
+                "has_adjusted_nav": _bool(bool(basis["has_adjusted_nav"])),
                 "nav_eq_unit_nav": _bool(
                     {"nav", "unit_nav"}.issubset(column_set)
                     and _numeric_columns_equal(rows, "nav", "unit_nav")
                 ),
-                "acc_nav_complete_positive": _bool(
-                    "acc_nav" in column_set and _positive_complete(rows, "acc_nav")
-                ),
+                "acc_nav_complete_positive": _bool(bool(basis["acc_nav_complete_positive"])),
+                "adjusted_nav_complete_positive": _bool(bool(basis["adjusted_nav_complete_positive"])),
+                "nav_basis_used": str(basis["nav_basis_used"]),
+                "return_basis_candidate": str(basis["return_basis_candidate"]),
+                "return_basis": str(basis["return_basis"]),
+                "research_only": _bool(bool(basis["research_only"])),
+                "production_allowed": _bool(bool(basis["production_allowed"])),
+                "degraded": _bool(bool(basis["degraded"])),
+                "degraded_reason": str(basis["degraded_reason"]),
                 "date_unique": _bool(date_unique),
                 "date_monotonic": _bool(date_monotonic),
                 "sha256": _sha256(path),

@@ -88,6 +88,19 @@ T-trading adapters must use names such as `t_score` or `t_heat_score`. Daily DCA
 - `settlement_lag_basis`, `confirm_date`, and `settlement_date` in portfolio validation fixtures are expected-ledger assumptions. The checker does not resolve real QDII business calendars or fund-company settlement rules.
 - Passing the portfolio validation fixtures does not prove real QDII accounting, complete adjusted/accumulated NAV coverage, production return accuracy, or live execution readiness.
 
+## NAV Basis Coverage Contract
+
+NAV basis metadata is a research/backtest-only credibility contract. It describes what local NAV columns can support; it does not create production-grade returns.
+
+- Execution price and trade-share math continue to use unit NAV through `unit_nav` or legacy `nav`.
+- Return credibility is constrained by `nav_basis_used`, `return_basis`, `return_basis_candidate`, `research_only`, `production_allowed`, `degraded`, and `degraded_reason` metadata.
+- Return-style research may use `adjusted_nav` first when complete and positive, then complete positive `acc_nav`, then unit NAV / legacy `nav`.
+- `adjusted_nav_research_candidate` is only allowed when complete positive `adjusted_nav` exists.
+- `acc_nav_research_only` is allowed when `acc_nav` is complete and positive but `adjusted_nav` is missing or unusable. `acc_nav` is not `adjusted_nav`.
+- `unit_nav_unadjusted_research_only` is required when only unit NAV / legacy `nav` is usable. It is degraded and must not be relabeled as adjusted return evidence.
+- `production_allowed` remains `false` for the current manifest and QDII research path. Missing `adjusted_nav` means no production-grade return claim.
+- QDII real dividends, splits, FX conversion, cross-market NAV publication lag, combined China/overseas holidays, fund-company calendars, and sales-channel rules remain unresolved.
+
 ## `resonance_score`
 
 - `resonance_score` is a legacy factor input.
