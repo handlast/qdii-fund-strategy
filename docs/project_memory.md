@@ -92,6 +92,25 @@ Confirmed commits:
 - Unit-only NAV remains degraded research-only evidence, not a production-grade return basis. `acc_nav` remains distinct from `adjusted_nav`.
 - Recommended remediation order: first fix the 127 in-universe unit-only rows; then review the 35 explicit QDII plus 10 overseas keyword future candidates; then separately confirm the 4 Hong Kong Stock Connect rows; keep the 1801 obvious non-QDII rows as legacy observed / exclude queue.
 
+### Adjusted NAV Source Feasibility Audit
+
+- This is a docs-only, read-only feasibility audit after pushed commit `e7ba981 Document unit-only NAV remediation stratification`. It does not add code taxonomy, tests, policy rows, data/results, backfill, network fetches, or AkShare calls.
+- Current conclusion: there is no trusted or approved `adjusted_nav` source. `data/historical/nav` has 1980 CSV files, and 0 files contain an `adjusted_nav` field.
+- The credibility gate remains `BACKTEST_CREDIBILITY_BLOCKED`: `adjusted_nav_complete_count=0`, `acc_nav_complete_count=3`, and `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, `production_allowed=false`.
+- Coverage output has `adjusted_nav_complete_codes=[]`.
+- The three complete positive `acc_nav` rows are research-only, not adjusted NAV:
+  - `012922` 易方达全球成长精选混合(QDII)人民币C: in universe, `acc_nav_research_only`.
+  - `017641` 摩根标普500指数(QDII)人民币A: out-of-universe candidate, `acc_nav_research_only`.
+  - `021842` 国富全球科技互联混合(QDII)人民币C: in universe, `acc_nav_research_only`.
+- Manifest state for all three pilot rows is `has_acc_nav=true`, `has_adjusted_nav=false`, `return_basis=acc_nav_research_only`, `production_allowed=false`, and `degraded_reason=missing_adjusted_nav`.
+- Allowlist `expected_nav_basis` distribution is `acc_nav=3`, `missing_nav_file=6`, and `adjusted_nav=0`.
+- `acc_nav` is not `adjusted_nav`; it can only be a research basis and must not be used for production-grade return claims.
+- `missing_adjusted_nav_source` cannot be eliminated by documentation alone. The current detailed blockers `no_approved_adjusted_nav_source` and `acc_nav_research_basis_only` are the valid current split.
+- `adjusted_nav_source_candidate_unverified` and `adjusted_nav_source_contract_missing` are future taxonomy only. They should not be emitted now because there is no local candidate-source evidence.
+- To remove this blocker, a future implementation must provide the provider/source name, field definition, adjustment convention, dividend/split/FX treatment, publication lag, schema, sample files, complete positive validation, source contract documentation, and tests.
+- Remediation order: first define the adjusted NAV source contract; then obtain sample files and schema; then run read-only coverage proof; then consider gate taxonomy expansion to source-candidate-unverified / contract-missing; only after that consider backfill or production gate unlock. Current work does none of those implementation steps.
+- Factor mining, optimization, shadow mode, and production remain prohibited.
+
 ### Immediate TODO: Backtest Credibility Blocker Remediation Audit
 
 - Start the next task as a read-only audit / planning pass, not an implementation that fetches data or changes trading logic.

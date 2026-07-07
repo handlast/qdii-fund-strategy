@@ -111,6 +111,25 @@ NAV basis metadata is a research/backtest-only credibility contract. It describe
 - `frozen_universe_missing_nav_policy` means missing NAV is explicitly guarded by policy. It does not allow missing frozen-universe NAV rows to pass silently.
 - Unresolved QDII market-contract issues, including FX basis, dividends, splits, cross-market NAV publication lag, China+overseas calendars, fund-company settlement rules, and sales-channel rules, stay in documentation notes rather than gate blockers to avoid mixing local NAV gaps with production market-contract gaps.
 
+## Adjusted NAV Source Feasibility Contract
+
+This contract records the current read-only adjusted-NAV source feasibility audit. It does not change code, tests, policy CSV, local data, results, taxonomy output, backfill behavior, or production permissions.
+
+- Current local state has no trusted or approved `adjusted_nav` source.
+- `data/historical/nav` has 1980 CSV files; 0 files contain an `adjusted_nav` field.
+- Gate output must remain blocked with `status=BACKTEST_CREDIBILITY_BLOCKED` and `adjusted_nav_complete_count=0`.
+- Gate allowed flags must remain `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+- Coverage output must have `adjusted_nav_complete_codes=[]`.
+- `acc_nav_complete_count=3`: `012922` 易方达全球成长精选混合(QDII)人民币C is in universe and `acc_nav_research_only`; `017641` 摩根标普500指数(QDII)人民币A is an out-of-universe candidate and `acc_nav_research_only`; `021842` 国富全球科技互联混合(QDII)人民币C is in universe and `acc_nav_research_only`.
+- The manifest three-row state is `has_acc_nav=true`, `has_adjusted_nav=false`, `return_basis=acc_nav_research_only`, `production_allowed=false`, and `degraded_reason=missing_adjusted_nav`.
+- Allowlist `expected_nav_basis` distribution is `acc_nav=3`, `missing_nav_file=6`, and `adjusted_nav=0`.
+- `acc_nav` is not `adjusted_nav`. It may be used only as a research basis and must not support production-grade return evidence.
+- `missing_adjusted_nav_source` cannot be cleared by docs-only work. The current effective detailed blockers are `no_approved_adjusted_nav_source` and `acc_nav_research_basis_only`.
+- `adjusted_nav_source_candidate_unverified` and `adjusted_nav_source_contract_missing` are future taxonomy names only. They must not be emitted in the current local state because there is no local adjusted-NAV source candidate evidence.
+- Eliminating the adjusted-NAV blocker requires provider/source name, field definition, adjustment convention, dividend/split/FX treatment, publication-time lag, schema, sample files, complete positive validation, source contract documentation, and tests.
+- Remediation order is fixed: define the adjusted NAV source contract; obtain sample files and schema; run read-only coverage proof; only then consider gate taxonomy expansion to source-candidate-unverified / contract-missing; only after that consider backfill or production gate unlock.
+- Until those steps are completed and explicitly approved, factor mining, optimization, shadow mode, and production remain prohibited.
+
 ## Unit-Only Degraded NAV Stratification Contract
 
 This contract records the read-only stratification audit performed at HEAD `550898d` (`Document frozen-universe missing NAV triage`). It is remediation planning evidence only.
