@@ -106,6 +106,10 @@ NAV basis metadata is a research/backtest-only credibility contract. It describe
 - Coverage inventory rows keep the research boundary explicit: `research_only=true` and `production_allowed=false`, including complete positive `adjusted_nav` candidates.
 - Universe-only, manifest-only, file-only, and both-present cases are reconciliation evidence only. Missing local NAV files are degraded with `missing_nav_file`.
 - Unit-only NAV remains `unit_nav_unadjusted_research_only` and degraded. Complete positive `acc_nav` remains `acc_nav_research_only`; it does not become `adjusted_nav` or production-grade return evidence.
+- Detailed credibility blockers are remediation taxonomy, not permission. They do not change allowed flags; factor mining, optimization, shadow mode, and production remain false while the gate is blocked.
+- `acc_nav_research_basis_only` must not be treated as `adjusted_nav`. `unit_only_in_universe_remediation_queue` and `unit_only_out_of_universe_legacy_observed` are buckets only; unit NAV remains degraded research-only.
+- `frozen_universe_missing_nav_policy` means missing NAV is explicitly guarded by policy. It does not allow missing frozen-universe NAV rows to pass silently.
+- Unresolved QDII market-contract issues, including FX basis, dividends, splits, cross-market NAV publication lag, China+overseas calendars, fund-company settlement rules, and sales-channel rules, stay in documentation notes rather than gate blockers to avoid mixing local NAV gaps with production market-contract gaps.
 
 ## Acc NAV Backfill Guard / Allowlist MVP
 
@@ -134,6 +138,7 @@ NAV basis metadata is a research/backtest-only credibility contract. It describe
 - The summary reports total codes, universe codes, missing NAV files, complete positive adjusted NAV count, complete positive acc NAV count, unit-only degraded count, `production_allowed` count, `research_only` count, QDII missing NAV codes, approved acc-NAV pilot codes, out-of-universe candidate codes, blockers, and final status.
 - A `production_allowed=true` row is an immediate blocker and the status must be `BACKTEST_CREDIBILITY_BLOCKED`.
 - If complete positive `adjusted_nav` coverage is zero, the gate must include `missing_adjusted_nav_source` as a blocker.
+- `detailed_blockers` are remediation taxonomy only. They do not grant permission, do not relax the legacy blockers, and do not change the allowed flags; `factor_mining_allowed`, `optimization_allowed`, `shadow_allowed`, and `production_allowed` remain false in the current blocked state.
 - Unit-only / legacy NAV rows remain degraded blockers for trustworthy return evidence. Frozen-universe rows without local NAV files are QDII universe blockers.
 - Complete positive `acc_nav` can count as research-only accumulated-NAV coverage, but missing `adjusted_nav` still blocks production-grade trust.
 - If all available data is research-only and no blockers remain, status may be `RESEARCH_ONLY`; there is no production-pass status in this MVP.
