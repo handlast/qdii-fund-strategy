@@ -55,10 +55,23 @@ Confirmed commits:
 
 - After the T-trading cost/constraint foundation, the next priority remains backtest framework integrity. Do not start factor mining, parameter optimization, shadow mode, or production wiring until the remaining High findings are addressed or explicitly accepted as research-only limitations.
 - Remaining high-priority repair areas are adjusted/accumulated NAV data coverage, real fund constraint coverage, real business-day/QDII fund-rule settlement calendars, locked baselines, and portfolio-level validation.
+- Current portfolio/accounting math is credible only inside the declared research/backtest contracts: signal/execution separation, fixture settlement lag, confirmed positions, pending subscriptions, pending redemption receivable, and fee attribution are covered by tests and baseline fixtures.
+- Current return conclusions are not production-trustworthy yet. The blockers are no approved production `adjusted_nav` source, only three tracked `acc_nav` pilot files, mostly legacy/unit-only local NAV files, six frozen-universe QDII codes missing local NAV, and unresolved QDII FX/dividend/split/NAV-lag/calendar/fund-rule contracts.
+- The next implementation priority is a read-only backtest credibility gate. It should report whether a backtest data set is eligible to be trusted before factor mining, optimization, shadow observation, or production wiring.
 - Existing T research outputs after `ac84257` are execution-timing realistic, but they are still not full real-world executable results. Lot-level short-redemption fees, redeem suspension, purchase suspension, minimum redeem constraints, `fee_schedule`, and calendar-day confirmation/settlement lag only apply when explicitly supplied to the research backtest; QDII quota limits, real business-day/QDII settlement calendars, complete real fee-table coverage, and NAV return integrity remain open.
 - DCA historical backtests can apply historical purchase status, minimum purchase, daily limit, and cash budget when `purchase_constraints` is explicitly supplied. Default `purchase_constraints=None` preserves old model-amount behavior.
 - NAV return integrity remains an open audit item. The data layer should record NAV type metadata, distinguish unit NAV from accumulated or adjusted NAV where available, and avoid treating dividend-driven unit NAV drops as strategy loss without an explicit choice.
 - Any future DCA-to-T diagnostics, grid, or scale-sanity output must state the active execution assumptions: next-NAV execution, cost bps, redeem cost bps, whether short-redemption penalties are modeled, and whether purchase/redeem constraints are active.
+
+### Backtest Credibility Gate Status
+
+- `scripts\check_backtest_credibility.py` now implements the read-only backtest credibility gate before any factor mining, parameter optimization, shadow mode, or production discussion resumes.
+- The gate reuses the existing NAV basis coverage inventory and accumulated-NAV allowlist guard rather than introducing new data classification rules.
+- Inputs default to the current manifest, NAV directory, funds universe, fund names, and `docs\qdii_nav_backfill_allowlist.csv`; output is table/JSON to stdout only.
+- Output includes total codes, universe codes, missing NAV count, adjusted NAV complete count, acc NAV complete count, unit-only degraded count, production_allowed count, research_only count, QDII missing NAV codes, approved pilot codes, candidate codes, blockers, and final status.
+- Current local status is `BACKTEST_CREDIBILITY_BLOCKED`, not pass. Observed blockers are `missing_adjusted_nav_source`, `unit_only_degraded_nav`, and `qdii_universe_missing_nav`.
+- The gate keeps the same boundary: no factor mining, no optimization, no shadow mode, no production approval, no `data/**` or `results/**` writes, and no network/fetch calls.
+- Tests use tmp fixtures and cover unit-only NAV, missing adjusted NAV, acc-only not being production-grade, missing universe NAV, production_allowed=true failure, JSON/table stdout, no `data/**` or `results/**` writes, and no network/fetch calls.
 
 ### T-Trading Cost And Constraint Foundation
 
@@ -75,9 +88,9 @@ Confirmed commits:
 
 ## Current Research Route After T Constraint Foundation
 
-- As of 2026-07-07, local `master` and `origin/master` are aligned through `42e9369 Clarify NAV data documentation boundaries`; earlier sync notes that stop at `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
+- As of 2026-07-07, local `master` and `origin/master` are aligned through `6c24e693 Gate acc NAV backfill with allowlist policy`; earlier sync notes that stop at `42e9369`, `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
 - The T-trading cost/constraint foundation remains research/backtest infrastructure only. It does not approve production, shadow mode, parameter optimization, or real trading wiring.
-- The next priority remains backtest integrity, not production wiring or factor mining.
+- The next priority remains backtest credibility gating, not production wiring or factor mining.
 - Remaining high-priority integrity work is adjusted/accumulated NAV data coverage, real fund constraint coverage, real business-day/QDII fund-rule settlement calendars, locked baselines, and portfolio-level validation.
 - DCA historical backtests now accept date-aligned `purchase_constraints` in `run_strategy` and `run_backtest`; default `purchase_constraints=None` preserves old unconstrained behavior.
 - Historical constraints apply `purchase_status`, `daily_purchase_limit`, cash budget, and `min_purchase_amount` in that order after the model amount is produced.
@@ -135,6 +148,16 @@ Confirmed commits:
 - `scripts\backfill_acc_nav.py --policy-only` is a no-network / no-write preflight that may run without `--codes` to print overall policy summary, or with `--codes` to validate only requested codes.
 - Current coverage still has no approved production `adjusted_nav` source. This closure does not approve production returns, real backfill, shadow mode, DCA sizing changes, T-trading changes, `daily_strategy`, `api/**`, `core/trading/**`, factor mining, or parameter optimization.
 
+### Backtest Credibility Gate MVP
+
+- `scripts\check_backtest_credibility.py` is a read-only gate for whether current local backtest return evidence is credible enough to trust. It is not a production release gate, not a backfill, not a network job, and not a writer for `data\**` or `results\**`.
+- The gate reuses `scripts\check_nav_basis_coverage.py` coverage rows and `scripts\check_acc_nav_backfill_guard.py` allowlist / guard policy. It must not call AkShare, `fetch_fund_nav_from_akshare()`, `scripts\backfill_acc_nav.py`, factor mining, shadow, production, optimization, or trading paths.
+- Output is stdout only, in table or JSON format. Summary fields include local code counts, universe counts, missing-NAV counts, complete adjusted/acc NAV counts, unit-only degraded counts, production-allowed count, research-only count, QDII missing universe NAV codes, approved acc-NAV pilots, out-of-universe candidates, blockers, and status.
+- Any `production_allowed=true` row is a blocker and yields `BACKTEST_CREDIBILITY_BLOCKED`. If complete positive `adjusted_nav` coverage is zero, the gate adds `missing_adjusted_nav_source`.
+- Unit-only / legacy NAV rows and frozen-universe missing-NAV rows are blockers. Complete `acc_nav` can improve research evidence but still does not pass production when `adjusted_nav` is missing.
+- With only research-only complete adjusted candidates and no blockers, the gate may report `RESEARCH_ONLY`; it still never emits or implies a production pass.
+- Current local coverage is still not production-grade return evidence. This closure does not affect `buy_amount`, DCA sizing, T-trading, `daily_strategy`, `api/**`, `core/trading/**`, real backfill, `data/**`, `results/**`, factor mining, parameter optimization, shadow mode, or production trading.
+
 ### NAV And DCA Constraint Foundations
 
 - NAV integrity foundation is partially complete: unified validation, `NavSelection`, return-basis selection, and `unit_nav_unadjusted` fallback marking are in place.
@@ -172,6 +195,13 @@ Confirmed commits:
 
 ### Recent Closed Work
 
+- `6c24e693 Gate acc NAV backfill with allowlist policy`: `scripts\backfill_acc_nav.py` now requires explicit `--codes` before any fetch/write path, supports no-network/no-write `--policy-only`, and enforces `docs\qdii_nav_backfill_allowlist.csv` before fetch or write.
+- `c60ac8a Add acc NAV backfill guard allowlist MVP`: added the QDII accumulated-NAV allowlist policy and read-only guard summary for future dry-run eligibility; no production approval or real backfill.
+- `6ef2ac0 Add read-only NAV basis coverage inventory`: added stdout-only NAV basis coverage inventory across manifest, NAV directory, universe, and fund names.
+- `7bc85f0 Add QDII NAV basis metadata contract`: added NAV basis/degraded/research-only metadata for manifest and QDII research loader; QDII research defaults to dry-run and requires `--write` for outputs.
+- `2928254 Add QDII fixture calendar contract for backtests`: added fixture-level QDII/fund rule calendar support for research/backtests only.
+- `5c7d7f4 Enforce portfolio fee attribution invariant`: enforced explicit fixture fee attribution so `fees == subscribe_fee + redeem_fee + short_redemption_fee` for new portfolio validation scenarios.
+- `71a70d7 Add deterministic portfolio accounting baseline fixtures`: expanded portfolio validation fixtures for deterministic expected-ledger accounting coverage.
 - `bffc980 Add accumulated NAV fetch support`: `fetch_fund_nav_from_akshare()` now returns `date`, `nav`, and `unit_nav`; `nav == unit_nav`; `daily_return_pct` is optional; `acc_nav` is included only when AkShare cumulative NAV has complete positive coverage; failures or partial coverage fall back to unit-only without creating `adjusted_nav`.
 - `0930c63 Expose read-only portfolio validation frontend`: the frontend consumes `/api/factor_sources` for source counts with local fallback, and exposes `/api/trades` plus `/api/portfolio_nav` only in a read-only research panel. The panel is not production return evidence and must not affect `buy_amount`, shadow mode, or production trading.
 - `b1bba6b Add guarded accumulated NAV backfill entry`: `scripts\backfill_acc_nav.py` is the explicit dry-run/write-separated pilot backfill entry for `012922`, `021842`, and `017641`; it must not replace the old full raw backfill path or run as a silent full-data job.
@@ -185,8 +215,8 @@ Confirmed commits:
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
-- As of 2026-07-07, local `master` and `origin/master` are aligned through `42e9369 Clarify NAV data documentation boundaries`.
-- Earlier sync notes that stopped at `e9d717a Add pilot NAV manifest checksum`, `3611fae Backfill accumulated NAV for pilot funds`, `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
+- As of 2026-07-07, local `master` and `origin/master` are aligned through `6c24e693 Gate acc NAV backfill with allowlist policy`.
+- Earlier sync notes that stopped at `42e9369 Clarify NAV data documentation boundaries`, `e9d717a Add pilot NAV manifest checksum`, `3611fae Backfill accumulated NAV for pilot funds`, `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
 - GitHub authentication was completed with `gh auth login` as user `handlast`.
 - The broader working tree still contains many pre-existing dirty and untracked files; future commits must stay narrow and must not use `git add -A`.
 

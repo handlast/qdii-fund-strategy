@@ -124,6 +124,21 @@ NAV basis metadata is a research/backtest-only credibility contract. It describe
 - `scripts/backfill_acc_nav.py --policy-only` is a no-network / no-write preflight. Without `--codes` it prints the overall policy summary; with `--codes` it validates only the requested codes.
 - `--write` remains explicit opt-in and still requires allowlist approval first. `012922` and `021842` are dry-run approved pilots only; `017641` is a candidate and must not enter the fetch path.
 
+## Backtest Credibility Gate MVP
+
+`scripts/check_backtest_credibility.py` is a read-only credibility gate for current local backtest return evidence. It answers whether the current inputs are eligible to be trusted; it does not approve production.
+
+- The gate reuses NAV basis coverage rows and the accumulated-NAV allowlist guard instead of creating a separate NAV classification rule set.
+- It must not fetch network data, invoke backfill, create directories, write `data/**` or `results/**`, or enter factor mining, shadow mode, optimization, production trading, `api/**`, `core/trading/**`, `daily_strategy`, or DCA sizing paths.
+- Summary output is stdout only, in table or JSON format.
+- The summary reports total codes, universe codes, missing NAV files, complete positive adjusted NAV count, complete positive acc NAV count, unit-only degraded count, `production_allowed` count, `research_only` count, QDII missing NAV codes, approved acc-NAV pilot codes, out-of-universe candidate codes, blockers, and final status.
+- A `production_allowed=true` row is an immediate blocker and the status must be `BACKTEST_CREDIBILITY_BLOCKED`.
+- If complete positive `adjusted_nav` coverage is zero, the gate must include `missing_adjusted_nav_source` as a blocker.
+- Unit-only / legacy NAV rows remain degraded blockers for trustworthy return evidence. Frozen-universe rows without local NAV files are QDII universe blockers.
+- Complete positive `acc_nav` can count as research-only accumulated-NAV coverage, but missing `adjusted_nav` still blocks production-grade trust.
+- If all available data is research-only and no blockers remain, status may be `RESEARCH_ONLY`; there is no production-pass status in this MVP.
+- A passing accounting fixture or engine test can prove cash/position/fee/settlement math under declared assumptions, but it must not be treated as production-grade return evidence while NAV basis and market-data blockers remain open.
+
 ## `resonance_score`
 
 - `resonance_score` is a legacy factor input.
