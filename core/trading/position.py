@@ -118,6 +118,27 @@ class PositionLot:
 
 
 @dataclass
+class PendingSubscription:
+    """待确认申购。"""
+    confirm_date: str
+    code: str
+    name: str
+    amount: float
+    net_amount: float
+    shares: float
+    nav: float
+    cost: float
+
+
+@dataclass
+class PendingRedemption:
+    """待结算赎回现金。"""
+    settlement_date: str
+    code: str
+    amount: float
+
+
+@dataclass
 class Position:
     """单只基金的持仓状态。"""
     code: str
@@ -191,6 +212,8 @@ class Portfolio:
     trades: list[Trade] = field(default_factory=list)
     initial_cash: float = 100000.0
     fee_schedule: pd.DataFrame | None = None
+    pending_subscriptions: list[PendingSubscription] = field(default_factory=list)
+    pending_redemptions: list[PendingRedemption] = field(default_factory=list)
 
     @property
     def total_market_value(self) -> float:
@@ -198,9 +221,14 @@ class Portfolio:
         return sum(p.market_value for p in self.positions.values())
 
     @property
+    def pending_redemption_value(self) -> float:
+        """待结算赎回应收。"""
+        return sum(r.amount for r in self.pending_redemptions)
+
+    @property
     def total_value(self) -> float:
-        """总资产 = 现金 + 市值。"""
-        return self.cash + self.total_market_value
+        """总资产 = 可用现金 + 市值 + 待结算赎回应收。"""
+        return self.cash + self.total_market_value + self.pending_redemption_value
 
     @property
     def total_return_pct(self) -> float:
@@ -239,6 +267,62 @@ class Portfolio:
         pos.current_nav = nav
         pos.max_nav = max(pos.max_nav, nav)
 
+    def confirm_subscriptions(
+        self,
+        date: str,
+        navs: dict[str, float] | None = None,
+    ) -> None:
+        """将到期申购份额转为已确认持仓。"""
+        if navs is None:
+            navs = {}
+        remaining: list[PendingSubscription] = []
+        for sub in self.pending_subscriptions:
+            if sub.confirm_date > date:
+                remaining.append(sub)
+                continue
+
+            current_nav = navs.get(sub.code, sub.nav)
+            pos = self.positions.get(sub.code)
+            if pos is None:
+                pos = Position(
+                    code=sub.code,
+                    name=sub.name,
+                    current_nav=current_nav,
+                    max_nav=current_nav,
+                )
+                self.positions[sub.code] = pos
+
+            old_total = pos.cost_basis * pos.shares
+            pos.shares += sub.shares
+            pos.cost_basis = (
+                (old_total + sub.net_amount) / pos.shares if pos.shares > 0 else 0.0
+            )
+            pos.current_nav = current_nav
+            pos.max_nav = max(pos.max_nav, current_nav)
+            pos.total_invested += sub.amount
+            pos.buy_count += 1
+            pos.last_buy_date = sub.confirm_date
+            if not pos.first_buy_date:
+                pos.first_buy_date = sub.confirm_date
+            pos.lots.append(PositionLot(
+                buy_date=sub.confirm_date,
+                shares=sub.shares,
+                cost_basis=sub.nav,
+                nav=sub.nav,
+            ))
+
+        self.pending_subscriptions = remaining
+
+    def settle_redemptions(self, date: str) -> None:
+        """将到期赎回现金转入可用现金。"""
+        remaining: list[PendingRedemption] = []
+        for redemption in self.pending_redemptions:
+            if redemption.settlement_date > date:
+                remaining.append(redemption)
+                continue
+            self.cash += redemption.amount
+        self.pending_redemptions = remaining
+
     def buy(
         self,
         code: str,
@@ -249,6 +333,7 @@ class Portfolio:
         cost_bps: float = 20.0,
         min_buy_amount: float = 100.0,
         fee_schedule: pd.DataFrame | None = None,
+        confirm_date: str | None = None,
     ) -> Trade | None:
         """买入基金。
 
@@ -261,6 +346,7 @@ class Portfolio:
             cost_bps: 交易成本（基点）。
             min_buy_amount: 最低买入金额（默认100，做T场景可传10）。
             fee_schedule: 申购费率表。None时使用组合级费率表，再无匹配则回退cost_bps。
+            confirm_date: 份额确认日期。None或当日表示立即确认。
 
         Returns:
             Trade 记录，或 None（现金不足或参数无效）。
@@ -288,28 +374,39 @@ class Portfolio:
         net_amount = amount - cost
         shares = net_amount / nav
 
-        pos = self.positions.get(code)
-        if pos is None:
-            pos = Position(code=code, name=name, current_nav=nav, max_nav=nav)
-            self.positions[code] = pos
-
-        # 更新成本价（加权平均）
-        old_total = pos.cost_basis * pos.shares
-        pos.shares += shares
-        pos.cost_basis = (old_total + net_amount) / pos.shares if pos.shares > 0 else 0
-        pos.total_invested += amount
-        pos.buy_count += 1
-        pos.last_buy_date = date
-        if not pos.first_buy_date:
-            pos.first_buy_date = date
-        pos.lots.append(PositionLot(
-            buy_date=date,
-            shares=shares,
-            cost_basis=nav,
-            nav=nav,
-        ))
-
         self.cash -= amount
+        if confirm_date is not None and confirm_date > date:
+            self.pending_subscriptions.append(PendingSubscription(
+                confirm_date=confirm_date,
+                code=code,
+                name=name,
+                amount=amount,
+                net_amount=net_amount,
+                shares=shares,
+                nav=nav,
+                cost=cost,
+            ))
+        else:
+            pos = self.positions.get(code)
+            if pos is None:
+                pos = Position(code=code, name=name, current_nav=nav, max_nav=nav)
+                self.positions[code] = pos
+
+            # 更新成本价（加权平均）
+            old_total = pos.cost_basis * pos.shares
+            pos.shares += shares
+            pos.cost_basis = (old_total + net_amount) / pos.shares if pos.shares > 0 else 0
+            pos.total_invested += amount
+            pos.buy_count += 1
+            pos.last_buy_date = date
+            if not pos.first_buy_date:
+                pos.first_buy_date = date
+            pos.lots.append(PositionLot(
+                buy_date=date,
+                shares=shares,
+                cost_basis=nav,
+                nav=nav,
+            ))
 
         trade = Trade(
             date=date, code=code, action="buy",
@@ -330,6 +427,7 @@ class Portfolio:
         short_redemption_days: int = 0,
         short_redemption_cost_bps: float | None = None,
         fee_schedule: pd.DataFrame | None = None,
+        settlement_date: str | None = None,
     ) -> Trade | None:
         """卖出基金（按比例）。
 
@@ -343,6 +441,7 @@ class Portfolio:
             short_redemption_days: 短赎持有天数阈值，0表示禁用。
             short_redemption_cost_bps: 短赎费率（基点）。
             fee_schedule: 赎回费率表。None时使用组合级费率表，再无匹配则回退旧标量规则。
+            settlement_date: 赎回现金结算日期。None或当日表示立即可用。
 
         Returns:
             Trade 记录，或 None（无持仓或参数无效）。
@@ -409,7 +508,14 @@ class Portfolio:
         pos.sell_count += 1
         pos.last_sell_date = date
 
-        self.cash += net_amount
+        if settlement_date is not None and settlement_date > date:
+            self.pending_redemptions.append(PendingRedemption(
+                settlement_date=settlement_date,
+                code=code,
+                amount=net_amount,
+            ))
+        else:
+            self.cash += net_amount
 
         if pos.shares <= _EPS:
             pos.shares = 0.0

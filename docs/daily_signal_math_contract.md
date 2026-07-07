@@ -1,6 +1,6 @@
 # Daily Signal Math Contract
 
-Last updated: 2026-07-06
+Last updated: 2026-07-07
 
 This document is the authoritative contract for daily signal math definitions and boundaries.
 
@@ -42,13 +42,21 @@ T-trading adapters must use names such as `t_score` or `t_heat_score`. Daily DCA
 - `execution_date` NAV may be used only for execution price, portfolio marking, and trade records on that execution day.
 - External `t_scores` are keyed by `signal_date`; the backtest engine is responsible for carrying actionable signals forward to the next NAV execution date.
 - If a `signal_date` has no later NAV date in the requested range, the signal remains unexecuted and must not be converted into a same-day fill.
-- T backtests must record active execution assumptions in diagnostics or summary output, including next-NAV execution, buy cost bps, redeem cost bps, whether short-redemption penalties are enabled, whether redeem constraints are enabled, whether purchase restrictions are enabled, and whether minimum redeem constraints are enabled.
+- T backtests must record active execution assumptions in diagnostics or summary output, including next-NAV execution, buy cost bps, redeem cost bps, whether short-redemption penalties are enabled, subscribe/redeem lag days, `settlement_lag_basis`, whether redeem constraints are enabled, whether purchase restrictions are enabled, and whether minimum redeem constraints are enabled.
 - When enabled, T backtests model short-redemption fees from FIFO buy lots. Lots held for fewer than the configured short-redemption days use the configured short-redemption cost bps; older lots use ordinary `redeem_cost_bps`.
 - `fee_schedule` is an optional T-trading execution fee table. `None` preserves the legacy scalar fee behavior exactly.
 - Subscribe fee schedule rows match by `fund_code`, `side="subscribe"`, execution date, and gross subscription amount. Amount tiers use `[amount_min, amount_max)`. `effective_from <= execution_date < effective_to`; an empty `effective_to` means no upper date bound. If no row matches, subscribe fees fall back to `cost_bps`.
 - Redeem fee schedule rows match by `fund_code`, `side="redeem"`, execution date, and FIFO lot `holding_days`. Holding-day tiers use `[holding_days_min, holding_days_max)`. `effective_from <= execution_date < effective_to`; an empty `effective_to` means no upper date bound. If no row matches, redeem fees fall back to the existing short-redemption rule first, then `redeem_cost_bps`.
 - The 7-day boundary remains the existing definition: only `holding_days < short_redemption_days` is short redemption. A lot held exactly 7 days is not short redemption when `short_redemption_days=7`.
-- Schedule row cost is `gross_slice_amount * fee_bps / 10000 + fixed_fee`; `fixed_fee` is zero when empty. Confirmation lag and settlement lag are not modeled.
+- Schedule row cost is `gross_slice_amount * fee_bps / 10000 + fixed_fee`; `fixed_fee` is zero when empty.
+- T-trading confirmation / settlement lag is a research/backtest-only execution assumption.
+- `subscribe_confirm_lag_days` controls the subscription confirmation delay. Before confirmation, bought shares stay pending and must not enter `positions` or FIFO `lots`.
+- `redeem_settlement_lag_days` controls the redemption cash settlement delay. Before settlement, redeemed cash stays pending and must not enter available `cash`.
+- `total_value` includes available cash, confirmed position market value, and pending redemption receivable. Available cash does not include pending redemption receivable.
+- Portfolio position market value uses confirmed shares only; pending subscription shares must not contribute to position market value before confirmation.
+- Short-redemption holding days start from the subscribe confirmation date, not the trade date when confirmation is delayed.
+- `settlement_lag_basis = calendar_days`.
+- The current lag model is not a real trading-day calendar, business-day calendar, holiday-roll convention, or QDII fund-company settlement-rule calendar.
 - When a fund/date is marked redeem-suspended, T sell signals for that execution date must be skipped and diagnostics must record the skipped reason. This remains a backtest execution constraint, not production trading approval.
 - When a fund/date is marked purchase-suspended, T buy signals for that execution date must be skipped and diagnostics must record `purchase_suspended`; sell signals are not blocked by purchase suspension. This remains a research/backtest execution constraint, not production trading approval.
 - When configured, `min_redeem_amount` and `min_redeem_shares` block T sell execution below the configured threshold and diagnostics must record `below_min_redeem_amount` or `below_min_redeem_shares`. These are research/backtest execution constraints, not production trading approval.

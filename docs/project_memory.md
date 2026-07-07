@@ -54,8 +54,8 @@ Confirmed commits:
 ## Backtest Integrity Follow-Up Priorities
 
 - After the T-trading cost/constraint foundation, the next priority remains backtest framework integrity. Do not start factor mining, parameter optimization, shadow mode, or production wiring until the remaining High findings are addressed or explicitly accepted as research-only limitations.
-- Remaining high-priority repair areas are adjusted/accumulated NAV data coverage, real fund constraint coverage, share confirmation and settlement lag, locked baselines, and portfolio-level validation.
-- Existing T research outputs after `ac84257` are execution-timing realistic, but they are still not full real-world executable results. Lot-level short-redemption fees, redeem suspension, purchase suspension, minimum redeem constraints, and `fee_schedule` only apply when explicitly supplied to the research backtest; QDII quota limits, settlement lag, confirmation lag, complete real fee-table coverage, and NAV return integrity remain open.
+- Remaining high-priority repair areas are adjusted/accumulated NAV data coverage, real fund constraint coverage, real business-day/QDII fund-rule settlement calendars, locked baselines, and portfolio-level validation.
+- Existing T research outputs after `ac84257` are execution-timing realistic, but they are still not full real-world executable results. Lot-level short-redemption fees, redeem suspension, purchase suspension, minimum redeem constraints, `fee_schedule`, and calendar-day confirmation/settlement lag only apply when explicitly supplied to the research backtest; QDII quota limits, real business-day/QDII settlement calendars, complete real fee-table coverage, and NAV return integrity remain open.
 - DCA historical backtests can apply historical purchase status, minimum purchase, daily limit, and cash budget when `purchase_constraints` is explicitly supplied. Default `purchase_constraints=None` preserves old model-amount behavior.
 - NAV return integrity remains an open audit item. The data layer should record NAV type metadata, distinguish unit NAV from accumulated or adjusted NAV where available, and avoid treating dividend-driven unit NAV drops as strategy loss without an explicit choice.
 - Any future DCA-to-T diagnostics, grid, or scale-sanity output must state the active execution assumptions: next-NAV execution, cost bps, redeem cost bps, whether short-redemption penalties are modeled, and whether purchase/redeem constraints are active.
@@ -71,14 +71,14 @@ Confirmed commits:
 - `run_t_trading` supports optional `fee_schedule` for subscribe/redeem fees: rows match fund, side, execution date, gross subscribe amount or FIFO lot holding days; amount/holding-day tiers and effective dates are half-open; `fixed_fee` is supported; no-match rows fall back to scalar fees.
 - T `DayResult.diagnostics["assumptions"]` records `next_nav_execution`, `cost_bps`, `redeem_cost_bps`, short-redemption settings, whether `fee_schedule` is enabled, whether redeem constraints are enabled, whether purchase restrictions are enabled, and whether minimum redeem constraints are enabled.
 - Current T-side foundation includes signal/execution date separation, FIFO lots, short-redemption fees, subscribe/redeem suspensions, minimum redeem amount/share checks, `fee_schedule`, and diagnostics assumptions.
-- These purchase, redeem, minimum-redeem, and fee-schedule rules are research/backtest execution constraints only. This is still a minimal research backtest foundation; it does not yet model QDII quota limits, confirmed-share or settlement/confirmation lag, complete real fee-table coverage, adjusted/accumulated NAV backfill, and it does not approve production, shadow mode, parameter optimization, or real trading wiring.
+- These purchase, redeem, minimum-redeem, and fee-schedule rules are research/backtest execution constraints only. Calendar-day confirmation/settlement lag is documented separately under Settlement Lag Foundation. This is still a minimal research backtest foundation; it does not yet model QDII quota limits, real business-day/QDII settlement calendars, complete real fee-table coverage, adjusted/accumulated NAV backfill, and it does not approve production, shadow mode, parameter optimization, or real trading wiring.
 
 ## Current Research Route After T Constraint Foundation
 
 - As of 2026-07-07, local `master` and `origin/master` are aligned through `42e9369 Clarify NAV data documentation boundaries`; earlier sync notes that stop at `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
 - The T-trading cost/constraint foundation remains research/backtest infrastructure only. It does not approve production, shadow mode, parameter optimization, or real trading wiring.
 - The next priority remains backtest integrity, not production wiring or factor mining.
-- Remaining high-priority integrity work is adjusted/accumulated NAV data coverage, real fund constraint coverage, share confirmation and settlement lag, locked baselines, and portfolio-level validation.
+- Remaining high-priority integrity work is adjusted/accumulated NAV data coverage, real fund constraint coverage, real business-day/QDII fund-rule settlement calendars, locked baselines, and portfolio-level validation.
 - DCA historical backtests now accept date-aligned `purchase_constraints` in `run_strategy` and `run_backtest`; default `purchase_constraints=None` preserves old unconstrained behavior.
 - Historical constraints apply `purchase_status`, `daily_purchase_limit`, cash budget, and `min_purchase_amount` in that order after the model amount is produced.
 - Latest recommendation output has `cap_latest_amount_by_purchase_limit` and `purchase_execution_status`, but this only covers the latest row and does not make historical backtests constrained.
@@ -108,9 +108,9 @@ Confirmed commits:
 - Latest-only `purchase_execution_status` still serves only the latest recommendation and does not represent historical backtests.
 - `fee_schedule` minimum implementation is complete for T backtests: subscribe/redeem schedule rows, half-open tiers, effective dates, `fixed_fee`, and fallback to scalar fees.
 - Portfolio validation read-only design is complete. Current validation can at most prove the `unit_nav_unadjusted_research_only` pipeline; credible portfolio-return validation must wait until NAV basis, fee handling, and constraints are more stable.
-- This is still not production-ready: `adjusted_nav`, full `acc_nav` coverage, full real fee-table coverage, confirmed shares and settlement/confirmation delay, QDII quota, and portfolio-level baseline validation are not complete.
+- This is still not production-ready: `adjusted_nav`, full `acc_nav` coverage, full real fee-table coverage, real business-day/QDII settlement calendars, QDII quota, and portfolio-level baseline validation are not complete.
 - All optimization and factor mining remain research-only and must not enter `buy_amount`, shadow mode, or production.
-- Next priority should be `acc_nav` data access/backfill, then settlement/confirmation lag, then portfolio-level baseline validation.
+- Next priority should not be factor mining, parameter optimization, shadow mode, or production trading. If work continues from this closure, start with either real business-day/fund-rule settlement calendar design or portfolio-level validation design.
 
 ### Acc NAV Small Batch Backfill Boundary
 
@@ -378,4 +378,18 @@ Confirmed commits:
 - The fixture is an immediate-confirm research baseline with `return_basis=unit_nav_unadjusted_research_only`, `production_allowed=false`, and `execution_timing=current_immediate_confirm_research_baseline`.
 - The checker validates fixture math for cash, position value from `positions * nav`, fees, portfolio value, daily return, open-position count, and trade count. Passing this fixture does not prove production returns or adjusted/accumulated NAV correctness.
 - This closure does not change `buy_amount`, shadow mode, production trading, `daily_strategy`, or any core trading logic.
-- Settlement lag remains unimplemented. The only completed settlement-lag work is the read-only test-surface design; the next priority is test-first settlement lag, not factor mining or parameter optimization.
+- The earlier read-only settlement-lag test-surface design has now advanced to the Settlement Lag Foundation below.
+
+## Settlement Lag Foundation
+
+- The prior Immediate Next TODO for test-first T trading confirmation / settlement lag is complete in the current local closure.
+- Implementation scope stayed narrow: `tests/test_t_trading_e2e.py`, `core/trading/position.py`, `core/trading/executor.py`, `core/trading/engine.py`, `docs/daily_signal_math_contract.md`, and `docs/project_memory.md`.
+- `subscribe_confirm_lag_days` controls calendar-day subscription confirmation lag. Before confirmation, bought shares stay in pending subscriptions and do not enter `positions` or FIFO `lots`.
+- `redeem_settlement_lag_days` controls calendar-day redemption cash settlement lag. Before settlement, redeemed cash stays as pending redemption receivable and does not enter available `cash`.
+- `total_value` includes available cash, confirmed position market value, and pending redemption receivable. Available cash excludes pending redemption receivable, and position market value uses confirmed shares only.
+- Short-redemption holding period starts from the subscribe confirmation date.
+- Diagnostics record `settlement_lag_basis: "calendar_days"` with the active lag assumptions.
+- This is research/backtest-only execution plumbing. It does not affect `buy_amount`, `daily_strategy`, shadow mode, production trading, factor mining, parameter optimization, NAV manifest, portfolio baseline fixture, `data/**`, `results/**`, `api/**`, `strategies/**`, or scripts.
+- Validation for this closure: `py_compile` passed; `tests/test_t_trading_e2e.py` passed with 30 tests; `tests/test_research_dca_t_bridge.py tests/test_daily_strategy_math.py` passed with 24 tests; `scripts/run_tests.py --check-nav-manifest` passed; `scripts/check_portfolio_baseline.py --check` passed.
+- Remaining limitation: settlement lag is still `calendar_days`, not a real trading-day calendar, business-day calendar, holiday-roll convention, or QDII fund-company settlement-rule calendar.
+- Next priority should not be factor mining, parameter optimization, shadow mode, or production trading. If work continues, first design either real business-day/fund-rule settlement calendars or portfolio-level validation.

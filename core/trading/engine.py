@@ -161,6 +161,10 @@ def _positive_constraint(value: float | None) -> bool:
     return value is not None and value > 0
 
 
+def _lagged_date(date_str: str, lag_days: int) -> str:
+    return (pd.Timestamp(date_str) + pd.Timedelta(days=max(0, lag_days))).strftime("%Y-%m-%d")
+
+
 # ── 引擎 ─────────────────────────────────────────────────────────────────────
 
 
@@ -318,6 +322,8 @@ def run_t_trading(
     redeem_cost_bps: float = 50.0,
     short_redemption_days: int = 0,
     short_redemption_cost_bps: float | None = None,
+    subscribe_confirm_lag_days: int = 0,
+    redeem_settlement_lag_days: int = 0,
     fee_schedule: pd.DataFrame | None = None,
     redeem_suspensions: dict[str, object] | None = None,
     purchase_suspensions: dict[str, object] | None = None,
@@ -344,6 +350,8 @@ def run_t_trading(
         redeem_cost_bps: 卖出/赎回成本基点。
         short_redemption_days: 短赎惩罚持有天数阈值，0表示禁用。
         short_redemption_cost_bps: 短赎费率基点，None表示禁用。
+        subscribe_confirm_lag_days: 申购成交后份额确认滞后天数，按自然日计算。
+        redeem_settlement_lag_days: 赎回成交后现金结算滞后天数，按自然日计算。
         fee_schedule: 申购/赎回费率表。None时完全沿用旧标量手续费行为。
         redeem_suspensions: {code: {date_str, ...}} 或 {code: {date_str: True}}。
         purchase_suspensions: 暂停申购日，格式同 redeem_suspensions。
@@ -400,6 +408,8 @@ def run_t_trading(
         redeem_cost_bps=redeem_cost_bps,
         short_redemption_days=short_redemption_days,
         short_redemption_cost_bps=short_redemption_cost_bps,
+        subscribe_confirm_lag_days=subscribe_confirm_lag_days,
+        redeem_settlement_lag_days=redeem_settlement_lag_days,
         min_buy_amount=10.0,  # ponytail: 做T场景小额买入
     )
 
@@ -425,6 +435,9 @@ def run_t_trading(
         ),
         "short_redemption_days": short_redemption_days,
         "short_redemption_cost_bps": short_redemption_cost_bps,
+        "subscribe_confirm_lag_days": subscribe_confirm_lag_days,
+        "redeem_settlement_lag_days": redeem_settlement_lag_days,
+        "settlement_lag_basis": "calendar_days",
         "fee_schedule_enabled": fee_schedule is not None,
         "redeem_constraints_enabled": bool(redeem_suspensions),
         "purchase_restrictions_enabled": purchase_restrictions_enabled,
@@ -437,7 +450,6 @@ def run_t_trading(
         dt = pd.Timestamp(date_str)
 
         # 信号只看 signal_date 之前已可见的 NAV；不包含 execution_date 当日 NAV。
-        signal_portfolio = copy.deepcopy(portfolio)
         signal_navs: dict[str, float] = {}
         signal_nav_dates: dict[str, str] = {}
         nav_changes: dict[str, float] = {}
@@ -451,8 +463,6 @@ def run_t_trading(
             signal_navs[code] = signal_nav
             signal_nav_dates[code] = signal_nav_date or ""
             nav_changes[code] = nav_change_pct
-            if signal_portfolio.get_position(code) is not None:
-                signal_portfolio.update_nav(code, signal_nav)
 
         # 执行只使用 execution_date 当天真实存在的 NAV，不用前值补齐成交。
         execution_navs: dict[str, float] = {}
@@ -471,6 +481,13 @@ def run_t_trading(
             nav = execution_navs.get(code)
             if nav is not None:
                 portfolio.update_nav(code, nav)
+        portfolio.settle_redemptions(date_str)
+        portfolio.confirm_subscriptions(date_str, execution_navs)
+
+        signal_portfolio = copy.deepcopy(portfolio)
+        for code, signal_nav in signal_navs.items():
+            if signal_portfolio.get_position(code) is not None:
+                signal_portfolio.update_nav(code, signal_nav)
 
         executable_codes = [code for code in fund_codes if code in pending_signals and code in execution_navs]
         executable_signals: list[DailySignal] = []
@@ -545,12 +562,24 @@ def run_t_trading(
             executable_signals.append(sig)
             executed_codes.append(code)
         executed_meta = {code: pending_signal_meta.get(code, {}) for code in executed_codes}
+        subscribe_confirm_dates = {
+            sig.code: _lagged_date(date_str, subscribe_confirm_lag_days)
+            for sig in executable_signals
+            if sig.action == "buy"
+        }
+        redeem_settlement_dates = {
+            sig.code: _lagged_date(date_str, redeem_settlement_lag_days)
+            for sig in executable_signals
+            if sig.action == "sell"
+        }
         trades = execute_daily(
             portfolio,
             executable_signals,
             config,
             navs=execution_navs,
             initial_cash=initial_cash,
+            subscribe_confirm_dates=subscribe_confirm_dates,
+            redeem_settlement_dates=redeem_settlement_dates,
         )
         for code in executable_codes:
             pending_signals.pop(code, None)

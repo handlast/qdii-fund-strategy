@@ -50,6 +50,8 @@ class TradingConfig:
     short_redemption_days: int = 0     # 短赎惩罚持有天数阈值，0表示关闭
     short_redemption_cost_bps: float | None = None  # 短赎费率（基点）
     min_buy_amount: float = 100.0      # 最低买入金额（做T场景传10）
+    subscribe_confirm_lag_days: int = 0  # 申购确认滞后天数，0表示立即确认
+    redeem_settlement_lag_days: int = 0  # 赎回现金结算滞后天数，0表示立即可用
 
     def validate(self) -> list[str]:
         """校验配置，返回错误列表。"""
@@ -84,6 +86,14 @@ class TradingConfig:
             errors.append(f"redeem_cost_bps 必须 >= 0: {self.redeem_cost_bps}")
         if self.short_redemption_days < 0:
             errors.append(f"short_redemption_days 必须 >= 0: {self.short_redemption_days}")
+        if self.subscribe_confirm_lag_days < 0:
+            errors.append(
+                f"subscribe_confirm_lag_days 必须 >= 0: {self.subscribe_confirm_lag_days}"
+            )
+        if self.redeem_settlement_lag_days < 0:
+            errors.append(
+                f"redeem_settlement_lag_days 必须 >= 0: {self.redeem_settlement_lag_days}"
+            )
         if (
             self.short_redemption_cost_bps is not None
             and self.short_redemption_cost_bps < 0
@@ -102,6 +112,8 @@ def execute_daily(
     config: TradingConfig,
     navs: dict[str, float] | None = None,
     initial_cash: float | None = None,
+    subscribe_confirm_dates: dict[str, str] | None = None,
+    redeem_settlement_dates: dict[str, str] | None = None,
 ) -> list[Trade]:
     """执行每日交易。
 
@@ -111,12 +123,18 @@ def execute_daily(
         config: 交易配置。
         navs: {code: 当日净值}。卖出/买入时使用。
         initial_cash: 初始资金（用于组合回撤检查）。None则跳过检查。
+        subscribe_confirm_dates: {code: 申购份额确认日期}。
+        redeem_settlement_dates: {code: 赎回现金结算日期}。
 
     Returns:
         当日成交的交易列表。
     """
     if navs is None:
         navs = {}
+    if subscribe_confirm_dates is None:
+        subscribe_confirm_dates = {}
+    if redeem_settlement_dates is None:
+        redeem_settlement_dates = {}
 
     trades: list[Trade] = []
 
@@ -143,6 +161,7 @@ def execute_daily(
             date=sig.date, cost_bps=config.redeem_cost_bps, reason=sig.reason,
             short_redemption_days=config.short_redemption_days,
             short_redemption_cost_bps=config.short_redemption_cost_bps,
+            settlement_date=redeem_settlement_dates.get(sig.code),
         )
         if trade:
             trades.append(trade)
@@ -168,6 +187,7 @@ def execute_daily(
             amount=sig.amount, nav=nav,
             date=sig.date, cost_bps=config.cost_bps,
             min_buy_amount=config.min_buy_amount,
+            confirm_date=subscribe_confirm_dates.get(sig.code),
         )
         if trade:
             trades.append(trade)

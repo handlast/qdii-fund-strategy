@@ -388,6 +388,113 @@ def test_run_t_trading_uses_regular_redeem_fee_after_short_period(monkeypatch):
     assert abs(sell.amount - 29.85) < 1e-12
 
 
+def test_run_t_trading_buy_shares_visible_only_after_subscribe_confirmation(monkeypatch):
+    """申购成交份额只在确认日后进入可见持仓。"""
+    nav_df = make_nav_frame(
+        ["2026-07-01", "2026-07-02", "2026-07-03"],
+        [1.0, 1.0, 1.0],
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-03"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        subscribe_confirm_lag_days=1,
+        t_scores={"TEST": {"2026-07-01": 20.0}},
+    )
+
+    buy_day = next(day for day in results if day.date == "2026-07-02")
+    confirm_day = next(day for day in results if day.date == "2026-07-03")
+    assert [trade.action for trade in buy_day.trades] == ["buy"]
+    assert "TEST" not in buy_day.positions
+    assert abs(confirm_day.positions["TEST"].shares - 100.0) < 1e-12
+    assert confirm_day.positions["TEST"].lots[0].buy_date == "2026-07-03"
+
+
+def test_run_t_trading_sell_cash_available_only_after_redeem_settlement(monkeypatch):
+    """赎回成交现金只在结算日后进入可用现金。"""
+    nav_df = make_nav_frame(pd.date_range("2026-07-01", "2026-07-06", freq="D"), [1.0] * 6)
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-06"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=0.0,
+        subscribe_confirm_lag_days=1,
+        redeem_settlement_lag_days=2,
+        t_scores={"TEST": {"2026-07-01": 20.0, "2026-07-03": 80.0}},
+    )
+
+    sell_day = next(day for day in results if day.date == "2026-07-04")
+    before_settlement_day = next(day for day in results if day.date == "2026-07-05")
+    settlement_day = next(day for day in results if day.date == "2026-07-06")
+    assert [trade.action for trade in sell_day.trades] == ["sell"]
+    assert abs(sell_day.cash - 900.0) < 1e-12
+    assert abs(before_settlement_day.cash - 900.0) < 1e-12
+    assert abs(settlement_day.cash - 930.0) < 1e-12
+    assert sell_day.portfolio_value == 1000.0
+    assert before_settlement_day.portfolio_value == 1000.0
+    assert settlement_day.portfolio_value == 1000.0
+    assert sell_day.diagnostics["assumptions"]["settlement_lag_basis"] == "calendar_days"
+
+
+def test_run_t_trading_portfolio_value_uses_confirmed_shares_only(monkeypatch):
+    """组合市值只使用已确认份额，不包含待确认申购份额。"""
+    nav_df = make_nav_frame(
+        ["2026-07-01", "2026-07-02", "2026-07-03"],
+        [1.0, 1.0, 2.0],
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-03"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        subscribe_confirm_lag_days=1,
+        t_scores={"TEST": {"2026-07-01": 20.0}},
+    )
+
+    buy_day = next(day for day in results if day.date == "2026-07-02")
+    confirm_day = next(day for day in results if day.date == "2026-07-03")
+    assert buy_day.positions == {}
+    assert buy_day.portfolio_value == 900.0
+    assert confirm_day.portfolio_value == 1100.0
+
+
+def test_run_t_trading_short_redemption_holding_period_starts_at_subscribe_confirmation(monkeypatch):
+    """短赎持有天数从申购确认日开始计算。"""
+    nav_df = make_nav_frame(pd.date_range("2026-07-01", "2026-07-05", freq="D"), [1.0] * 5)
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-05"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=50.0,
+        subscribe_confirm_lag_days=2,
+        redeem_settlement_lag_days=0,
+        short_redemption_days=2,
+        short_redemption_cost_bps=150.0,
+        t_scores={"TEST": {"2026-07-01": 20.0, "2026-07-04": 80.0}},
+    )
+
+    trades = [trade for day in results for trade in day.trades]
+    sell = trades[1]
+    assert sell.date == "2026-07-05"
+    assert abs(sell.shares - 30.0) < 1e-12
+    assert abs(sell.cost - 0.45) < 1e-12
+
+
 def test_run_t_trading_applies_subscribe_fee_schedule_by_amount_tier(monkeypatch):
     """申购按 execution_date + gross amount 命中 [min, max) 金额分档。"""
     nav_df = make_nav_frame(["2026-07-01", "2026-07-02"], [1.0, 1.0])
