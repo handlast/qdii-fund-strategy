@@ -96,10 +96,16 @@ NAV basis metadata is a research/backtest-only credibility contract. It describe
 - Return credibility is constrained by `nav_basis_used`, `return_basis`, `return_basis_candidate`, `research_only`, `production_allowed`, `degraded`, and `degraded_reason` metadata.
 - Return-style research may use `adjusted_nav` first when complete and positive, then complete positive `acc_nav`, then unit NAV / legacy `nav`.
 - `adjusted_nav_research_candidate` is only allowed when complete positive `adjusted_nav` exists.
+- Current local data has no approved production `adjusted_nav` source.
 - `acc_nav_research_only` is allowed when `acc_nav` is complete and positive but `adjusted_nav` is missing or unusable. `acc_nav` is not `adjusted_nav`.
 - `unit_nav_unadjusted_research_only` is required when only unit NAV / legacy `nav` is usable. It is degraded and must not be relabeled as adjusted return evidence.
 - `production_allowed` remains `false` for the current manifest and QDII research path. Missing `adjusted_nav` means no production-grade return claim.
 - QDII real dividends, splits, FX conversion, cross-market NAV publication lag, combined China/overseas holidays, fund-company calendars, and sales-channel rules remain unresolved.
+- `scripts/check_nav_basis_coverage.py` is a read-only coverage inventory checker. It may read the NAV manifest, local NAV CSV files, optional universe metadata, and optional fund names, then print table/CSV/JSON to stdout.
+- The coverage checker must not perform real backfill, fetch network data, create directories, or write `data/**` or `results/**`. Machine-readable output must stay on stdout.
+- Coverage inventory rows keep the research boundary explicit: `research_only=true` and `production_allowed=false`, including complete positive `adjusted_nav` candidates.
+- Universe-only, manifest-only, file-only, and both-present cases are reconciliation evidence only. Missing local NAV files are degraded with `missing_nav_file`.
+- Unit-only NAV remains `unit_nav_unadjusted_research_only` and degraded. Complete positive `acc_nav` remains `acc_nav_research_only`; it does not become `adjusted_nav` or production-grade return evidence.
 
 ## `resonance_score`
 

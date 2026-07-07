@@ -110,6 +110,17 @@ Confirmed commits:
 - Execution price and trade-share math remain unit NAV. This metadata contract does not change settlement calendars, portfolio pending semantics, DCA sizing, T-trading execution, `daily_strategy`, shadow mode, production trading, factor mining, or parameter optimization.
 - No real network fetch, `data/**` backfill, or `results/**` research output is implied by this closure.
 
+### NAV Basis Coverage Inventory MVP
+
+- `scripts\check_nav_basis_coverage.py` is a default read-only NAV basis coverage inventory checker. It reads the manifest, local NAV CSV directory, optional QDII/fund universe metadata, and optional fund names, then prints table/CSV/JSON to stdout.
+- The checker is not a real backfill, not production return validation, not a network job, and not a data/output writer. It must not create directories or write `data/**` or `results/**`.
+- The checker reconciles manifest-only, file-only, universe-only, and overlapping sources. It must not miss ignored local `data\historical\nav` files merely because the tracked manifest covers only the three pilots.
+- All coverage rows keep `research_only=true` and `production_allowed=false`. Complete positive `adjusted_nav` can only be an `adjusted_nav_research_candidate`, not production approval.
+- Current local data has no approved production `adjusted_nav` source.
+- `acc_nav` remains distinct from `adjusted_nav`. Complete positive `acc_nav` can support `acc_nav_research_only`, but it does not close real dividend, split, FX, cross-market NAV publication lag, combined China/overseas holiday, fund-company calendar, or sales-channel rule gaps.
+- Unit-only or legacy-`nav` files remain degraded `unit_nav_unadjusted_research_only`. Missing local NAV files are degraded with `missing_nav_file`.
+- This closure does not affect `buy_amount`, DCA sizing, T-trading, `daily_strategy`, shadow mode, production trading, `api/**`, `data/**`, `results/**`, factor mining, or parameter optimization.
+
 ### NAV And DCA Constraint Foundations
 
 - NAV integrity foundation is partially complete: unified validation, `NavSelection`, return-basis selection, and `unit_nav_unadjusted` fallback marking are in place.
