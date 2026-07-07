@@ -129,6 +129,9 @@ This contract records the current read-only adjusted-NAV source feasibility audi
 - Eliminating the adjusted-NAV blocker requires provider/source name, field definition, adjustment convention, dividend/split/FX treatment, publication-time lag, schema, sample files, complete positive validation, source contract documentation, and tests.
 - Remediation order is fixed: define the adjusted NAV source contract; obtain sample files and schema; run read-only coverage proof; only then consider gate taxonomy expansion to source-candidate-unverified / contract-missing; only after that consider backfill or production gate unlock.
 - Until those steps are completed and explicitly approved, factor mining, optimization, shadow mode, and production remain prohibited.
+- `docs/adjusted_nav_source_contract.md` is the current docs-only source contract decision note.
+- `acc_nav` remains separate from `adjusted_nav`; accumulated NAV evidence cannot clear `missing_adjusted_nav_source`.
+- The adjusted NAV source taxonomy names are a future vocabulary only. They do not change `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, or `production_allowed=false`.
 
 ## Unit-Only Degraded NAV Stratification Contract
 

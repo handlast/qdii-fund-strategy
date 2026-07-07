@@ -111,6 +111,14 @@ Confirmed commits:
 - Remediation order: first define the adjusted NAV source contract; then obtain sample files and schema; then run read-only coverage proof; then consider gate taxonomy expansion to source-candidate-unverified / contract-missing; only after that consider backfill or production gate unlock. Current work does none of those implementation steps.
 - Factor mining, optimization, shadow mode, and production remain prohibited.
 
+### Adjusted NAV Source Contract Docs MVP
+
+- Added `docs\adjusted_nav_source_contract.md` as a short contract decision note for what can count as a qualified adjusted NAV source.
+- This is docs-only. It is not parser logic, not a schema, not fixture or test work, and not gate logic.
+- The note keeps `acc_nav` separate from `adjusted_nav` and keeps the allowlist separate from source-contract truth.
+- The credibility gate remains `BACKTEST_CREDIBILITY_BLOCKED`; `missing_adjusted_nav_source` remains active, `adjusted_nav_complete_count=0`, `adjusted_nav_complete_codes=[]`, and all allowed flags remain false.
+- The future taxonomy names in the note are vocabulary only and must not be emitted by the current real gate.
+
 ### Immediate TODO: Backtest Credibility Blocker Remediation Audit
 
 - Start the next task as a read-only audit / planning pass, not an implementation that fetches data or changes trading logic.
