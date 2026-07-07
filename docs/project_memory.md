@@ -122,25 +122,36 @@ Confirmed commits:
 - Today's NAV credibility work makes the blockers and governance route clearer; it does not make current backtest return results production-trustworthy.
 - The credible part is the read-only gate / policy boundary: it keeps factor mining, optimization, shadow mode, and production disabled while NAV basis blockers remain open.
 
-### Immediate TODO: In-Universe Unit-Only NAV Remediation Queue Audit
+### In-Universe Unit-Only NAV Remediation Queue Audit
 
-- Start the next task as a read-only audit / planning pass, not an implementation that fetches data or changes trading logic.
-- Current gate status to preserve: `BACKTEST_CREDIBILITY_BLOCKED`, `adjusted_nav_complete_count=0`, `acc_nav_complete_count=3`, `unit_only_degraded_count=1977`, `unit_only_in_universe=127`, `unit_only_out_universe=1850`, and all allowed flags false.
-- Decompose only the 127 in-universe unit-only degraded NAV rows into actionable remediation subqueues:
-  - explicit QDII / likely future `acc_nav` candidate;
-  - manual identity confirmation;
-  - possible universe exclusion candidate;
-  - blocked pending adjusted source contract;
-  - missing name/type/policy conflicts.
-- Do not create a new policy CSV and do not change `docs\qdii_nav_backfill_allowlist.csv` during the audit.
-- Recommended remediation order:
-  1. First split the 127 in-universe unit-only remediation queue.
-  2. Then manually confirm the six frozen-universe missing-NAV funds if needed.
-  3. Then research an approved adjusted-NAV source or define a formal acc-NAV research basis.
-  4. Only after local NAV credibility blockers are closed, handle QDII market-contract production blockers.
-- The output should be a concrete remediation plan with priorities, allowed files for the next implementation step, tests/gates to add, and the blocker each step is expected to reduce.
-- Do not run network backfills, do not write `data/**` or `results/**`, and do not touch `core/trading/**`, `daily_strategy`, DCA sizing, production/shadow paths, factor mining, or optimization during the audit.
-- Suggested commit message if the audit is documented: `Document backtest credibility blocker remediation plan`.
+- This is a docs-only audit record against current HEAD `06a6f97` (`Update project memory after NAV credibility governance`). It does not change code, tests, data/results, allowlist policy, backfill behavior, factor mining, optimization, shadow mode, production, `daily_strategy`, DCA sizing, `core/trading/**`, or `api/**`.
+- The 127 in-universe unit-only degraded NAV rows have been audited as read-only evidence and cannot be released from the credibility gate.
+- Current gate status remains `BACKTEST_CREDIBILITY_BLOCKED`: `adjusted_nav_complete_count=0`, `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+- All 127 rows have `source=nav_file+universe`, CSV fields `date|nav|daily_return_pct`, `nav_basis_used=nav`, and `degraded_reason=legacy_nav_column_unit_nav_unadjusted`.
+- All 127 rows are absent from the current `docs\qdii_nav_backfill_allowlist.csv`. This is not a conflict; it means these rows have not entered an explicit policy decision.
+- This audit does not modify `docs\qdii_nav_backfill_allowlist.csv`, add policy rows, approve dry-run backfill, or create a new policy CSV.
+- Queue split for the 127 in-universe unit-only rows:
+  - 60 explicit QDII / future `acc_nav` candidates. They are only candidates for a future accumulated-NAV review and are not dry-run approved. Representative examples: `000103` 国泰境外高收益债(QDII), `013309` 易方达恒生科技ETF联接(QDII)C, and `025175` 长城港股医疗保健精选混合发起(QDII)C.
+  - 16 manual identity confirmation rows: `000043`, `002393`, `003385`, `003387`, `004998`, `012228`, `022888`, `024773`, `025662`, `050015`, `070012`, `160141`, `164906`, `241001`, `501029`, and `501300`. Representative examples: `000043` 嘉实美国成长股票人民币, `004998` 长信全球债券人民币, and `164906` 交银中证海外中国互联网指数(LOF)A.
+  - 51 possible universe exclusion candidates. They cannot be silently retained or deleted; each needs an explicit universe decision. Representative examples: `005963` 宝盈人工智能股票C, `007942` 恒生前海恒扬纯债债券C, and `020357` 华夏半导体材料设备ETF联接C.
+  - 127 blocked pending adjusted-source-contract rows. This is a covering layer, not a mutually exclusive queue; every row remains blocked by `missing_adjusted_nav_source` and the missing adjusted NAV source contract.
+  - 0 missing name/type/policy conflict rows.
+- Even if a future review obtains complete `acc_nav` for any of the 60 explicit QDII candidates, that can only become research-basis evidence after policy approval; it still cannot clear `missing_adjusted_nav_source` or create production-grade adjusted NAV evidence.
+- Policy work must wait until the 16 manual identity rows and 51 possible universe-exclusion rows have explicit decisions. Any future policy patch for this set must keep all approval flags false.
+- Until the adjusted NAV source contract exists and policy decisions are explicit, these 127 rows remain unit-only degraded blockers and must not feed factor mining, parameter optimization, shadow observation, production wiring, or production return claims.
+
+### Backtest Opacity Rejection Principle
+
+- The current credibility governance is traceable, but current backtest return results are still not production-trustworthy. The credible state is the blocked gate plus the explicit false permission boundary.
+- The backtest framework must reject opaque results by default. A result without explicit data basis, return basis, timing basis, policy/universe basis, and production boundary can only be `BACKTEST_CREDIBILITY_BLOCKED` or explicitly research-only; it must not be interpreted as a credible backtest.
+- An opaque pass is more dangerous than a blocked result. The framework must prefer `BACKTEST_CREDIBILITY_BLOCKED` over an opaque pass whenever evidence is incomplete.
+- Data basis opacity is a rejection condition: unknown NAV source, unknown field meaning, or unknown `unit_nav` / `acc_nav` / `adjusted_nav` identity must block credibility.
+- Return basis opacity is a rejection condition: `acc_nav` must not impersonate `adjusted_nav`, unit-only NAV must not impersonate total return, and docs or policy notes must not impersonate a real data source.
+- Timing basis opacity is a rejection condition: signal date, visible-data date, execution date, NAV publication date, confirmation date, and settlement date must be distinguished before a result can be trusted.
+- Policy/universe opacity is a rejection condition: every fund must have a recorded reason for being in the universe, being eligible for backfill, or being excluded. The allowlist must not carry unconfirmed fund identity.
+- Production-boundary opacity is a rejection condition: `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false` are the default state. Each flag may only be opened by a complete evidence chain for that specific permission.
+- Blockers cannot be removed by docs-only work, assumption, naming, or intent. They require concrete evidence and, where applicable, code/tests/policy/data changes in an approved future scope.
+- Current effective gate status must remain `BACKTEST_CREDIBILITY_BLOCKED`, and current allowed flags must remain all false.
 
 ### T-Trading Cost And Constraint Foundation
 
@@ -157,7 +168,7 @@ Confirmed commits:
 
 ## Current Research Route After T Constraint Foundation
 
-- As of 2026-07-07, local `master` and `origin/master` are aligned through `662bb6f Document adjusted NAV source contract`; earlier sync notes that stop at `b7bd04f`, `5d5cde5`, `6c24e693`, `42e9369`, `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
+- As of 2026-07-07, local `master` and `origin/master` are aligned through `06a6f97 Update project memory after NAV credibility governance`; earlier sync notes that stop at `662bb6f`, `b7bd04f`, `5d5cde5`, `6c24e693`, `42e9369`, `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
 - The T-trading cost/constraint foundation remains research/backtest infrastructure only. It does not approve production, shadow mode, parameter optimization, or real trading wiring.
 - The next priority is credibility blocker remediation planning, not production wiring or factor mining.
 - Remaining high-priority integrity work is adjusted/accumulated NAV data coverage, real fund constraint coverage, real business-day/QDII fund-rule settlement calendars, locked baselines, and portfolio-level validation.
@@ -264,6 +275,7 @@ Confirmed commits:
 
 ### Recent Closed Work
 
+- `06a6f97 Update project memory after NAV credibility governance`: refreshed project memory after NAV credibility governance work while preserving the blocked gate and all false allowed flags.
 - `662bb6f Document adjusted NAV source contract`: added a short docs-only adjusted-NAV source contract note; no schema, parser, fixture, test, data source, backfill, or gate logic was added.
 - `8bb61ca Document adjusted NAV source feasibility`: recorded that no trusted or approved local `adjusted_nav` source exists and that the three complete `acc_nav` samples remain research-only.
 - `e7ba981 Document unit-only NAV remediation stratification`: documented the 1977 unit-only degraded NAV split into 127 in-universe remediation rows and 1850 out-of-universe legacy observed rows.
@@ -291,8 +303,8 @@ Confirmed commits:
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
-- As of 2026-07-07, local `master` and `origin/master` are aligned through `662bb6f Document adjusted NAV source contract`.
-- Earlier sync notes that stopped at `b7bd04f Add backtest credibility blocker taxonomy`, `5d5cde5 Add backtest credibility gate for NAV return basis`, `6c24e693 Gate acc NAV backfill with allowlist policy`, `42e9369 Clarify NAV data documentation boundaries`, `e9d717a Add pilot NAV manifest checksum`, `3611fae Backfill accumulated NAV for pilot funds`, `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
+- As of 2026-07-07, local `master` and `origin/master` are aligned through `06a6f97 Update project memory after NAV credibility governance`.
+- Earlier sync notes that stopped at `662bb6f Document adjusted NAV source contract`, `b7bd04f Add backtest credibility blocker taxonomy`, `5d5cde5 Add backtest credibility gate for NAV return basis`, `6c24e693 Gate acc NAV backfill with allowlist policy`, `42e9369 Clarify NAV data documentation boundaries`, `e9d717a Add pilot NAV manifest checksum`, `3611fae Backfill accumulated NAV for pilot funds`, `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
 - GitHub authentication was completed with `gh auth login` as user `handlast`.
 - The broader working tree still contains many pre-existing dirty and untracked files; future commits must stay narrow and must not use `git add -A`.
 
