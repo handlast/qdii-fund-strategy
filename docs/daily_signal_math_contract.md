@@ -111,6 +111,23 @@ NAV basis metadata is a research/backtest-only credibility contract. It describe
 - `frozen_universe_missing_nav_policy` means missing NAV is explicitly guarded by policy. It does not allow missing frozen-universe NAV rows to pass silently.
 - Unresolved QDII market-contract issues, including FX basis, dividends, splits, cross-market NAV publication lag, China+overseas calendars, fund-company settlement rules, and sales-channel rules, stay in documentation notes rather than gate blockers to avoid mixing local NAV gaps with production market-contract gaps.
 
+## Unit-Only Degraded NAV Stratification Contract
+
+This contract records the read-only stratification audit performed at HEAD `550898d` (`Document frozen-universe missing NAV triage`). It is remediation planning evidence only.
+
+- The gate status remains `BACKTEST_CREDIBILITY_BLOCKED`; factor mining, optimization, shadow mode, and production allowed flags remain false.
+- `unit_only_degraded_nav` totals 1977 rows: 127 in-universe remediation queue rows and 1850 out-of-universe legacy observed rows.
+- All 1977 rows are legacy `nav` column rows caused by `legacy_nav_column_unit_nav_unadjusted`; there is no mixed partial `acc_nav` or partial `adjusted_nav` secondary reason in this bucket.
+- Unit-only NAV remains degraded research-only and is not a production-grade return basis.
+- `acc_nav` is still not `adjusted_nav`; a future accumulated-NAV candidate can improve research basis only after explicit policy approval.
+- The 127 in-universe unit-only rows are the blocker main remediation queue.
+- The 1850 out-of-universe legacy observed rows are not used to close the blocker.
+- Out-of-universe stratification is 35 explicit QDII future `acc_nav` candidates, 10 overseas/global/Hang Seng keyword future candidates, 4 Hong Kong Stock Connect observe-or-exclude candidates, and 1801 obvious non-QDII legacy observed / exclude rows.
+- The 35 explicit QDII plus 10 overseas keyword rows are only a future `acc_nav` candidate queue. They are not dry-run approved and do not change `docs/qdii_nav_backfill_allowlist.csv`.
+- The 4 Hong Kong Stock Connect rows require manual confirmation of universe identity before promotion, exclusion, or backfill policy work.
+- The 1801 obvious non-QDII rows must not enter factor mining, optimization, shadow mode, or production.
+- Remediation order is fixed for the next planning pass: first the 127 in-universe unit-only rows, then the 35 explicit QDII plus 10 overseas keyword future candidates, then the 4 Hong Kong Stock Connect manual confirmations, while the 1801 obvious non-QDII rows remain legacy observed / exclude queue.
+
 ## Acc NAV Backfill Guard / Allowlist MVP
 
 `scripts/check_acc_nav_backfill_guard.py` is a read-only guard for future accumulated-NAV backfill dry-run eligibility. It is not a real backfill, not a network job, not production return validation, and not a writer for `data/**` or `results/**`.

@@ -77,6 +77,21 @@ Confirmed commits:
 - The gate keeps the same boundary: no factor mining, no optimization, no shadow mode, no production approval, no `data/**` or `results/**` writes, and no network/fetch calls.
 - Tests use tmp fixtures and cover unit-only NAV, missing adjusted NAV, acc-only not being production-grade, missing universe NAV, production_allowed=true failure, JSON/table stdout, no `data/**` or `results/**` writes, and no network/fetch calls.
 
+### Unit-Only Degraded NAV Stratification Audit
+
+- This read-only audit is documented against current HEAD `550898d` (`Document frozen-universe missing NAV triage`).
+- The credibility gate remains `BACKTEST_CREDIBILITY_BLOCKED`; this audit does not change gate allowed flags or approve factor mining, optimization, shadow mode, or production.
+- Current `unit_only_degraded_nav` total is 1977: 127 in-universe remediation queue rows and 1850 out-of-universe legacy observed rows.
+- All 1977 rows are legacy `nav` column rows with `legacy_nav_column_unit_nav_unadjusted`; no partial `acc_nav` or `adjusted_nav` secondary reason is mixed into this bucket.
+- The 127 in-universe unit-only rows are the blocker main remediation queue.
+- The 1850 out-of-universe legacy observed rows do not close the blocker and must not be used as blocker remediation evidence.
+- Out-of-universe stratification: 35 explicit QDII future `acc_nav` candidates, 10 overseas/global/Hang Seng keyword future candidates, 4 Hong Kong Stock Connect observe-or-exclude candidates requiring manual universe confirmation, and 1801 obvious non-QDII legacy observed / exclude rows.
+- The 35 explicit QDII plus 10 overseas keyword rows are only a future `acc_nav` candidate queue. They are not dry-run approved and must not be added to `docs\qdii_nav_backfill_allowlist.csv` without a future explicit policy change.
+- The 4 Hong Kong Stock Connect rows need manual confirmation of universe identity before any remediation decision.
+- The 1801 obvious non-QDII out-of-universe rows should remain legacy observed / exclude queue and must not enter factor mining, optimization, shadow mode, or production.
+- Unit-only NAV remains degraded research-only evidence, not a production-grade return basis. `acc_nav` remains distinct from `adjusted_nav`.
+- Recommended remediation order: first fix the 127 in-universe unit-only rows; then review the 35 explicit QDII plus 10 overseas keyword future candidates; then separately confirm the 4 Hong Kong Stock Connect rows; keep the 1801 obvious non-QDII rows as legacy observed / exclude queue.
+
 ### Immediate TODO: Backtest Credibility Blocker Remediation Audit
 
 - Start the next task as a read-only audit / planning pass, not an implementation that fetches data or changes trading logic.
