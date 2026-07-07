@@ -107,6 +107,20 @@ NAV basis metadata is a research/backtest-only credibility contract. It describe
 - Universe-only, manifest-only, file-only, and both-present cases are reconciliation evidence only. Missing local NAV files are degraded with `missing_nav_file`.
 - Unit-only NAV remains `unit_nav_unadjusted_research_only` and degraded. Complete positive `acc_nav` remains `acc_nav_research_only`; it does not become `adjusted_nav` or production-grade return evidence.
 
+## Acc NAV Backfill Guard / Allowlist MVP
+
+`scripts/check_acc_nav_backfill_guard.py` is a read-only guard for future accumulated-NAV backfill dry-run eligibility. It is not a real backfill, not a network job, not production return validation, and not a writer for `data/**` or `results/**`.
+
+- The frozen QDII universe for this MVP is the current local `data/historical/funds_universe.csv` universe. Keyword, strict keyword, and broad 港股/恒生/互联 matches are observation/candidate evidence only and must not automatically enter the approved universe.
+- `docs/qdii_nav_backfill_allowlist.csv` is the machine-readable allowlist policy. Only rows explicitly marked `approved_acc_nav_pilot` and `approved_for_backfill_dry_run=true` may be requested for future dry-run evaluation.
+- Current approved dry-run pilots are `012922` and `021842`. They are complete positive `acc_nav` within the frozen universe, but this remains `acc_nav_research_only`, not adjusted NAV and not production-grade return evidence.
+- `017641` is an out-of-universe observed candidate with complete positive `acc_nav`. It must stay marked candidate / `out_of_universe_candidate` unless a future explicit universe decision promotes it.
+- `026207`, `026247`, `026292`, `026439`, `026647`, and `026704` are frozen-universe missing-NAV blockers. The guard must list them as `missing_nav_file`; they must not pass silently.
+- `approved_for_production` must remain `false` for every policy row, and coverage `production_allowed=true` is a guard failure.
+- Current local coverage still has no complete positive `adjusted_nav` production source. If `adjusted_nav` complete coverage is zero, any production-grade claim must fail.
+- Unit-only or legacy `nav` coverage must not be relabeled as `acc_nav`, `adjusted_nav`, or production-grade return evidence.
+- The guard prints summaries to stdout, does not provide `--write`, does not run `scripts/backfill_acc_nav.py`, does not fetch network data, and does not write `data/**` or `results/**`.
+
 ## `resonance_score`
 
 - `resonance_score` is a legacy factor input.

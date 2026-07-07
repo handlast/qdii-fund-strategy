@@ -121,6 +121,18 @@ Confirmed commits:
 - Unit-only or legacy-`nav` files remain degraded `unit_nav_unadjusted_research_only`. Missing local NAV files are degraded with `missing_nav_file`.
 - This closure does not affect `buy_amount`, DCA sizing, T-trading, `daily_strategy`, shadow mode, production trading, `api/**`, `data/**`, `results/**`, factor mining, or parameter optimization.
 
+### Acc NAV Backfill Guard / Allowlist MVP
+
+- Current local closure adds a guard / allowlist MVP for future accumulated-NAV backfill dry-run evaluation only.
+- `docs\qdii_nav_backfill_allowlist.csv` is the machine-readable policy. It deliberately lists only the MVP decision rows: approved pilots, one out-of-universe observed candidate, and the six frozen-universe missing-NAV blockers.
+- `scripts\check_acc_nav_backfill_guard.py` reads the allowlist and reuses `scripts\check_nav_basis_coverage.py` coverage rows, then prints a guard summary to stdout. It does not provide `--write`, does not run `scripts\backfill_acc_nav.py`, does not fetch network data, does not create directories, and does not write `data\**` or `results\**`.
+- The frozen QDII universe is the current local `data\historical\funds_universe.csv` universe. Keyword and broad 港股/恒生/互联 hits are observation/candidate evidence only and must not automatically enter the approved universe.
+- `012922` and `021842` are the only current `approved_acc_nav_pilot` rows with `approved_for_backfill_dry_run=true`. They are complete positive `acc_nav` inside the frozen universe, but they remain `acc_nav_research_only`, not `adjusted_nav` and not production-grade return evidence.
+- `017641` is kept as `out_of_universe_candidate`: complete positive `acc_nav`, observed by QDII/keyword evidence, but not silently added to the frozen universe and not approved for dry-run backfill requests.
+- `026207`, `026247`, `026292`, `026439`, `026647`, and `026704` are explicit `universe_missing_nav` blockers. Guard output must list them with `missing_nav_file`; missing universe NAV rows must not pass silently.
+- `approved_for_production` remains `false` for every policy row. Coverage `production_allowed=true`, requested codes outside the approved dry-run allowlist, production-grade claims when `adjusted_nav` complete coverage is zero, or unit-only NAV mislabeled as `acc_nav` / `adjusted_nav` must fail the guard.
+- Current coverage still has no approved production `adjusted_nav` source. This closure does not approve production returns, real backfill, shadow mode, DCA sizing changes, T-trading changes, `daily_strategy`, `api/**`, `core/trading/**`, factor mining, or parameter optimization.
+
 ### NAV And DCA Constraint Foundations
 
 - NAV integrity foundation is partially complete: unified validation, `NavSelection`, return-basis selection, and `unit_nav_unadjusted` fallback marking are in place.
