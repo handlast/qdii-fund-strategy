@@ -630,6 +630,126 @@ def test_run_t_trading_sell_cash_available_only_after_redeem_settlement(monkeypa
     assert sell_day.diagnostics["assumptions"]["settlement_lag_basis"] == "calendar_days"
 
 
+def test_run_t_trading_qdii_subscribe_confirmation_uses_fixture_rule(monkeypatch):
+    """QDII fixture rule 可把申购确认日延后，确认前不进入持仓。"""
+    nav_df = make_nav_frame(pd.date_range("2026-07-01", "2026-07-04", freq="D"), [1.0] * 4)
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["QDII001"],
+        ("2026-07-01", "2026-07-04"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        subscribe_confirm_lag_days=1,
+        fund_rule_calendar=[
+            {
+                "fund_code": "QDII001",
+                "side": "subscribe",
+                "trade_date": "2026-07-02",
+                "lag_days": 1,
+                "lag_basis": "calendar_days",
+                "confirm_date": "2026-07-04",
+            }
+        ],
+        t_scores={"QDII001": {"2026-07-01": 20.0, "2026-07-02": 50.0, "2026-07-03": 50.0}},
+    )
+
+    buy_day = next(day for day in results if day.date == "2026-07-02")
+    before_confirm_day = next(day for day in results if day.date == "2026-07-03")
+    confirm_day = next(day for day in results if day.date == "2026-07-04")
+    assert [trade.action for trade in buy_day.trades] == ["buy"]
+    assert buy_day.positions == {}
+    assert before_confirm_day.positions == {}
+    assert before_confirm_day.portfolio_value == 900.0
+    assert abs(confirm_day.positions["QDII001"].shares - 100.0) < 1e-12
+    assert confirm_day.positions["QDII001"].lots[0].buy_date == "2026-07-04"
+    assumptions = buy_day.diagnostics["assumptions"]
+    assert assumptions["qdii_fixture_rule_enabled"] is True
+    assert assumptions["fund_rule_calendar_enabled"] is True
+
+
+def test_run_t_trading_qdii_redeem_settlement_uses_fixture_rule(monkeypatch):
+    """QDII fixture rule 可把赎回结算日延后，应收进 total_value 但不进 cash。"""
+    nav_df = make_nav_frame(pd.date_range("2026-07-01", "2026-07-08", freq="D"), [1.0] * 8)
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["QDII001"],
+        ("2026-07-01", "2026-07-08"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=0.0,
+        redeem_settlement_lag_days=1,
+        fund_rule_calendar=[
+            {
+                "fund_code": "QDII001",
+                "side": "redeem",
+                "trade_date": "2026-07-04",
+                "lag_days": 1,
+                "lag_basis": "calendar_days",
+                "settlement_date": "2026-07-08",
+            }
+        ],
+        t_scores={"QDII001": {"2026-07-01": 20.0, "2026-07-03": 80.0}},
+    )
+
+    sell_day = next(day for day in results if day.date == "2026-07-04")
+    before_settlement_day = next(day for day in results if day.date == "2026-07-07")
+    settlement_day = next(day for day in results if day.date == "2026-07-08")
+    assert [trade.action for trade in sell_day.trades] == ["sell"]
+    assert abs(sell_day.cash - 900.0) < 1e-12
+    assert sell_day.portfolio_value == 1000.0
+    assert abs(before_settlement_day.cash - 900.0) < 1e-12
+    assert before_settlement_day.portfolio_value == 1000.0
+    assert abs(settlement_day.cash - 930.0) < 1e-12
+    assert settlement_day.portfolio_value == 1000.0
+    assert sell_day.diagnostics["assumptions"]["qdii_fixture_rule_enabled"] is True
+
+
+def test_run_t_trading_qdii_lag_zero_still_immediate(monkeypatch):
+    """存在 QDII fixture rule 时，lag=0 仍保持即时确认/结算语义。"""
+    nav_df = make_nav_frame(pd.date_range("2026-07-01", "2026-07-04", freq="D"), [1.0] * 4)
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["QDII001"],
+        ("2026-07-01", "2026-07-04"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=0.0,
+        subscribe_confirm_lag_days=0,
+        redeem_settlement_lag_days=0,
+        fund_rule_calendar=[
+            {
+                "fund_code": "QDII001",
+                "side": "subscribe",
+                "trade_date": "2026-07-02",
+                "confirm_date": "2026-07-04",
+            },
+            {
+                "fund_code": "QDII001",
+                "side": "redeem",
+                "trade_date": "2026-07-04",
+                "settlement_date": "2026-07-08",
+            },
+        ],
+        t_scores={"QDII001": {"2026-07-01": 20.0, "2026-07-03": 80.0}},
+    )
+
+    buy_day = next(day for day in results if day.date == "2026-07-02")
+    sell_day = next(day for day in results if day.date == "2026-07-04")
+    assert [trade.action for trade in buy_day.trades] == ["buy"]
+    assert abs(buy_day.positions["QDII001"].shares - 100.0) < 1e-12
+    assert buy_day.positions["QDII001"].lots[0].buy_date == "2026-07-02"
+    assert [trade.action for trade in sell_day.trades] == ["sell"]
+    assert abs(sell_day.cash - 930.0) < 1e-12
+    assert abs(sell_day.positions["QDII001"].shares - 70.0) < 1e-12
+    assert sell_day.diagnostics["assumptions"]["qdii_fixture_rule_enabled"] is True
+
+
 def test_run_t_trading_portfolio_value_uses_confirmed_shares_only(monkeypatch):
     """组合市值只使用已确认份额，不包含待确认申购份额。"""
     nav_df = make_nav_frame(

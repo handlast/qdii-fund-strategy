@@ -406,6 +406,16 @@ Confirmed commits:
 - Diagnostics now record the lag basis, roll rule, business-day calendar enabled flag, and settlement holiday fixture count/status.
 - Next priority remains either portfolio-level validation or real fund-rule / business-day calendar design. Do not route this work into factor mining, parameter optimization, shadow mode, or production wiring.
 
+## QDII Fixture Rule Calendar And NAV-Basis Contract MVP
+
+- Current local closure extends the T-trading settlement resolver with `fund_rule_calendar`, an optional fixture-level QDII/fund rule input for research/backtests only.
+- Rule rows may match `fund_code`, `side`, `trade_date`, `lag_days`, `lag_basis`, `settlement_holidays`, and `roll_rule`, and may return subscribe `confirm_date` / `confirmation_date` or redeem `settlement_date`. Missing rules fall back to the existing `calendar_days` / `business_days` behavior.
+- `lag_days <= 0` still resolves immediately to `trade_date`, even when QDII fixture rules are present.
+- Engine diagnostics now mark `fund_rule_calendar_enabled` and `qdii_fixture_rule_enabled`; Portfolio pending semantics are unchanged.
+- QDII fixture tests lock the research accounting boundary: pending subscriptions do not enter positions/value before confirmation, pending redemption receivable enters `total_value` but not available `cash`, and short-redemption lot `buy_date` remains the confirmation date.
+- NAV integrity remains separate from settlement rules: execution price uses unit NAV, return metrics may prefer adjusted/acc NAV when actually present, and unit-only QDII fixtures must not be relabeled as adjusted or production-grade.
+- This is not a production QDII calendar. It does not implement real fund-company announcements, sales-channel settlement rules, China+overseas combined holidays, quota limits, NAV publication SLAs, factor mining, parameter optimization, shadow mode, or production trading.
+
 ## Portfolio Validation MVP
 
 - Current local closure extends `scripts/check_portfolio_baseline.py --check` from one immediate-confirm fixture into a deterministic portfolio accounting fixture suite.

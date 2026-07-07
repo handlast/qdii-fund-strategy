@@ -215,6 +215,20 @@ def test_nav_basis_marker_uses_unit_nav_not_adjusted_nav() -> None:
     assert rows["2026-06-02"]["total_value"] == Decimal("1009.90")
 
 
+@pytest.mark.parametrize("field", ["return_basis", "nav_basis_used"])
+def test_qdii_nav_basis_marker_rejects_adjusted_claim_when_only_unit_nav(
+    tmp_path: Path,
+    field: str,
+) -> None:
+    fixture = _copy_scenario(tmp_path, "nav_basis_marker_baseline")
+    manifest = _load_manifest(fixture)
+    manifest[field] = "adjusted_nav"
+    _write_manifest(fixture, manifest)
+
+    with pytest.raises(BaselineValidationError, match=field):
+        check_fixture(fixture)
+
+
 def test_check_command_passes_all_valid_fixtures() -> None:
     result = subprocess.run(
         [sys.executable, "scripts\\check_portfolio_baseline.py", "--check"],

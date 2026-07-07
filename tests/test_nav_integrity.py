@@ -96,6 +96,42 @@ def test_execution_price_uses_unit_nav_even_when_adjusted_exists() -> None:
     np.testing.assert_allclose(selection.series.to_numpy(), [1.0, 0.9])
 
 
+def test_qdii_nav_basis_marker_rejects_adjusted_claim_when_only_unit_nav() -> None:
+    df = pd.DataFrame(
+        {
+            "date": ["2026-07-01", "2026-07-02"],
+            "unit_nav": [1.0, 1.01],
+        }
+    )
+
+    selection = metrics.select_nav_series(df, usage="return_metric", context="qdii_unit_only")
+
+    assert selection.selected_column == "unit_nav"
+    assert selection.return_basis == "unit_nav_unadjusted"
+    assert selection.dividend_adjusted is False
+    assert "unit_nav_unadjusted" in selection.flags
+    assert "adjusted_nav" not in selection.return_basis
+
+
+def test_qdii_execution_price_uses_unit_nav_even_when_return_basis_adjusted() -> None:
+    df = pd.DataFrame(
+        {
+            "date": ["2026-07-01", "2026-07-02"],
+            "unit_nav": [1.0, 0.9],
+            "adjusted_nav": [1.0, 1.2],
+        }
+    )
+
+    return_selection = metrics.select_nav_series(df, usage="return_metric", context="qdii_return")
+    execution_selection = metrics.select_nav_series(df, usage="execution_price", context="qdii_execution")
+
+    assert return_selection.selected_column == "adjusted_nav"
+    assert return_selection.return_basis == "adjusted_nav"
+    assert execution_selection.selected_column == "unit_nav"
+    assert execution_selection.return_basis == "execution_price_unit_nav"
+    np.testing.assert_allclose(execution_selection.series.to_numpy(), [1.0, 0.9])
+
+
 def test_duplicate_date_raises() -> None:
     df = pd.DataFrame(
         {

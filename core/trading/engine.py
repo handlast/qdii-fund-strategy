@@ -332,6 +332,7 @@ def run_t_trading(
     settlement_lag_basis: str = "calendar_days",
     settlement_holidays: object | None = None,
     settlement_roll_rule: str = "following",
+    fund_rule_calendar: object | None = None,
     fee_schedule: pd.DataFrame | None = None,
     redeem_suspensions: dict[str, object] | None = None,
     purchase_suspensions: dict[str, object] | None = None,
@@ -363,6 +364,7 @@ def run_t_trading(
         settlement_lag_basis: 滞后日期解析方式，支持 calendar_days 或 business_days。
         settlement_holidays: business_days fixture holidays，set/list/tuple 日期集合。
         settlement_roll_rule: 结算日滚动规则，本阶段仅支持 following。
+        fund_rule_calendar: QDII/fund fixture rule 输入，仅用于 research/backtest resolver。
         fee_schedule: 申购/赎回费率表。None时完全沿用旧标量手续费行为。
         redeem_suspensions: {code: {date_str, ...}} 或 {code: {date_str: True}}。
         purchase_suspensions: 暂停申购日，格式同 redeem_suspensions。
@@ -454,6 +456,8 @@ def run_t_trading(
         "settlement_calendar_enabled": settlement_lag_basis == "business_days",
         "settlement_holidays_enabled": settlement_holidays_count > 0,
         "settlement_holidays_count": settlement_holidays_count,
+        "fund_rule_calendar_enabled": fund_rule_calendar is not None,
+        "qdii_fixture_rule_enabled": fund_rule_calendar is not None,
         "fee_schedule_enabled": fee_schedule is not None,
         "redeem_constraints_enabled": bool(redeem_suspensions),
         "purchase_restrictions_enabled": purchase_restrictions_enabled,
@@ -587,6 +591,7 @@ def run_t_trading(
                 lag_basis=settlement_lag_basis,
                 settlement_holidays=settlement_holidays,
                 roll_rule=settlement_roll_rule,
+                fund_rule_calendar=fund_rule_calendar,
             )
             for sig in executable_signals
             if sig.action == "buy"
@@ -600,6 +605,7 @@ def run_t_trading(
                 lag_basis=settlement_lag_basis,
                 settlement_holidays=settlement_holidays,
                 roll_rule=settlement_roll_rule,
+                fund_rule_calendar=fund_rule_calendar,
             )
             for sig in executable_signals
             if sig.action == "sell"

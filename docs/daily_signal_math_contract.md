@@ -57,6 +57,9 @@ T-trading adapters must use names such as `t_score` or `t_heat_score`. Daily DCA
 - `business_days` is a research/backtest fixture capability only. It counts from the day after the execution date, skips Saturday/Sunday, and skips dates supplied in `settlement_holidays`.
 - `settlement_holidays` is a fixture list/set/tuple of date-like values for the business-day resolver. It is not a purchase suspension, redeem suspension, NAV calendar, QDII fund-company calendar, sales-channel calendar, or production settlement rule source.
 - `settlement_roll_rule` currently supports only `following` for diagnostics and future extension.
+- `fund_rule_calendar` is an optional fixture-level QDII/fund rule input for the resolver. Rule rows may match on `fund_code`, `side`, `trade_date`, `lag_days`, `lag_basis`, `settlement_holidays`, and `roll_rule`, and may return `confirm_date` / `confirmation_date` for subscribe or `settlement_date` for redeem. Missing rules fall back to the existing `calendar_days` / `business_days` logic.
+- `lag_days <= 0` always resolves to `trade_date`, even when `fund_rule_calendar` is present. Fixture rules must not override immediate-confirm / immediate-settlement semantics.
+- QDII fixture rules are research/backtest-only. They are not real fund-company calendars, combined China+overseas holiday calendars, sales-channel rules, quota rules, production trading approval, or NAV publication guarantees.
 - `total_value` includes available cash, confirmed position market value, and pending redemption receivable. Available cash does not include pending redemption receivable.
 - Portfolio position market value uses confirmed shares only; pending subscription shares must not contribute to position market value before confirmation.
 - Short-redemption holding days start from the subscribe confirmation date, not the trade date when confirmation is delayed.
@@ -72,6 +75,8 @@ T-trading adapters must use names such as `t_score` or `t_heat_score`. Daily DCA
 - The checker validates `tests/fixtures/portfolio_validation` only. It must check the legacy root fixture and each direct scenario subdirectory fixture.
 - `production_allowed` must be `false`.
 - `return_basis` and `nav_basis_used` are credibility markers. Current accepted marker is `unit_nav_unadjusted_research_only`; it must not be relabeled as `adjusted_nav` or production-grade return evidence.
+- QDII NAV publication lag and NAV basis remain bounded by fixture evidence. A unit-NAV-only fixture must stay marked `unit_nav_unadjusted_research_only`; the presence of a QDII/fund rule calendar does not make returns adjusted, accumulated, or production-grade.
+- Execution price / trade shares continue to use unit NAV. Return-metric NAV basis is a separate marker and must not change execution share math.
 - `cash` means available settled cash only.
 - `confirmed_position_value` means confirmed shares multiplied by the selected fixture NAV basis. Pending subscription shares must not enter this value or `n_positions` before `confirm_date`.
 - `pending_subscription_amount` records unconfirmed subscription principal after execution cash has been deducted. It does not enter `total_value`.
