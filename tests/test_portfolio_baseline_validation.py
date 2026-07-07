@@ -47,6 +47,18 @@ def _mutate_expected(path: Path, field: str, value: str) -> None:
         writer.writerows(rows)
 
 
+def _mutate_trade(path: Path, field: str, value: str) -> None:
+    trades_path = path / "trades.csv"
+    with trades_path.open("r", encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+        fieldnames = list(rows[0])
+    rows[0][field] = value
+    with trades_path.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def _load_manifest(path: Path) -> dict:
     return json.loads((path / "manifest.json").read_text(encoding="utf-8"))
 
@@ -103,6 +115,37 @@ def test_bad_expected_trade_count_or_daily_return_fails(tmp_path: Path, field: s
     _mutate_expected(fixture, field, "99")
 
     with pytest.raises(BaselineValidationError, match=field):
+        check_fixture(fixture)
+
+
+def test_expected_fee_attribution_sum_mismatch_fails_clearly(tmp_path: Path) -> None:
+    fixture = _copy_scenario(tmp_path, "immediate_confirm_baseline")
+    _mutate_expected(fixture, "fees", "1.00")
+    _mutate_expected(fixture, "subscribe_fee", "0.00")
+    _mutate_expected(fixture, "redeem_fee", "0.00")
+    _mutate_expected(fixture, "short_redemption_fee", "0.00")
+
+    with pytest.raises(BaselineValidationError) as excinfo:
+        check_fixture(fixture)
+
+    message = str(excinfo.value)
+    assert "immediate_confirm_baseline" in message
+    assert "2026-02-02" in message
+    for keyword in (
+        "fees",
+        "subscribe_fee",
+        "redeem_fee",
+        "short_redemption_fee",
+        "attribution_sum",
+    ):
+        assert keyword in message
+
+
+def test_new_scenario_positive_fee_requires_fee_type(tmp_path: Path) -> None:
+    fixture = _copy_scenario(tmp_path, "immediate_confirm_baseline")
+    _mutate_trade(fixture, "fee_type", "")
+
+    with pytest.raises(BaselineValidationError, match="fee_type"):
         check_fixture(fixture)
 
 

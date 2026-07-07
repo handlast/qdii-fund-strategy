@@ -418,3 +418,19 @@ Confirmed commits:
 - This is an expected-ledger portfolio accounting baseline, not a full T-trading engine replay, not real QDII settlement validation, not adjusted/accumulated NAV completeness, and not production return evidence.
 - This closure does not affect `buy_amount`, `daily_strategy`, shadow mode, production trading, `api/**`, `strategies/**`, `data/**`, `results/**`, or core trading engine paths.
 - The next priority still must not be factor mining, parameter optimization, shadow mode, or production wiring. Real QDII calendars, full fund-rule settlement, full adjusted/acc NAV coverage, and production-grade portfolio validation remain incomplete.
+
+## Portfolio Fee Attribution Invariant Quick Fix
+
+- Current workspace has an in-progress, uncommitted quick fix after `71a70d7 Add deterministic portfolio accounting baseline fixtures`.
+- The quick fix target is narrow: enforce the portfolio baseline invariant `fees == subscribe_fee + redeem_fee + short_redemption_fee` for new scenario fixtures.
+- Reported local implementation files are `scripts/check_portfolio_baseline.py` and `tests/test_portfolio_baseline_validation.py`; this memory update adds `docs/project_memory.md` to the pending target diff.
+- Reported implementation behavior: `_compare_expected` calls a fee-attribution check after parsing expected daily amounts and before field-by-field computed comparisons.
+- New scenario fixtures should fail if expected `fees` differs from the fee-attribution sum. The error message should include fixture/scenario, date, `fees`, `subscribe_fee`, `redeem_fee`, `short_redemption_fee`, and `attribution_sum`.
+- New scenario trades with `fee > 0` and empty `fee_type` should fail; the legacy root fixture remains backward compatible.
+- Reported tests added locally: `test_expected_fee_attribution_sum_mismatch_fails_clearly` and `test_new_scenario_positive_fee_requires_fee_type`.
+- Reported validation before this memory update: `python -m py_compile scripts\check_portfolio_baseline.py` passed; `python -m pytest tests\test_portfolio_baseline_validation.py` passed with 17 tests; `python scripts\check_portfolio_baseline.py --check` passed with 6 fixtures and 23 days; `git diff --check` passed with only existing line-ending warnings.
+- This quick fix has not been re-reviewed after the second implementation attempt, has not been staged, has not been committed, and has not been pushed.
+- The next window should start with review, not implementation. Review only these target files: `scripts/check_portfolio_baseline.py`, `tests/test_portfolio_baseline_validation.py`, and `docs/project_memory.md`.
+- If review passes, submit only those target files with explicit paths. Do not use `git add -A`; do not stage unrelated dirty/untracked files. Suggested commit message: `Enforce portfolio fee attribution invariant`.
+- The workspace still contains many unrelated dirty/untracked files under areas such as `core/**`, `scripts/**`, `tools/**`, `api/**`, `data/**`, and `results/**`; they must remain untouched unless explicitly assigned.
+- This quick fix is still research/backtest-only. It does not affect `buy_amount`, `daily_strategy`, shadow mode, production trading, core trading engine paths, factor mining, parameter optimization, `data/**`, or `results/**`.

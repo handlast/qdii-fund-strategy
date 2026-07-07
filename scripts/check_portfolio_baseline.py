@@ -49,6 +49,7 @@ NEW_EXPECTED_COLUMNS = {
     "n_trades",
     "nav_basis_used",
 }
+FEE_ATTRIBUTION_COLUMNS = {"fees", "subscribe_fee", "redeem_fee", "short_redemption_fee"}
 
 
 class BaselineValidationError(Exception):
@@ -242,6 +243,7 @@ def _load_trades(
     navs: dict[tuple[str, str], Decimal],
     *,
     manifest: dict[str, Any],
+    is_new: bool,
 ) -> dict[str, list[dict[str, Any]]]:
     if "execution_date" not in columns and "date" not in columns:
         raise BaselineValidationError("trades.csv missing date or execution_date column")
@@ -286,6 +288,11 @@ def _load_trades(
             raise BaselineValidationError(f"trades.csv:{i}.fee must be >= 0")
 
         fee_type = (row.get("fee_type") or "").strip().lower()
+        if is_new and fee > 0 and not fee_type:
+            fixture_name = str(manifest.get("name") or "scenario")
+            raise BaselineValidationError(
+                f"{fixture_name}: trades.csv:{i}.fee_type is required when fee > 0"
+            )
         if fee_type and fee_type not in {"subscribe", "redeem", "short_redemption"}:
             raise BaselineValidationError(f"trades.csv:{i}.fee_type is unsupported")
         confirm_date = _optional_iso_date(row.get("confirm_date"), f"trades.csv:{i}.confirm_date")
@@ -496,6 +503,32 @@ def _expected_int(expected: dict[str, str], row_number: int, field: str) -> int:
         raise BaselineValidationError(f"expected_daily_nav.csv:{row_number}.{field} must be an integer") from exc
 
 
+def _check_expected_fee_attribution(
+    *,
+    columns: list[str],
+    expected_values: dict[str, Decimal],
+    row_number: int,
+    nav_date: str,
+    fixture_name: str,
+    is_new: bool,
+) -> None:
+    if not is_new and not FEE_ATTRIBUTION_COLUMNS.issubset(columns):
+        return
+
+    fees = expected_values["fees"].quantize(MONEY)
+    subscribe_fee = expected_values["subscribe_fee"].quantize(MONEY)
+    redeem_fee = expected_values["redeem_fee"].quantize(MONEY)
+    short_redemption_fee = expected_values["short_redemption_fee"].quantize(MONEY)
+    attribution_sum = (subscribe_fee + redeem_fee + short_redemption_fee).quantize(MONEY)
+    if fees != attribution_sum:
+        raise BaselineValidationError(
+            f"{fixture_name}: expected_daily_nav.csv:{row_number} date {nav_date} "
+            "fee attribution mismatch: "
+            f"fees={fees} subscribe_fee={subscribe_fee} redeem_fee={redeem_fee} "
+            f"short_redemption_fee={short_redemption_fee} attribution_sum={attribution_sum}"
+        )
+
+
 def _compare_expected(
     columns: list[str],
     expected_rows: list[dict[str, str]],
@@ -503,6 +536,7 @@ def _compare_expected(
     *,
     manifest: dict[str, Any],
     is_new: bool,
+    fixture_name: str,
 ) -> None:
     if is_new:
         missing = sorted(NEW_EXPECTED_COLUMNS - set(columns))
@@ -533,8 +567,19 @@ def _compare_expected(
             raise BaselineValidationError(
                 f"expected_daily_nav.csv:{i}.date expected {expected.get('date', '')} computed {actual['date']}"
             )
+        expected_values: dict[str, Decimal] = {}
         for field, (legacy_field, default) in decimal_fields.items():
             value = _expected_decimal(expected, i, field, legacy_field=legacy_field, default=default)
+            expected_values[field] = value
+        _check_expected_fee_attribution(
+            columns=columns,
+            expected_values=expected_values,
+            row_number=i,
+            nav_date=actual["date"],
+            fixture_name=fixture_name,
+            is_new=is_new,
+        )
+        for field, value in expected_values.items():
             if value != actual[field]:
                 raise BaselineValidationError(
                     f"expected_daily_nav.csv:{i}.{field} expected {value} computed {actual[field]}"
@@ -570,13 +615,14 @@ def discover_fixture_dirs(fixture_dir: Path | str = DEFAULT_FIXTURE_DIR) -> list
 def check_fixture(fixture_dir: Path | str = DEFAULT_FIXTURE_DIR) -> list[dict[str, Any]]:
     fixture_path = Path(fixture_dir)
     manifest, is_new = _read_manifest(fixture_path)
+    fixture_name = str(manifest.get("name") or fixture_path.name)
     nav_basis = _nav_basis_used(manifest)
     nav_columns, nav_rows = _read_csv(_fixture_path(fixture_path, manifest, "nav"))
     trade_columns, trade_rows = _read_csv(_fixture_path(fixture_path, manifest, "trades"))
     expected_columns, expected_rows = _read_csv(_fixture_path(fixture_path, manifest, "expected_daily_nav"))
 
     dates, navs = _load_nav(nav_columns, nav_rows, nav_basis=nav_basis)
-    trades_by_date = _load_trades(trade_columns, trade_rows, navs, manifest=manifest)
+    trades_by_date = _load_trades(trade_columns, trade_rows, navs, manifest=manifest, is_new=is_new)
     computed = _simulate(
         dates,
         navs,
@@ -584,7 +630,14 @@ def check_fixture(fixture_dir: Path | str = DEFAULT_FIXTURE_DIR) -> list[dict[st
         initial_cash=_positive_decimal(manifest["initial_cash"], "initial_cash"),
         nav_basis=nav_basis,
     )
-    _compare_expected(expected_columns, expected_rows, computed, manifest=manifest, is_new=is_new)
+    _compare_expected(
+        expected_columns,
+        expected_rows,
+        computed,
+        manifest=manifest,
+        is_new=is_new,
+        fixture_name=fixture_name,
+    )
     return computed
 
 
