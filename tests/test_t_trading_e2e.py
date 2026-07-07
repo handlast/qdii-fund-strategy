@@ -388,6 +388,192 @@ def test_run_t_trading_uses_regular_redeem_fee_after_short_period(monkeypatch):
     assert abs(sell.amount - 29.85) < 1e-12
 
 
+def test_run_t_trading_business_day_lag_zero_still_immediate(monkeypatch):
+    """business_days 分支下 lag=0 仍保持即时确认/结算。"""
+    nav_df = make_nav_frame(
+        ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-04"],
+        [1.0, 1.0, 1.0, 1.0],
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-01", "2026-07-04"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=0.0,
+        subscribe_confirm_lag_days=0,
+        redeem_settlement_lag_days=0,
+        settlement_lag_basis="business_days",
+        t_scores={"TEST": {"2026-07-01": 20.0, "2026-07-03": 80.0}},
+    )
+
+    buy_day = next(day for day in results if day.date == "2026-07-02")
+    sell_day = next(day for day in results if day.date == "2026-07-04")
+    assert [trade.action for trade in buy_day.trades] == ["buy"]
+    assert abs(buy_day.positions["TEST"].shares - 100.0) < 1e-12
+    assert buy_day.positions["TEST"].lots[0].buy_date == "2026-07-02"
+    assert [trade.action for trade in sell_day.trades] == ["sell"]
+    assert abs(sell_day.cash - 930.0) < 1e-12
+    assert abs(sell_day.positions["TEST"].shares - 70.0) < 1e-12
+    assumptions = buy_day.diagnostics["assumptions"]
+    assert assumptions["settlement_lag_basis"] == "business_days"
+    assert assumptions["settlement_roll_rule"] == "following"
+    assert assumptions["settlement_calendar_enabled"] is True
+    assert assumptions["settlement_holidays_count"] == 0
+
+
+def test_run_t_trading_calendar_day_lag_basis_keeps_weekend_roll_forward(monkeypatch):
+    """calendar_days 保持旧语义：周五+2自然日为周日，下一 NAV 日才体现。"""
+    nav_df = make_nav_frame(
+        ["2026-07-02", "2026-07-03", "2026-07-06"],
+        [1.0, 1.0, 1.0],
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-02", "2026-07-06"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        subscribe_confirm_lag_days=2,
+        settlement_lag_basis="calendar_days",
+        t_scores={"TEST": {"2026-07-02": 20.0}},
+    )
+
+    buy_day = next(day for day in results if day.date == "2026-07-03")
+    confirm_visible_day = next(day for day in results if day.date == "2026-07-06")
+    assert [trade.action for trade in buy_day.trades] == ["buy"]
+    assert "TEST" not in buy_day.positions
+    assert abs(confirm_visible_day.positions["TEST"].shares - 100.0) < 1e-12
+    assert confirm_visible_day.positions["TEST"].lots[0].buy_date == "2026-07-05"
+    assert buy_day.diagnostics["assumptions"]["settlement_lag_basis"] == "calendar_days"
+
+
+def test_run_t_trading_business_day_subscribe_confirmation_skips_weekend(monkeypatch):
+    """business_days 申购确认从成交日后计数并跳过周末。"""
+    nav_df = make_nav_frame(
+        ["2026-07-02", "2026-07-03", "2026-07-06", "2026-07-07"],
+        [1.0, 1.0, 1.0, 1.0],
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-07-02", "2026-07-07"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        subscribe_confirm_lag_days=2,
+        settlement_lag_basis="business_days",
+        t_scores={"TEST": {"2026-07-02": 20.0}},
+    )
+
+    buy_day = next(day for day in results if day.date == "2026-07-03")
+    monday = next(day for day in results if day.date == "2026-07-06")
+    tuesday = next(day for day in results if day.date == "2026-07-07")
+    assert [trade.action for trade in buy_day.trades] == ["buy"]
+    assert "TEST" not in monday.positions
+    assert abs(tuesday.positions["TEST"].shares - 100.0) < 1e-12
+    assert tuesday.positions["TEST"].lots[0].buy_date == "2026-07-07"
+
+
+def test_run_t_trading_business_day_redeem_settlement_skips_weekend(monkeypatch):
+    """business_days 赎回结算跳过周末，待结算款计入 total_value 但不进 cash。"""
+    nav_df = make_nav_frame(
+        ["2026-06-29", "2026-06-30", "2026-07-01", "2026-07-02", "2026-07-03", "2026-07-06", "2026-07-07"],
+        [1.0] * 7,
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-06-29", "2026-07-07"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=0.0,
+        redeem_settlement_lag_days=2,
+        settlement_lag_basis="business_days",
+        t_scores={"TEST": {"2026-06-29": 20.0, "2026-07-02": 80.0}},
+    )
+
+    sell_day = next(day for day in results if day.date == "2026-07-03")
+    monday = next(day for day in results if day.date == "2026-07-06")
+    tuesday = next(day for day in results if day.date == "2026-07-07")
+    assert [trade.action for trade in sell_day.trades] == ["sell"]
+    assert abs(monday.cash - 900.0) < 1e-12
+    assert monday.portfolio_value == 1000.0
+    assert abs(tuesday.cash - 930.0) < 1e-12
+    assert tuesday.portfolio_value == 1000.0
+
+
+def test_run_t_trading_business_day_holiday_delays_subscribe_confirmation(monkeypatch):
+    """business_days 申购确认跳过传入 fixture holidays，且不受 NAV 行存在影响。"""
+    nav_df = make_nav_frame(
+        ["2026-06-30", "2026-07-01", "2026-07-02", "2026-07-03"],
+        [1.0, 1.0, 1.0, 1.0],
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-06-30", "2026-07-03"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        subscribe_confirm_lag_days=1,
+        settlement_lag_basis="business_days",
+        settlement_holidays={"2026-07-02"},
+        t_scores={"TEST": {"2026-06-30": 20.0}},
+    )
+
+    buy_day = next(day for day in results if day.date == "2026-07-01")
+    holiday_nav_day = next(day for day in results if day.date == "2026-07-02")
+    confirm_day = next(day for day in results if day.date == "2026-07-03")
+    assert [trade.action for trade in buy_day.trades] == ["buy"]
+    assert "TEST" not in holiday_nav_day.positions
+    assert abs(confirm_day.positions["TEST"].shares - 100.0) < 1e-12
+    assert confirm_day.positions["TEST"].lots[0].buy_date == "2026-07-03"
+    assumptions = buy_day.diagnostics["assumptions"]
+    assert assumptions["settlement_holidays_enabled"] is True
+    assert assumptions["settlement_holidays_count"] == 1
+
+
+def test_run_t_trading_business_day_short_redemption_period_starts_at_delayed_confirmation(monkeypatch):
+    """business_days 延迟确认后，短赎持有天数仍从 lot buy_date 开始。"""
+    nav_df = make_nav_frame(
+        ["2026-06-30", "2026-07-01", "2026-07-02", "2026-07-03", "2026-07-06"],
+        [1.0, 1.0, 1.0, 1.0, 1.0],
+    )
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results = trading_engine.run_t_trading(
+        ["TEST"],
+        ("2026-06-30", "2026-07-06"),
+        initial_cash=1000.0,
+        base_buy_amount=100.0,
+        cost_bps=0.0,
+        redeem_cost_bps=50.0,
+        subscribe_confirm_lag_days=1,
+        short_redemption_days=4,
+        short_redemption_cost_bps=150.0,
+        settlement_lag_basis="business_days",
+        settlement_holidays={"2026-07-02"},
+        t_scores={"TEST": {"2026-06-30": 20.0, "2026-07-03": 80.0}},
+    )
+
+    confirm_day = next(day for day in results if day.date == "2026-07-03")
+    trades = [trade for day in results for trade in day.trades]
+    sell = trades[1]
+    assert confirm_day.positions["TEST"].lots[0].buy_date == "2026-07-03"
+    assert sell.date == "2026-07-06"
+    assert abs(sell.shares - 30.0) < 1e-12
+    assert abs(sell.cost - 0.45) < 1e-12
+
+
 def test_run_t_trading_buy_shares_visible_only_after_subscribe_confirmation(monkeypatch):
     """申购成交份额只在确认日后进入可见持仓。"""
     nav_df = make_nav_frame(

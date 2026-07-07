@@ -393,3 +393,15 @@ Confirmed commits:
 - Validation for this closure: `py_compile` passed; `tests/test_t_trading_e2e.py` passed with 30 tests; `tests/test_research_dca_t_bridge.py tests/test_daily_strategy_math.py` passed with 24 tests; `scripts/run_tests.py --check-nav-manifest` passed; `scripts/check_portfolio_baseline.py --check` passed.
 - Remaining limitation: settlement lag is still `calendar_days`, not a real trading-day calendar, business-day calendar, holiday-roll convention, or QDII fund-company settlement-rule calendar.
 - Next priority should not be factor mining, parameter optimization, shadow mode, or production trading. If work continues, first design either real business-day/fund-rule settlement calendars or portfolio-level validation.
+
+## Settlement Lag Calendar Resolver MVP
+
+- Current local closure extends the Settlement Lag Foundation with a pluggable settlement-date resolver for T-trading research/backtests.
+- Scope stayed narrow: `tests/test_t_trading_e2e.py`, `core/trading/settlement_calendar.py`, `core/trading/engine.py`, `docs/daily_signal_math_contract.md`, and `docs/project_memory.md`.
+- `settlement_lag_basis` now supports `calendar_days` and `business_days`; omitting it keeps the default `calendar_days` behavior.
+- `calendar_days` preserves the prior natural-day lag semantics, including confirmation / settlement dates that can fall on non-NAV days and only appear in portfolio state on the next NAV loop date.
+- `business_days` is a fixture-only research/backtest resolver. It starts counting after the execution date, skips weekends, and skips dates passed through `settlement_holidays`.
+- This MVP does not implement real China/overseas trading calendars, QDII fund-company rules, fund announcements, channel-specific settlement, quota limits, shadow mode, production trading, factor mining, or parameter optimization.
+- Portfolio accounting semantics are unchanged: pending redemption receivable enters `total_value` but not available `cash`; confirmed shares only enter positions/lots after confirmation; lot `buy_date` remains the confirmation date; short-redemption holding period still starts from lot `buy_date`.
+- Diagnostics now record the lag basis, roll rule, business-day calendar enabled flag, and settlement holiday fixture count/status.
+- Next priority remains either portfolio-level validation or real fund-rule / business-day calendar design. Do not route this work into factor mining, parameter optimization, shadow mode, or production wiring.

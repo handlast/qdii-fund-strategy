@@ -22,6 +22,7 @@ sys.path.insert(0, str(_ROOT))
 from core.metrics import load_nav_dataframe, calc_sharpe, calc_max_drawdown, NAV_DIR
 from core.factor_utils import compute_nav_factors
 from core.trading.executor import TradingConfig, run_daily_signals, execute_daily
+from core.trading.settlement_calendar import resolve_settlement_date
 from core.trading.signal import DailySignal, generate_t_signal
 from core.trading.position import Portfolio, Position, Trade
 
@@ -161,8 +162,12 @@ def _positive_constraint(value: float | None) -> bool:
     return value is not None and value > 0
 
 
-def _lagged_date(date_str: str, lag_days: int) -> str:
-    return (pd.Timestamp(date_str) + pd.Timedelta(days=max(0, lag_days))).strftime("%Y-%m-%d")
+def _settlement_holiday_count(settlement_holidays: object | None) -> int:
+    if settlement_holidays is None:
+        return 0
+    if isinstance(settlement_holidays, (set, list, tuple)):
+        return len({str(value)[:10] for value in settlement_holidays})
+    return 0
 
 
 # ── 引擎 ─────────────────────────────────────────────────────────────────────
@@ -324,6 +329,9 @@ def run_t_trading(
     short_redemption_cost_bps: float | None = None,
     subscribe_confirm_lag_days: int = 0,
     redeem_settlement_lag_days: int = 0,
+    settlement_lag_basis: str = "calendar_days",
+    settlement_holidays: object | None = None,
+    settlement_roll_rule: str = "following",
     fee_schedule: pd.DataFrame | None = None,
     redeem_suspensions: dict[str, object] | None = None,
     purchase_suspensions: dict[str, object] | None = None,
@@ -350,8 +358,11 @@ def run_t_trading(
         redeem_cost_bps: 卖出/赎回成本基点。
         short_redemption_days: 短赎惩罚持有天数阈值，0表示禁用。
         short_redemption_cost_bps: 短赎费率基点，None表示禁用。
-        subscribe_confirm_lag_days: 申购成交后份额确认滞后天数，按自然日计算。
-        redeem_settlement_lag_days: 赎回成交后现金结算滞后天数，按自然日计算。
+        subscribe_confirm_lag_days: 申购成交后份额确认滞后天数。
+        redeem_settlement_lag_days: 赎回成交后现金结算滞后天数。
+        settlement_lag_basis: 滞后日期解析方式，支持 calendar_days 或 business_days。
+        settlement_holidays: business_days fixture holidays，set/list/tuple 日期集合。
+        settlement_roll_rule: 结算日滚动规则，本阶段仅支持 following。
         fee_schedule: 申购/赎回费率表。None时完全沿用旧标量手续费行为。
         redeem_suspensions: {code: {date_str, ...}} 或 {code: {date_str: True}}。
         purchase_suspensions: 暂停申购日，格式同 redeem_suspensions。
@@ -426,6 +437,7 @@ def run_t_trading(
     min_redeem_amount_enabled = _positive_constraint(min_redeem_amount)
     min_redeem_shares_enabled = _positive_constraint(min_redeem_shares)
     min_redeem_constraints_enabled = min_redeem_amount_enabled or min_redeem_shares_enabled
+    settlement_holidays_count = _settlement_holiday_count(settlement_holidays)
     assumptions: dict[str, Any] = {
         "next_nav_execution": True,
         "cost_bps": cost_bps,
@@ -437,7 +449,11 @@ def run_t_trading(
         "short_redemption_cost_bps": short_redemption_cost_bps,
         "subscribe_confirm_lag_days": subscribe_confirm_lag_days,
         "redeem_settlement_lag_days": redeem_settlement_lag_days,
-        "settlement_lag_basis": "calendar_days",
+        "settlement_lag_basis": settlement_lag_basis,
+        "settlement_roll_rule": settlement_roll_rule,
+        "settlement_calendar_enabled": settlement_lag_basis == "business_days",
+        "settlement_holidays_enabled": settlement_holidays_count > 0,
+        "settlement_holidays_count": settlement_holidays_count,
         "fee_schedule_enabled": fee_schedule is not None,
         "redeem_constraints_enabled": bool(redeem_suspensions),
         "purchase_restrictions_enabled": purchase_restrictions_enabled,
@@ -563,12 +579,28 @@ def run_t_trading(
             executed_codes.append(code)
         executed_meta = {code: pending_signal_meta.get(code, {}) for code in executed_codes}
         subscribe_confirm_dates = {
-            sig.code: _lagged_date(date_str, subscribe_confirm_lag_days)
+            sig.code: resolve_settlement_date(
+                fund_code=sig.code,
+                side="subscribe",
+                trade_date=date_str,
+                lag_days=subscribe_confirm_lag_days,
+                lag_basis=settlement_lag_basis,
+                settlement_holidays=settlement_holidays,
+                roll_rule=settlement_roll_rule,
+            )
             for sig in executable_signals
             if sig.action == "buy"
         }
         redeem_settlement_dates = {
-            sig.code: _lagged_date(date_str, redeem_settlement_lag_days)
+            sig.code: resolve_settlement_date(
+                fund_code=sig.code,
+                side="redeem",
+                trade_date=date_str,
+                lag_days=redeem_settlement_lag_days,
+                lag_basis=settlement_lag_basis,
+                settlement_holidays=settlement_holidays,
+                roll_rule=settlement_roll_rule,
+            )
             for sig in executable_signals
             if sig.action == "sell"
         }
