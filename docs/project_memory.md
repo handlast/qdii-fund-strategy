@@ -1080,3 +1080,35 @@ explicit_non_promotion_statement:
 - Eligibility checker blockers include: `gate_status_blocked`, `missing_adjusted_nav_source`, `no_approved_adjusted_nav_source_contract`, `qdii_universe_missing_nav`, `unit_only_degraded_nav`, `unit_only_in_universe_blocker`.
 - Four permission flags remain false: `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, `production_allowed=false`.
 - Boundary: this evidence supports framework credibility / rejection capability only. It does not prove real backtest result credibility. It does not approve adjusted NAV source. It does not unlock gate. It does not permit optimization, shadow, or production.
+
+## Framework Credibility Packet Human Signoff
+
+- 2026-07-08 human factual checklist review passed for `docs/framework_credibility_packet.md`.
+- Signoff scope is framework-only:
+  - framework boundary
+  - rejection capability
+  - permission controls
+  - research-only DCA-to-T timing/plumbing evidence
+  - blocked checker output interpretation
+- All factual checklist items were pass.
+- This is not real backtest result credibility signoff.
+- This is not adjusted NAV source approval.
+- This is not gate unlock.
+- This does not permit factor mining, optimization, shadow, or production.
+- Current state remains:
+  - `BACKTEST_ELIGIBILITY_BLOCKED`
+  - `BACKTEST_CREDIBILITY_BLOCKED`
+  - `adjusted_nav_complete_count=0`
+  - `adjusted_nav_complete_codes=[]`
+  - `factor_mining_allowed=false`
+  - `optimization_allowed=false`
+  - `shadow_allowed=false`
+  - `production_allowed=false`
+- Remaining blockers include:
+  - no approved adjusted NAV source
+  - `missing_adjusted_nav_source`
+  - `no_approved_adjusted_nav_source_contract`
+  - `qdii_universe_missing_nav`
+  - `unit_only_degraded_nav`
+  - `acc_nav_research_basis_only`
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated untracked work and was not included.
