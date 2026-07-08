@@ -1065,3 +1065,18 @@ explicit_non_promotion_statement:
 - Recommended next deliverable is a framework credibility packet, not a gate unlock attempt. It should summarize checker boundaries, blocked-gate behavior, toy timing/plumbing tests, source-contract rejection rules, and the distinction between framework evidence and return evidence.
 - This direction is intended to produce an auditable engineering checkpoint while waiting for a future adjusted NAV evidence packet. It must not approve any adjusted NAV source, claim real return credibility, run real backtests, or enable factor mining, optimization, shadow, or production.
 - Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+## Framework Credibility Narrow Dynamic Evidence
+
+- 2026-07-08 narrow DCA-to-T toy test was run: `python -m pytest tests/test_research_dca_t_bridge.py -p no:cacheprovider`; result: `19 passed in 5.16s`.
+- Interpretation: this is only research-only timing/plumbing evidence, not return credibility.
+- 2026-07-08 read-only credibility checker was run: `python scripts/check_backtest_credibility.py --format json`; exit code: `0`.
+- Key credibility checker output: `status=BACKTEST_CREDIBILITY_BLOCKED`, `adjusted_nav_complete_count=0`, `acc_nav_complete_count=3`.
+- Credibility checker blockers include: `missing_adjusted_nav_source`, `unit_only_degraded_nav`, `qdii_universe_missing_nav`.
+- Credibility checker detailed blockers include: `acc_nav_research_basis_only`, `no_approved_adjusted_nav_source`.
+- 2026-07-08 read-only eligibility checker was run: `python scripts/check_backtest_eligibility.py --json`; exit code: `1`.
+- Interpretation: the eligibility checker exit code was an expected blocked exit, not a framework failure.
+- Key eligibility checker output: `status=BACKTEST_ELIGIBILITY_BLOCKED`, `eligible_for_research_backtest=false`, `eligible_for_production_backtest=false`, `gate_status=BACKTEST_CREDIBILITY_BLOCKED`, `adjusted_nav_complete_count=0`.
+- Eligibility checker blockers include: `gate_status_blocked`, `missing_adjusted_nav_source`, `no_approved_adjusted_nav_source_contract`, `qdii_universe_missing_nav`, `unit_only_degraded_nav`, `unit_only_in_universe_blocker`.
+- Four permission flags remain false: `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, `production_allowed=false`.
+- Boundary: this evidence supports framework credibility / rejection capability only. It does not prove real backtest result credibility. It does not approve adjusted NAV source. It does not unlock gate. It does not permit optimization, shadow, or production.
