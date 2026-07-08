@@ -908,3 +908,13 @@ explicit_non_promotion_statement:
 - This review did not edit `.gitignore`, write files, clean, delete, move, stage, commit, reset, checkout, or run checker, pytest, real backtest, fetch, backfill, pipeline, market, LLM, news, factor mining, optimization, shadow, or production flows.
 - Next possible token-saving action is a narrow `.gitignore` patch containing only `.pytest*.log`, `_temp_*.txt`, and optionally the two `api/test_*` generated artifacts. Defer `data/**`, `data/factor/**`, `results/**`, `reports/**`, and `logs/**` unless the user explicitly accepts the versioning tradeoff.
 - Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+## Minimal Gitignore Noise Patch
+
+- `f5d5ceb7a06da77b89521c302a1c3c318c9dc60d Ignore local runtime test artifacts` is complete. It changes only `.gitignore`.
+- The patch added low-risk local noise rules: `.pytest*.log`, `_temp_*.txt`, `api/test_e2e.html`, and `api/test_result.png`.
+- The patch deliberately did not add `data/**`, `data/factor/**`, `results/**`, `reports/**`, or `logs/**` ignore rules. Those paths remain explicit future policy decisions because they may contain research inputs, reproducibility data, generated artifacts, reports, or work records that should not be hidden casually.
+- Reported verification: `git diff --check -- .gitignore` passed with only the known LF/CRLF line-ending notice and no whitespace error; `git diff-tree` / commit scope showed only `.gitignore`; post-commit path-limited status for `.gitignore` and `docs/project_memory.md` was clean.
+- This `.gitignore` change did not clean, delete, move, stage unrelated paths, reset, checkout, or run checker, pytest, real backtest, fetch, backfill, pipeline, market, LLM, news, factor mining, optimization, shadow, or production flows.
+- This memory entry is docs-only. It does not write `data/**`, `results/**`, allowlists, manifests, or pilot NAV CSV files, and it does not change gate status or any permission flag.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
