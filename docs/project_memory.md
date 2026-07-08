@@ -951,3 +951,108 @@ explicit_non_promotion_statement:
 - This inventory was read-only. It did not write files, clean, delete, move, stage, commit, reset, checkout, modify `.gitignore`, or run checker, pytest, real backtest, fetch, backfill, pipeline, market, LLM, news, factor mining, optimization, shadow, or production flows.
 - This memory entry is docs-only. It does not write `data/**`, `results/**`, allowlists, manifests, or pilot NAV CSV files, and it does not change gate status or any permission flag.
 - Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+## Backtest Checker Factual Checklist Static Review Result
+
+- A separate execution window completed a static factual checklist review against `docs\backtest_checker_human_review_packet.md`, `docs\project_memory.md`, and the related checker/test trust-base files. This was a factual checklist result only, not completed human review, not signoff, and not a gate unlock.
+- Reported result for every Factual Checklist Mode item was `pass`: `target_files_reviewed`, `no_data_results_allowlist_manifest_pilot_nav_mutation`, `no_fetch_backfill_network_llm`, `no_strategy_execution`, `no_checker_pytest_without_authorization`, `all_permission_flags_false`, `acc_nav_not_described_as_adjusted_nav`, `unit_nav_not_production_return_basis`, `packet_no_completed_review_claim`, and `gate_remains_blocked`.
+- `review_status` remains `pending`. The packet still requires a filled review record before any future completed-review claim; any `unknown`, blank, or `fail` item would keep the review incomplete.
+- The gate remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+- The execution window reported no checker, pytest, real backtest, fetch, backfill, pipeline, market, LLM, news, factor mining, optimization, shadow, or production flows.
+- The execution window reported no writes to `data/**`, `results/**`, allowlists, manifests, pilot NAV CSV files, or `.gitignore`.
+- The execution window reported `git diff --check -- docs\backtest_checker_human_review_packet.md docs\project_memory.md` passed with only Git LF/CRLF notices and no whitespace errors, and `rg` checks hit the required boundary strings.
+- The execution window reported the two docs target files were path-limited clean at review time, while unrelated pre-existing workspace noise remained around `tests\test_backtest_credibility.py`, `tests\test_check_backtest_eligibility.py`, `scripts\check_backtest_result_artifact.py`, and `tests\test_backtest_result_artifact.py`; those files were not modified by that review.
+- This memory update records the factual checklist result only. It does not promote any backtest result, prove return credibility, approve adjusted NAV source identity, approve calendars/rules/fees/constraints, unlock strategy intake, or authorize data/result artifact writes.
+
+## Adjusted NAV Source Evidence Gap Read-Only Review
+
+- A separate execution window completed a read-only static review of the adjusted NAV source contract and gate-unlock evidence gaps across the requested docs, checker scripts, and tests.
+- Current reviewed evidence says there is no approved adjusted NAV source: the source contract records no trusted adjusted NAV source, project memory records `adjusted_nav_complete_count=0` and `adjusted_nav_complete_codes=[]`, and the checkers keep `missing_adjusted_nav_source` active.
+- `acc_nav` remains research-only and cannot impersonate `adjusted_nav`; unit NAV and legacy `nav` remain degraded and cannot be used as production return evidence.
+- Minimal future unlock evidence requires a real adjusted NAV source identity bundle, field semantics proof, QDII timing semantics, frozen-universe complete positive coverage, data-quality checks, row-level basis markers, checksums, config, command, commit, checker/test evidence, and explicit future gate re-evaluation.
+- The review also confirmed that a complete artifact manifest shape alone is contract-only evidence and cannot prove real backtest credibility or unlock any gate.
+- The execution window reported no file modification, creation, deletion, staging, or commit; no checker, pytest, backtest, fetch, backfill, pipeline, market/news/LLM, factor mining, optimization, shadow, or production flow; and no writes to `data/**`, `results/**`, allowlists, manifests, pilot NAV CSV files, or `.gitignore`.
+- This memory update records the evidence-gap review only. It does not approve an adjusted NAV source, complete human review, promote any result, unlock strategy intake, or authorize data/result artifact writes.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+## Adjusted NAV Candidate Inventory Read-Only Review
+
+- A separate execution window completed a read-only local audit for adjusted NAV source candidates. It found no source-bundle-quality adjusted NAV source that can enter `docs\adjusted_nav_source_contract.md` as an approved source.
+- Local evidence contains only scaffolding or unverified ingredients: `core\metrics.py` adjusted NAV field selection, NAV basis tests, manifest timing schema fields, the AkShare unit/acc NAV adapter, AkShare dividend/split catalog entries, QDII interface probe code, and three pilot NAV files.
+- The AkShare adapter currently provides unit NAV plus optional accumulated NAV. It does not provide an approved adjusted NAV series, and `acc_nav` remains research-only.
+- The three pilot files `data\historical\nav\012922.csv`, `data\historical\nav\017641.csv`, and `data\historical\nav\021842.csv`, plus related allowlist/manifest records, remain `acc_nav_research_only` with `has_adjusted_nav=false` and `production_allowed=false`.
+- Missing proof for every candidate still includes provider/source identity, endpoint or file contract, license or terms, source version or publication date, adjusted-field semantics, dividend/split/FX treatment, QDII publication and visible-date timing, frozen-universe coverage, checksum sample proof, and read-only contract validation.
+- Rejected evidence includes `acc_nav`, unit NAV, legacy `nav`, temporary test fixtures, ETF/stock qfq/hfq prices, QDII premium or estimated NAV fields, allowlists, manifests, docs memory, and source contracts that only record status.
+- The execution window reported this audit was read-only and used only `rg`, `Get-Content`, `Get-ChildItem`, and path-limited `git status`; it did not run checker, pytest, backtest, fetch, backfill, pipeline, market/news/LLM, factor mining, optimization, shadow, or production flows, and did not write `data/**`, `results/**`, allowlists, manifests, pilot NAV CSV files, or `.gitignore`.
+- This memory update records the candidate inventory only. It does not approve any adjusted NAV source, transform `acc_nav` into `adjusted_nav`, promote any result, unlock strategy intake, or authorize data/result artifact writes.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+## External Adjusted NAV Source Route Research
+
+- A separate execution window completed an external adjusted NAV source route study. No candidate source was approved, no data was connected or downloaded, and no repo file was written by that review.
+- Candidate routes remain evidence-collection only: vendor-direct adjusted or total-return NAV, audited reconstruction from unit NAV plus dividend/split/reinvestment rules, or explicitly limited `acc_nav` research-only use.
+- The most practical route is a licensed vendor feed that directly provides an adjusted or total-return fund NAV series, but it still requires field dictionary proof, license/terms review, sample checksums, frozen-universe coverage, currency/FX semantics, and QDII `valuation_date` / `publication_datetime` / `visible_date` semantics.
+- The self-built route is highest risk. It can only become reviewable if unit NAV, dividend/distribution events, split/share-class events, reinvestment convention, FX basis, QDII publication lag, holiday/stale NAV rules, formulas, and source checksums are complete and auditable.
+- The `acc_nav` route remains valid only for labelled research-only work. It cannot substitute for `adjusted_nav`, cannot make a real backtest credible, and cannot unlock any backtest gate.
+- Minimal future evidence packet before any `adjusted_nav_source_contract` review should include `source_contract.md`, `coverage_manifest.csv`, `sample_adjusted_nav.csv`, an `event_proof_packet/` with checksums and source references, a `validation_report.md`, and a future read-only/no-network validation command design.
+- Recommended next action is outside the repo: request one offline vendor evidence packet for a small frozen-fund sample, including field dictionary, license terms, sample rows, checksums, coverage, currency basis, and QDII visible-date semantics. Do not connect an API or write local data before that evidence is reviewed.
+- This memory update records source-route research only. It does not approve a source, complete human review, promote any result, unlock strategy intake, or authorize data/result artifact writes.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+## Adjusted NAV Gate Internal Decision
+
+- Current engineering decision: without an approved adjusted NAV source, do not continue attempting to unlock the backtest credibility gate.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `adjusted_nav_complete_count=0`, `adjusted_nav_complete_codes=[]`, `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+- `acc_nav` remains `acc_nav_research_only`. It cannot impersonate `adjusted_nav`, cannot clear `missing_adjusted_nav_source`, and cannot support production-grade return evidence.
+- Stop condition: no further gate unlock attempt until a future evidence packet provides approved adjusted NAV source identity, field semantics, QDII timing semantics, frozen-universe complete positive coverage, checksums, reproducible read-only validation, and explicit future gate re-evaluation.
+- Allowed next work is limited to either pausing gate unlock while waiting for external adjusted NAV evidence, or continuing research-only `acc_nav` / strategy intake while keeping the gate blocked.
+- Forbidden work remains: source approval, gate unlock, checker/pytest/backtest/fetch/backfill/pipeline/market/news/LLM/factor mining/optimization/shadow/production flows, and writes to `data/**`, `results/**`, allowlists, manifests, pilot NAV CSV files, or `.gitignore`.
+
+## Research-Only Strategy Intake Boundary Under Blocked Adjusted NAV Gate
+
+- A separate execution window completed a read-only boundary review for strategy intake while the adjusted NAV gate remains blocked.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `adjusted_nav_complete_count=0`, `adjusted_nav_complete_codes=[]`, `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+- While the adjusted NAV gate is blocked, allowed strategy work is limited to read-only research intake: source and license review, asset universe, frequency, data assumptions, signal timing, execution price, fees, slippage, cash handling, look-ahead risks, parameter risks, and whether the idea can be reduced to a toy or baseline fixture.
+- `acc_nav` remains `acc_nav_research_only`; unit NAV and legacy `nav` remain degraded research or execution-price evidence. None may be treated as `adjusted_nav`.
+- Forbidden work remains adjusted NAV source approval, gate unlock, real backtest, checker/pytest runs, fetch/backfill/pipeline, market/news/LLM, factor mining, optimization, shadow, production, result promotion, and writes to `data/**`, `results/**`, allowlists, manifests, pilot NAV CSV files, or `.gitignore`.
+- Recommended next action is one narrow read-only open-source strategy intake memo for a single candidate strategy, ending with an explicit statement that it is not approved for backtest, optimization, shadow, or production.
+
+## Single Strategy Intake: Research-Only DCA To T Bridge
+
+- A separate execution window completed read-only intake for one existing local strategy idea: `Research-Only DCA To T Bridge`.
+- Source basis was `docs\project_memory.md` and `scripts\research_dca_t_bridge.py` header / score transform notes.
+- Strategy idea: transform already-lagged DCA `execution_score` into `research_t_score = 100 - dca_execution_score`, where low T score means buy/add and high T score means sell/reduce.
+- Decision label: research-only; not approved for backtest, optimization, shadow, or production.
+- Required data remains unapproved for production: no approved `adjusted_nav` source; `acc_nav` remains research-only and must not impersonate `adjusted_nav`; unit/legacy NAV remains degraded.
+- Key risks include upstream score look-ahead, QDII NAV/factor publication lag, survivorship, FX basis mismatch, dividend/split treatment because adjusted NAV is unavailable, and parameter risk from thresholds, cash, and buy amount choices.
+- The idea appears reducible to a future tiny fixture with dated lagged `execution_score`, a minimal NAV date/price table, and explicit next-NAV execution expectations, but no fixture was implemented in this intake.
+- The execution window reported this intake was read-only and did not run checker, pytest, backtest, fetch, backfill, pipeline, market/news/LLM, factor mining, optimization, shadow, or production flows, and did not write `data/**`, `results/**`, manifests, allowlists, pilot NAV CSV files, or `.gitignore`.
+- Gate state and permission flags remain unchanged: `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+## Tiny Toy Fixture Spec: Research-Only DCA To T Bridge
+
+- A separate execution window completed a read-only fixture specification for `Research-Only DCA To T Bridge`; no fixture, test, data, or result file was implemented.
+- Future toy fixture purpose is limited to signal timing and next-available-NAV execution expectations: `execution_score` must be already lagged, `research_t_score = 100 - execution_score`, T signal dates remain `signal_date`, actions execute on the next available NAV date rather than same-day NAV, and non-triggering scores produce no action.
+- Non-goals are explicit: no return credibility, alpha, drawdown, Sharpe, threshold quality, real fund tradability, real QDII timing, adjusted NAV coverage, fee/slippage realism, production readiness, or gate unlock.
+- Minimal future inputs should be tiny score rows, toy NAV calendar rows, and expected action rows with explicit `fund_code`, `signal_date`, `execution_date`, NAV basis marker, `lag_status`, trigger expectation, and reason.
+- Required timing cases include normal next NAV, missing NAV roll-forward, threshold no-trigger, unknown/unproven upstream lag rejected or marked unknown, and no-later-NAV unexecuted signal with no same-day fallback.
+- Any future implementation must stay in test-only fixture paths such as `tests\test_research_dca_t_bridge.py` or a small `tests\fixtures\research_dca_t_bridge_toy\` fixture, and must not write `data/**`, `results/**`, manifests, allowlists, pilot NAV CSV files, or `.gitignore`.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `adjusted_nav` is still unapproved, `acc_nav` remains research-only, and `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, `production_allowed=false`.
+
+## Research-Only DCA To T Bridge Test-Only Entry Static Review
+
+- A separate execution window completed a read-only static review of test-only entry points for `Research-Only DCA To T Bridge`.
+- `scripts\research_dca_t_bridge.py` already exposes direct testable entry points: `dca_execution_score_to_research_t_score()`, `build_research_t_scores_from_scored()`, diagnostics with injectable `nav_df`, and `run_research_bridge()` for transformed `t_scores` wiring.
+- For normal numeric in-range inputs, the bridge implements `research_t_score = 100 - execution_score`; tests should account for the existing coercion and clipping behavior on invalid or out-of-range values.
+- The bridge does not expose its own pure `signal_date -> next available NAV date` mapper. Next-NAV execution behavior is delegated to `run_t_trading(...)`, so future coverage can use toy in-memory tests or monkeypatching unless a pure helper extraction is explicitly authorized.
+- Minimal future toy fixture implementation can be tests-only, limited to `tests\test_research_dca_t_bridge.py` and optionally `tests\fixtures\research_dca_t_bridge_toy\`; no script refactor is needed for the first pass.
+- This review was read-only and did not run tests, checkers, backtests, fetch, backfill, pipeline, market/news/LLM, factor mining, optimization, shadow, or production flows; did not write `data/**`, `results/**`, manifests, allowlists, pilot NAV CSV files, or `.gitignore`; and did not approve adjusted NAV, unlock gates, or create return evidence.
+
+## Research-Only DCA To T Bridge Toy Test
+
+- A separate execution window added a tests-only toy case in `tests\test_research_dca_t_bridge.py` confirming neutral `execution_score=50` transforms to `research_t_score=50` and produces no T action under tiny inline NAV data.
+- Existing bridge tests already covered `80 -> 20`, `20 -> 80`, original score dates as `signal_date` keys, and next-NAV execution, so no duplicate fixture was added.
+- Reported narrow verification command was `$env:PYTHONDONTWRITEBYTECODE='1'; python -m pytest tests/test_research_dca_t_bridge.py -p no:cacheprovider`, with result `19 passed in 12.11s`.
+- Evidence remains research-only timing/plumbing coverage only. It is not return credibility, adjusted NAV approval, production/shadow approval, or gate unlock evidence.
+- The execution window reported it modified only `tests\test_research_dca_t_bridge.py`; did not modify strategy scripts, docs, `data/**`, `results/**`, manifests, allowlists, pilot NAV CSV files, `.gitignore`, production/shadow/gate code; and did not run real backtest, fetch, backfill, pipeline, market/news/LLM, factor mining, optimization, shadow, or production flows.
+- Gate state and permission flags remain unchanged: `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.

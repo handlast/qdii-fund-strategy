@@ -116,6 +116,38 @@ def test_research_bridge_transformed_signal_executes_on_next_nav_day(monkeypatch
     assert abs(trades[0].shares - 100.0) < 1e-12
 
 
+def test_research_bridge_neutral_toy_score_produces_no_action(monkeypatch) -> None:
+    """Research-only timing/plumbing evidence only; not return credibility."""
+    scored = pd.DataFrame(
+        {
+            "date": ["2026-07-01"],
+            "execution_score": [50.0],
+        }
+    )
+    nav_df = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2026-07-01", "2026-07-02"]),
+            "nav": [1.0, 1.1],
+        }
+    )
+
+    monkeypatch.setattr(trading_engine, "load_fund_nav", lambda code: nav_df)
+
+    results, research_t_scores = bridge.run_research_bridge(
+        scored,
+        "TEST",
+        ("2026-07-01", "2026-07-02"),
+        initial_cash=1000.0,
+        base_buy_amount=110.0,
+        cost_bps=0.0,
+        diagnostics=False,
+    )
+
+    trades = [trade for day in results for trade in day.trades]
+    assert research_t_scores == {"TEST": {"2026-07-01": 50.0}}
+    assert trades == []
+
+
 def test_diagnostics_counts_known_buy_sell_triggers() -> None:
     scored = pd.DataFrame(
         {
