@@ -122,6 +122,19 @@ Confirmed commits:
 - Today's NAV credibility work makes the blockers and governance route clearer; it does not make current backtest return results production-trustworthy.
 - The credible part is the read-only gate / policy boundary: it keeps factor mining, optimization, shadow mode, and production disabled while NAV basis blockers remain open.
 
+### Adjusted NAV Source Proof Contract Next Step
+
+- This docs-only closure expands `docs\adjusted_nav_source_contract.md` from a short decision note into the read-only source-proof contract for any future adjusted NAV candidate.
+- The contract now requires a source identity bundle: provider, endpoint/file, license or terms, retrieval method, source version/publication date, sample scope, and field schema.
+- Field semantics must prove what `adjusted_nav` means before any candidate can enter the evidence chain: dividend/distribution reinvestment, split/share-class treatment, FX/currency basis, fees or costs, adjustment convention, and base/indexing rules must be explicit.
+- `unit_nav`, legacy `nav`, and `acc_nav` remain separate identities. They cannot be renamed, inferred, or policy-approved into `adjusted_nav`; docs, allowlist rows, manifest flags, screenshots, partial samples, or unknown-schema CSVs cannot create adjusted NAV truth.
+- QDII timing semantics must be explicit before any future use: `valuation_date`, publication timestamp/date, `visible_date`, `trade_date`, execution availability, NAV publication lag, China/overseas holiday behavior, and stale NAV handling.
+- Coverage and data-quality entry requirements are frozen-universe coverage, complete positive values, duplicate-date rejection or deterministic correction, monotonic dates, explicit missing-data policy, and row-level basis markers with `production_allowed=false`.
+- Reproducibility requirements are a candidate-source contract file, sample checksum, manifest/checksum record, config, read-only command, commit, and checker/test version.
+- Rejection rules are explicit: documentation alone, allowlist policy, `acc_nav`, accumulated/cumulative NAV, unit NAV, partial samples, unknown field semantics, unknown FX/dividend/split/publication-lag treatment, or any path requiring fetch/backfill/`data/**`/`results/**` writes cannot clear `missing_adjusted_nav_source`.
+- The current gate remains `BACKTEST_CREDIBILITY_BLOCKED`; current eligibility remains `BACKTEST_ELIGIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+- No checker/test change is required in this round because there is no candidate-source input surface yet and existing eligibility fixtures already reject `acc_nav` impersonation, unit-only production claims, unknown NAV basis, write/fetch/backtest flags, and forbidden permission flags. The next minimal checker/test gap is future-only: a read-only candidate-source evaluation fixture that consumes tiny local fixtures and verifies this contract before any real source, manifest, or gate re-evaluation is considered.
+
 ### In-Universe Unit-Only NAV Remediation Queue Audit
 
 - This docs-only audit record is complete and synced in `b23de72 Document unit-only NAV queue and opacity rejection`. It does not change code, tests, data/results, allowlist policy, backfill behavior, factor mining, optimization, shadow mode, production, `daily_strategy`, DCA sizing, `core/trading/**`, or `api/**`.
@@ -229,12 +242,126 @@ Confirmed commits:
 ### Backtest Eligibility Checker MVP
 
 - `3da22ac Add backtest eligibility checker` is complete and pushed. It adds `scripts\check_backtest_eligibility.py` and `tests\test_check_backtest_eligibility.py`.
+- `906af5b Document backtest eligibility checker` is the local docs-only memory closure for this MVP. It changes only `docs\project_memory.md`; it does not change checker logic, tests, data/results, allowlist policy, manifest, factor mining, optimization, shadow mode, or production wiring.
 - The checker only answers whether the current inputs are eligible to enter the backtest layer. It does not run strategy backtests, generate returns, approve allowlist rows or NAV backfill, or unlock the credibility gate.
 - Current real expected run result is exit `1` with status `BACKTEST_ELIGIBILITY_BLOCKED`; the overall gate remains `BACKTEST_CREDIBILITY_BLOCKED`.
 - Current snapshot remains `adjusted_nav_complete_count=0`, `acc_nav_complete_count=3`, `unit_only_in_universe=127`, `unit_only_out_universe=1850`, and missing universe NAV codes are `026207`, `026247`, `026292`, `026439`, `026647`, and `026704`.
 - `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
 - Unit-only NAV and `acc_nav` must not be treated as production-grade return evidence or as `adjusted_nav`.
 - Allowed work is limited to docs, read-only audits/checkers, checker fixtures, and research plumbing without strategy conclusions.
+
+### Backtest Credibility Blocker Remediation Route Audit
+
+- This is a docs-only, read-only remediation route audit for the current `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED` state. It does not change checker logic, tests, strategy code, `data/**`, `results/**`, allowlist policy, manifest rows, factor mining, optimization, shadow mode, or production wiring.
+- Existing checker output and project memory are sufficient for this audit route: `scripts\check_backtest_credibility.py` emits the legacy blockers `missing_adjusted_nav_source`, `unit_only_degraded_nav`, and `qdii_universe_missing_nav`; `scripts\check_backtest_eligibility.py` adds eligibility blockers and warnings around source contracts, unit-only rows, missing universe NAV, `acc_nav` impersonation, and forbidden permission flags. Calendar and portfolio-validation blockers remain documented governance blockers, not current gate-output blocker names.
+- Current gate remains `BACKTEST_CREDIBILITY_BLOCKED` and current eligibility remains `BACKTEST_ELIGIBILITY_BLOCKED`. `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+| blocker | current evidence | why blocked | allowed next step | forbidden misuse | promotion condition |
+| --- | --- | --- | --- | --- | --- |
+| `missing_adjusted_nav_source` | Credibility checker reports `adjusted_nav_complete_count=0`, `adjusted_nav_complete_codes=[]`, and blocker `missing_adjusted_nav_source`; memory records no approved adjusted NAV source contract. | There is no provider/source contract proving field meaning, dividend/split/reinvestment/FX treatment, NAV lag, schema, samples, and complete positive coverage. | Docs-only source-contract review, read-only schema/sample evaluation if a source candidate is explicitly supplied, and fixture tests for rejection semantics. | Do not synthesize adjusted returns from `unit_nav` or `acc_nav`; do not treat policy notes, allowlist rows, or docs as a data source; do not use current returns for factor mining, optimization, shadow, or production. | A future approved source contract plus reproducible schema, samples, full coverage proof, manifest/checker evidence, and explicit gate re-evaluation. |
+| `unit_only_degraded_nav` | Credibility checker reports unit-only degraded rows; current memory snapshot is `unit_only_in_universe=127`, `unit_only_out_universe=1850`, total `1977`. | Legacy `nav` / `unit_nav` rows are unadjusted and can distort dividend-aware return, drawdown, IC, TFR, and DCA/T conclusions. | Keep the 127 in-universe rows as the main remediation queue; add only read-only classification/checker fixtures until an approved source or explicit research-basis policy exists. | Do not use out-of-universe legacy observed rows as remediation evidence; do not relabel `unit_nav` as total-return evidence; do not silently exclude in-universe rows to improve status. | In-universe unit-only rows are replaced by qualified adjusted NAV evidence or explicitly approved research `acc_nav` evidence, with manifest/checker coverage and no silent exclusions. |
+| `qdii_universe_missing_nav` | Credibility checker lists frozen-universe missing NAV codes `026207`, `026247`, `026292`, `026439`, `026647`, and `026704`; allowlist policy marks them as `universe_missing_nav` / `missing_nav_file`. | Frozen-universe membership has no local NAV file, so universe coverage is incomplete and cannot support return construction or silent eligibility. | Read-only gap inventory, policy consistency checks, and future explicit source/backfill design after source approval. | Do not drop the codes from the universe, infer returns, use keyword candidates as coverage, or approve backfill/write paths from this audit. | Each missing universe code has qualified NAV data with explicit basis metadata, policy validation, coverage tests, and reproducible checker evidence. |
+| `acc_nav_research_only_not_adjusted` | Current positive `acc_nav` pilots are `012922`, `017641`, and `021842`; manifest rows have `has_acc_nav=true`, `has_adjusted_nav=false`, `return_basis=acc_nav_research_only`, and `production_allowed=false`. Eligibility warns `acc_nav_research_basis_only_not_adjusted_nav` and blocks impersonation. | `acc_nav` can be useful research evidence, but it is not an approved adjusted NAV source and does not close dividend/split/FX/NAV-lag/calendar/fund-rule gaps. | Maintain pilot rows as research-only fixtures and use read-only checks to prevent impersonation or production permission drift. | Do not write or describe `acc_nav` as `adjusted_nav`; do not use `acc_nav` pilots to clear `missing_adjusted_nav_source`, approve production returns, or expand allowlist scope without explicit future policy. | Research-basis expansion only after explicit policy approval; production-grade consideration still requires a separate approved adjusted NAV source contract and complete coverage proof. |
+| `fund_rule_calendar_not_production` | Memory records fixture-level `fund_rule_calendar` support and diagnostics, but also states it is not a real QDII calendar and lacks fund-company announcements, sales-channel settlement rules, China+overseas combined holidays, quota limits, and NAV publication SLAs. | Fixture rules prove accounting behavior under supplied assumptions, not executable real-world QDII settlement or availability. | Design read-only calendar/fund-rule contract requirements and add fixture-level tests that reject missing or ambiguous rule provenance. | Do not route fixture calendar behavior into shadow/production, real trading timing, optimization, or return credibility claims. | A future real fund-rule/calendar evidence package with source provenance, effective dates, holiday sets, channel rules, quota/NAV-lag policy, and reproducible validation. |
+| `portfolio_fixture_only_validation` | Portfolio validation MVP checks deterministic fixtures for cash, confirmed positions, pending subscription, pending redemption receivable, fees, daily return, trades, and `nav_basis_used`, while requiring `production_allowed=false` and `unit_nav_unadjusted_research_only` markers. | Expected-ledger fixtures validate accounting invariants only; they do not replay the full T engine with real data, prove adjusted/accumulated NAV completeness, or validate real QDII settlement. | Keep fixture validation read-only, strengthen invariant checks, and later define a production-grade portfolio baseline contract after NAV and calendar evidence improves. | Do not treat fixture success as production portfolio-return evidence, do not use it to change `buy_amount` / `daily_strategy`, and do not generate new `results/**` artifacts from this route. | A future reproducible portfolio validation package with qualified NAV basis, real fee/constraint/calendar evidence, input/output manifests, expected ledger coverage, and explicit gate re-evaluation. |
+
+### Unit-Only And Missing NAV Gap Proof Design Next Step
+
+- This docs-only closure defines a future read-only gap proof design for the `unit_only_degraded_nav` and `qdii_universe_missing_nav` data coverage blockers. It does not fetch NAV, write data, change allowlists or manifests, change checker logic, or move any row out of blocker status.
+- The current 127 in-universe unit-only degraded NAV rows and the 6 `qdii_universe_missing_nav` rows are blocker evidence only. They are not usable backtest return evidence, total-return evidence, factor input evidence, optimization evidence, shadow evidence, or production evidence.
+- The 127 in-universe unit-only rows can currently serve only as a remediation queue. The 16 manual identity rows are identity facts only. The remaining 111-row exact ASCII `QDII` split is a reproducible classification rule only, not NAV basis promotion, backfill approval, adjusted NAV evidence, or `acc_nav` approval.
+- The 6 missing NAV rows must remain explicitly listed as `026207`, `026247`, `026292`, `026439`, `026647`, and `026704`. They must not be silently deleted, removed from the frozen universe, hidden by coverage summaries, or replaced by keyword matches, `data\fund_names.json`, universe names, or any non-NAV metadata as if NAV coverage existed.
+- A future row-level gap proof must include at least: frozen universe version and code list; row-level fund identity source; current NAV file status; current NAV basis status; reason for remediation inclusion; source-candidate eligibility status; explicit `adjusted_nav` / `acc_nav` / `unit_nav` / `missing_nav_file` basis distinction; no silent exclusions; manifest/checksum/config/command/commit evidence.
+- Mandatory rejection rules: `unit_nav` must not be treated as adjusted or total-return evidence; the `acc_nav` pilot must not be generalized to all unit-only rows; the 16 manual identity rows must not be treated as backfill approval; the exact-`QDII` keyword split must not be treated as source truth; missing NAV rows must not be silently excluded; allowlist absence must not be treated as a deny/pass conclusion; any data coverage audit must not authorize factor mining, optimization, shadow mode, or production.
+- Allowed next steps are limited to read-only row-level remediation ledger schema design, checker fixtures for no silent exclusion, checker fixtures proving unit-only rows cannot promote themselves, and source-candidate queue design after an adjusted NAV source contract exists.
+- Promotion condition remains future-only: a row can only be reconsidered after row-level identity, qualified NAV source, basis metadata, coverage proof, policy decision, and manifest/checker evidence are all closed, followed by explicit gate re-evaluation. This round does not move any row out of blocker status.
+- The gate remains `BACKTEST_CREDIBILITY_BLOCKED`; eligibility remains `BACKTEST_ELIGIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+### Unit-Only And Missing NAV Read-Only Test Closure
+
+- This closure adds fixture coverage for the two minimal proof gaps from the prior docs-only design. It changes only `tests\test_backtest_credibility.py` and this memory note; it does not change checker logic, `data/**`, `results/**`, allowlist policy, manifest rows, pilot NAV CSVs, fetch/backfill paths, factor mining, optimization, shadow mode, production wiring, `buy_amount`, `daily_strategy`, `api/**`, or core trading paths.
+- `test_frozen_universe_missing_nav_cannot_be_silently_excluded_without_policy` constructs a frozen-universe code with no NAV file and no policy row, and asserts the credibility gate still counts the code, reports the missing NAV code, keeps `qdii_universe_missing_nav`, and remains `BACKTEST_CREDIBILITY_BLOCKED` with all permission flags false.
+- `test_in_universe_unit_only_manual_qdii_without_allowlist_cannot_promote` constructs an in-universe unit-only row using a manual-identity code, an exact `QDII` name, and no allowlist row. It asserts the row remains unit-only degraded, does not become `acc_nav` / `adjusted_nav`, does not create production evidence, keeps blockers, and leaves all permission flags false.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+### Finite Trust Base And Traceable Backtest Design
+
+- Backtest credibility must not depend on an LLM judgment or on a checker self-certifying its own correctness. The intended trust chain is finite: written contract -> small read-only checker -> golden and misuse fixtures -> narrow tests -> human review -> gate output.
+- The recursion stops at a finite trust base, not at another higher-level checker. Checker credibility comes from deterministic code that is small enough to review, fixture cases with hand-checkable expected answers, negative tests for known misuse paths, and reproducible commands. Do not create an endless checker-of-checker chain.
+- Gate checkers must stay read-only and deterministic: no network fetch, no backfill, no `data/**` or `results/**` writes, no strategy execution for performance claims, no LLM calls, and no hidden state mutation. The same input files, config, command, and commit must produce the same status, blockers, counts, warnings, allowed actions, and forbidden actions.
+- Every material blocker should have a three-part proof surface: a docs contract that defines the rule, checker logic that implements the rule, and fixture tests that prove both the expected path and the dangerous misuse path. Examples include `acc_nav` impersonating `adjusted_nav`, unit NAV claiming production return basis, missing universe NAV disappearing silently, or `production_allowed=true` appearing under a blocked gate.
+- A persuasive backtest result must be an auditable artifact, not just a return number. It should carry the full evidence chain: universe version and inclusion/exclusion reasons; data source identity and field semantics; raw/derived file checksums; NAV basis per fund; return basis and degraded markers; signal date, visible date, valuation date, publication date, execution date, confirmation date, and settlement date; fee, slippage, quota, suspension, and calendar assumptions; portfolio ledger; benchmark and cash-flow attribution; config, command, commit, and output manifest.
+- The framework should separate layers rather than compress them into one backtest function: source contract and ingestion; NAV basis classification; universe and policy reconciliation; signal eligibility; execution and settlement modeling; portfolio ledger construction; performance attribution; reproducibility manifest; gate and promotion review. A later layer must not silently repair or reinterpret evidence missing from an earlier layer.
+- Result credibility is progressive. A blocked gate can still be credible if it clearly explains missing evidence and prevents misuse. A research-only result can be credible only within its declared basis, timing, and fixture limits. A production-grade result requires qualified NAV basis, real fund rules/calendars, fee and constraint coverage, manifests, ledger validation, benchmark/cash-flow attribution, and explicit gate re-evaluation.
+- Current project state remains inside the blocked finite-trust-base buildout. The right next review is a narrow Gate Checker Credibility Review MVP over `scripts\check_backtest_credibility.py`, `scripts\check_backtest_eligibility.py`, and their fixtures: confirm they are read-only, deterministic, contract-aligned, negative-test covered, and explainable. This review must not unlock factor mining, optimization, shadow mode, production, or any allowed flag by itself.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+### Gate Checker Trust Base Audit
+
+- This audit checked the gate checker trust base for `scripts\check_backtest_credibility.py`, `scripts\check_backtest_eligibility.py`, `scripts\check_nav_basis_coverage.py`, and `scripts\audit_unit_only_universe_split_rule.py`. It did not unlock a gate, run a backtest, fetch/backfill data, write `data/**` or `results/**`, update an allowlist, update the NAV manifest, or modify pilot NAV CSVs.
+- Checker logic remains unchanged. The only code changes are fixture tests that pin finite-trust-base behavior: deterministic repeated credibility summaries for the same local fixture, and explainable blocked eligibility output containing blockers, counts, missing code lists, forbidden actions, evidence requirements, and all false permission flags.
+- The read-only audit found no checker logic defect requiring a production code change. The checker CLIs expose input path and format flags only, print to stdout, and do not provide output paths, mkdir/write flows, fetch/backfill/network/LLM calls, strategy execution, factor mining, optimization, shadow, or production paths.
+- Contract alignment is covered by docs, checker logic, and negative fixtures: `unit_nav` / legacy `nav` cannot promote, `acc_nav` remains research-only and cannot impersonate `adjusted_nav`, missing frozen-universe NAV cannot disappear silently, unknown NAV bases block, and `production_allowed=true` is itself a blocker.
+- This round is not an independent human review closure. Its evidence may only be described as an execution-window read-only review statement plus automated fixture/test evidence. `human review` remains a pending step in the promotion chain and must not be counted as completed by this audit.
+- Current output remains intentionally blocked and explainable: `BACKTEST_CREDIBILITY_BLOCKED` and `BACKTEST_ELIGIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+### Human Review Pending For Gate Checker Trust Base
+
+- A real human review record is still pending for the gate checker trust base. At minimum, it must record reviewer identity or review owner, review date, exact commit or working tree scope, reviewed files, checklist items, findings or no findings, and an explicit statement that the gate remains blocked and no flags are unlocked.
+- Until that record exists, the project must not claim that human review or artificial/manual audit has been completed, and must not use this audit to unlock factor mining, optimization, shadow mode, production, or any permission flag.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+Human review record template for future manual audit only:
+
+```yaml
+review_status: pending / complete / rejected
+reviewer:
+review_date:
+commit_or_worktree_scope:
+reviewed_files:
+commands_reviewed:
+checklist:
+  - read_only_no_write_paths:
+  - deterministic_same_input_same_output:
+  - no_network_fetch_backfill_llm:
+  - no_data_results_allowlist_manifest_mutation:
+  - nav_basis_contract_alignment:
+  - blocker_output_explainable:
+  - permission_flags_remain_false:
+  - negative_fixtures_cover_known_misuse:
+findings:
+decision:
+explicit_non_promotion_statement:
+```
+
+- An empty template or `review_status: pending` template is not human review closure and must not be treated as signoff.
+- Missing any required review item means signoff is incomplete: `reviewer`, `review_date`, `commit_or_worktree_scope`, `reviewed_files`, `commands_reviewed`, `checklist`, `findings`, `decision`, and `explicit_non_promotion_statement` must all be filled before a future record can be considered complete.
+- Even a future `review_status: complete` record can only support the gate checker trust base. It does not automatically prove backtest results credible and does not automatically unlock factor mining, optimization, shadow mode, production, or any permission flag.
+
+### Backtest Result Artifact Contract
+
+- A credible backtest result is not a return number or a summary metrics table. It is a set of auditable artifacts that lets a reviewer reconstruct what strategy ran, what data was visible, how orders and ledger values were produced, and what gate state existed at run time.
+- Each future credible result must record at least: `strategy_id` / `strategy_version`; `command`; config path plus config checksum; code commit plus dirty worktree state; input universe version plus inclusion/exclusion reasons; source identity for each data source; raw input file paths plus checksums; NAV basis per fund as `unit_nav`, `acc_nav`, `adjusted_nav`, or `unknown`; return basis plus degraded/research-only marker; `signal_date`, `visible_date`, `valuation_date`, `publication_date`, `execution_date`, `confirmation_date`, and `settlement_date`; fund rule calendar / QDII calendar evidence; fee, slippage, quota, and suspension assumptions; portfolio ledger path/checksum; trades/orders path/checksum; benchmark and cash-flow attribution basis; metrics path/checksum; stdout/stderr/log path/checksum; gate status snapshot and blockers at run time; and explicit permissions snapshot for `factor_mining_allowed`, `optimization_allowed`, `shadow_allowed`, and `production_allowed`.
+- Rejection rules: missing NAV basis cannot be credible; missing timing basis cannot be credible; missing ledger or input checksums cannot be credible; summary metrics alone cannot be credible; research-only or degraded basis must not impersonate production-grade evidence; while the gate is blocked, results must not be used for factor mining, optimization, shadow mode, production, or any permission expansion.
+- Promotion condition: only a future evidence package with closed source identity, NAV basis, calendar, fee/constraint, ledger, manifest, checker, and human review evidence may enter future gate re-evaluation. This artifact contract by itself does not unlock factor mining, optimization, shadow mode, production, or any permission flag.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+### Backtest Result Artifact Checker MVP
+
+- `scripts\check_backtest_result_artifact.py` is a minimal read-only artifact contract checker. It accepts only a manifest JSON path and `--format json/table`, reads that local JSON, prints a summary to stdout, and has no output path, mkdir/write flow, fetch/backfill/network/LLM call, real backtest run, factor mining, optimization, shadow, or production path.
+- The checker validates contract shape only: required strategy, command, config checksum, commit/dirty state, universe, source identity, raw input checksums, per-fund NAV basis, return basis, timing dates, calendar evidence, fee/constraint assumptions, ledger, trades/orders, benchmark/cash-flow attribution, metrics/log checksums, gate snapshot, blockers, and all false permission flags.
+- Rejection fixtures in `tests\test_backtest_result_artifact.py` use only `tmp_path` JSON manifests and cover summary-metrics-only manifests, missing ledger/checksums, unknown NAV basis, missing timing basis, permission flag drift, and research-only/degraded basis not becoming production-grade credible.
+- A complete contract-shaped fixture can only return `BACKTEST_RESULT_ARTIFACT_CONTRACT_ONLY`; rejected fixtures return `BACKTEST_RESULT_ARTIFACT_REJECTED`. Neither status proves real backtest credibility or unlocks factor mining, optimization, shadow mode, production, or any permission flag.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+### Backtest Credibility Current TODO
+
+- Current uncommitted working-tree state includes the verified Backtest Result Artifact Checker MVP files `scripts\check_backtest_result_artifact.py` and `tests\test_backtest_result_artifact.py`, plus this memory file. They remain unstaged/uncommitted and must be handled narrowly if a future commit is requested.
+- Narrow verification reported for the artifact checker MVP: `python -m py_compile scripts\check_backtest_result_artifact.py` passed; `python -m pytest tests\test_backtest_result_artifact.py` passed with `8 passed` and only a pytest cache permission warning; `git diff --check -- scripts\check_backtest_result_artifact.py tests\test_backtest_result_artifact.py docs\project_memory.md` passed with only the existing LF/CRLF notice for this memory file.
+- The next smallest gap is not a real backtest. It is a fixture-level contract sample or golden JSON schema note that documents the accepted manifest shape for `scripts\check_backtest_result_artifact.py`, still using only local fixtures and not writing real `results/**`.
+- Human review remains pending and separate. The artifact checker MVP and its tests can support the finite trust base, but they do not complete the human review template, prove any real backtest result credible, or unlock factor mining, optimization, shadow mode, production, or any permission flag.
+- Do not run or authorize fetch/backfill/pipeline/market/LLM/news jobs, real backtests, factor mining, optimization, shadow mode, production, or writes to `data/**`, `results/**`, allowlist, manifest, or pilot NAV CSV from this TODO.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
 
 ### T-Trading Cost And Constraint Foundation
 
@@ -251,7 +378,7 @@ Confirmed commits:
 
 ## Current Research Route After T Constraint Foundation
 
-- As of 2026-07-08, local `master` and `origin/master` are aligned through `271dd7f Update memory for unit-only split rule next step`; earlier sync notes that stop at `a5be08d`, `b23de72`, `06a6f97`, `662bb6f`, `b7bd04f`, `5d5cde5`, `6c24e693`, `42e9369`, `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
+- As of 2026-07-08, local `master` is at `906af5b Document backtest eligibility checker`; `origin/master` is at `3da22ac Add backtest eligibility checker`, so local is ahead by one docs-only memory commit until the next push. Earlier sync notes that stop at `8bc44ec`, `f9644e8`, `271dd7f`, `a5be08d`, `b23de72`, `06a6f97`, `662bb6f`, `b7bd04f`, `5d5cde5`, `6c24e693`, `42e9369`, `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
 - The T-trading cost/constraint foundation remains research/backtest infrastructure only. It does not approve production, shadow mode, parameter optimization, or real trading wiring.
 - The unit-only universe split rule is now documented as a docs-only decision package. The next step is only an optional minimal read-only audit script design if repeatable checker output is needed; otherwise keep document governance unchanged.
 - Remaining high-priority integrity work is adjusted/accumulated NAV data coverage, real fund constraint coverage, real business-day/QDII fund-rule settlement calendars, locked baselines, and portfolio-level validation.
@@ -358,6 +485,10 @@ Confirmed commits:
 
 ### Recent Closed Work
 
+- `906af5b Document backtest eligibility checker`: recorded the Backtest Eligibility Checker MVP in project memory; docs-only, no checker logic/test/data/results/allowlist/manifest change, and no gate unlock.
+- `3da22ac Add backtest eligibility checker`: added the read-only eligibility checker and unit tests; real current status is expected to remain `BACKTEST_ELIGIBILITY_BLOCKED` under the broader `BACKTEST_CREDIBILITY_BLOCKED` gate.
+- `8bc44ec Document backtest evidence layer matrix`: documented evidence-layer and module-gate boundaries while keeping factor mining, optimization, shadow mode, and production disabled.
+- `f9644e8 Add unit-only universe split audit`: added the unit-only universe split audit path without converting unit-only or `acc_nav` evidence into production-grade return evidence.
 - `271dd7f Update memory for unit-only split rule next step`: updated project memory to point the next work at reproducible rule design after the 16 manual-identity rows and before any allowlist or row-level decision record.
 - `a5be08d Document pending rule for unit-only universe split`: recorded that the asserted 60/51 split is not locally reproducible, that the 16-row manual-identity set and 111-row remaining pool are the current reproducible facts, and that a rule-design pass must precede any 51-row decision record.
 - `b23de72 Document unit-only NAV queue and opacity rejection`: documented the 127-row in-universe unit-only remediation queue and the opacity-rejection principle; only `docs\project_memory.md` changed.
@@ -389,8 +520,8 @@ Confirmed commits:
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
-- As of 2026-07-08, local `master` and `origin/master` are aligned through `271dd7f Update memory for unit-only split rule next step`.
-- Earlier sync notes that stopped at `a5be08d Document pending rule for unit-only universe split`, `b23de72 Document unit-only NAV queue and opacity rejection`, `06a6f97 Update project memory after NAV credibility governance`, `662bb6f Document adjusted NAV source contract`, `b7bd04f Add backtest credibility blocker taxonomy`, `5d5cde5 Add backtest credibility gate for NAV return basis`, `6c24e693 Gate acc NAV backfill with allowlist policy`, `42e9369 Clarify NAV data documentation boundaries`, `e9d717a Add pilot NAV manifest checksum`, `3611fae Backfill accumulated NAV for pilot funds`, `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
+- As of 2026-07-08, local `master` is at `906af5b Document backtest eligibility checker`; `origin/master` is at `3da22ac Add backtest eligibility checker`. Local is ahead by one docs-only memory commit.
+- Earlier sync notes that stopped at `8bc44ec Document backtest evidence layer matrix`, `f9644e8 Add unit-only universe split audit`, `271dd7f Update memory for unit-only split rule next step`, `a5be08d Document pending rule for unit-only universe split`, `b23de72 Document unit-only NAV queue and opacity rejection`, `06a6f97 Update project memory after NAV credibility governance`, `662bb6f Document adjusted NAV source contract`, `b7bd04f Add backtest credibility blocker taxonomy`, `5d5cde5 Add backtest credibility gate for NAV return basis`, `6c24e693 Gate acc NAV backfill with allowlist policy`, `42e9369 Clarify NAV data documentation boundaries`, `e9d717a Add pilot NAV manifest checksum`, `3611fae Backfill accumulated NAV for pilot funds`, `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
 - GitHub authentication was completed with `gh auth login` as user `handlast`.
 - The broader working tree still contains many pre-existing dirty and untracked files; future commits must stay narrow and must not use `git add -A`.
 
@@ -658,6 +789,18 @@ Confirmed commits:
 - NAV integrity remains separate from settlement rules: execution price uses unit NAV, return metrics may prefer adjusted/acc NAV when actually present, and unit-only QDII fixtures must not be relabeled as adjusted or production-grade.
 - This is not a production QDII calendar. It does not implement real fund-company announcements, sales-channel settlement rules, China+overseas combined holidays, quota limits, NAV publication SLAs, factor mining, parameter optimization, shadow mode, or production trading.
 
+## QDII Fund Rule Calendar Proof Contract Next Step
+
+- This docs-only closure defines the read-only proof contract for the `fund_rule_calendar_not_production` blocker. It does not implement a real calendar, fetch announcements, write data/results, change strategy logic, or change gate status.
+- Current fixture-level `fund_rule_calendar` can only prove accounting behavior when explicit rules are supplied: delayed subscribe confirmation, delayed redeem settlement, pending subscription exclusion from positions/value, pending redemption receivable inclusion in `total_value`, and short-redemption holding period from confirmed lot `buy_date`. It cannot prove real QDII executable timing or availability.
+- A future real calendar/rule source must provide source identity and provenance before it can enter the proof chain: provider/source identity, `fund_code`, sales channel, rule effective dates, subscribe confirmation rule, redeem settlement rule, China holiday calendar, overseas market holiday calendar, combined holiday roll convention, NAV `valuation_date`, NAV `publication_date`, NAV `visible_date`, quota semantics, purchase suspension semantics, redeem suspension semantics, retrieval method, source version, manifest/checksum/config/command/commit.
+- Required timing separation: `trade_date`, confirmation date, settlement date, NAV valuation date, NAV publication date, and NAV visible date must be distinct fields or explicitly mapped by source rules. A NAV date alone is not proof that the value was visible to the strategy or executable for a trade.
+- Required channel separation: fund-company rules and sales-channel rules must not be mixed unless the source contract states the applicable channel, effective dates, and conflict-resolution rule. A generic fund rule cannot be assumed to apply to every broker/platform/sales channel.
+- Mandatory rejection rules: weekend-only `business_days` is not a real QDII calendar; fixture `fund_rule_calendar` rows are not production trading rules; hand-written holiday tables without source provenance are not accepted; NAV date must not be treated as visible date; fund-company and sales-channel rules must not be merged silently; this contract must not be used to start backtests for conclusions, optimization, shadow observation, or production.
+- Allowed next step is limited to read-only calendar-rule candidate evaluation design, fixture tests for rejection semantics, and a source provenance checklist. That future work must still avoid fetch/backfill, `data/**`, `results/**`, allowlist/manifest changes, factor mining, optimization, shadow mode, and production wiring unless explicitly assigned in a later scope.
+- Promotion condition remains future-only: `fund_rule_calendar_not_production` can only be reconsidered after real source provenance, effective dates, channel rules, China and overseas holidays, combined roll convention, NAV lag/visibility, quota and suspension semantics, manifest/checksum/config/command/commit evidence, and checker evidence are all closed, followed by explicit gate re-evaluation. This round does not move the blocker out.
+- The gate remains `BACKTEST_CREDIBILITY_BLOCKED`; eligibility remains `BACKTEST_ELIGIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
 ## Portfolio Validation MVP
 
 - Current local closure extends `scripts/check_portfolio_baseline.py --check` from one immediate-confirm fixture into a deterministic portfolio accounting fixture suite.
@@ -670,6 +813,17 @@ Confirmed commits:
 - This is an expected-ledger portfolio accounting baseline, not a full T-trading engine replay, not real QDII settlement validation, not adjusted/accumulated NAV completeness, and not production return evidence.
 - This closure does not affect `buy_amount`, `daily_strategy`, shadow mode, production trading, `api/**`, `strategies/**`, `data/**`, `results/**`, or core trading engine paths.
 - The next priority still must not be factor mining, parameter optimization, shadow mode, or production wiring. Real QDII calendars, full fund-rule settlement, full adjusted/acc NAV coverage, and production-grade portfolio validation remain incomplete.
+
+## Portfolio Validation Proof Contract Next Step
+
+- This docs-only closure defines the read-only proof contract for the `portfolio_fixture_only_validation` blocker. It does not run a real portfolio backtest, generate `results/**`, change trading logic, or change gate status.
+- Current portfolio validation proves deterministic fixture accounting invariants only: `cash`, confirmed position value, pending subscription amount, pending redemption receivable, total value, fee attribution, `daily_return`, `n_positions`, `n_trades`, and `nav_basis_used`.
+- Current fixture success cannot prove production-grade portfolio returns because the fixtures still use `unit_nav_unadjusted_research_only`, lack qualified NAV basis per fund, real fund-rule/QDII calendars, real fee-table and trading-constraint coverage, real input manifests, full T-engine replay, benchmark definition, and cash-flow/performance attribution.
+- Future production-grade portfolio validation must provide qualified NAV basis per fund; separated `signal_date`, `visible_date`, `execution_date`, confirmation date, and settlement date; real fund fee table and fee attribution; purchase/redeem suspension and quota rules; real fund-rule calendar / QDII calendar evidence; input position/trade/cash-flow manifest; expected ledger with cash, position value, pending subscription, pending redemption receivable, fees, total value, exposure, and turnover; benchmark and baseline definition; reproducible command/config/commit/checksum; and no `data/**` or `results/**` writes unless a later task explicitly approves them.
+- Mandatory rejection rules: fixture pass is not real backtest pass; `unit_nav_unadjusted_research_only` is not a production return basis; fixture `daily_return` is not strategy alpha; ad hoc results without manifest/checksum/config/commit are not validation evidence; portfolio fixture success must not unlock factor mining, optimization, shadow observation, production, `buy_amount`, or `daily_strategy`.
+- Allowed next step is limited to read-only production validation design, fixture rejection-semantics tests, manifest schema design, and an expected-ledger coverage checklist. These future steps must remain fixture/checker scoped unless a later task explicitly authorizes real data or result artifacts.
+- Promotion condition remains future-only: `portfolio_fixture_only_validation` can only be reconsidered after qualified NAV, real calendars/rules, fees/constraints, input and output manifests, complete ledger coverage, benchmark/cash-flow attribution, and checker evidence all close, followed by explicit gate re-evaluation. This round does not move the blocker out.
+- The gate remains `BACKTEST_CREDIBILITY_BLOCKED`; eligibility remains `BACKTEST_ELIGIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
 
 ## Portfolio Fee Attribution Invariant Quick Fix
 
@@ -686,3 +840,48 @@ Confirmed commits:
 - If review passes, submit only those target files with explicit paths. Do not use `git add -A`; do not stage unrelated dirty/untracked files. Suggested commit message: `Enforce portfolio fee attribution invariant`.
 - The workspace still contains many unrelated dirty/untracked files under areas such as `core/**`, `scripts/**`, `tools/**`, `api/**`, `data/**`, and `results/**`; they must remain untouched unless explicitly assigned.
 - This quick fix is still research/backtest-only. It does not affect `buy_amount`, `daily_strategy`, shadow mode, production trading, core trading engine paths, factor mining, parameter optimization, `data/**`, or `results/**`.
+
+## Backtest Result Artifact Manifest Schema Closure
+
+- Added `docs\backtest_result_artifact_manifest_schema.md` as a fixture-level contract sample for `scripts\check_backtest_result_artifact.py`.
+- This is docs-only. It does not change checker logic, tests, trading logic, `buy_amount`, `daily_strategy`, API paths, production trading, or any gate logic.
+- No golden JSON fixture was added; the schema document uses an inline placeholder sample only and does not create a manifest under `data/**`, `results/**`, allowlists, or pilot NAV CSV paths.
+- The documented complete shape can only return `BACKTEST_RESULT_ARTIFACT_CONTRACT_ONLY`; it does not prove real data, real backtest execution, credible returns, human review closure, or production-grade credibility.
+- The document enumerates the required field groups accepted by the checker: strategy, command, config, code, universe, data_sources, raw_inputs, fund_nav_basis, return_basis, timing, calendar, assumptions, ledger, trades_orders, benchmark, metrics, logs, gate_snapshot, and permission_flags.
+- Rejection examples now explicitly cover summary-metrics-only artifacts, missing ledger/checksum evidence, unknown NAV basis, missing timing dates, non-blocked gate snapshots, any true permission flag, and research-only/degraded bases claiming production.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+- This closure does not run a real backtest, fetch/backfill/pipeline/market/LLM/news/factor-mining/optimization/shadow/production job, or write `data/**`, `results/**`, allowlists, manifests, or pilot NAV CSV files.
+- The next smallest gap remains human review closure and, later, a true evidence package for qualified NAV source, real calendars/rules, fee/constraint coverage, ledger/checksum artifacts, and explicit gate re-evaluation. This schema/sample alone does not promote anything.
+
+## Backtest Result Artifact Manifest Schema Sample Test
+
+- Added a focused test that reads the first `json` fenced block from `docs\backtest_result_artifact_manifest_schema.md`, parses it with `json.loads`, and passes it directly to `build_result_artifact_summary_from_manifest`.
+- The test asserts the inline sample remains `BACKTEST_RESULT_ARTIFACT_CONTRACT_ONLY`, has `production_grade_credible=false`, unlocks no permission flags, preserves blocked eligibility/credibility gate snapshots, and reports no checker blockers.
+- This is test/memory only. It does not change checker logic, schema text, trading logic, `buy_amount`, `daily_strategy`, API paths, production trading, or gate logic.
+- It does not run a real backtest, fetch/backfill/pipeline/market/LLM/news/factor-mining/optimization/shadow/production job, or write `data/**`, `results/**`, allowlists, manifests, or pilot NAV CSV files.
+- The current gate state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+- The next smallest gap remains human review closure and, later, a true evidence package for qualified NAV source, real calendars/rules, fee/constraint coverage, ledger/checksum artifacts, and explicit gate re-evaluation.
+
+## Backtest Checker Human Review Packet Prepared
+
+- Added `docs\backtest_checker_human_review_packet.md` as a pending human review packet/checklist for the Gate Checker / Artifact Checker trust base.
+- This is docs-only. It does not change checker logic, tests, strategy logic, `buy_amount`, `daily_strategy`, API paths, production trading, or any gate logic.
+- The packet explicitly keeps `review_status: pending` and requires a human reviewer to fill `reviewer`, `review_date`, `commit_or_worktree_scope`, `reviewed_files`, `commands_reviewed`, checklist results, `findings`, `decision`, and `explicit_non_promotion_statement`.
+- The packet lists the narrow files and commands to be reviewed, including the checker scripts, focused tests, NAV/source/artifact contracts, and project memory. These are review inputs only; this closure does not execute the checker, pytest, real backtest, fetch/backfill/pipeline/market/LLM/news/factor-mining/optimization/shadow/production flows.
+- The checklist covers read-only behavior, no output path / mkdir / writes, no fetch/backfill/network/LLM, no strategy execution, deterministic same-input output, NAV basis contract alignment, missing NAV no silent exclusion, unit-only non-promotion, `acc_nav` not impersonating `adjusted_nav`, artifact manifest shape-only validation, schema sample consistency, explainable blocked output, all false permission flags, and no `data/**` / `results/**` / allowlist / manifest / pilot NAV mutation.
+- This is not a completed human review and must not be described as human review closure. It does not sign off the trust base, does not prove any real backtest result credible, and does not unlock factor mining, optimization, shadow mode, production, `buy_amount`, `daily_strategy`, API paths, production trading, or any permission flag.
+- Even a future `review_status: complete` record can only support the checker trust base. It does not prove real backtest numbers trustworthy and does not bypass the need for qualified NAV source identity, real calendars/rules, fee/constraint evidence, ledger/checksum artifacts, and explicit later gate re-evaluation.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+- This closure did not write `data/**`, `results/**`, allowlists, manifests, or pilot NAV CSV files, and did not stage or commit anything.
+- The next smallest gap is an actual human review record filled by a human reviewer against this packet. Until that happens, `review_status` remains pending and no gate can be unlocked.
+
+## Stepwise Trust-Base And Strategy Intake Plan
+
+- This docs-only memory update records the next working mode: proceed step by step, with explicit stop conditions, instead of continuing to add recursive checkers or doing strategy intake, data work, real backtests, optimization, and promotion in one batch.
+- The current human review packet remains `review_status: pending`. The user does not need to claim expert human signoff. A future review may be downgraded to a factual checklist with `pass` / `fail` / `unknown` items, but any `unknown` or blank required item keeps the review incomplete and cannot unlock gates.
+- The finite trust base remains: contract documents, small read-only checkers, focused fixtures/tests, factual human review, and only then a future explicit gate re-evaluation. Do not add a checker-of-checker chain unless a concrete missing deterministic fact cannot be covered by existing contracts, tests, or factual review.
+- Open-source strategies may be evaluated later, but only through a separate strategy-intake step. Intake may document license, asset universe, frequency, data assumptions, signal timing, execution price, fees, slippage, cash handling, look-ahead risks, parameter risks, and whether the idea can be reduced to a toy or baseline fixture.
+- Open-source strategies must not be copied directly into the current pipeline, used to bypass NAV/source/calendar/ledger blockers, used as production evidence, or used to unlock factor mining, optimization, shadow mode, production, `buy_amount`, `daily_strategy`, API paths, production trading, or any permission flag.
+- The preferred sequence is now: first preserve the current docs-only pending-review state; next, if needed, create a factual human-review checklist record; later, perform one narrow open-source strategy intake; after that, test only a minimal baseline or toy fixture before any real data or result artifact work is considered.
+- This update does not run checker, pytest, real backtest, fetch, backfill, pipeline, market, LLM, news, factor mining, optimization, shadow, or production flows. It does not write `data/**`, `results/**`, allowlists, manifests, or pilot NAV CSV files.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
