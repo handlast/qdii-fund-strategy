@@ -31,3 +31,11 @@ Thumbs.db
 .cursor/
 .gemini/
 .mcp.json
+
+# Local test/runtime noise
+.pytest*.log
+_temp_*.txt
+
+# Local generated API test artifacts
+api/test_e2e.html
+api/test_result.png
