@@ -1056,3 +1056,12 @@ explicit_non_promotion_statement:
 - Evidence remains research-only timing/plumbing coverage only. It is not return credibility, adjusted NAV approval, production/shadow approval, or gate unlock evidence.
 - The execution window reported it modified only `tests\test_research_dca_t_bridge.py`; did not modify strategy scripts, docs, `data/**`, `results/**`, manifests, allowlists, pilot NAV CSV files, `.gitignore`, production/shadow/gate code; and did not run real backtest, fetch, backfill, pipeline, market/news/LLM, factor mining, optimization, shadow, or production flows.
 - Gate state and permission flags remain unchanged: `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+## Framework Credibility Packet Direction Under Blocked Adjusted NAV Gate
+
+- Current scheduling decision: separate framework credibility from real backtest result credibility.
+- Real backtest result credibility remains blocked by the external adjusted NAV evidence gap: no approved adjusted NAV source, `adjusted_nav_complete_count=0`, `adjusted_nav_complete_codes=[]`, and `missing_adjusted_nav_source` remains active.
+- Framework credibility can still advance under the blocked gate by proving the framework rejects incomplete or ambiguous evidence, preserves timing boundaries, keeps permission flags false, and labels toy/research-only coverage correctly.
+- Recommended next deliverable is a framework credibility packet, not a gate unlock attempt. It should summarize checker boundaries, blocked-gate behavior, toy timing/plumbing tests, source-contract rejection rules, and the distinction between framework evidence and return evidence.
+- This direction is intended to produce an auditable engineering checkpoint while waiting for a future adjusted NAV evidence packet. It must not approve any adjusted NAV source, claim real return credibility, run real backtests, or enable factor mining, optimization, shadow, or production.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
