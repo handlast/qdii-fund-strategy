@@ -918,3 +918,14 @@ explicit_non_promotion_statement:
 - This `.gitignore` change did not clean, delete, move, stage unrelated paths, reset, checkout, or run checker, pytest, real backtest, fetch, backfill, pipeline, market, LLM, news, factor mining, optimization, shadow, or production flows.
 - This memory entry is docs-only. It does not write `data/**`, `results/**`, allowlists, manifests, or pilot NAV CSV files, and it does not change gate status or any permission flag.
 - Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+## Minimal Gitignore Effect Measurement
+
+- After checkpoint `c65cf46 Document minimal gitignore noise patch`, a read-only status measurement confirmed `.gitignore` and `docs/project_memory.md` were clean.
+- The visible untracked count decreased from `30889` to `30879`, so the minimal `.gitignore` patch reduced visible untracked noise by `10`.
+- The ten specified local noise files disappeared from visible untracked status: `.pytest_daily_fetch.log`, `.pytest_review.log`, `.pytest_review_s.log`, `.pytest_tests_only.log`, `.pytest_ttrading.log`, `_temp_it_cells.txt`, `_temp_it_vals.txt`, `_temp_top_cells.txt`, `api/test_e2e.html`, and `api/test_result.png`.
+- Post-patch top-level distribution still shows the main noise source unchanged: `data=30629`, `results=129`, `logs=55`, `core=18`, `scripts=60`, `tools=10`, `tests=10`, `api=3`, `docs=2`, `root=3`, and `other=1`.
+- The practical conclusion is that the low-risk ignore patch worked as intended but only removed local runtime/test clutter. Meaningful token reduction now requires either continuing path-limited workflows or making explicit governance decisions for `data/**`, `results/**`, `reports/**`, and `logs/**`.
+- This measurement was read-only. It did not write files, clean, delete, move, stage, commit, reset, checkout, or run checker, pytest, real backtest, fetch, backfill, pipeline, market, LLM, news, factor mining, optimization, shadow, or production flows.
+- This memory entry is docs-only. It does not write `data/**`, `results/**`, allowlists, manifests, or pilot NAV CSV files, and it does not change gate status or any permission flag.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
