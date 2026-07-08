@@ -1112,3 +1112,36 @@ explicit_non_promotion_statement:
   - `unit_only_degraded_nav`
   - `acc_nav_research_basis_only`
 - `docs/backtest_result_artifact_manifest_schema.md` remains unrelated untracked work and was not included.
+
+## AkShare Adjusted NAV Evidence Packet Spec
+
+- 2026-07-09 committed docs-only spec:
+  `863f2d0 Add AkShare adjusted NAV evidence packet spec`.
+- File:
+  `docs/akshare_adjusted_nav_evidence_packet_spec.md`.
+- Purpose:
+  defines offline evidence packet requirements for the AkShare / Tiantian /
+  Eastmoney route.
+- Current decision:
+  - `route ready for adjusted_nav_source_contract review: no`
+  - `feasible_now: no`
+  - `feasible_after_evidence_packet: unknown`
+  - `recommended next action: collect offline evidence packet for AkShare route`
+- Important boundary:
+  - This spec is not adjusted NAV source approval.
+  - This spec is not adjusted_nav_source_contract approval.
+  - This spec is not gate unlock.
+  - This spec does not permit backtest, factor mining, optimization, shadow, or
+    production.
+- Current gate state remains:
+  - `BACKTEST_ELIGIBILITY_BLOCKED`
+  - `BACKTEST_CREDIBILITY_BLOCKED`
+  - `adjusted_nav_complete_count=0`
+  - `adjusted_nav_complete_codes=[]`
+  - `factor_mining_allowed=false`
+  - `optimization_allowed=false`
+  - `shadow_allowed=false`
+  - `production_allowed=false`
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work and was not included in commit
+  `863f2d0 Add AkShare adjusted NAV evidence packet spec`.
