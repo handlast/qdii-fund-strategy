@@ -224,7 +224,17 @@ Confirmed commits:
 
 - Governance conclusion: the current gate remains `BACKTEST_CREDIBILITY_BLOCKED`; current work can only advance docs, read-only checks, checker design, and fixture-level validation.
 - Do not start factor mining, parameter optimization, shadow observation, or production wiring from this state.
-- Unit-only NAV and `acc_nav` cannot create production-grade return evidence. The next step after this matrix, if requested separately, is only a minimal `backtest eligibility checker` design.
+- Unit-only NAV and `acc_nav` cannot create production-grade return evidence. The minimal backtest eligibility checker step is now recorded below.
+
+### Backtest Eligibility Checker MVP
+
+- `3da22ac Add backtest eligibility checker` is complete and pushed. It adds `scripts\check_backtest_eligibility.py` and `tests\test_check_backtest_eligibility.py`.
+- The checker only answers whether the current inputs are eligible to enter the backtest layer. It does not run strategy backtests, generate returns, approve allowlist rows or NAV backfill, or unlock the credibility gate.
+- Current real expected run result is exit `1` with status `BACKTEST_ELIGIBILITY_BLOCKED`; the overall gate remains `BACKTEST_CREDIBILITY_BLOCKED`.
+- Current snapshot remains `adjusted_nav_complete_count=0`, `acc_nav_complete_count=3`, `unit_only_in_universe=127`, `unit_only_out_universe=1850`, and missing universe NAV codes are `026207`, `026247`, `026292`, `026439`, `026647`, and `026704`.
+- `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+- Unit-only NAV and `acc_nav` must not be treated as production-grade return evidence or as `adjusted_nav`.
+- Allowed work is limited to docs, read-only audits/checkers, checker fixtures, and research plumbing without strategy conclusions.
 
 ### T-Trading Cost And Constraint Foundation
 
