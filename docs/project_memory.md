@@ -155,16 +155,36 @@ Confirmed commits:
 - Blockers cannot be removed by docs-only work, assumption, naming, or intent. They require concrete evidence and, where applicable, code/tests/policy/data changes in an approved future scope.
 - Current effective gate status must remain `BACKTEST_CREDIBILITY_BLOCKED`, and current allowed flags must remain all false.
 
-### Immediate TODO: Reproducible Unit-Only Universe Split Rule Design
+### Unit-Only Universe Split Rule Decision Package
 
-- Current sync baseline is `a5be08d Document pending rule for unit-only universe split`.
-- The next step is not backfill, allowlist writing, factor mining, optimization, shadow mode, or production. It is a read-only rule-design pass for the 111-row remaining pool after the 16 reproducible manual-identity rows.
-- The 60/51 split must remain `pending_reproducible_rule` until a machine-checkable classification rule is agreed and rerun. Do not enter a row-by-row 51 possible-exclusion decision record before that rule exists.
-- A valid rule design should define the exact local evidence fields and deterministic conditions used to classify rows, then report the resulting bucket counts and mismatches against the prior asserted 60/51 split.
-- If no rule can reproduce the asserted split without misclassifying known examples, keep the split pending and report that mismatch. Do not tune a keyword rule merely to recover a desired count.
-- Do not write `docs\qdii_nav_backfill_allowlist.csv` for these rows. The allowlist remains a clean backfill/policy guard truth source, not an unverified queue.
-- Do not fabricate a 51-row table from fund names, keywords, or representative samples. The add-when condition is a finalized reproducible classification rule.
-- Any future implementation after this rule-design pass must keep the gate `BACKTEST_CREDIBILITY_BLOCKED` with `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false` unless concrete NAV basis evidence changes. `acc_nav` can only be research-only evidence and cannot clear `missing_adjusted_nav_source`.
+- This docs-only decision package supersedes the immediate TODO recorded after `a5be08d` and the next-step reminder in `271dd7f`. It changes only governance memory; it is not code, tests, allowlist policy, data/results, backfill, network fetch, factor mining, optimization, shadow mode, or production work.
+- Accepted local candidate rule input: current read-only NAV basis coverage rows for the 127 in-universe unit-only degraded NAV rows, the recorded 16 manual identity confirmation codes, and the universe `fund_name` field for the remaining rows.
+- Deterministic rule steps:
+  - Start with the 127 rows where the local NAV coverage row is in-universe, unit-only, and degraded by `legacy_nav_column_unit_nav_unadjusted`.
+  - Remove the 16 recorded manual identity confirmation codes: `000043`, `002393`, `003385`, `003387`, `004998`, `012228`, `022888`, `024773`, `025662`, `050015`, `070012`, `160141`, `164906`, `241001`, `501029`, and `501300`.
+  - On the remaining 111 rows, split by whether the universe `fund_name` exactly contains the literal ASCII substring `QDII`; do not use regex expansion, synonym expansion, translated keywords, universe `type`, allowlist status, manifest status, or NAV filename evidence for this split.
+- Count-level result: 16 manual identity rows plus 111 rule-evaluable rows; the 111 rows split into 60 exact-`QDII` rows and 51 no-exact-`QDII` rows.
+- Known sample protection: `007942` 恒生前海恒扬纯债债券C, `005963` 宝盈人工智能股票C, and `020357` 华夏半导体材料设备ETF联接C all fall on the no-exact-`QDII` side and are not misclassified into the exact-`QDII` bucket.
+- This is a locally machine-reproducible candidate split rule at count level. It is not a row-level historical reconstruction of the old 60/51 lists, because the complete old 60-code and 51-code lists are not present in local docs, scripts, tests, policy CSVs, or other machine-readable evidence.
+- Rejected split routes remain rejected:
+  - The broad keyword reverse rule is not acceptable: it produced 78/33 rather than 60/51 and misclassified known exclusion sample `007942` to the retain side.
+  - Universe `type` alone is not acceptable: it mixes `active`, `bond`, `passive`, `other`, and policy buckets and does not encode QDII identity or NAV basis.
+  - `docs\nav_historical_manifest.csv` is not acceptable for this split: it covers only the three pilot NAV rows and does not cover the 127-row unit-only queue.
+  - `docs\qdii_nav_backfill_allowlist.csv` is not acceptable for this split: current overlap with the 127 in-universe unit-only rows is 0, and the allowlist remains a policy/backfill guard rather than an unverified queue.
+  - NAV file presence, filename, or unit-only NAV columns are not acceptable as QDII identity evidence and cannot distinguish confirmed QDII from possible exclusions.
+- Governance state is unchanged: all 127 rows remain unit-only degraded blockers with no approved adjusted NAV source; the gate remains `BACKTEST_CREDIBILITY_BLOCKED`, with `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+- This package does not modify `docs\qdii_nav_backfill_allowlist.csv`, approve any dry-run or real backfill, approve any `acc_nav` or `adjusted_nav` source, release any row from the credibility blocker, or authorize factor mining, parameter optimization, shadow observation, production wiring, production trading, or production return claims.
+- Next recommended step: after this docs-only decision package, assign a separate minimal read-only audit script design only if the rule needs to become a repeatable checker output. If no repeatable output is needed, keep this as documentation-only governance and do not add machinery.
+
+### Unit-Only Universe Split Rule Audit Script MVP
+
+- `scripts\audit_unit_only_universe_split_rule.py` is complete as a minimal read-only governance audit with focused tests in `tests\test_audit_unit_only_universe_split_rule.py`. It is not a gate unlock, backfill, allowlist approval, factor-mining approval, optimization approval, shadow approval, or production approval.
+- The audit CLI prints to stdout only: default table output or `--json`. Fixture override parameters are input paths only; the script has no output/write parameter and must not write `data/**`, `results/**`, policy CSVs, manifests, or research artifacts.
+- The split rule remains the literal universe-name rule: after removing the 16 manual identity rows from the 127 in-universe unit-only degraded rows, classify the remaining 111 rows by exact ASCII `QDII` containment in `data\historical\funds_universe.csv` `name` / `fund_name`. `data\fund_names.json` must not replace the universe `fund_name` rule.
+- Current real audit output is locked at `unit_only_in_universe=127`, `manual_identity=16`, `remaining=111`, `exact_qdii=60`, and `no_exact_qdii=51`.
+- Known exclusions `005963`, `007942`, and `020357` are on the no-exact-`QDII` side. Current `allowlist_overlap=0`, `adjusted_nav_complete_count=0`, and gate status remains `BACKTEST_CREDIBILITY_BLOCKED`.
+- Current allowed flags remain all false: `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+- The audit does not approve any allowlist rows, NAV backfill, factor mining, parameter optimization, shadow observation, production wiring, production trading, or production return claims. It also does not treat unit-only NAV or `acc_nav` as adjusted NAV.
 
 ### T-Trading Cost And Constraint Foundation
 
@@ -181,9 +201,9 @@ Confirmed commits:
 
 ## Current Research Route After T Constraint Foundation
 
-- As of 2026-07-08, local `master` and `origin/master` are aligned through `a5be08d Document pending rule for unit-only universe split`; earlier sync notes that stop at `b23de72`, `06a6f97`, `662bb6f`, `b7bd04f`, `5d5cde5`, `6c24e693`, `42e9369`, `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
+- As of 2026-07-08, local `master` and `origin/master` are aligned through `271dd7f Update memory for unit-only split rule next step`; earlier sync notes that stop at `a5be08d`, `b23de72`, `06a6f97`, `662bb6f`, `b7bd04f`, `5d5cde5`, `6c24e693`, `42e9369`, `e9d717a`, `3611fae`, `7dcb2e9`, `16542af`, `bd1e636`, or `f94f5e5` are stale.
 - The T-trading cost/constraint foundation remains research/backtest infrastructure only. It does not approve production, shadow mode, parameter optimization, or real trading wiring.
-- The next priority is reproducible unit-only universe split rule design for the 111-row remaining pool, not production wiring or factor mining.
+- The unit-only universe split rule is now documented as a docs-only decision package. The next step is only an optional minimal read-only audit script design if repeatable checker output is needed; otherwise keep document governance unchanged.
 - Remaining high-priority integrity work is adjusted/accumulated NAV data coverage, real fund constraint coverage, real business-day/QDII fund-rule settlement calendars, locked baselines, and portfolio-level validation.
 - DCA historical backtests now accept date-aligned `purchase_constraints` in `run_strategy` and `run_backtest`; default `purchase_constraints=None` preserves old unconstrained behavior.
 - Historical constraints apply `purchase_status`, `daily_purchase_limit`, cash budget, and `min_purchase_amount` in that order after the model amount is produced.
@@ -288,6 +308,7 @@ Confirmed commits:
 
 ### Recent Closed Work
 
+- `271dd7f Update memory for unit-only split rule next step`: updated project memory to point the next work at reproducible rule design after the 16 manual-identity rows and before any allowlist or row-level decision record.
 - `a5be08d Document pending rule for unit-only universe split`: recorded that the asserted 60/51 split is not locally reproducible, that the 16-row manual-identity set and 111-row remaining pool are the current reproducible facts, and that a rule-design pass must precede any 51-row decision record.
 - `b23de72 Document unit-only NAV queue and opacity rejection`: documented the 127-row in-universe unit-only remediation queue and the opacity-rejection principle; only `docs\project_memory.md` changed.
 - `06a6f97 Update project memory after NAV credibility governance`: refreshed project memory after NAV credibility governance work while preserving the blocked gate and all false allowed flags.
@@ -318,8 +339,8 @@ Confirmed commits:
 ## GitHub Sync State
 
 - Remote repository is `https://github.com/handlast/qdii-fund-strategy.git`.
-- As of 2026-07-08, local `master` and `origin/master` are aligned through `a5be08d Document pending rule for unit-only universe split`.
-- Earlier sync notes that stopped at `b23de72 Document unit-only NAV queue and opacity rejection`, `06a6f97 Update project memory after NAV credibility governance`, `662bb6f Document adjusted NAV source contract`, `b7bd04f Add backtest credibility blocker taxonomy`, `5d5cde5 Add backtest credibility gate for NAV return basis`, `6c24e693 Gate acc NAV backfill with allowlist policy`, `42e9369 Clarify NAV data documentation boundaries`, `e9d717a Add pilot NAV manifest checksum`, `3611fae Backfill accumulated NAV for pilot funds`, `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
+- As of 2026-07-08, local `master` and `origin/master` are aligned through `271dd7f Update memory for unit-only split rule next step`.
+- Earlier sync notes that stopped at `a5be08d Document pending rule for unit-only universe split`, `b23de72 Document unit-only NAV queue and opacity rejection`, `06a6f97 Update project memory after NAV credibility governance`, `662bb6f Document adjusted NAV source contract`, `b7bd04f Add backtest credibility blocker taxonomy`, `5d5cde5 Add backtest credibility gate for NAV return basis`, `6c24e693 Gate acc NAV backfill with allowlist policy`, `42e9369 Clarify NAV data documentation boundaries`, `e9d717a Add pilot NAV manifest checksum`, `3611fae Backfill accumulated NAV for pilot funds`, `7dcb2e9 Document fee schedule and validation route`, `16542af Add T trading fee schedule support`, `bd1e636 Add T trading purchase and redeem constraints`, or `f94f5e5 Document TFR research boundaries` are stale.
 - GitHub authentication was completed with `gh auth login` as user `handlast`.
 - The broader working tree still contains many pre-existing dirty and untracked files; future commits must stay narrow and must not use `git add -A`.
 
