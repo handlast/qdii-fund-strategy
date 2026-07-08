@@ -68,6 +68,47 @@ checklist result, `findings`, `decision`, and
 `explicit_non_promotion_statement`. Leaving any item blank keeps review
 incomplete.
 
+## Factual Checklist Mode
+
+A non-expert reviewer may use this packet in Factual Checklist Mode to verify
+only observable facts. This mode does not require expert judgment about
+strategy quality, return credibility, adjusted NAV adequacy, calendars,
+fees/constraints, or whether any gate should unlock.
+
+In this mode, each factual item result must be exactly one of `pass`, `fail`,
+or `unknown`. Any `unknown`, blank item, or `fail` keeps the review incomplete,
+and `review_status` must remain `pending`.
+
+Suggested factual checklist items:
+
+- `target_files_reviewed`: confirm only the target review packet and project
+  memory files were reviewed or edited for this docs-only update.
+- `no_data_results_allowlist_manifest_pilot_nav_mutation`: confirm no
+  `data/**`, `results/**`, allowlist, manifest, or pilot NAV CSV file was
+  mutated.
+- `no_fetch_backfill_network_llm`: confirm no fetch, backfill, network,
+  market-data, news, LLM, factor-mining, or external-service path was run.
+- `no_strategy_execution`: confirm no real strategy, portfolio backtest,
+  optimization, shadow observation, or production flow was run.
+- `no_checker_pytest_without_authorization`: confirm no checker or pytest
+  command was run unless separately authorized.
+- `all_permission_flags_false`: confirm `factor_mining_allowed=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false` remain unchanged.
+- `acc_nav_not_described_as_adjusted_nav`: confirm `acc_nav` is not described
+  as `adjusted_nav`.
+- `unit_nav_not_production_return_basis`: confirm `unit_nav` is not described
+  as a production return basis.
+- `packet_no_completed_review_claim`: confirm this packet does not claim a
+  completed review, signoff, or approval.
+- `gate_remains_blocked`: confirm the current state remains
+  `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`.
+
+Factual Checklist Mode cannot complete signoff, clear `review_status: pending`,
+unlock any gate, or prove a real backtest result credible. It cannot replace
+qualified NAV source identity, real calendar/rule evidence, fee and constraint
+coverage, ledger/checksum artifacts, or a later explicit gate re-evaluation.
+
 ## Checklist Semantics
 
 - `checker_read_only`: confirm checker code only reads local inputs and writes

@@ -919,6 +919,16 @@ explicit_non_promotion_statement:
 - This memory entry is docs-only. It does not write `data/**`, `results/**`, allowlists, manifests, or pilot NAV CSV files, and it does not change gate status or any permission flag.
 - Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
 
+## Backtest Checker Factual Checklist Mode
+
+- This docs-only update extends `docs\backtest_checker_human_review_packet.md` with Factual Checklist Mode for non-expert users to mark observable fact items only.
+- Each factual item result is limited to `pass`, `fail`, or `unknown`; any `unknown`, blank item, or `fail` keeps the review incomplete.
+- `review_status` remains `pending`. This update does not complete signoff, does not claim review completion, and does not unlock any gate.
+- Factual Checklist Mode cannot prove real backtest results credible and cannot replace qualified NAV source identity, real calendar/rule evidence, fee and constraint coverage, ledger/checksum artifacts, or later explicit gate re-evaluation.
+- This update did not run checker, pytest, real backtest, fetch, backfill, pipeline, market, LLM, news, factor mining, optimization, shadow, or production flows.
+- This update did not write `data/**`, `results/**`, allowlists, manifests, or pilot NAV CSV files, and did not modify `.gitignore`.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
 ## Minimal Gitignore Effect Measurement
 
 - After checkpoint `c65cf46 Document minimal gitignore noise patch`, a read-only status measurement confirmed `.gitignore` and `docs/project_memory.md` were clean.
