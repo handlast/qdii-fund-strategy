@@ -885,3 +885,14 @@ explicit_non_promotion_statement:
 - The preferred sequence is now: first preserve the current docs-only pending-review state; next, if needed, create a factual human-review checklist record; later, perform one narrow open-source strategy intake; after that, test only a minimal baseline or toy fixture before any real data or result artifact work is considered.
 - This update does not run checker, pytest, real backtest, fetch, backfill, pipeline, market, LLM, news, factor mining, optimization, shadow, or production flows. It does not write `data/**`, `results/**`, allowlists, manifests, or pilot NAV CSV files.
 - Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
+
+## Workspace Noise Read-Only Inventory
+
+- After checkpoint `85b37f614261adbf7e847081ab103510f8a2be77 Document stepwise trust-base plan`, the target docs checkpoint is clean: `docs/project_memory.md` and `docs/backtest_checker_human_review_packet.md` both report no pending changes in a path-limited status check.
+- A read-only workspace inventory reported `staged=0`, `modified=41`, `deleted=0`, and `untracked=30889`. This inventory is only for token/noise planning and is not a cleanup approval.
+- Top-level dirty/untracked distribution reported: `core=18`, `scripts=60`, `tools=10`, `tests=10`, `api=5`, `data=30629`, `results=129`, `logs=55`, `docs=2`, `root=11`, and `other=1`.
+- The largest token/noise source is untracked `data/**`, especially `data/factor/**`, followed by `results/**`, `logs/**`, root pytest/log/temp files, and broad source changes under `core/**`, `scripts/**`, `tools/**`, `tests/**`, and `api/**`.
+- Read-only suggested categories were: likely generated/cache/logs `850`; likely data artifacts `29948`; likely result artifacts `23`; likely source changes `105`; must-preserve or uncertain `4`; possible `.gitignore` candidates `1437`.
+- This inventory did not clean, delete, move, stage, commit, reset, checkout, or write files. It did not run checker, pytest, real backtest, fetch, backfill, pipeline, market, LLM, news, factor mining, optimization, shadow, or production flows.
+- Next token-saving step should be conservative: either continue path-limited commands only, or prepare a separate `.gitignore` proposal from this inventory without deleting files. Do not remove generated/data/result artifacts unless a later task explicitly names the paths and preservation decision.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`, `optimization_allowed=false`, `shadow_allowed=false`, and `production_allowed=false`.
