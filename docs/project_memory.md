@@ -1196,3 +1196,40 @@ explicit_non_promotion_statement:
   `adjusted_nav_complete_codes=[]`, `factor_mining_allowed=false`,
   `optimization_allowed=false`, `shadow_allowed=false`, and
   `production_allowed=false`.
+
+## AkShare Route Feasibility Review
+
+- 2026-07-09 docs-only AkShare / local libraries route feasibility review was
+  committed in `5d343e0 Document AkShare route feasibility review`.
+- Review file:
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/route_feasibility_review.md`.
+- Key conclusion: AkShare / Tiantian / Eastmoney can only be candidate routes
+  or transport candidates, and local libraries can only be tools, transports,
+  or adapter candidates. They cannot replace a credible adjusted NAV source
+  based on library names, endpoint names, local installation, or code
+  accessibility.
+- Minimum evidence still required before any credible adjusted NAV source
+  review: source identity, license/terms, field dictionary, `adjusted_nav`
+  semantics, dividend/reinvestment treatment, split/share-class treatment,
+  FX/currency basis, QDII timing, frozen-universe coverage, checksum,
+  read-only validation design, and `adjusted_nav_source_contract` review.
+- Current source and gate decisions remain unchanged:
+  - AkShare route approved source: no.
+  - Local libraries approved source: no.
+  - Adjusted NAV source approved: no.
+  - Real backtest credibility: still blocked.
+  - Gate unlock: no.
+  - `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`.
+  - `adjusted_nav_complete_count=0`.
+  - `adjusted_nav_complete_codes=[]`.
+  - `factor_mining_allowed=false`.
+  - `optimization_allowed=false`.
+  - `shadow_allowed=false`.
+  - `production_allowed=false`.
+- This memory update records the already committed review only. It does not
+  approve AkShare, approve local libraries as sources, approve adjusted NAV,
+  unlock any gate, authorize backtest/fetch/backfill/probe/checker/test/
+  pipeline/market/news/LLM/factor mining/optimization/shadow/production, or
+  authorize `data/**` or `results/**` writes.
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work and was not included.
