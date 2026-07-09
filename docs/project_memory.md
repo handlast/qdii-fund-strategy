@@ -1290,6 +1290,79 @@ explicit_non_promotion_statement:
 - No source approval.
 - No gate unlock.
 
+## Backtest Credibility Report Metadata Exposure Cutpoint
+
+- 2026-07-09 committed the fifth code safety refactor:
+  `c26a2fc01b8b1556bf639a5df39759055858ae74 fix: expose backtest credibility metadata in reports`.
+- Commit `c26a2fc01b8b1556bf639a5df39759055858ae74` contains only:
+  `core/backtest/report.py`.
+- Refactor scope:
+  - `print_summary()` displays `backtest_credibility`.
+  - `print_summary()` displays `source_approval_status`.
+  - `print_summary()` displays `gate_unlock`.
+  - `print_summary()` displays `production_allowed`.
+  - `print_summary()` displays `research_only`.
+  - When available, `print_summary()` displays a compact
+    `return_basis` / `nav_basis_used` / `degraded_reason` summary.
+  - `save_csv()` will write these metadata fields to `summary.csv` in future
+    runs.
+  - `fund_details.csv` extends basis fields only when basis metadata can be
+    obtained by `code`.
+  - This round did not run `save_csv()`.
+  - This round did not change the return calculation formula.
+- This commit is report metadata exposure / credibility guard only.
+- This commit is not a real backtest.
+- This commit does not approve any source.
+- This commit does not unlock any gate.
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work and was not processed.
+- `data/**` and `results/**` may contain pre-existing untracked items, but this
+  memory update does not write, stage, or commit anything under `data/**` or
+  `results/**`.
+
+### Current decision state
+
+- AkShare route approved source: no.
+- Local libraries approved source: no.
+- Adjusted NAV source approved: no.
+- Real backtest credibility: still blocked.
+- Gate unlock: no.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+
+### TODO - allowed next work only
+
+- Next work remains limited to docs-only cutpoint recording, docs-only
+  implementation gap planning, docs-only return-basis clarification, docs-only
+  report metadata traceability planning, or docs-only source evidence planning.
+- Do not proceed directly to real backtest, checker run, pytest, pipeline,
+  data fetch, probe, backfill, import validation, CSV / manifest / allowlist /
+  pilot NAV creation, `save_csv()` run, or any `data/**` / `results/**` write.
+- Before any real backtest credibility claim, obtain an approved adjusted NAV
+  source with source identity, field semantics, timing semantics, coverage
+  proof, manifest/checksum evidence, and explicit later gate re-evaluation.
+- Until that happens, do not approve AkShare, local libraries, accumulated NAV,
+  cumulative NAV, unit NAV, legacy NAV, or any adjusted NAV source.
+
+### Explicit non-TODO / forbidden next work
+
+- No data fetch.
+- No backfill.
+- No probe.
+- No import-based third-party library validation.
+- No real backtest.
+- No checker, pytest, or pipeline run.
+- No market/news/LLM, factor mining, optimization, shadow, or production flow.
+- No `save_csv()` run.
+- No CSV, manifest, allowlist, or pilot NAV creation.
+- No `data/**` or `results/**` writes.
+- No source approval.
+- No gate unlock.
+
 ## Backtest NAV Basis Metadata Propagation Guard Cutpoint
 
 - 2026-07-09 committed fourth code safety refactor:
