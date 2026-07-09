@@ -1813,3 +1813,73 @@ explicit_non_promotion_statement:
 - No `data/**` or `results/**` writes.
 - No source approval.
 - No gate unlock.
+
+## Backtest Return Contract Implementation Gap Review Cutpoint
+
+- 2026-07-09 committed docs-only backtest return contract implementation gap
+  review:
+  `17f3107bf21c08fd5ff9d891edc910bec5e8bd01 docs: add backtest return contract implementation gap review`.
+- Commit `17f3107bf21c08fd5ff9d891edc910bec5e8bd01` contains only:
+  `docs/backtest_return_contract_implementation_gap_review.md`.
+- The review document is docs-only. It compares the current implementation
+  against the return calculation contract across:
+  - current code chains.
+  - return-rate implementation.
+  - NAV basis.
+  - no-lookahead risks.
+  - traceability gaps.
+  - risk matrix.
+  - minimum future implementation tasks.
+- The review is an implementation gap review only. It is not a code change.
+- The review is not a real backtest.
+- The review is not credible adjusted NAV source approval.
+- The review is not AkShare approval.
+- The review is not local libraries approval.
+- The review is not a gate unlock.
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work and was not processed.
+- `data/**` and `results/**` may contain pre-existing untracked items, but this
+  memory update does not write, stage, or commit anything under `data/**` or
+  `results/**`.
+
+### Current decision state
+
+- AkShare route approved source: no.
+- Local libraries approved source: no.
+- Adjusted NAV source approved: no.
+- Real backtest credibility: still blocked.
+- Gate unlock: no.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+
+### TODO - allowed next work only
+
+- Next work remains limited to docs-only cutpoint recording, docs-only
+  implementation gap planning, docs-only return-basis clarification, or
+  docs-only source evidence planning.
+- Do not proceed directly to real backtest, checker run, pytest, pipeline,
+  data fetch, probe, backfill, import validation, CSV / manifest / allowlist /
+  pilot NAV creation, or any `data/**` / `results/**` write.
+- Before any real backtest credibility claim, obtain an approved adjusted NAV
+  source with source identity, field semantics, timing semantics, coverage
+  proof, manifest/checksum evidence, and explicit later gate re-evaluation.
+- Until that happens, do not approve AkShare, local libraries, accumulated NAV,
+  cumulative NAV, unit NAV, legacy NAV, or any adjusted NAV source.
+
+### Explicit non-TODO / forbidden next work
+
+- No data fetch.
+- No backfill.
+- No probe.
+- No import-based third-party library validation.
+- No real backtest.
+- No checker, pytest, or pipeline run.
+- No market/news/LLM, factor mining, optimization, shadow, or production flow.
+- No CSV, manifest, allowlist, or pilot NAV creation.
+- No `data/**` or `results/**` writes.
+- No source approval.
+- No gate unlock.
