@@ -48,6 +48,14 @@ SYNTHESIS_WEIGHTS = {
     "momentum_3m": 0.0000,  # 排除，与其他因子共线性高
 }
 
+BACKTEST_METADATA = {
+    "backtest_credibility": "blocked",
+    "source_approval_status": "not_approved",
+    "gate_unlock": False,
+    "production_allowed": False,
+    "research_only": True,
+}
+
 
 # ── 数据加载（本地NAV，消除存活偏差）──────────────────────────────────────────
 
@@ -254,6 +262,7 @@ def run_selection_backtest(
             "n_trades": n_trades,
             "trade_cost": round(trade_cost, 3),
             "selected": ",".join(selected),
+            **BACKTEST_METADATA,
         })
 
         prev_selected = selected_set
@@ -309,7 +318,11 @@ def run_random_baseline(
     results = []
     for trial in range(n_trials):
         cum = np.prod([1 + r / 100 for r in trial_returns[trial]]) - 1
-        results.append({"trial": trial, "cumulative_return": cum * 100})
+        results.append({
+            "trial": trial,
+            "cumulative_return": cum * 100,
+            **BACKTEST_METADATA,
+        })
     return pd.DataFrame(results)
 
 
@@ -352,6 +365,13 @@ def print_report(bt: pd.DataFrame, random_df: pd.DataFrame) -> None:
     print("=" * 60)
     print("选基回测结果")
     print("=" * 60)
+    print("BACKTEST_CREDIBILITY_BLOCKED")
+    print(f"backtest_credibility={BACKTEST_METADATA['backtest_credibility']}")
+    print(f"source_approval_status={BACKTEST_METADATA['source_approval_status']}")
+    print(f"gate_unlock={BACKTEST_METADATA['gate_unlock']}")
+    print(f"production_allowed={BACKTEST_METADATA['production_allowed']}")
+    print(f"research_only={BACKTEST_METADATA['research_only']}")
+    print()
     print(f"回测期: {bt['date'].iloc[0].strftime('%Y-%m-%d')} ~ {bt['date'].iloc[-1].strftime('%Y-%m-%d')}")
     print(f"换仓次数: {len(bt)} 次")
     print(f"基金宇宙: {bt['n_funds'].iloc[0]} ~ {bt['n_funds'].iloc[-1]} 只")
