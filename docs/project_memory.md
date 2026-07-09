@@ -1145,3 +1145,28 @@ explicit_non_promotion_statement:
 - `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
   untracked work and was not included in commit
   `863f2d0 Add AkShare adjusted NAV evidence packet spec`.
+
+## Next Wave Fast Path - AkShare Evidence Packet Skeleton
+
+- 2026-07-09 coordination checkpoint before pause: the framework credibility
+  checkpoint is complete, human signoff is recorded, and the AkShare /
+  Tiantian / Eastmoney evidence packet spec is committed.
+- Current source decision remains unchanged: AkShare route is a candidate only;
+  it is not an approved adjusted NAV source, not an
+  `adjusted_nav_source_contract` approval, and not a gate unlock.
+- Current gate state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`; `adjusted_nav_complete_count=0`,
+  `adjusted_nav_complete_codes=[]`, `factor_mining_allowed=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false`.
+- Fastest next execution prompt should create only a docs-only skeleton under
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/`: `README.md`,
+  `source_identity.md`, and `evidence_gap_log.md`.
+- The skeleton must only index existing local evidence and gaps. It must not
+  create CSV files, manifests, allowlists, pilot NAV files, data artifacts, or
+  results artifacts.
+- Forbidden next-wave work remains checker/pytest/backtest/fetch/backfill/probe/
+  pipeline/market/news/LLM/factor mining/optimization/shadow/production and any
+  approval of adjusted NAV source or gate unlock.
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work unless separately reviewed and explicitly included later.
