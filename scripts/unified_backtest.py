@@ -43,6 +43,13 @@ REGIME_POSITION: dict[str, float] = {
     "strong_bull": 0.7,   # 牛市减仓（估值高）
     "panic": 0.3,          # 恐慌减仓
 }
+BACKTEST_METADATA: dict[str, object] = {
+    "backtest_credibility": "blocked",
+    "source_approval_status": "not_approved",
+    "gate_unlock": False,
+    "production_allowed": False,
+    "research_only": True,
+}
 
 
 # ── 信号加载 ──────────────────────────────────────────────────────────────────
@@ -352,6 +359,7 @@ def run_unified_backtest(
             "n_selected": len(selected),
             "turnover": round(turnover, 2),
             "cost": round(trade_cost_pct, 3),
+            **BACKTEST_METADATA,
         })
 
         prev_pool = current_set
@@ -370,6 +378,11 @@ def print_report(df: pd.DataFrame) -> None:
     print(f"\n{'='*100}")
     print(f"  统一回测：选基 × 政策池 × 市场状态")
     print(f"{'='*100}")
+    print("  BACKTEST_CREDIBILITY_BLOCKED")
+    print("  source_approval_status=not_approved")
+    print("  gate_unlock=False")
+    print("  production_allowed=False")
+    print("  research_only=True")
     print(f"\n  {'月份':<10s} {'行业':<20s} {'状态':<10s} {'统一':>7s} {'选基':>7s} {'政策池':>7s} {'基准':>7s}")
     print(f"  {'-'*85}")
 
