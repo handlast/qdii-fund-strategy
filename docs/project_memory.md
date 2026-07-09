@@ -1348,6 +1348,70 @@ explicit_non_promotion_statement:
 - No `data/**` or `results/**` writes.
 - No source approval.
 - No gate unlock.
+
+## AkShare Source Approval Decision Template Cutpoint
+
+- 2026-07-09 committed docs-only source approval decision record template:
+  `9426f0b docs: add AkShare source approval decision record template`.
+- Commit `9426f0b` contains only:
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/source_approval_decision_record_template.md`.
+- The template is docs-only. It is only a template for a future source approval
+  decision record.
+- The template is not the current approval record.
+- The template default state is no decision / no approval / blocked.
+- The template does not approve AkShare, approve local libraries, approve any
+  adjusted NAV source, prove real backtest credibility, or unlock any gate.
+- Even if a future source approval decision approves a candidate source, that
+  approval cannot automatically run a backtest, generate NAV, create CSV files,
+  create manifests, create allowlists, create pilot NAV files, update memory,
+  write `data/**` or `results/**`, or unlock any gate.
+- Any future source approval still requires separate gate review, separate
+  memory update, and explicit authorization for any data, validation, checker,
+  pipeline, or backtest action.
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work and was not processed.
+- `data/**` and `results/**` may contain pre-existing untracked items, but this
+  memory update does not write, stage, or commit anything under `data/**` or
+  `results/**`.
+
+### Current decision state
+
+- AkShare route approved source: no.
+- Local libraries approved source: no.
+- Adjusted NAV source approved: no.
+- Real backtest credibility: still blocked.
+- Gate unlock: no.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+
+### TODO - allowed next work only
+
+- Next work remains limited to docs-only evidence planning or evidence review.
+- If the route advances, first wait for or organize the offline evidence itself.
+  The decision template must not be used as a substitute for evidence.
+- Do not approve any source until evidence is complete, the source approval
+  rubric has passed, and a separate independent decision record explicitly
+  approves the source within a stated scope.
+- Source approval, if it ever occurs, still does not automatically generate
+  NAV, run a backtest, create allowlists, create manifests, or unlock any gate.
+
+### Explicit non-TODO / forbidden next work
+
+- No data fetch.
+- No backfill.
+- No probe.
+- No import-based third-party library validation.
+- No real backtest.
+- No checker, pytest, or pipeline run.
+- No market/news/LLM, factor mining, optimization, shadow, or production flow.
+- No CSV, manifest, allowlist, or pilot NAV creation.
+- No `data/**` or `results/**` writes.
+- No source approval.
+- No gate unlock.
 - Do not treat `acc_nav`, cumulative NAV, unit NAV, or legacy `nav` as
   `adjusted_nav`.
 
