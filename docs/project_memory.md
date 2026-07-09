@@ -1663,3 +1663,75 @@ explicit_non_promotion_statement:
 - No `data/**` or `results/**` writes.
 - No source approval.
 - No gate unlock.
+
+## Backtest System Traceability And No-Lookahead Review Cutpoint
+
+- 2026-07-09 committed docs-only backtest system traceability and
+  no-lookahead review:
+  `f971099a8a73276765a31b292d4015bc7e964fee docs: add backtest traceability and no-lookahead review`.
+- Commit `f971099a8a73276765a31b292d4015bc7e964fee` contains only:
+  `docs/backtest_system_traceability_and_no_lookahead_review.md`.
+- The review document is docs-only. It decomposes current backtest system
+  credibility into reviewable checklists for:
+  - backtest entry chains.
+  - return calculation basis.
+  - NAV basis.
+  - DCA / XIRR / cash-flow boundaries.
+  - no-lookahead risks.
+  - output metric traceability.
+  - future artifact manifest / checksum / source identity requirements.
+  - risk matrix.
+  - docs-only next TODO.
+- The review turns return accuracy and no-lookahead concerns into a static
+  audit checklist. It does not run or validate a real backtest.
+- The review is not credible adjusted NAV source approval.
+- The review is not AkShare approval.
+- The review is not local libraries approval.
+- The review is not a real backtest result.
+- The review is not a gate unlock.
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work and was not processed.
+- `data/**` and `results/**` may contain pre-existing untracked items, but this
+  memory update does not write, stage, or commit anything under `data/**` or
+  `results/**`.
+
+### Current decision state
+
+- AkShare route approved source: no.
+- Local libraries approved source: no.
+- Adjusted NAV source approved: no.
+- Real backtest credibility: still blocked.
+- Gate unlock: no.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+
+### TODO - allowed next work only
+
+- Next work remains limited to docs-only cutpoint recording, docs-only
+  traceability checklist refinement, or docs-only source evidence planning.
+- Do not proceed directly to real backtest, checker run, pytest, pipeline,
+  data fetch, probe, backfill, import validation, CSV / manifest / allowlist /
+  pilot NAV creation, or any `data/**` / `results/**` write.
+- Before any real backtest credibility claim, obtain an approved adjusted NAV
+  source with source identity, field semantics, timing semantics, coverage
+  proof, manifest/checksum evidence, and explicit later gate re-evaluation.
+- Until that happens, do not approve AkShare, local libraries, or any adjusted
+  NAV source.
+
+### Explicit non-TODO / forbidden next work
+
+- No data fetch.
+- No backfill.
+- No probe.
+- No import-based third-party library validation.
+- No real backtest.
+- No checker, pytest, or pipeline run.
+- No market/news/LLM, factor mining, optimization, shadow, or production flow.
+- No CSV, manifest, allowlist, or pilot NAV creation.
+- No `data/**` or `results/**` writes.
+- No source approval.
+- No gate unlock.
