@@ -1290,6 +1290,74 @@ explicit_non_promotion_statement:
 - No source approval.
 - No gate unlock.
 
+## Backtest Return Contract Minimal Remediation Plan Cutpoint
+
+- 2026-07-09 committed docs-only minimal remediation plan:
+  `59daec8ae1c5fab11f3908025ae54b88a11c3ca7 docs: add backtest return contract minimal remediation plan`.
+- Commit `59daec8ae1c5fab11f3908025ae54b88a11c3ca7` contains only:
+  `docs/backtest_return_contract_minimal_remediation_plan.md`.
+- The document is a docs-only minimal remediation plan for organizing:
+  - code-safe transformations that can be done immediately.
+  - items that must wait for source approval.
+  - items that are strictly prohibited.
+  - the Phase 1-4 remediation order.
+  - each remediation item's target files/functions, risk, and blocked status.
+  - first cut suggestion:
+    `scripts/pipeline.py::filter_by_main_force()` should add `as_of`
+    trimming.
+- The document is not a code change.
+- The document is not a real backtest.
+- The document is not source approval.
+- The document is not a gate unlock.
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work and was not processed.
+- `data/**` and `results/**` may contain pre-existing untracked items, but this
+  memory update does not write, stage, or commit anything under `data/**` or
+  `results/**`.
+
+### Current decision state
+
+- AkShare route approved source: no.
+- Local libraries approved source: no.
+- Adjusted NAV source approved: no.
+- Real backtest credibility: still blocked.
+- Gate unlock: no.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+
+### TODO - allowed next work only
+
+- Next work remains limited to docs-only cutpoint recording, docs-only
+  remediation planning, docs-only traceability refinement, or future code-safe
+  remediation only where it does not require source approval or credibility
+  claims.
+- Do not proceed directly to real backtest, checker run, pytest, pipeline,
+  data fetch, probe, backfill, import validation, CSV / manifest / allowlist /
+  pilot NAV creation, or any `data/**` / `results/**` write.
+- Before any real backtest credibility claim, obtain an approved adjusted NAV
+  source with source identity, field semantics, timing semantics, coverage
+  proof, manifest/checksum evidence, and explicit later gate re-evaluation.
+- Until that happens, do not approve AkShare, local libraries, accumulated NAV,
+  cumulative NAV, unit NAV, legacy NAV, or any adjusted NAV source.
+
+### Explicit non-TODO / forbidden next work
+
+- No data fetch.
+- No backfill.
+- No probe.
+- No import-based third-party library validation.
+- No real backtest.
+- No checker, pytest, or pipeline run.
+- No market/news/LLM, factor mining, optimization, shadow, or production flow.
+- No CSV, manifest, allowlist, or pilot NAV creation.
+- No `data/**` or `results/**` writes.
+- No source approval.
+- No gate unlock.
+
 ## Backtest Return Calculation Contract Cutpoint
 
 - 2026-07-09 committed docs-only backtest return calculation contract:
