@@ -1290,6 +1290,77 @@ explicit_non_promotion_statement:
 - No source approval.
 - No gate unlock.
 
+## Backtest NAV Return Basis Explicitness Cutpoint
+
+- 2026-07-09 committed pure code safety / NAV basis explicitness change:
+  `02c84ff758d117bc796a037b0a82e86204f2cb38 fix: make backtest NAV return basis explicit`.
+- Commit `02c84ff758d117bc796a037b0a82e86204f2cb38` contains only:
+  `scripts/_backtest_common.py`.
+- Code safety change:
+  - `scripts/_backtest_common.py::load_nav()` no longer silently returns a
+    bare `df["nav"]` as the return input.
+  - After reading the NAV CSV, `load_nav()` calls `validate_nav_dataframe()`.
+  - `load_nav()` uses `select_nav_series(..., usage="return_metric")` to
+    choose the return-input NAV series.
+  - The return value remains a pandas `Series`.
+  - NAV basis metadata is written into `Series.attrs`.
+  - Legacy `nav`, `unit_nav`, and `acc_nav` remain marked as
+    `research_only=True` and `production_allowed=False`.
+  - Legacy `nav`, `unit_nav`, and `acc_nav` are not interpreted as, renamed to,
+    or promoted into production-credible `adjusted_nav`.
+- This commit is pure code safety / NAV basis explicitness only.
+- This commit is not a real backtest.
+- This commit does not approve AkShare, local libraries, accumulated NAV,
+  cumulative NAV, unit NAV, legacy NAV, or any adjusted NAV source.
+- This commit does not unlock any gate.
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work and was not processed.
+- `data/**` and `results/**` may contain pre-existing untracked items, but this
+  memory update does not write, stage, or commit anything under `data/**` or
+  `results/**`.
+
+### Current decision state
+
+- AkShare route approved source: no.
+- Local libraries approved source: no.
+- Adjusted NAV source approved: no.
+- Real backtest credibility: still blocked.
+- Gate unlock: no.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+
+### TODO - allowed next work only
+
+- Next work remains limited to docs-only cutpoint recording, docs-only
+  implementation gap planning, docs-only return-basis clarification, or
+  docs-only source evidence planning.
+- Do not proceed directly to real backtest, checker run, pytest, pipeline,
+  data fetch, probe, backfill, import validation, CSV / manifest / allowlist /
+  pilot NAV creation, or any `data/**` / `results/**` write.
+- Before any real backtest credibility claim, obtain an approved adjusted NAV
+  source with source identity, field semantics, timing semantics, coverage
+  proof, manifest/checksum evidence, and explicit later gate re-evaluation.
+- Until that happens, do not approve AkShare, local libraries, accumulated NAV,
+  cumulative NAV, unit NAV, legacy NAV, or any adjusted NAV source.
+
+### Explicit non-TODO / forbidden next work
+
+- No data fetch.
+- No backfill.
+- No probe.
+- No import-based third-party library validation.
+- No real backtest.
+- No checker, pytest, or pipeline run.
+- No market/news/LLM, factor mining, optimization, shadow, or production flow.
+- No CSV, manifest, allowlist, or pilot NAV creation.
+- No `data/**` or `results/**` writes.
+- No source approval.
+- No gate unlock.
+
 ## Main-Force As-Of Guard Code Safety Cutpoint
 
 - 2026-07-09 committed pure code safety / lookahead guard:
