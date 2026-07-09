@@ -1233,3 +1233,66 @@ explicit_non_promotion_statement:
   authorize `data/**` or `results/**` writes.
 - `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
   untracked work and was not included.
+
+## AkShare NAV Evidence Route Cutpoint And TODO
+
+### Completed cutpoint
+
+- `a060fc4`: recorded the AkShare evidence packet skeleton next step.
+- `8bc8f56`: committed the three AkShare evidence packet skeleton files under
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/`.
+- `adb7c058`: recorded the skeleton creation in `docs/project_memory.md`.
+- `5d343e0`: committed the AkShare / local libraries route feasibility review.
+- `7d7e37f`: recorded the route feasibility review in
+  `docs/project_memory.md`.
+- `docs/evidence_packets/**` has not been modified after the route feasibility
+  review memory record.
+- No `data/**` or `results/**` writes were made for this cutpoint, and no
+  forbidden actions were run.
+
+### Current decision state
+
+- AkShare route approved source: no.
+- Local libraries approved source: no.
+- Adjusted NAV source approved: no.
+- Real backtest credibility: still blocked.
+- Gate unlock: no.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+
+### TODO - allowed next work only
+
+- Prepare an offline evidence packet request template for the AkShare /
+  Tiantian / Eastmoney route.
+- The template should request source identity, endpoint/file identity,
+  license/terms, field dictionary, `adjusted_nav` semantics,
+  dividend/reinvestment treatment, split/share-class treatment, FX/currency
+  basis, QDII valuation/publication/visible-date timing, frozen-universe
+  coverage, sample checksum, read-only validation design, and
+  `adjusted_nav_source_contract` review.
+- Keep the template docs-only unless explicitly approved later.
+
+### Explicit non-TODO / forbidden next work
+
+- No data fetch.
+- No backfill.
+- No probe.
+- No import-based library validation.
+- No real backtest.
+- No checker, pytest, or pipeline run.
+- No market/news/LLM, factor mining, optimization, shadow, or production flow.
+- No CSV, manifest, allowlist, or pilot NAV creation.
+- No `data/**` or `results/**` writes.
+- No source approval.
+- No gate unlock.
+- Do not treat `acc_nav`, cumulative NAV, unit NAV, or legacy `nav` as
+  `adjusted_nav`.
+
+### Unrelated state
+
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work and must stay out of this commit.
