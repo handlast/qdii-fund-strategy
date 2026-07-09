@@ -1,0 +1,126 @@
+# AkShare Adjusted NAV Candidate Evidence Packet Index
+
+## 1. Purpose
+
+This document indexes the AkShare adjusted NAV candidate evidence packet. It
+lists the existing packet files, their purpose, their known commit provenance,
+and their current status as skeleton, template, checklist, rubric, intake, or
+review-planning documentation.
+
+This index is docs-only. It is not evidence intake, not evidence review, not
+source approval, not adjusted NAV source credibility proof, not validation, not
+a real backtest, and not a gate unlock.
+
+## 2. Packet File Inventory
+
+| File | Purpose | Current role | Current approval impact |
+| --- | --- | --- | --- |
+| `README.md` | Packet overview and local evidence packet skeleton entry point. | skeleton docs | none |
+| `source_identity.md` | Candidate route/source identity placeholder and known identity gaps. | skeleton docs | none |
+| `evidence_gap_log.md` | Gap log for missing source, semantics, timing, coverage, checksum, and approval evidence. | gap log | none |
+| `route_feasibility_review.md` | Docs-only route feasibility review for AkShare / Tiantian / Eastmoney / local-library route boundaries. | feasibility review | none |
+| `offline_evidence_request_template.md` | Template for requesting future offline evidence categories. | request template | none |
+| `offline_evidence_review_checklist.md` | Checklist for future human completeness review of submitted offline evidence. | checklist | none |
+| `source_approval_review_rubric.md` | Rubric for a future source approval review after evidence completeness. | rubric | none |
+| `source_approval_decision_record_template.md` | Template for a future independent source approval decision record. | decision-record template | none |
+| `offline_evidence_intake_packet_template.md` | Template for future intake inventory and receipt status of human-submitted offline evidence. | intake template | none |
+
+No file in this packet currently approves AkShare, local libraries, or any
+adjusted NAV source. No file in this packet currently unlocks any gate.
+
+## 3. Commit Map
+
+| Commit | Packet file(s) | Scope |
+| --- | --- | --- |
+| `8bc8f56` | `README.md`, `source_identity.md`, `evidence_gap_log.md` | skeleton docs |
+| `5d343e0` | `route_feasibility_review.md` | route feasibility review |
+| `cc9d4ab` | `offline_evidence_request_template.md` | offline evidence request template |
+| `90c9bcb` | `offline_evidence_review_checklist.md` | offline evidence review checklist |
+| `2b2406f` | `source_approval_review_rubric.md` | source approval review rubric |
+| `9426f0b` | `source_approval_decision_record_template.md` | source approval decision record template |
+| `eadf2c8` | `offline_evidence_intake_packet_template.md` | offline evidence intake packet template |
+
+## 4. Workflow Order
+
+Current intended workflow:
+
+1. Use packet skeleton files to identify the candidate route and known evidence
+   gaps.
+2. Use `offline_evidence_request_template.md` to request future offline
+   evidence.
+3. Use `offline_evidence_intake_packet_template.md` only to record future
+   submitted material inventory and receipt status.
+4. Use `offline_evidence_review_checklist.md` only after evidence is submitted
+   to assess completeness.
+5. Use `source_approval_review_rubric.md` only after evidence completeness to
+   assess whether the candidate can enter source approval review.
+6. Use `source_approval_decision_record_template.md` only for a future
+   independent source approval decision record.
+7. Consider any gate review only after a separate approval decision exists and
+   only if separately authorized.
+
+Templates, checklists, rubrics, intake records, and feasibility notes cannot
+substitute for actual offline evidence.
+
+## 5. Current Status Matrix
+
+| Status item | Current value |
+| --- | --- |
+| `evidence_received` | no |
+| `evidence_complete` | no |
+| `source_approval_review_eligible` | no |
+| AkShare route approved source | no |
+| local libraries approved source | no |
+| adjusted NAV source approved | no |
+| real backtest credibility | still blocked |
+| gate unlock | no |
+| eligibility state | `BACKTEST_ELIGIBILITY_BLOCKED` |
+| credibility state | `BACKTEST_CREDIBILITY_BLOCKED` |
+
+## 6. Explicit Non-Approval Boundary
+
+This packet index does not approve AkShare as a source.
+It does not approve local libraries as sources.
+It does not approve any adjusted NAV source.
+It does not prove adjusted NAV source credibility.
+It does not prove real backtest credibility.
+It does not collect evidence.
+It does not review evidence.
+It does not run validation.
+It does not unlock any gate.
+
+Current state remains:
+
+```text
+evidence_received: no
+evidence_complete: no
+source_approval_review_eligible: no
+AkShare route approved source: no
+local libraries approved source: no
+adjusted NAV source approved: no
+real backtest credibility: still blocked
+gate unlock: no
+BACKTEST_ELIGIBILITY_BLOCKED
+BACKTEST_CREDIBILITY_BLOCKED
+```
+
+## 7. Forbidden Next Actions
+
+The packet index does not authorize any of the following:
+
+- data fetch.
+- backfill.
+- endpoint probe.
+- third-party import validation.
+- real backtest.
+- checker, pytest, or pipeline run.
+- market/news/LLM, factor mining, optimization, shadow, or production flow.
+- CSV creation.
+- manifest creation.
+- allowlist creation or modification.
+- pilot NAV creation.
+- `data/**` writes.
+- `results/**` writes.
+- processing `docs/backtest_result_artifact_manifest_schema.md`.
+- source approval.
+- gate unlock.
