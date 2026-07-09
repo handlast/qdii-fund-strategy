@@ -59,6 +59,13 @@ REGIME_POSITION: dict[str, float] = {
     "strong_bull": 0.7,
     "panic": 0.3,
 }
+BACKTEST_METADATA: dict[str, object] = {
+    "backtest_credibility": "blocked",
+    "source_approval_status": "not_approved",
+    "gate_unlock": False,
+    "production_allowed": False,
+    "research_only": True,
+}
 
 
 # ── 数据结构 ──────────────────────────────────────────────────────────────
@@ -727,6 +734,7 @@ def run_pipeline_backtest(
             "turnover": round(turnover, 2),
             "cost": round(trade_cost * 100, 3),
             "avg_quality": round(float(np.mean([p.quality_score for p in positioned])), 3),
+            **BACKTEST_METADATA,
         })
 
         prev_pool = current_codes
@@ -761,6 +769,11 @@ def print_report(df: pd.DataFrame) -> None:
     print(f"\n{'='*90}")
     print(f"  红利因子回测")
     print(f"{'='*90}")
+    print("  BACKTEST_CREDIBILITY_BLOCKED")
+    print("  source_approval_status=not_approved")
+    print("  gate_unlock=False")
+    print("  production_allowed=False")
+    print("  research_only=True")
     print(f"\n  {'月份':<10s} {'行业':<20s} {'状态':<10s} {'仓位':>5s} {'策略':>8s} {'基准':>8s} {'全池':>8s}")
     print(f"  {'-'*80}")
 
