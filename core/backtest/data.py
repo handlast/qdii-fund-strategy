@@ -13,6 +13,7 @@ from pathlib import Path
 import pandas as pd
 
 from core.config import DATA_DIR
+from core.metrics import classify_nav_basis, select_nav_series, validate_nav_dataframe
 
 log = logging.getLogger(__name__)
 
@@ -141,12 +142,41 @@ class BacktestData:
         if not f.exists():
             return None
         try:
-            df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
+            df = validate_nav_dataframe(pd.read_csv(f), context=f"BacktestData.load_nav:{f}")
+            selection = select_nav_series(
+                df,
+                usage="return_metric",
+                context=f"BacktestData.load_nav:{f}",
+            )
+            basis = classify_nav_basis(df, context=f"BacktestData.load_nav:{f}")
         except Exception:
             return None
-        if len(df) < 60 or "nav" not in df.columns:
+        if len(df) < 60:
             return None
-        series = df.set_index("date")["nav"]
+        series = selection.series
+        metadata = selection.to_metadata()
+        metadata.update(
+            {
+                "source_column": selection.selected_column,
+                "nav_basis_used": basis["nav_basis_used"],
+                "return_basis": basis["return_basis"],
+                "return_basis_candidate": basis["return_basis_candidate"],
+                "research_only": basis["research_only"],
+                "production_allowed": basis["production_allowed"],
+                "degraded": basis["degraded"],
+                "degraded_reason": basis["degraded_reason"],
+            }
+        )
+        series.attrs["nav_selection"] = metadata
+        series.attrs["selected_column"] = selection.selected_column
+        series.attrs["source_column"] = selection.selected_column
+        series.attrs["nav_basis_used"] = basis["nav_basis_used"]
+        series.attrs["return_basis"] = basis["return_basis"]
+        series.attrs["return_basis_candidate"] = basis["return_basis_candidate"]
+        series.attrs["research_only"] = basis["research_only"]
+        series.attrs["production_allowed"] = basis["production_allowed"]
+        series.attrs["degraded"] = basis["degraded"]
+        series.attrs["degraded_reason"] = basis["degraded_reason"]
         self.nav_cache[code] = series
         return series
 
