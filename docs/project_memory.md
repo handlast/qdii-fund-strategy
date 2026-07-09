@@ -1290,6 +1290,67 @@ explicit_non_promotion_statement:
 - No source approval.
 - No gate unlock.
 
+## BacktestData NAV Return Basis Explicitness Cutpoint
+
+- 2026-07-09 committed minimal code cutpoint:
+  `21268ab168e2912ca59004ee1940ef944ddb2913 fix: make BacktestData NAV return basis explicit`.
+- Commit `21268ab168e2912ca59004ee1940ef944ddb2913` contains only:
+  `core/backtest/data.py`.
+- Scope:
+  - `BacktestData.load_nav()` no longer silently returns a bare legacy
+    `df["nav"]` series as the return input.
+  - The function now validates NAV CSV frames with `validate_nav_dataframe()`.
+  - It selects the return metric NAV series with
+    `select_nav_series(..., usage="return_metric")`.
+  - It uses `classify_nav_basis()` to attach explicit basis metadata such as
+    `return_basis`, `nav_basis_used`, source column, `research_only`,
+    `production_allowed`, and `degraded_reason`.
+  - It preserves the public compatibility contract: return type remains
+    `pd.Series | None`, `self.nav_cache[code]` still caches the returned
+    Series, and failure paths still return `None`.
+- Legacy `nav`, `unit_nav`, and `acc_nav` remain research-only /
+  non-production basis candidates. They are not treated as approved
+  adjusted NAV and do not create production credible return claims.
+- This cutpoint is not a real backtest.
+- This cutpoint is not a checker, pytest, pipeline, or backtest run.
+- This cutpoint is not AkShare approval.
+- This cutpoint is not local libraries approval.
+- This cutpoint is not adjusted NAV source approval.
+- This cutpoint is not a gate unlock.
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work and was not processed.
+- `data/**` and `results/**` may contain pre-existing untracked items, but this
+  memory update does not write, stage, or commit anything under `data/**` or
+  `results/**`.
+
+### Current decision state
+
+- AkShare route approved source: no.
+- Local libraries approved source: no.
+- Adjusted NAV source approved: no.
+- Real backtest credibility: still blocked.
+- Gate unlock: no.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+
+### Explicit non-TODO / forbidden next work
+
+- No data fetch.
+- No backfill.
+- No probe.
+- No import-based third-party library validation.
+- No real backtest.
+- No checker, pytest, or pipeline run.
+- No market/news/LLM, factor mining, optimization, shadow, or production flow.
+- No CSV, manifest, allowlist, or pilot NAV creation.
+- No `data/**` or `results/**` writes.
+- No source approval.
+- No gate unlock.
+
 ## Backtest NAV Return Basis Explicitness Cutpoint
 
 - 2026-07-09 committed pure code safety / NAV basis explicitness change:
