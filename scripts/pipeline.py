@@ -38,9 +38,11 @@ from scripts._backtest_common import (
 )
 from tools.dynamic_pool import (
     STOCK_SECTOR_MAP,
+    build_sector_earnings,
     build_stock_sector_map,
     classify_all_funds,
     classify_fund_sector,
+    filter_sectors_by_earnings,
 )
 
 logging.basicConfig(
@@ -216,7 +218,9 @@ def extract_policy_signals(
                 sectors=set(), sentiment=0.0, items_with_sectors=0, total_items=0,
             )
         agg = monthly[month_key]
-        for item in items:
+        # 只用 confirmed_real items（factor/daily 现在保存全量，需过滤）
+        real_items = [it for it in items if it.get("classification") in ("confirmed_real", None)]
+        for item in real_items:
             agg.total_items += 1
             item_sectors: list[str] = item.get("sectors", [])
             if item_sectors:
@@ -294,7 +298,8 @@ def search_fund_candidates(
         universe["code6"] = universe["code"].astype(str).str.zfill(6)
 
     # 持仓反推基金行业（一次性构建）
-    fund_holdings_sector: dict[str, str | None] = {}
+    # classify_all_funds 返回 {code: (sector, confidence)}，confidence="name"/"holdings"/"none"
+    fund_holdings_sector: dict[str, tuple[str | None, str]] = {}
     if not holdings.empty:
         fund_holdings_sector = classify_all_funds(universe, holdings, sector_map)
 
@@ -326,12 +331,13 @@ def search_fund_candidates(
             ))
             continue
 
-        # 持仓反推 fallback
-        holding_sector = fund_holdings_sector.get(code)
+        # 持仓反推 fallback（权重低）
+        sector_tuple = fund_holdings_sector.get(code)
+        holding_sector = sector_tuple[0] if sector_tuple else None
         if holding_sector in sectors:
             candidates.append(FundCandidate(
                 code=code, name=name,
-                sector=holding_sector, match_method="holdings",
+                sector=holding_sector, match_method="holdings",  # ponytail: 持仓匹配权重低于名称匹配
             ))
 
     logger.info("候选基金: %d 只 (行业=%s)", len(candidates), sectors or "全池")
@@ -345,6 +351,7 @@ def filter_by_main_force(
     candidates: list[FundCandidate],
     nav_cache: dict[str, pd.Series],
     max_return_1m: float = 15.0,
+    as_of: pd.Timestamp | str | None = None,
 ) -> list[FundCandidate]:
     """排除近1月涨幅过高的基金。
 
@@ -355,6 +362,7 @@ def filter_by_main_force(
         candidates: 候选基金列表。
         nav_cache: NAV 缓存。
         max_return_1m: 近1月涨幅上限（%）。
+        as_of: 截止日期；None 时保留现有全序列行为。
 
     Returns:
         过滤后的候选列表。
@@ -369,9 +377,21 @@ def filter_by_main_force(
     filtered: list[FundCandidate] = []
     excluded_return = 0
     no_nav = 0
+    as_of_ts = pd.Timestamp(as_of) if as_of is not None else None
 
     for c in candidates:
         nav = nav_cache.get(c.code)
+        if nav is not None and as_of_ts is not None:
+            if isinstance(nav.index, pd.DatetimeIndex):
+                nav = nav[nav.index <= as_of_ts]
+            elif nav.index.name in ("date", "trade_date"):
+                nav_dates = pd.to_datetime(nav.index, errors="coerce")
+                nav = nav[nav_dates <= as_of_ts]
+            else:
+                raise ValueError(
+                    f"{c.code}: NAV 数据缺少 date/trade_date 日期索引，无法按 as_of 裁剪"
+                )
+
         if nav is None or len(nav) < 20:
             # 无足够 NAV → 保留（可能是新基金）
             no_nav += 1
@@ -582,22 +602,32 @@ def run_pipeline_backtest(
         year = int(month_str[:4])
         month = int(month_str[5:7])
 
+        # Step 1.5: 板块业绩过滤（排除利空板块）
+        earnings = build_sector_earnings(f"{year}-{month:02d}-01")
+        active_sectors = filter_sectors_by_earnings(list(signal.sectors), earnings)
+        if not active_sectors and signal.sectors:
+            logger.info("%s: 业绩过滤后无活跃行业，跳过", month_str)
+            continue
+
         # Step 2: 搜索候选
         candidates = search_fund_candidates(
-            list(signal.sectors), universe, holdings, sector_map,
+            active_sectors, universe, holdings, sector_map,
         )
         if not candidates:
             logger.info("%s: 无候选基金，跳过", month_str)
             continue
 
+        signal_end = month_end(year, month)
+
         # Step 3: 主力过滤
-        candidates = filter_by_main_force(candidates, nav_cache, max_return_1m)
+        candidates = filter_by_main_force(
+            candidates, nav_cache, max_return_1m, as_of=signal_end
+        )
         if not candidates:
             logger.info("%s: 主力过滤后无候选，跳过", month_str)
             continue
 
         # Step 4: 质量评分
-        signal_end = month_end(year, month)
         scored = score_fund_quality(candidates, nav_cache, signal_end)
         if not scored:
             continue
