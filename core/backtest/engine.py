@@ -69,6 +69,12 @@ class MonthResult:
     selected_funds: list[FundDetail]
     regime: str
     n_candidates: int
+    metadata: dict[str, object] = field(default_factory=dict)
+    backtest_credibility: str = "blocked"
+    gate_unlock: bool = False
+    source_approval_status: str = "not_approved"
+    production_allowed: bool = False
+    research_only: bool = True
 
 
 # ── 工具函数 ──────────────────────────────────────────────────────────────────
@@ -194,6 +200,14 @@ def run_backtest(
     results: list[MonthResult] = []
     prev_codes: set[str] = set()  # 上月持仓，用于计算换手成本
 
+    def _basis_counts(rows: list[dict[str, object]], key: str) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for row in rows:
+            value = str(row.get(key) or "")
+            if value:
+                counts[value] = counts.get(value, 0) + 1
+        return counts
+
     for month_str in months:
         signal = signals.get(month_str)
         sectors = signal.sectors if signal else ()
@@ -234,12 +248,25 @@ def run_backtest(
         # Step 4: 计算收益
         fund_details: list[FundDetail] = []
         strategy_returns: list[float] = []
+        selected_nav_basis: list[dict[str, object]] = []
 
         cur_codes = {p.code for p in positioned}
         new_codes = cur_codes - prev_codes  # 本月新买入，需扣成本
         prev_codes = cur_codes
 
         for p in positioned:
+            nav = data.nav_cache.get(p.code)
+            nav_attrs = getattr(nav, "attrs", {}) if nav is not None else {}
+            research_only = False if nav_attrs.get("research_only") is False else True
+            production_allowed = nav_attrs.get("production_allowed") is True
+            selected_nav_basis.append({
+                "code": p.code,
+                "return_basis": str(nav_attrs.get("return_basis") or ""),
+                "nav_basis_used": str(nav_attrs.get("nav_basis_used") or ""),
+                "research_only": research_only,
+                "production_allowed": production_allowed,
+                "degraded_reason": str(nav_attrs.get("degraded_reason") or ""),
+            })
             ret = _get_forward_return(data.nav_cache, p.code, month_str)
 
             fund_details.append(FundDetail(
@@ -268,6 +295,35 @@ def run_backtest(
         # 基准收益：全池等权
         benchmark_ret = _compute_benchmark(data, month_str)
 
+        month_metadata: dict[str, object] = {
+            "backtest_credibility": "blocked",
+            "gate_unlock": False,
+            "source_approval_status": "not_approved",
+            "production_allowed": False,
+            "research_only": True,
+            "selected_fund_nav_basis": selected_nav_basis,
+            "return_basis_by_code": {
+                str(row["code"]): str(row.get("return_basis") or "")
+                for row in selected_nav_basis
+            },
+            "nav_basis_used_by_code": {
+                str(row["code"]): str(row.get("nav_basis_used") or "")
+                for row in selected_nav_basis
+            },
+            "degraded_reason_by_code": {
+                str(row["code"]): str(row.get("degraded_reason") or "")
+                for row in selected_nav_basis
+            },
+            "return_basis_counts": _basis_counts(selected_nav_basis, "return_basis"),
+            "nav_basis_used_counts": _basis_counts(selected_nav_basis, "nav_basis_used"),
+            "degraded_reason_counts": _basis_counts(selected_nav_basis, "degraded_reason"),
+            "basis_metadata_missing_codes": [
+                str(row["code"])
+                for row in selected_nav_basis
+                if not row.get("return_basis") or not row.get("nav_basis_used")
+            ],
+        }
+
         results.append(MonthResult(
             month=month_str,
             strategy_return=round(strategy_ret, 6),
@@ -275,6 +331,12 @@ def run_backtest(
             selected_funds=fund_details,
             regime=regime,
             n_candidates=len(candidates),
+            metadata=month_metadata,
+            backtest_credibility="blocked",
+            gate_unlock=False,
+            source_approval_status="not_approved",
+            production_allowed=False,
+            research_only=True,
         ))
 
         log.info("%s: 策略=%+.2f%%, 基准=%+.2f%%, 超额=%+.2f%% (%d只)",
