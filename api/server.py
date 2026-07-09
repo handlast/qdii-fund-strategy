@@ -4272,9 +4272,17 @@ def api_backtest_compare(body: dict):
             sell_pct=float(sb.get("sell_pct", 0.30)),
         )
 
+        guard_metadata = {
+            "backtest_credibility": "blocked",
+            "source_approval_status": "not_approved",
+            "gate_unlock": False,
+            "production_allowed": False,
+            "research_only": True,
+        }
+
         def _extract(results):
             if not results:
-                return {"dates": [], "nav": [], "trades": [], "metrics": {}}
+                return {"dates": [], "nav": [], "trades": [], "metrics": {**guard_metadata}, **guard_metadata}
             dates = [r.date for r in results]
             nav = [r.portfolio_value for r in results]
             trades = []
@@ -4302,7 +4310,9 @@ def api_backtest_compare(body: dict):
                     "max_drawdown": round(max_dd, 4),
                     "trade_count": len(trades),
                     "final_value": round(nav[-1], 2) if nav else 0,
+                    **guard_metadata,
                 },
+                **guard_metadata,
             }
 
         return {
@@ -4310,6 +4320,7 @@ def api_backtest_compare(body: dict):
             "date_range": [start, end],
             "strategy_a": {**_extract(results_a), "name": "因子驱动"},
             "strategy_b": {**_extract(results_b), "name": "评分驱动(做T)"},
+            **guard_metadata,
         }
 
     except Exception as e:
@@ -4404,6 +4415,14 @@ def api_backtest_run(body: dict):
         n_days = len(nav)
         ann_ret = (1 + total_ret) ** (252 / max(n_days, 1)) - 1 if n_days > 1 else 0.0
 
+        guard_metadata = {
+            "backtest_credibility": "blocked",
+            "source_approval_status": "not_approved",
+            "gate_unlock": False,
+            "production_allowed": False,
+            "research_only": True,
+        }
+
         return {
             "fund_code": fund_code,
             "strategy": strategy,
@@ -4417,7 +4436,9 @@ def api_backtest_run(body: dict):
                 "trade_count": len(trades),
                 "final_value": round(nav[-1], 2) if nav else 0,
                 "n_days": n_days,
+                **guard_metadata,
             },
+            **guard_metadata,
         }
 
     except Exception as e:
