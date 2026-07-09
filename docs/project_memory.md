@@ -1,6 +1,6 @@
 # Project Memory
 
-Last updated: 2026-07-08
+Last updated: 2026-07-09
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
@@ -1402,6 +1402,61 @@ explicit_non_promotion_statement:
   validation design.
 - Until evidence reaches the source approval standard, do not approve AkShare,
   local libraries, or any adjusted NAV source.
+
+### Explicit non-TODO / forbidden next work
+
+- No data fetch.
+- No backfill.
+- No probe.
+- No import-based third-party library validation.
+- No real backtest.
+- No checker, pytest, or pipeline run.
+- No market/news/LLM, factor mining, optimization, shadow, or production flow.
+- No CSV, manifest, allowlist, or pilot NAV creation.
+- No `data/**` or `results/**` writes.
+- No source approval.
+- No gate unlock.
+
+## AkShare Source Approval Review Rubric Cutpoint
+
+- 2026-07-09 committed docs-only source approval review rubric:
+  `2b2406f docs: add AkShare source approval review rubric`.
+- Commit `2b2406f` contains only:
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/source_approval_review_rubric.md`.
+- The rubric is docs-only. It defines future source approval review standards
+  for the AkShare / Tiantian / Eastmoney adjusted NAV candidate route.
+- The rubric is not an approval record and cannot automatically approve any
+  source.
+- Any approval decision must be made in a separate independent decision record.
+- The rubric covers scope, prerequisites, minimum approval evidence, mandatory
+  rejection criteria, adjusted NAV semantics, dividend/reinvestment,
+  QDII timing, frozen-universe coverage, license/terms, read-only
+  reproducibility, sample/checksum manual review, and the AkShare/local-library
+  boundary.
+
+### Current decision state
+
+- AkShare route approved source: no.
+- Local libraries approved source: no.
+- Adjusted NAV source approved: no.
+- Real backtest credibility: still blocked.
+- Gate unlock: no.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+
+### TODO - allowed next work only
+
+- Next work remains limited to docs-only evidence planning, evidence review, or
+  approval-decision template planning.
+- Do not proceed directly to data fetch, probe, backfill, or real backtest.
+- If the route advances later, first prepare a source approval decision record
+  template; the template itself must not approve any source.
+- Until evidence reaches the rubric standard and a separate approval decision
+  exists, do not approve AkShare, local libraries, or any adjusted NAV source.
 
 ### Explicit non-TODO / forbidden next work
 
