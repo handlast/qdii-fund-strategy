@@ -1290,6 +1290,61 @@ explicit_non_promotion_statement:
 - No source approval.
 - No gate unlock.
 
+## Backtest Credibility Guard Main-Chain Closure Cutpoint
+
+- 2026-07-09 recorded main-chain closure cutpoint for backtest credibility
+  guard coverage after the trading engine output guard.
+- Completed main-chain coverage:
+  - `core/backtest/engine.py`.
+  - `core/backtest/report.py`.
+  - `core/backtest/data.py`.
+  - `core/metrics.py`.
+  - `core/trading/engine.py`.
+  - `api/server.py`.
+  - `scripts/pipeline.py`.
+  - `scripts/unified_backtest.py`.
+  - `scripts/selection_backtest.py`.
+  - `scripts/_backtest_common.py`.
+- Covered directions:
+  - NAV basis explicitness.
+  - as-of / lookahead guard.
+  - metadata propagation.
+  - report/API/script output blocked markers.
+  - trading engine output blocked markers.
+- Second closure audit conclusion:
+  - Main real backtest / API / trading output chain is covered with
+    credibility guard metadata.
+  - Remaining entries without unified markers are primarily research /
+    analysis / optimization / IC/factor evaluation / data tooling scripts.
+  - Do not expand another code cut across all research scripts now; the
+    disturbance surface is too large for low credibility benefit.
+  - If future work must continue, the only candidate next cut is
+    `scripts/policy_pool_backtest.py`, because its name is the easiest
+    remaining entry to misread as a formal backtest output.
+- This cutpoint is not a real backtest, not source approval, and not a gate
+  unlock.
+- This cutpoint does not create CSV, manifest, allowlist, or pilot NAV
+  artifacts.
+- This cutpoint does not run data fetch, backfill, probe, import validation,
+  checker, pytest, pipeline, API calls, or any real backtest.
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work and was not processed.
+- No `data/**` or `results/**` writes are part of this cutpoint.
+
+### Current decision state
+
+- AkShare route approved source: no.
+- Local libraries approved source: no.
+- Adjusted NAV source approved: no.
+- Real backtest credibility: still blocked.
+- Gate unlock: no.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+
 ## Legacy Backtest API Credibility Metadata Cutpoint
 
 - 2026-07-09 committed legacy backtest API credibility metadata exposure:
