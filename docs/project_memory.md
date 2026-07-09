@@ -1290,6 +1290,75 @@ explicit_non_promotion_statement:
 - No source approval.
 - No gate unlock.
 
+## Legacy Backtest API Credibility Metadata Cutpoint
+
+- 2026-07-09 committed legacy backtest API credibility metadata exposure:
+  `cd72d529517bc266199e3f00e8b4868ab76d1b70 fix: expose legacy backtest API credibility metadata`.
+- Commit `cd72d529517bc266199e3f00e8b4868ab76d1b70` contains only:
+  `api/server.py`.
+- The commit only changes the successful response construction areas for:
+  - `/api/backtest/run`.
+  - `/api/backtest/compare`.
+- `/api/backtest/run` now exposes these credibility fields at the top level
+  and inside `metrics`:
+  `backtest_credibility`, `source_approval_status`, `gate_unlock`,
+  `production_allowed`, `research_only`.
+- `/api/backtest/compare` now exposes the same credibility fields at the top
+  level, inside `strategy_a`, inside `strategy_b`, and inside each strategy's
+  `metrics`.
+- The commit does not change return-rate formulas or metric calculation
+  formulas.
+- This memory cutpoint did not call the API.
+- This is not a real backtest.
+- This is not source approval.
+- This is not a gate unlock.
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work and was not processed.
+- `data/**` and `results/**` may contain pre-existing untracked items, but this
+  memory update does not write, stage, or commit anything under `data/**` or
+  `results/**`.
+
+### Current decision state
+
+- AkShare route approved source: no.
+- Local libraries approved source: no.
+- Adjusted NAV source approved: no.
+- Real backtest credibility: still blocked.
+- Gate unlock: no.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+
+### TODO - allowed next work only
+
+- Next work remains limited to docs-only cutpoint recording, docs-only
+  traceability clarification, or docs-only source evidence planning.
+- Do not proceed directly to real backtest, checker run, pytest, pipeline,
+  data fetch, probe, backfill, import validation, CSV / manifest / allowlist /
+  pilot NAV creation, or any `data/**` / `results/**` write.
+- Before any real backtest credibility claim, obtain an approved adjusted NAV
+  source with source identity, field semantics, timing semantics, coverage
+  proof, manifest/checksum evidence, and explicit later gate re-evaluation.
+- Until that happens, do not approve AkShare, local libraries, accumulated NAV,
+  cumulative NAV, unit NAV, legacy NAV, or any adjusted NAV source.
+
+### Explicit non-TODO / forbidden next work
+
+- No data fetch.
+- No backfill.
+- No probe.
+- No import-based third-party library validation.
+- No real backtest.
+- No checker, pytest, or pipeline run.
+- No market/news/LLM, factor mining, optimization, shadow, or production flow.
+- No CSV, manifest, allowlist, or pilot NAV creation.
+- No `data/**` or `results/**` writes.
+- No source approval.
+- No gate unlock.
+
 ## Dual Backtest Credibility Metadata Exposure Cutpoint
 
 - 2026-07-09 committed the seventh code safety refactor:
