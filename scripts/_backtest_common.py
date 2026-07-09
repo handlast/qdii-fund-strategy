@@ -10,7 +10,12 @@ import sys
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
+import logging as _logging
+
 from core.config import DATA_DIR
+from core.metrics import classify_nav_basis, select_nav_series, validate_nav_dataframe
+
+log = _logging.getLogger(__name__)
 
 NAV_DIR = DATA_DIR / "historical" / "nav"
 UNIVERSE_FILE = DATA_DIR / "historical" / "funds_universe.csv"
@@ -66,12 +71,40 @@ def load_nav(code: str) -> pd.Series | None:
     f = NAV_DIR / f"{code}.csv"
     if not f.exists():
         return None
-    df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
+    try:
+        df = validate_nav_dataframe(pd.read_csv(f), context=f"load_nav:{f}")
+        selection = select_nav_series(df, usage="return_metric", context=f"load_nav:{f}")
+        basis = classify_nav_basis(df, context=f"load_nav:{f}")
+    except Exception as e:
+        log.debug("NAV加载失败 %s: %s", code, e)
+        return None
     if len(df) < 60:
         return None
-    if "nav" not in df.columns:
-        return None
-    return df.set_index("date")["nav"]
+    series = selection.series
+    metadata = selection.to_metadata()
+    metadata.update(
+        {
+            "source_column": selection.selected_column,
+            "nav_basis_used": basis["nav_basis_used"],
+            "return_basis": basis["return_basis"],
+            "return_basis_candidate": basis["return_basis_candidate"],
+            "research_only": basis["research_only"],
+            "production_allowed": basis["production_allowed"],
+            "degraded": basis["degraded"],
+            "degraded_reason": basis["degraded_reason"],
+        }
+    )
+    series.attrs["nav_selection"] = metadata
+    series.attrs["selected_column"] = selection.selected_column
+    series.attrs["source_column"] = selection.selected_column
+    series.attrs["nav_basis_used"] = basis["nav_basis_used"]
+    series.attrs["return_basis"] = basis["return_basis"]
+    series.attrs["return_basis_candidate"] = basis["return_basis_candidate"]
+    series.attrs["research_only"] = basis["research_only"]
+    series.attrs["production_allowed"] = basis["production_allowed"]
+    series.attrs["degraded"] = basis["degraded"]
+    series.attrs["degraded_reason"] = basis["degraded_reason"]
+    return series
 
 
 def classify_fund_sector(name: str) -> str | None:
@@ -94,11 +127,25 @@ def month_end(year: int, month: int) -> pd.Timestamp:
     return pd.Timestamp(f"{year}-{month:02d}-01") + pd.offsets.MonthEnd(0)
 
 
-def compute_quality_score_raw(nav: pd.Series, as_of: pd.Timestamp, min_days: int = 120) -> float | None:
-    """计算原始质量评分（未归一化）。"""
+def compute_quality_score_raw(
+    nav: pd.Series,
+    as_of: pd.Timestamp,
+    min_days: int = 120,
+    lookback_days: int = 504,
+) -> float | None:
+    """计算原始质量评分（未归一化）。
+
+    Args:
+        nav: NAV序列。
+        as_of: 截止日期。
+        min_days: 最少天数。
+        lookback_days: 回看窗口（默认504天≈2年），避免新老基金评分不可比。
+    """
     sub = nav[nav.index <= as_of]
     if len(sub) < min_days:
         return None
+    if lookback_days > 0 and len(sub) > lookback_days:
+        sub = sub.iloc[-lookback_days:]
     arr = sub.values.astype(float)
     n = len(arr)
     dr = np.diff(arr) / np.clip(arr[:-1], 1e-10, None)
@@ -125,6 +172,7 @@ def compute_quality_scores_normalized(
     nav_cache: dict[str, pd.Series],
     codes: list[str],
     as_of: pd.Timestamp,
+    lookback_days: int = 504,
 ) -> dict[str, float]:
     """批量计算质量评分并做截面百分位归一化（0-1）。"""
     raw: dict[str, float] = {}
@@ -132,7 +180,7 @@ def compute_quality_scores_normalized(
         nav = nav_cache.get(code)
         if nav is None:
             continue
-        score = compute_quality_score_raw(nav, as_of)
+        score = compute_quality_score_raw(nav, as_of, lookback_days=lookback_days)
         if score is not None:
             raw[code] = score
 
@@ -182,19 +230,56 @@ def map_sectors_to_thematic(csrc_sectors: list[str]) -> list[str]:
     return result
 
 
-def classify_market_regime(nav_series: pd.Series, window: int = 60) -> str:
-    """简单市场状态分类（基于近期收益和波动）。
+_REGIMES_CACHE: pd.DataFrame | None = None
+
+
+def classify_market_regime(
+    nav_series: pd.Series,
+    window: int = 60,
+    use_core_regime: bool = True,
+) -> str:
+    """市场状态分类（双信号：3月动量+3月回撤）。
 
     Args:
         nav_series: 市场指数 NAV。
-        window: 回看窗口。
+        window: 回看窗口（仅 use_core_regime=False 时生效）。
+        use_core_regime: 是否使用 core.regime 模块。
+                         True → 返回 "bull"/"bear"/"neutral"
+                         False → 返回 "strong_bull"/"panic"/"normal"（旧逻辑）
 
     Returns:
-        "normal", "strong_bull", "panic"。
+        市场状态字符串。
 
     边界校验:
-        - nav_series 长度 < window → 返回 "normal"
+        - nav_series 长度不足 → 返回 "neutral"/"normal"
     """
+    if use_core_regime:
+        try:
+            global _REGIMES_CACHE
+            from core.regime import load_regimes, get_regime
+            if _REGIMES_CACHE is None:
+                _REGIMES_CACHE = load_regimes()
+            regimes = _REGIMES_CACHE
+            if not regimes.empty:
+                dt = nav_series.index[-1] if not nav_series.empty else pd.Timestamp.now()
+                r = get_regime(regimes, dt)
+                return r if r in ("bull", "bear", "neutral") else "neutral"
+        except Exception as e:
+            log.debug("core.regime 加载失败，回退到本地计算: %s", e)
+        # 回退：双信号（与core.regime一致）
+        if len(nav_series) < 60:
+            return "neutral"
+        recent = nav_series.iloc[-60:]
+        mom_3m = float(recent.iloc[-1] / recent.iloc[0] - 1) * 100
+        peak = float(recent.cummax().iloc[-1])
+        max_dd = (float(recent.iloc[-1]) / peak - 1) * 100 if peak > 0 else 0
+        if max_dd < -10:  # bear: 回撤触发
+            return "bear"
+        if mom_3m > 15:   # bull: 动量触发
+            return "bull"
+        return "neutral"
+
+    # 旧逻辑（保留兼容）
     if len(nav_series) < window:
         return "normal"
     recent = nav_series.iloc[-window:]
