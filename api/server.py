@@ -4489,9 +4489,94 @@ def api_backtest_unified(body: dict):
         data = BacktestData.load(config.date_range, config.min_confidence)
         results = run_backtest(config, data)
 
+        guard_defaults = {
+            "backtest_credibility": "blocked",
+            "source_approval_status": "not_approved",
+            "gate_unlock": False,
+            "production_allowed": False,
+            "research_only": True,
+        }
+        basis_count_keys = {
+            "return_basis": "return_basis_counts",
+            "nav_basis_used": "nav_basis_used_counts",
+            "degraded_reason": "degraded_reason_counts",
+        }
+
+        def _metadata(result):
+            metadata = getattr(result, "metadata", {})
+            return metadata if isinstance(metadata, dict) else {}
+
+        def _guard_value(result, key):
+            default = guard_defaults[key]
+            value = getattr(result, key, None)
+            if value is None:
+                value = _metadata(result).get(key)
+            if isinstance(default, bool):
+                return value if isinstance(value, bool) else default
+            return str(value) if value not in (None, "") else default
+
+        def _guard_payload(result):
+            return {key: _guard_value(result, key) for key in guard_defaults}
+
+        def _basis_payload(result):
+            metadata = _metadata(result)
+            payload = {
+                key: metadata.get(key) or metadata.get(count_key) or {}
+                for key, count_key in basis_count_keys.items()
+            }
+            for key in (
+                "selected_fund_nav_basis",
+                "return_basis_by_code",
+                "nav_basis_used_by_code",
+                "degraded_reason_by_code",
+            ):
+                if key in metadata:
+                    payload[key] = metadata[key]
+            return payload
+
+        def _merge_basis_counts(key):
+            count_key = basis_count_keys[key]
+            merged = {}
+            for result in results:
+                metadata = _metadata(result)
+                value = metadata.get(count_key) or metadata.get(key)
+                if isinstance(value, dict):
+                    for label, count in value.items():
+                        if label in (None, ""):
+                            continue
+                        try:
+                            merged[str(label)] = merged.get(str(label), 0) + int(count)
+                        except (TypeError, ValueError):
+                            merged[str(label)] = merged.get(str(label), 0) + 1
+                elif value not in (None, ""):
+                    merged[str(value)] = merged.get(str(value), 0) + 1
+            return merged
+
+        def _summary_guard_payload():
+            month_states = [_guard_payload(result) for result in results]
+
+            def _text_summary(key):
+                default = guard_defaults[key]
+                values = {state[key] for state in month_states if state[key] not in (None, "")}
+                if default in values:
+                    return default
+                return ", ".join(sorted(str(value) for value in values)) if values else default
+
+            return {
+                "backtest_credibility": _text_summary("backtest_credibility"),
+                "source_approval_status": _text_summary("source_approval_status"),
+                "gate_unlock": all(state["gate_unlock"] is True for state in month_states) if month_states else False,
+                "production_allowed": all(state["production_allowed"] is True for state in month_states) if month_states else False,
+                "research_only": any(state["research_only"] is True for state in month_states) if month_states else True,
+                "return_basis": _merge_basis_counts("return_basis"),
+                "nav_basis_used": _merge_basis_counts("nav_basis_used"),
+                "degraded_reason": _merge_basis_counts("degraded_reason"),
+            }
+
         if not results:
             return {"ok": True, "config": {"mode": mode, "start": start, "end": end, "top_k": top_k},
-                    "summary": {}, "months": []}
+                    "summary": {**guard_defaults, "return_basis": {}, "nav_basis_used": {}, "degraded_reason": {}},
+                    "months": []}
 
         import numpy as _np
 
@@ -4524,6 +4609,8 @@ def api_backtest_unified(body: dict):
                 "excess_return": round(r.strategy_return - r.benchmark_return, 6),
                 "regime": r.regime, "n_candidates": r.n_candidates,
                 "n_selected": len(r.selected_funds), "funds": funds,
+                **_guard_payload(r),
+                **_basis_payload(r),
             })
 
         return {
@@ -4535,6 +4622,7 @@ def api_backtest_unified(body: dict):
                 "benchmark_cum": round(b_cum, 4), "excess_cum": round(s_cum - b_cum, 4),
                 "win_rate": round(win_rate, 4), "max_excess_dd": round(max_excess_dd, 4),
                 "n_months": n_months,
+                **_summary_guard_payload(),
             },
             "months": months,
         }
