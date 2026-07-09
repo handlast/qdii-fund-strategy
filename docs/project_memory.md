@@ -1349,6 +1349,68 @@ explicit_non_promotion_statement:
 - No source approval.
 - No gate unlock.
 
+## AkShare Evidence Packet Index Cutpoint
+
+- Last updated: 2026-07-09.
+- 2026-07-09 committed docs-only evidence packet index:
+  `09182cc docs: add AkShare evidence packet index`.
+- Commit `09182cc` contains only:
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/packet_index.md`.
+- `packet_index.md` is a docs-only evidence packet index/status matrix.
+- It only indexes existing packet files, commit map, workflow order, current
+  status matrix, non-approval boundary, and forbidden next actions.
+- It is not evidence review.
+- It is not source approval.
+- It is not gate unlock.
+- It does not prove an adjusted NAV source credible.
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work and was not processed.
+- `data/**` and `results/**` may contain pre-existing untracked items, but this
+  memory update does not write, stage, or commit anything under `data/**` or
+  `results/**`.
+
+### Current intake and decision state
+
+- `evidence_received: no`.
+- `evidence_complete: no`.
+- `source_approval_review_eligible: no`.
+- AkShare route approved source: no.
+- Local libraries approved source: no.
+- Adjusted NAV source approved: no.
+- Real backtest credibility: still blocked.
+- Gate unlock: no.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+
+### TODO - allowed next work only
+
+- Next work remains limited to docs-only evidence planning or evidence review.
+- Do not treat the packet index as submitted evidence, evidence completeness,
+  source approval review eligibility, source approval, or gate unlock.
+- Do not approve any source until evidence is complete, the source approval
+  rubric has passed, and a separate independent decision record explicitly
+  approves the source within a stated scope.
+- Source approval, if it ever occurs, still does not automatically generate
+  NAV, run a backtest, create allowlists, create manifests, or unlock any gate.
+
+### Explicit non-TODO / forbidden next work
+
+- No data fetch.
+- No backfill.
+- No probe.
+- No import-based third-party library validation.
+- No real backtest.
+- No checker, pytest, or pipeline run.
+- No market/news/LLM, factor mining, optimization, shadow, or production flow.
+- No CSV, manifest, allowlist, or pilot NAV creation.
+- No `data/**` or `results/**` writes.
+- No source approval.
+- No gate unlock.
+
 ## AkShare Offline Evidence Intake Packet Template Cutpoint
 
 - Last updated: 2026-07-09.
