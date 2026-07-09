@@ -1290,6 +1290,49 @@ explicit_non_promotion_statement:
 - No source approval.
 - No gate unlock.
 
+## Dual Backtest Credibility Metadata Exposure Cutpoint
+
+- 2026-07-09 committed the seventh code safety refactor:
+  `a6cb7310c829eb17c6ee925ab9a6f1a4f528ded3 fix: expose dual backtest credibility metadata`.
+- Commit `a6cb7310c829eb17c6ee925ab9a6f1a4f528ded3` contains only:
+  `api/server.py`.
+- The refactor scope is limited to the `/api/backtest/dual`
+  `api_backtest_dual` response construction area.
+- Domestic and QDII summary plus `months[]` now pass through credibility,
+  source, gate, and NAV basis metadata.
+- Blend summary and `blend.months[]` now expose conservative blocked /
+  non-production metadata.
+- The commit did not change return, annualized return, win-rate, drawdown, or
+  blend weight calculation formulas.
+- No API was called.
+- This commit is API metadata exposure / credibility guard only.
+- This commit is not a real backtest, does not approve any source, and does not
+  unlock any gate.
+
+### Current decision state
+
+- AkShare route approved source: no.
+- Local libraries approved source: no.
+- Adjusted NAV source approved: no.
+- Real backtest credibility: still blocked.
+- Gate unlock: no.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+
+### Explicit non-TODO / forbidden next work
+
+- No data fetch.
+- No backfill.
+- No probe.
+- No import-based third-party library validation.
+- No real backtest.
+- No checker, pytest, or pipeline run.
+- No API call.
+- No CSV, manifest, allowlist, or pilot NAV creation.
+- No `data/**` or `results/**` writes.
+- No source approval.
+- No gate unlock.
+
 ## Unified Backtest API Credibility Metadata Exposure Cutpoint
 
 - 2026-07-09 committed unified backtest API metadata exposure:
