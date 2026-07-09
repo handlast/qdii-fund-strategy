@@ -13,6 +13,113 @@ from core.backtest.engine import BacktestConfig, MonthResult
 log = logging.getLogger(__name__)
 
 
+def _result_metadata(result: MonthResult) -> dict[str, object]:
+    metadata = getattr(result, "metadata", {})
+    return metadata if isinstance(metadata, dict) else {}
+
+
+def _text_state(result: MonthResult, key: str, default: str) -> str:
+    value = getattr(result, key, None)
+    if value is None:
+        value = _result_metadata(result).get(key)
+    return str(value) if value not in (None, "") else default
+
+
+def _bool_state(result: MonthResult, key: str, default: bool) -> bool:
+    value = getattr(result, key, None)
+    if value is None:
+        value = _result_metadata(result).get(key)
+    return value if isinstance(value, bool) else default
+
+
+def _report_state(result: MonthResult) -> dict[str, object]:
+    return {
+        "backtest_credibility": _text_state(result, "backtest_credibility", "blocked"),
+        "source_approval_status": _text_state(result, "source_approval_status", "not_approved"),
+        "gate_unlock": _bool_state(result, "gate_unlock", False),
+        "production_allowed": _bool_state(result, "production_allowed", False),
+        "research_only": _bool_state(result, "research_only", True),
+    }
+
+
+def _format_bool(value: bool) -> str:
+    return "true" if value else "false"
+
+
+def _state_values(results: list[MonthResult], key: str) -> str:
+    values = {_report_state(r)[key] for r in results}
+    return ", ".join(
+        _format_bool(value) if isinstance(value, bool) else str(value)
+        for value in sorted(values, key=str)
+    )
+
+
+def _selected_nav_basis_rows(result: MonthResult) -> list[dict[str, object]]:
+    rows = getattr(result, "selected_fund_nav_basis", None)
+    if rows is None:
+        rows = _result_metadata(result).get("selected_fund_nav_basis")
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _basis_counts(result: MonthResult, count_key: str, row_key: str) -> dict[str, int]:
+    metadata = _result_metadata(result)
+    raw_counts = metadata.get(count_key)
+    counts: dict[str, int] = {}
+    if isinstance(raw_counts, dict):
+        for key, value in raw_counts.items():
+            label = str(key or "")
+            if not label:
+                continue
+            try:
+                count = int(value)
+            except (TypeError, ValueError):
+                count = 1
+            counts[label] = counts.get(label, 0) + count
+        return counts
+
+    for row in _selected_nav_basis_rows(result):
+        label = str(row.get(row_key) or "")
+        if label:
+            counts[label] = counts.get(label, 0) + 1
+    return counts
+
+
+def _merged_basis_counts(results: list[MonthResult], count_key: str, row_key: str) -> dict[str, int]:
+    merged: dict[str, int] = {}
+    for result in results:
+        for key, count in _basis_counts(result, count_key, row_key).items():
+            merged[key] = merged.get(key, 0) + count
+    return merged
+
+
+def _format_counts(counts: dict[str, int]) -> str:
+    return ", ".join(f"{key}:{counts[key]}" for key in sorted(counts))
+
+
+def _nav_basis_summary(results: list[MonthResult]) -> str:
+    parts = []
+    for label, count_key, row_key in (
+        ("return_basis", "return_basis_counts", "return_basis"),
+        ("nav_basis_used", "nav_basis_used_counts", "nav_basis_used"),
+        ("degraded_reason", "degraded_reason_counts", "degraded_reason"),
+    ):
+        counts = _merged_basis_counts(results, count_key, row_key)
+        if counts:
+            parts.append(f"{label}={_format_counts(counts)}")
+    return "; ".join(parts)
+
+
+def _nav_basis_by_code(result: MonthResult) -> dict[str, dict[str, object]]:
+    rows_by_code: dict[str, dict[str, object]] = {}
+    for row in _selected_nav_basis_rows(result):
+        code = str(row.get("code") or "")
+        if code:
+            rows_by_code[code] = row
+    return rows_by_code
+
+
 def print_summary(results: list[MonthResult], config: BacktestConfig) -> None:
     """打印回测汇总表。"""
     if not results:
@@ -24,6 +131,20 @@ def print_summary(results: list[MonthResult], config: BacktestConfig) -> None:
     print(f"{'='*70}")
     print(f"  期间: {results[0].month} ~ {results[-1].month}")
     print(f"  选基: Top-{config.top_k}, 成本: {config.cost_bps}bps")
+    print(
+        "  Credibility: "
+        f"backtest_credibility={_state_values(results, 'backtest_credibility')}, "
+        f"source_approval_status={_state_values(results, 'source_approval_status')}"
+    )
+    print(
+        "  Gate: "
+        f"gate_unlock={_state_values(results, 'gate_unlock')}, "
+        f"production_allowed={_state_values(results, 'production_allowed')}, "
+        f"research_only={_state_values(results, 'research_only')}"
+    )
+    nav_summary = _nav_basis_summary(results)
+    if nav_summary:
+        print(f"  NAV basis: {nav_summary}")
     print(f"{'='*70}")
 
     # 月度汇总
@@ -111,6 +232,7 @@ def save_csv(results: list[MonthResult], out_dir: Path | str) -> None:
     # 月度汇总
     summary_rows = []
     for r in results:
+        state = _report_state(r)
         summary_rows.append({
             "month": r.month,
             "strategy_return": r.strategy_return,
@@ -119,6 +241,14 @@ def save_csv(results: list[MonthResult], out_dir: Path | str) -> None:
             "regime": r.regime,
             "n_candidates": r.n_candidates,
             "n_selected": len(r.selected_funds),
+            "backtest_credibility": state["backtest_credibility"],
+            "source_approval_status": state["source_approval_status"],
+            "gate_unlock": state["gate_unlock"],
+            "production_allowed": state["production_allowed"],
+            "research_only": state["research_only"],
+            "return_basis": _format_counts(_basis_counts(r, "return_basis_counts", "return_basis")),
+            "nav_basis_used": _format_counts(_basis_counts(r, "nav_basis_used_counts", "nav_basis_used")),
+            "degraded_reason": _format_counts(_basis_counts(r, "degraded_reason_counts", "degraded_reason")),
         })
 
     if summary_rows:
@@ -130,8 +260,9 @@ def save_csv(results: list[MonthResult], out_dir: Path | str) -> None:
     # 基金明细
     detail_rows = []
     for r in results:
+        basis_by_code = _nav_basis_by_code(r)
         for f in r.selected_funds:
-            detail_rows.append({
+            row = {
                 "signal_month": f.signal_month,
                 "return_month": f.return_month,
                 "code": f.code,
@@ -141,7 +272,18 @@ def save_csv(results: list[MonthResult], out_dir: Path | str) -> None:
                 "position_pct": f.position_pct,
                 "forward_return": f.forward_return,
                 "top_holdings": f.top_holdings,
-            })
+            }
+            basis = basis_by_code.get(str(f.code))
+            if basis:
+                for key in ("return_basis", "nav_basis_used", "degraded_reason"):
+                    value = basis.get(key)
+                    if value not in (None, ""):
+                        row[key] = value
+                if isinstance(basis.get("research_only"), bool):
+                    row["basis_research_only"] = basis["research_only"]
+                if isinstance(basis.get("production_allowed"), bool):
+                    row["basis_production_allowed"] = basis["production_allowed"]
+            detail_rows.append(row)
 
     if detail_rows:
         df = pd.DataFrame(detail_rows)
