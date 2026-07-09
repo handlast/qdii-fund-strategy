@@ -730,6 +730,15 @@ def run_t_trading(
 # ── 报告 ─────────────────────────────────────────────────────────────────────
 
 
+_BACKTEST_SAFETY_METADATA = {
+    "backtest_credibility": "blocked",
+    "source_approval_status": "not_approved",
+    "gate_unlock": False,
+    "production_allowed": False,
+    "research_only": True,
+}
+
+
 def print_summary(
     results: list[DayResult],
     config: TradingConfig,
@@ -766,6 +775,11 @@ def print_summary(
     print("=" * 65)
     print("  做T交易回测摘要")
     print("=" * 65)
+    print("  BACKTEST_CREDIBILITY_BLOCKED")
+    print("  source_approval_status=not_approved")
+    print("  gate_unlock=False")
+    print("  production_allowed=False")
+    print("  research_only=True")
     print(f"  期间:          {results[0].date} ~ {results[-1].date} ({len(results)} 交易日)")
     print(f"  初始资金:      {initial:,.0f}")
     print(f"  最终资产:      {last.portfolio_value:,.0f}")
@@ -805,6 +819,7 @@ def save_csv(results: list[DayResult], out_dir: Path) -> None:
             "daily_return": r.daily_return,
             "n_positions": len(r.positions),
             "n_trades": len(r.trades),
+            **_BACKTEST_SAFETY_METADATA,
         })
     pd.DataFrame(rows).to_csv(out_dir / "daily_nav.csv", index=False)
 
@@ -821,6 +836,7 @@ def save_csv(results: list[DayResult], out_dir: Path) -> None:
                 "nav": t.nav,
                 "cost": t.cost,
                 "reason": t.reason,
+                **_BACKTEST_SAFETY_METADATA,
             })
     pd.DataFrame(trade_rows).to_csv(out_dir / "trades.csv", index=False)
 
