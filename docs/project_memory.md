@@ -1296,3 +1296,64 @@ explicit_non_promotion_statement:
 
 - `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
   untracked work and must stay out of this commit.
+
+## AkShare Offline Evidence Request Template Cutpoint
+
+- 2026-07-09 committed docs-only offline evidence request template:
+  `cc9d4ab docs: add offline AkShare evidence request template`.
+- Commit `cc9d4ab` contains only:
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/offline_evidence_request_template.md`.
+- The offline evidence request template is docs-only. It only requests offline
+  evidence for the AkShare / Tiantian / Eastmoney adjusted NAV candidate route.
+  It does not collect evidence, verify evidence, approve evidence, approve a
+  source, or unlock any gate.
+- The AkShare evidence packet now has:
+  - skeleton.
+  - route feasibility review.
+  - offline evidence request template.
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work and was not processed.
+- `data/**` and `results/**` may contain pre-existing untracked items, but this
+  round did not write, stage, or commit anything under `data/**` or
+  `results/**`.
+
+### Current decision state
+
+- AkShare route approved source: no.
+- Local libraries approved source: no.
+- Adjusted NAV source approved: no.
+- Real backtest credibility: still blocked.
+- Gate unlock: no.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+
+### TODO - allowed next work only
+
+- Next work remains limited to docs-only evidence planning or evidence review.
+- Do not proceed directly to data fetch, probe, backfill, or real backtest.
+- If the route advances later, first complete the offline evidence packet items:
+  source identity, endpoint/file identity, field semantics, license/terms,
+  retrieval method, source version/publication date, adjusted NAV semantics,
+  dividend/reinvestment treatment, split/share-class treatment, FX/currency
+  basis, QDII timing, frozen-universe coverage, sample/checksum, and read-only
+  validation design.
+- Until evidence reaches the source approval standard, do not approve AkShare,
+  local libraries, or any adjusted NAV source.
+
+### Explicit non-TODO / forbidden next work
+
+- No data fetch.
+- No backfill.
+- No probe.
+- No import-based third-party library validation.
+- No real backtest.
+- No checker, pytest, or pipeline run.
+- No market/news/LLM, factor mining, optimization, shadow, or production flow.
+- No CSV, manifest, allowlist, or pilot NAV creation.
+- No `data/**` or `results/**` writes.
+- No source approval.
+- No gate unlock.
