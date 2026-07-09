@@ -4751,9 +4751,103 @@ def api_backtest_dual(body: dict):
 
         import numpy as _np
 
+        guard_defaults = {
+            "backtest_credibility": "blocked",
+            "source_approval_status": "not_approved",
+            "gate_unlock": False,
+            "production_allowed": False,
+            "research_only": True,
+        }
+        basis_count_keys = {
+            "return_basis": "return_basis_counts",
+            "nav_basis_used": "nav_basis_used_counts",
+            "degraded_reason": "degraded_reason_counts",
+        }
+
+        def _metadata(result):
+            metadata = getattr(result, "metadata", {})
+            return metadata if isinstance(metadata, dict) else {}
+
+        def _guard_value(result, key):
+            default = guard_defaults[key]
+            value = getattr(result, key, None)
+            if value is None:
+                value = _metadata(result).get(key)
+            if isinstance(default, bool):
+                return value if isinstance(value, bool) else default
+            return str(value) if value not in (None, "") else default
+
+        def _guard_payload(result):
+            return {key: _guard_value(result, key) for key in guard_defaults}
+
+        def _basis_payload(result):
+            metadata = _metadata(result)
+            payload = {
+                key: metadata.get(key) or metadata.get(count_key) or {}
+                for key, count_key in basis_count_keys.items()
+            }
+            for key in (
+                "selected_fund_nav_basis",
+                "return_basis_by_code",
+                "nav_basis_used_by_code",
+                "degraded_reason_by_code",
+            ):
+                if key in metadata:
+                    payload[key] = metadata[key]
+            return payload
+
+        def _merge_basis_counts(results, key):
+            count_key = basis_count_keys[key]
+            merged = {}
+            for result in results:
+                metadata = _metadata(result)
+                value = metadata.get(count_key) or metadata.get(key)
+                if isinstance(value, dict):
+                    for label, count in value.items():
+                        if label in (None, ""):
+                            continue
+                        try:
+                            merged[str(label)] = merged.get(str(label), 0) + int(count)
+                        except (TypeError, ValueError):
+                            merged[str(label)] = merged.get(str(label), 0) + 1
+                elif value not in (None, ""):
+                    merged[str(value)] = merged.get(str(value), 0) + 1
+            return merged
+
+        def _summary_guard_payload(results):
+            month_states = [_guard_payload(result) for result in results]
+
+            def _text_summary(key):
+                default = guard_defaults[key]
+                values = {state[key] for state in month_states if state[key] not in (None, "")}
+                if default in values:
+                    return default
+                return ", ".join(sorted(str(value) for value in values)) if values else default
+
+            return {
+                "backtest_credibility": _text_summary("backtest_credibility"),
+                "source_approval_status": _text_summary("source_approval_status"),
+                "gate_unlock": all(state["gate_unlock"] is True for state in month_states) if month_states else False,
+                "production_allowed": all(state["production_allowed"] is True for state in month_states) if month_states else False,
+                "research_only": any(state["research_only"] is True for state in month_states) if month_states else True,
+                "return_basis": _merge_basis_counts(results, "return_basis"),
+                "nav_basis_used": _merge_basis_counts(results, "nav_basis_used"),
+                "degraded_reason": _merge_basis_counts(results, "degraded_reason"),
+            }
+
+        def _blend_guard_payload(results):
+            return {
+                **guard_defaults,
+                "return_basis": _merge_basis_counts(results, "return_basis"),
+                "nav_basis_used": _merge_basis_counts(results, "nav_basis_used"),
+                "degraded_reason": _merge_basis_counts(results, "degraded_reason"),
+            }
+
         def _calc_summary(results):
+            guard_payload = _summary_guard_payload(results)
             if not results:
-                return {"cum_return": 0, "ann_return": 0, "win_rate": 0, "max_drawdown": 0, "n_months": 0}
+                return {"cum_return": 0, "ann_return": 0, "win_rate": 0, "max_drawdown": 0, "n_months": 0,
+                        **guard_payload}
             rets = [r.strategy_return for r in results]
             cum = float(_np.prod([1 + r for r in rets]) - 1)
             n = len(rets)
@@ -4765,6 +4859,7 @@ def api_backtest_dual(body: dict):
                 "cum_return": round(cum, 4), "ann_return": round(ann, 4),
                 "win_rate": round(float((arr > 0).mean()), 4),
                 "max_drawdown": round(float(dd.min()), 4), "n_months": n,
+                **guard_payload,
             }
 
         # 混合净值
@@ -4786,6 +4881,8 @@ def api_backtest_dual(body: dict):
         b_arr = _np.array(blend_returns) if blend_returns else _np.array([0])
         b_peak = _np.maximum.accumulate(_np.cumprod(1 + b_arr))
         b_dd = (_np.cumprod(1 + b_arr) - b_peak) / b_peak
+        dom_by_month = {r.month: r for r in dom_results}
+        qdii_by_month = {r.month: r for r in qdii_results}
 
         def _serialize(results):
             out = []
@@ -4802,9 +4899,26 @@ def api_backtest_dual(body: dict):
                     "excess_return": round(r.strategy_return - r.benchmark_return, 6),
                     "regime": r.regime, "n_candidates": r.n_candidates,
                     "n_selected": len(r.selected_funds), "funds": funds,
+                    **_guard_payload(r),
+                    **_basis_payload(r),
                 })
             return out
 
+        def _blend_months():
+            out = []
+            for month, ret in zip(all_months, blend_returns):
+                month_results = [
+                    result for result in (dom_by_month.get(month), qdii_by_month.get(month))
+                    if result is not None
+                ]
+                out.append({
+                    "month": month,
+                    "return": round(ret, 6),
+                    **_blend_guard_payload(month_results),
+                })
+            return out
+
+        blend_source_results = [*dom_results, *qdii_results]
         return {
             "ok": True,
             "config": {
@@ -4819,7 +4933,8 @@ def api_backtest_dual(body: dict):
                 "n_months": len(blend_returns),
                 "nav": [round(v, 4) for v in blend_nav],
                 "returns": [round(r, 6) for r in blend_returns],
-                "months": all_months,
+                "months": _blend_months(),
+                **_blend_guard_payload(blend_source_results),
             },
         }
 
