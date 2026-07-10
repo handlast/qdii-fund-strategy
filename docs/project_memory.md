@@ -1290,6 +1290,39 @@ explicit_non_promotion_statement:
 - No source approval.
 - No gate unlock.
 
+## Total Return Synthetic Fixture Second Code-Review Cutpoint
+
+- 2026-07-10 recorded the second independent code review of hardened synthetic
+  total-return fixture commit
+  `b40321be9a6e13b53e0615667f5ddf6c5efa6d47`, compared with
+  `b3ae30c2758a0001eba34c1d9246183b144ad2e8`.
+- The review report is
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/total_return_transform_toy_second_code_review.md`.
+- Result: `PASS_WITH_REQUIRED_CHANGES`.
+- Allowed verification only:
+  - `python -m py_compile tests\\test_total_return_transform_toy.py`: passed.
+  - `python -m pytest tests\\test_total_return_transform_toy.py -q`:
+    `41 passed`, `43 subtests passed`; pytest reported one cache-write warning
+    caused by workspace permissions.
+  - `git diff --check -- tests\\test_total_return_transform_toy.py`: passed.
+- Seven fixture-only required changes remain:
+  - independently trusted immutable audit provenance for strategy consumers;
+  - complete cash dividend/payment/reinvestment time ordering;
+  - one monotonic event/index timeline with actual same-time ordering proof;
+  - QDII actual-valuation chronology and calculated staleness limits;
+  - ledger-scoped FX entry/component uniqueness and overlay rejection;
+  - typed immutable reinvestment/payment/direct-path evidence links; and
+  - source/version-evidenced event journals for event-without-NAV paths.
+- The initial first review's eleven required changes are not all closed. The
+  hardened fixture remains synthetic and test-only. It does not approve a real
+  source, real transform, adjusted NAV, backtest, coverage claim, or Gate.
+- Do not begin real-data evidence collection. The only next action is a minimal
+  fixture-only revision for those seven required changes, then the same allowed
+  verification and another independent code review.
+- This cutpoint does not fetch data, call an API, run a transform or backtest,
+  write `data/**` or `results/**`, create CSV/manifest/allowlist/pilot NAV
+  artifacts, approve a source, or unlock a gate.
+
 ### Total Return Transform Proof Contract Static Review
 
 - 2026-07-10 independently reviewed
