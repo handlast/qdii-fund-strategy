@@ -1544,6 +1544,101 @@ explicit_non_promotion_statement:
 - No source approval.
 - No gate unlock.
 
+## Rest Stop - Local Library Evidence Matrix And TODOs
+
+- 2026-07-10 rest-stop memory update after the local-library cross-route
+  evidence matrix work.
+- Latest pushed HEAD reported by operator:
+  `91a5ffbfb2fb519812d6d75982ce8e211b318bbe docs: add local library cross-route evidence matrix`.
+- Commit `91a5ffbfb2fb519812d6d75982ce8e211b318bbe` contains only:
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/local_library_cross_route_evidence_matrix.md`.
+- The commit adds a docs-only matrix covering AkShare, Tiantian, Eastmoney,
+  local libraries, adapters, transport routes, pandas, and multi-library
+  consistency checks.
+- The matrix records that these routes can support route feasibility,
+  tooling/transport review, and consistency support only. They do not replace
+  source identity, field semantics, license / usage-right evidence, coverage,
+  checksum / reproducibility, timing proof, independent source approval, or
+  later gate review.
+- `pandas` remains a processing/tooling layer only. It is not an adjusted NAV
+  source route.
+- AkShare, Tiantian, Eastmoney, local libraries, adapters, and transport layers
+  remain route candidates only. They are not approved adjusted NAV sources.
+- The operator reported `git push origin master` succeeded and that
+  `origin/master` now points to the same commit as local `master`:
+  `91a5ffbfb2fb519812d6d75982ce8e211b318bbe`.
+- The packet-index follow-up was completed as a separate single-file commit:
+  `ac2e121636684bdff6891f3ce2ebebedd2d2c81b docs: index local library cross-route evidence matrix`.
+- Commit `ac2e121636684bdff6891f3ce2ebebedd2d2c81b` contains only:
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/packet_index.md`.
+- `git push origin master` for `ac2e121636684bdff6891f3ce2ebebedd2d2c81b`
+  succeeded. Local `HEAD` and `origin/master` now point to the same commit.
+- Before that push, local `master` was ahead of `origin/master` by 68 commits.
+  The operator reported the pushed range did not contain committed `data/**` or
+  `results/**`, did not include the unrelated
+  `docs/backtest_result_artifact_manifest_schema.md`, and did not show
+  sensitive-path or sensitive-term hits in the read-only pre-push review.
+- Dirty / untracked workspace items still exist and remain outside this
+  rest-stop memory update.
+- `docs/backtest_result_artifact_manifest_schema.md` remains unrelated
+  untracked work and was not processed.
+- `data/**` and `results/**` may contain pre-existing untracked items, but this
+  memory update does not write, stage, commit, push, or process them.
+
+### Completed docs-only item
+
+- `docs/evidence_packets/akshare_adjusted_nav_candidate/packet_index.md` now
+  registers `local_library_cross_route_evidence_matrix.md` and its evidence
+  boundaries.
+- This was completed by the single-file commit
+  `ac2e121636684bdff6891f3ce2ebebedd2d2c81b` and is no longer a TODO.
+
+### Current decision state
+
+- AkShare route approved source: no.
+- Tiantian / Eastmoney route approved source: no.
+- Local libraries approved source: no.
+- Adjusted NAV source approved: no.
+- Source approval status: `not_approved`.
+- Real backtest credibility: still blocked.
+- Gate unlock: no.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+
+### Next mainline condition
+
+- Obtain qualified offline adjusted NAV source evidence before any real
+  backtest credibility work.
+- Until evidence arrives or explicit read-only evidence-collection authority is
+  granted, pause further expansion of code guards.
+- If offline source evidence arrives, do docs-only intake against the existing
+  evidence packet templates. Intake alone must not approve a source or unlock a
+  gate.
+- Any future source approval must separately establish source identity,
+  endpoint / file identity, license / usage rights, field dictionary,
+  adjusted NAV semantics, dividend / reinvestment semantics, split /
+  share-class handling, QDII timing, coverage proof, checksum /
+  reproducibility, and an explicit approval decision.
+
+### Explicit non-TODO / forbidden next work
+
+- No data fetch.
+- No backfill.
+- No probe.
+- No import-based third-party library validation.
+- No real backtest.
+- No checker, pytest, or pipeline run.
+- No API call.
+- No market/news/LLM, factor mining, optimization, shadow, or production flow.
+- No CSV, manifest, allowlist, or pilot NAV creation.
+- No `data/**` or `results/**` writes.
+- No source approval.
+- No gate unlock.
+
 ## Backtest Credibility Report Metadata Exposure Cutpoint
 
 - 2026-07-09 committed the fifth code safety refactor:
