@@ -1,6 +1,6 @@
 # Project Memory
 
-Last updated: 2026-07-09
+Last updated: 2026-07-10
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
@@ -1289,6 +1289,43 @@ explicit_non_promotion_statement:
 - No `data/**` or `results/**` writes.
 - No source approval.
 - No gate unlock.
+
+## Direct Adjusted NAV Route Decision Cutpoint
+
+- 2026-07-10 docs-only investigation decision is recorded in
+  `docs\evidence_packets\akshare_adjusted_nav_candidate\direct_adjusted_nav_route_decision.md`.
+  It does not run an interface query, probe, fetch, backfill, transform,
+  checker, test, or backtest; it does not write `data/**` or `results/**`.
+- Eastmoney/AkShare is rejected as a direct adjusted NAV source:
+  `fund_open_fund_info_em` is upstreamed from Eastmoney `pingzhongdata`,
+  `Data_netWorthTrend` is unit NAV, and `Data_ACWorthTrend` is accumulated NAV
+  rather than adjusted NAV. For `012922` and `021842`, the investigated route
+  does not provide `adjusted_nav`, `publication_datetime`, or `visible_date`.
+- AkShare `fund_fh_em` and `fund_cf_em` remain only unproven future event
+  candidates for a self-built transform. qstock `FundMNHisNetList` is
+  Eastmoney-sourced and is not independent verification.
+- Tushare is rejected as the sole direct total-return basis. Its official
+  `fund_nav` definition of `adj_nav` is only "复权单位净值"; the public material
+  does not prove the formula, cash-distribution reinvestment, split/conversion
+  treatment, adjustment base, historical revision rule, or QDII
+  `publication_datetime` / `visible_date` semantics. `ann_date` and `nav_date`
+  are dates only and cannot stand in for those timing fields.
+- Local environment evidence records `token_configured=true` but query outcome
+  `permission_or_api_error`; no token is recorded. `012922.OF` and `021842.OF`
+  coverage remain unverified, and the other six in-scope missing codes were
+  not queried. Purchasing or upgrading Tushare permission is not recommended
+  for this main line because it cannot close the semantic gaps.
+- Stop scanning OpenBB, Baostock, yfinance, and similar libraries with no
+  direct domestic-public-fund NAV route. The next candidate only is official
+  unit NAV plus official dividend events plus official split/conversion events
+  plus a documented reproducible total-return transform. It is not approved.
+  QDII `visible_date` mapping must be independently established; `nav_date`
+  cannot replace it.
+- This decision leaves `BACKTEST_ELIGIBILITY_BLOCKED` and
+  `BACKTEST_CREDIBILITY_BLOCKED` in force. `adjusted_nav_complete_count=0`,
+  `adjusted_nav_complete_codes=[]`, `factor_mining_allowed=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false`. No source is approved and no Gate is unlocked.
 
 ## Backtest Credibility Guard Main-Chain Closure Cutpoint
 
