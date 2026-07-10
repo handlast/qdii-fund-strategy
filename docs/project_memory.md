@@ -1290,6 +1290,68 @@ explicit_non_promotion_statement:
 - No source approval.
 - No gate unlock.
 
+## Total Return Synthetic Stage Scheduling Cutpoint
+
+- 2026-07-10 current `HEAD` and `origin/master` are both
+  `be4a9e85bcc9fd5c030c433a46b4e7a592994832` with ahead/behind `0/0`.
+- Commit `be4a9e8 test: validate all QDII evidence chronology` closes the
+  third fixture review's sole QDII chronology implementation blocker in
+  `tests/test_total_return_transform_toy.py`.
+- The independent final review exists locally at
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/total_return_transform_toy_final_code_review.md`
+  and records `PASS`, `49 passed`, and `45 subtests passed`. It states that
+  the common chronology rule
+  `economic <= publication <= visible <= observation` now applies before all
+  QDII condition dispatch, including no-valuation holiday states.
+- The final review report is currently untracked and has not been committed or
+  pushed. Its reported verification was not rerun by this memory update.
+- `packet_index.md` has not been closed out and still records the superseded
+  third-review state with one QDII chronology change remaining.
+- Therefore the synthetic contract-mechanics implementation is independently
+  reported as passing, but the docs-only traceability closeout is still
+  pending. Do not describe the packet index or repository evidence chain as
+  fully closed until the final review report is committed and the index is
+  updated.
+
+### Pending work in required order
+
+1. Terra performs the bounded docs-only closeout:
+   - commit and push only the final independent review report;
+   - update and separately commit only `packet_index.md` so it records the
+     final `PASS`, `49 passed`, `45 subtests passed`, 4,000 positive property
+     cases, and 1,250 negative property cases;
+   - preserve the statement that this completes only the synthetic
+     contract-mechanics stage and does not approve a real source, production
+     transform, adjusted NAV, backtest, or Gate unlock.
+2. Sol performs the high-difficulty next-stage design only after the docs-only
+   closeout is complete:
+   - define the minimum real-source evidence packet contract for official unit
+     NAV, dividends, splits/conversions, source revisions, QDII publication and
+     visibility timing, FX evidence, and inception-to-cutoff completeness;
+   - do not fetch data, call an API, create a real sample, or execute a
+     transform while designing the contract.
+3. A separate independent Sol review must pass the real-source evidence packet
+   contract before any Terra execution prompt may authorize a minimum read-only
+   evidence probe.
+
+### Current decision and authorization boundary
+
+- `BACKTEST_ELIGIBILITY_BLOCKED` remains active.
+- `BACKTEST_CREDIBILITY_BLOCKED` remains active.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+- No real source, event source, transform, adjusted NAV, backtest result, or
+  Gate is approved.
+- Until the contract design and its independent review pass, no API call, data
+  fetch, endpoint probe, real-data transform, backtest, CSV, manifest,
+  allowlist, `data/**` write, or `results/**` write is authorized.
+- Scheduling convention: Sol handles high-difficulty contract architecture,
+  financial semantics, and independent risk review; Terra handles bounded
+  implementation, documentation registration, fixed verification commands,
+  and narrow commits.
+
 ## Total Return Synthetic Fixture Second Code-Review Cutpoint
 
 - 2026-07-10 recorded the second independent code review of hardened synthetic
