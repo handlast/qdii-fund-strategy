@@ -1520,6 +1520,42 @@ explicit_non_promotion_statement:
   `optimization_allowed=false`, `shadow_allowed=false`, and
   `production_allowed=false`.
 
+### Total Return Transform Synthetic Fixture Independent Code Review
+
+- 2026-07-10 independently reviewed the completed test-only fixture
+  `tests\test_total_return_transform_toy.py` against
+  `docs\evidence_packets\akshare_adjusted_nav_candidate\total_return_transform_proof_contract.md`.
+  Neither the fixture nor the contract was modified by this review.
+- The fixture's initial limited run was `30 passed`, `25 subtests`, and 4,000
+  fixed-seed property-loop cases. This is useful synthetic-mechanics evidence,
+  but it is not complete coverage of the proof contract.
+- Review result: `PASS_WITH_REQUIRED_CHANGES`. The report records 11 open
+  required changes covering selected-version evidence, immutable provenance,
+  event and reinvestment ordering, publication/visibility ordering, complete
+  ledger chronology, QDII rule execution, withdrawal/supersession, FX
+  evidence, reinvestment evidence, unproven NAV injection, and adversarial
+  property coverage.
+- The report was committed as a single-file documentation change:
+  `48176ae docs: review total return synthetic fixture`, containing only
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/total_return_transform_toy_code_review.md`.
+- Its packet-index registration was committed separately:
+  `7b64cd8 docs: index total return fixture code review`, containing only
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/packet_index.md`.
+- The only next work is a test-only revision of
+  `tests\test_total_return_transform_toy.py`; do not create a production
+  module, add an external dependency, or introduce a general framework for
+  these evidence-model changes. After revision, rerun only the limited fixture
+  tests and obtain a second independent code review before any further step.
+- Do not enter real-data evidence collection, source approval, transform
+  execution, real backtest, or Gate review. Gate state and allowed flags are
+  unchanged: `BACKTEST_ELIGIBILITY_BLOCKED`,
+  `BACKTEST_CREDIBILITY_BLOCKED`, `factor_mining_allowed=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false`.
+- This review record does not run a test, checker, interface, transform,
+  backtest, fetch, probe, or API call. It does not write `data/**`,
+  `results/**`, CSVs, manifests, or source evidence.
+
 ## Total Return Transform Proof Contract Cutpoint
 
 - 2026-07-10 committed docs-only total-return transform proof contract:
