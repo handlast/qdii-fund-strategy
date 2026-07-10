@@ -19,6 +19,7 @@ a real backtest, and not a gate unlock.
 | `source_identity.md` | Candidate route/source identity placeholder and known identity gaps. | skeleton docs | none |
 | `evidence_gap_log.md` | Gap log for missing source, semantics, timing, coverage, checksum, and approval evidence. | gap log | none |
 | `route_feasibility_review.md` | Docs-only route feasibility review for AkShare / Tiantian / Eastmoney / local-library route boundaries. | feasibility review | none |
+| `local_library_cross_route_evidence_matrix.md` | Local-library / route / tooling / transport / adapter evidence matrix covering AkShare, Tiantian, Eastmoney, local libraries, adapters, transport, pandas, and multiple-library consistency. It records that pandas is a processing/tooling layer, not an adjusted NAV source, and that multi-library consistency can only support consistency review, not source approval. | evidence-boundary matrix | none |
 | `offline_evidence_request_template.md` | Template for requesting future offline evidence categories. | request template | none |
 | `offline_evidence_review_checklist.md` | Checklist for future human completeness review of submitted offline evidence. | checklist | none |
 | `source_approval_review_rubric.md` | Rubric for a future source approval review after evidence completeness. | rubric | none |
@@ -39,6 +40,7 @@ adjusted NAV source. No file in this packet currently unlocks any gate.
 | `2b2406f` | `source_approval_review_rubric.md` | source approval review rubric |
 | `9426f0b` | `source_approval_decision_record_template.md` | source approval decision record template |
 | `eadf2c8` | `offline_evidence_intake_packet_template.md` | offline evidence intake packet template |
+| `91a5ffb` | `local_library_cross_route_evidence_matrix.md` | local library cross-route evidence matrix |
 
 ## 4. Workflow Order
 
@@ -46,21 +48,25 @@ Current intended workflow:
 
 1. Use packet skeleton files to identify the candidate route and known evidence
    gaps.
-2. Use `offline_evidence_request_template.md` to request future offline
+2. Use `local_library_cross_route_evidence_matrix.md` only to record
+   local-library, route, tooling, transport, adapter, pandas, and
+   multiple-library consistency boundaries. This can support route feasibility
+   and consistency planning only; it cannot substitute for source approval.
+3. Use `offline_evidence_request_template.md` to request future offline
    evidence.
-3. Use `offline_evidence_intake_packet_template.md` only to record future
+4. Use `offline_evidence_intake_packet_template.md` only to record future
    submitted material inventory and receipt status.
-4. Use `offline_evidence_review_checklist.md` only after evidence is submitted
+5. Use `offline_evidence_review_checklist.md` only after evidence is submitted
    to assess completeness.
-5. Use `source_approval_review_rubric.md` only after evidence completeness to
+6. Use `source_approval_review_rubric.md` only after evidence completeness to
    assess whether the candidate can enter source approval review.
-6. Use `source_approval_decision_record_template.md` only for a future
+7. Use `source_approval_decision_record_template.md` only for a future
    independent source approval decision record.
-7. Consider any gate review only after a separate approval decision exists and
+8. Consider any gate review only after a separate approval decision exists and
    only if separately authorized.
 
-Templates, checklists, rubrics, intake records, and feasibility notes cannot
-substitute for actual offline evidence.
+Templates, checklists, rubrics, intake records, evidence-boundary matrices, and
+feasibility notes cannot substitute for actual offline evidence.
 
 ## 5. Current Status Matrix
 
@@ -69,6 +75,7 @@ substitute for actual offline evidence.
 | `evidence_received` | no |
 | `evidence_complete` | no |
 | `source_approval_review_eligible` | no |
+| `source_approval_status` | not_approved |
 | AkShare route approved source | no |
 | local libraries approved source | no |
 | adjusted NAV source approved | no |
@@ -89,12 +96,20 @@ It does not review evidence.
 It does not run validation.
 It does not unlock any gate.
 
+The local-library cross-route evidence matrix does not approve AkShare. It does
+not approve local libraries. It does not approve any adjusted NAV source. It
+does not unlock any gate. Pandas remains a processing/tooling layer, not an
+adjusted NAV source. Multiple-library consistency remains consistency support
+only and cannot replace source identity, field semantics, license, coverage,
+checksum, timing proof, or independent source approval.
+
 Current state remains:
 
 ```text
 evidence_received: no
 evidence_complete: no
 source_approval_review_eligible: no
+source_approval_status: not_approved
 AkShare route approved source: no
 local libraries approved source: no
 adjusted NAV source approved: no
