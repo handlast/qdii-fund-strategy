@@ -30,6 +30,8 @@ a real backtest, and not a gate unlock.
 | `source_approval_review_rubric.md` | Rubric for a future source approval review after evidence completeness. | rubric | none |
 | `source_approval_decision_record_template.md` | Template for a future independent source approval decision record. | decision-record template | none |
 | `offline_evidence_intake_packet_template.md` | Template for future intake inventory and receipt status of human-submitted offline evidence. | intake template | none |
+| `total_return_transform_toy_code_review.md` | First independent code review of the separately authorized synthetic total-return fixture. | review result: `PASS_WITH_REQUIRED_CHANGES`; superseded as the current fixture review by the second review | none |
+| `total_return_transform_toy_second_code_review.md` | Second independent code review of hardened synthetic fixture commit `b40321b`. | review result: `PASS_WITH_REQUIRED_CHANGES`; seven required changes remain; no real-data evidence work | none |
 
 No file in this packet currently approves AkShare, local libraries, or any
 adjusted NAV source. No file in this packet currently unlocks any gate.
@@ -38,14 +40,19 @@ adjusted NAV source. No file in this packet currently unlocks any gate.
 
 The separately authorized `tests/test_total_return_transform_toy.py` fixture
 has tested synthetic ledger, conservation, visibility, FX, and consumer-boundary
-mechanics. Its initial limited run reported `30 passed`, `25 subtests`, and
-4,000 fixed-seed property-loop cases. The independent code review in
-`total_return_transform_toy_code_review.md` returned
-`PASS_WITH_REQUIRED_CHANGES`: all 11 required changes remain open. The
-fixture must not be described as complete coverage of the proof contract and
-may not proceed to real-data evidence collection. This test-only result is not
-source approval, formula approval, transform approval, adjusted NAV approval,
-real-data evidence, or a gate unlock.
+mechanics. Its hardened limited run reported `41 passed`, `43 subtests`, and
+1,250 fixed-seed negative-property cases plus the existing positive-property
+loops. The first independent code review returned
+`PASS_WITH_REQUIRED_CHANGES` with eleven required changes. The second
+independent review in `total_return_transform_toy_second_code_review.md`
+returns `PASS_WITH_REQUIRED_CHANGES`: seven required changes remain for trusted
+audit provenance, complete cash-path timing, unified event/index chronology,
+QDII timestamp and staleness proof, ledger-scoped FX uniqueness, typed
+reinvestment linkage, and evidenced event journals. The fixture must not be
+described as complete coverage of the proof contract and may not proceed to
+real-data evidence collection. This test-only result is not source approval,
+formula approval, transform approval, adjusted NAV approval, real-data
+evidence, or a gate unlock.
 
 ## 3. Commit Map
 
@@ -68,6 +75,7 @@ real-data evidence, or a gate unlock.
 | `64c0d5e` | `total_return_transform_contract_third_static_review.md` | third independent static review: `PASS`; static-review stage complete, no fixture authorization |
 | `b5f335b` | `tests/test_total_return_transform_toy.py` | separately authorized synthetic fixture mechanics tested; no source or transform approval |
 | `48176ae` | `total_return_transform_toy_code_review.md` | independent fixture code review: `PASS_WITH_REQUIRED_CHANGES`; 11 required changes remain open; no real-data evidence collection |
+| pending this documentation series | `total_return_transform_toy_second_code_review.md` | second independent fixture code review: `PASS_WITH_REQUIRED_CHANGES`; seven required changes remain; no real-data evidence collection |
 
 ## 4. Workflow Order
 
@@ -97,10 +105,14 @@ Current intended workflow:
 6. A separately authorized tiny synthetic fixture has tested mechanics in
    `tests/test_total_return_transform_toy.py`. Its initial limited run reported
    `30 passed`, `25 subtests`, and 4,000 fixed-seed property-loop cases. The
-   independent review in `total_return_transform_toy_code_review.md` returned
-   `PASS_WITH_REQUIRED_CHANGES`; all 11 required changes remain open. Only a
-   test-only fixture revision is allowed next, followed by the same limited
-   tests and a second independent code review. The fixture does not provide
+   hardened limited run reported `41 passed`, `43 subtests`, and five 250-case
+   negative-property families. The first independent review in
+   `total_return_transform_toy_code_review.md` returned
+   `PASS_WITH_REQUIRED_CHANGES` with 11 required changes. The second independent
+   review in `total_return_transform_toy_second_code_review.md` also returns
+   `PASS_WITH_REQUIRED_CHANGES` with seven remaining required changes. Only a
+   fixture-only minimal revision is allowed next, followed by the same limited
+   tests and another independent code review. The fixture does not provide
    complete proof-contract coverage and cannot enter real-data evidence
    collection or approve a source, formula, transform, adjusted NAV, or Gate.
 7. Use `offline_evidence_request_template.md` to request future offline
@@ -134,7 +146,7 @@ feasibility notes cannot substitute for actual offline evidence.
 | Official NAV plus corporate-action transform | next candidate only; not approved |
 | Total-return transform proof contract | revised candidate only; current static-review stage complete; not transform approval |
 | Total-return transform static review | first review `PASS_WITH_REQUIRED_CHANGES`; second review `PASS_WITH_REQUIRED_CHANGES`; third review `PASS`; all required changes closed; tiny synthetic fixture requires separate authorization |
-| Total-return synthetic fixture code review | `PASS_WITH_REQUIRED_CHANGES`; 11 required changes remain open; not complete proof-contract coverage; real-data evidence collection prohibited |
+| Total-return synthetic fixture code review | second review `PASS_WITH_REQUIRED_CHANGES`; seven required changes remain; not complete proof-contract coverage; real-data evidence collection prohibited |
 | Total-return transform approval | no |
 | local libraries approved source | no |
 | adjusted NAV source approved | no |
@@ -170,9 +182,11 @@ official source, or make Tushare coverage available.
 only and does not approve a data source, event source, formula, transform
 output, adjusted NAV, or real-data sample. The third independent static review
 passes the series/consumer separation revision and completes the current
-static-review stage. The separately authorized tiny synthetic fixture received
-an independent `PASS_WITH_REQUIRED_CHANGES` code review with 11 open required
-changes. It is not complete proof-contract coverage and must remain test-only:
+static-review stage. The separately authorized tiny synthetic fixture received a
+first independent `PASS_WITH_REQUIRED_CHANGES` code review with 11 required
+changes and a second independent `PASS_WITH_REQUIRED_CHANGES` review with seven
+remaining required changes. It is not complete proof-contract coverage and must
+remain test-only:
 no real-data evidence collection, source approval, transform execution, or
 Gate action follows from this review.
 
@@ -190,7 +204,7 @@ Tushare coverage: blocked
 Official NAV plus corporate-action transform: next candidate only; not approved
 Total-return transform proof contract: revised candidate only; current static-review stage complete; not transform approval
 Total-return transform static review: first and second reviews PASS_WITH_REQUIRED_CHANGES; third review PASS; all required changes closed; tiny synthetic fixture requires separate authorization
-Total-return synthetic fixture code review: PASS_WITH_REQUIRED_CHANGES; 11 required changes remain open; not complete proof-contract coverage; real-data evidence collection prohibited
+Total-return synthetic fixture code review: second review PASS_WITH_REQUIRED_CHANGES; seven required changes remain; not complete proof-contract coverage; real-data evidence collection prohibited
 Total-return transform approval: no
 local libraries approved source: no
 adjusted NAV source approved: no
