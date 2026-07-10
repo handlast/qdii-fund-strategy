@@ -1488,6 +1488,38 @@ explicit_non_promotion_statement:
   not run a fixture, test, checker, transform, backtest, fetch, probe, or API
   call.
 
+### Total Return Transform Synthetic Fixture
+
+- 2026-07-10 added and ran the separately authorized, self-contained
+  synthetic fixture `tests\test_total_return_transform_toy.py` in single-file
+  commit `b5f335b test: add total return transform synthetic fixture`.
+- The fixture uses only `SYNTH_*` identifiers, standard-library `Decimal`
+  accounting, and no network, data file, result, CSV, manifest, cache, or real
+  source. It is a test-only executable specification, not a production
+  transform.
+- It covers 30 test methods (25 parameterized rejection subcases), including
+  `U * P + C + R` ledger accounting, receivable/payment/reinvestment paths,
+  split/conversion conservation, same-day ordering, baseline state, no-NAV
+  event deferral, version/supersession visibility, QDII timing, one-time FX,
+  and performance versus strategy/execution consumer boundaries.
+- Fixed-seed property checks use `random.Random(20260710)`: 1,000 no-event
+  NAV paths, 1,000 dividend/payment/reinvestment paths, 1,000 split paths,
+  and 1,000 version-visibility cutoffs, for 4,000 property-loop cases total.
+  Failure messages include the seed, case index, and generated input.
+- Commands and result:
+  `python -m py_compile tests\test_total_return_transform_toy.py` passed;
+  `python -m pytest tests\test_total_return_transform_toy.py -q` passed with
+  `30 passed, 1 warning, 25 subtests passed`; and
+  `git diff --check -- tests\test_total_return_transform_toy.py` passed. The
+  one pytest warning is an existing `.pytest_cache` permission warning; it did
+  not affect fixture execution.
+- The fixture exposed no contract ambiguity within its specified synthetic
+  mechanics. It does not approve a real source, formula, transform, adjusted
+  NAV, real-data result, backtest, or Gate. `BACKTEST_ELIGIBILITY_BLOCKED` and
+  `BACKTEST_CREDIBILITY_BLOCKED` remain active; `factor_mining_allowed=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false`.
+
 ## Total Return Transform Proof Contract Cutpoint
 
 - 2026-07-10 committed docs-only total-return transform proof contract:
