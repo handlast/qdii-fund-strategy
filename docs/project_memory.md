@@ -1290,6 +1290,88 @@ explicit_non_promotion_statement:
 - No source approval.
 - No gate unlock.
 
+## Total Return Transform Proof Contract Cutpoint
+
+- 2026-07-10 committed docs-only total-return transform proof contract:
+  `d64a442 docs: define total return transform proof contract`.
+- Commit `d64a442` contains only:
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/total_return_transform_proof_contract.md`.
+- The contract defines the candidate proof obligations for the official
+  `unit_nav` plus official corporate-action-event route. It is not a transform
+  approval, source approval, formula approval, adjusted NAV approval, or real
+  data evidence record.
+- It requires official identity, terms/publication, field-definition, and
+  version evidence for `unit_nav`; separate official evidence for dividends,
+  splits/conversions, and share-class events; and treats aggregation interfaces
+  only as transport or cross-checking evidence.
+- It fixes the future accounting model as a recomputable holdings-and-cash
+  ledger with explicit initial units, cash, baseline value, symbolic index base,
+  event movements, and a `total_return_index` calculated from post-event
+  holdings, cash, and `unit_nav`. It does not approve any real formula.
+- Dividend proof must distinguish record date, ex-date, payment date,
+  reinvestment date, and reinvestment price. No automatic ex-date reinvestment
+  at NAV is assumed. Split/conversion ratio direction, same-day event sequence,
+  cash, fractional units, fees, taxes, and share-class identity must be proven.
+- `acc_nav` cannot be used to infer missing events, event order, conversion
+  ratios, or reinvestment prices.
+- The contract separates `economic_date` from `publication_datetime` and
+  `visible_date`: economic dates may construct returns, while signals may use
+  an input only on or after proven visibility. NAV date, announcement date, or
+  file modification time cannot substitute for visibility proof.
+- QDII proof must establish the RMB share-class FX basis; an RMB NAV that
+  already embeds FX cannot receive a second FX layer. Overseas holidays,
+  domestic holidays, valuation lag, delayed publication, and stale NAV must be
+  classified. Missing `publication_datetime` keeps the fund blocked.
+- No-event interface output is not no-event proof. Each fund/share class needs
+  inception-to-cutoff coverage or authoritative no-event proof for every event
+  class. `012922` and `021842` remain future minimum pilot identifiers only;
+  `026207`, `026247`, `026292`, `026439`, `026647`, and `026704` remain
+  coverage blockers and were not supplemented.
+- The contract defines future tiny-synthetic-fixture invariants for no-event
+  equivalence, dividend wealth continuity, split wealth preservation, same-day
+  order, required rejection conditions, visibility timing, duplicate/conflict
+  rejection, and non-positive NAV rejection. This round creates no fixture and
+  uses no real sample.
+- 2026-07-10 committed docs-only packet-index registration:
+  `ea92fcd docs: index total return transform proof contract`.
+- Commit `ea92fcd` contains only:
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/packet_index.md`.
+- The packet index marks the contract as candidate-only with static review
+  pending. It records that static review is the only next step; only after that
+  review may a separately authorized tiny synthetic fixture be considered.
+
+### Current decision state
+
+- No data source, event source, formula, transform output, or adjusted NAV is
+  approved.
+- `BACKTEST_ELIGIBILITY_BLOCKED` and `BACKTEST_CREDIBILITY_BLOCKED` remain
+  active.
+- `factor_mining_allowed=false`.
+- `optimization_allowed=false`.
+- `shadow_allowed=false`.
+- `production_allowed=false`.
+- This cutpoint did not run tests, checker, pipeline, backtest, fetch, probe,
+  backfill, or data validation. It did not create real-data samples, CSVs,
+  manifests, allowlists, pilot NAVs, `data/**`, or `results/**` files.
+
+### TODO - allowed next work only
+
+- Only static review of
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/total_return_transform_proof_contract.md`
+  is allowed next.
+- After that review passes, consider only a separately authorized tiny
+  synthetic fixture; do not proceed directly to real data, a transform run,
+  source approval, real backtest, or gate re-evaluation.
+
+### Explicit non-TODO / forbidden next work
+
+- No interface call, data fetch, probe, backfill, real-data sample capture, or
+  transform execution.
+- No checker, pytest, pipeline, backtest, factor mining, optimization, shadow,
+  or production flow.
+- No CSV, manifest, allowlist, pilot NAV, `data/**`, or `results/**` write.
+- No source approval, adjusted NAV approval, formula approval, or gate unlock.
+
 ## Direct Adjusted NAV Route Decision Cutpoint
 
 - 2026-07-10 docs-only investigation decision is recorded in
