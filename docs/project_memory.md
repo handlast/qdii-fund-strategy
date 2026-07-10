@@ -1323,6 +1323,43 @@ explicit_non_promotion_statement:
   write `data/**` or `results/**`, create CSV/manifest/allowlist/pilot NAV
   artifacts, approve a source, or unlock a gate.
 
+## Total Return Synthetic Fixture Third Code-Review Cutpoint
+
+- 2026-07-10 recorded the third independent convergence code review of
+  synthetic total-return fixture commit
+  `abc69e43aeb24b41daf7c41f639b1cdf26c7c53f`, compared with
+  `746c9577e015a432c43fc7828e37fec70b80c56b`.
+- The review report is
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/total_return_transform_toy_third_code_review.md`.
+- Result: `PASS_WITH_REQUIRED_CHANGES`.
+- Allowed verification only:
+  - `python -m py_compile tests\\test_total_return_transform_toy.py`: passed.
+  - `python -m pytest tests\\test_total_return_transform_toy.py -q`:
+    `48 passed`, `43 subtests passed`; pytest reported one cache-write warning
+    caused by workspace permissions.
+  - `git diff --check -- tests\\test_total_return_transform_toy.py`: passed.
+- The five negative property loops remain at 250 cases each (1,250 total), and
+  the four positive property loops remain at 1,000 cases each (4,000 total).
+- Six of the second review's seven required changes are closed: trusted
+  `VersionStore` recomputation, complete cash/direct reinvestment timing,
+  unified event/index timeline, ledger-scoped FX de-duplication, typed
+  payment/reinvestment evidence, and evidenced event journals.
+- One fixture-only required change remains. In
+  `evaluate_qdii_observation`, no-valuation domestic/overseas holiday states
+  defer before validating the required
+  `economic <= publication <= visible <= observation` chain. A reversed-time
+  no-valuation holiday is therefore accepted as deferred. The minimal next
+  revision must validate that chain for all QDII outcomes and add a targeted
+  rejection test, while retaining defer/no-index behavior for valid holidays.
+- The synthetic fixture has not completed its contract-mechanism stage. Do not
+  design or collect real-source evidence, fetch data, run a transform, approve
+  adjusted NAV, backtest, or re-evaluate a Gate. The only next action is the
+  minimal fixture-only fix, the same limited verification, and another
+  independent code review.
+- This cutpoint does not fetch data, call an API, run a transform or backtest,
+  write `data/**` or `results/**`, create CSV/manifest/allowlist/pilot NAV
+  artifacts, approve a source, or unlock a gate.
+
 ### Total Return Transform Proof Contract Static Review
 
 - 2026-07-10 independently reviewed
