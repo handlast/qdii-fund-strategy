@@ -9,10 +9,12 @@ have to prove. It is not transform approval, source approval, adjusted NAV
 approval, formula approval, data collection authority, or a gate review.
 
 This revision responds to every required change in
-`total_return_transform_contract_static_review.md`. It does not replace,
-approve, or alter that independent review. The revised contract must receive a
-second independent static review before any tiny synthetic fixture may be
-considered.
+`total_return_transform_contract_static_review.md` and to the one remaining
+no-look-ahead series/consumer-separation finding in
+`total_return_transform_contract_second_static_review.md`. It does not
+replace, approve, or alter either independent review. The revised contract must
+receive a third independent static review before any tiny synthetic fixture may
+be considered.
 
 No real fund, source, event feed, formula, transform output, or adjusted NAV is
 approved. `BACKTEST_ELIGIBILITY_BLOCKED` and `BACKTEST_CREDIBILITY_BLOCKED`
@@ -425,7 +427,7 @@ confirmation, cutoff, and settlement rules. Its execution availability is
 separate from the index's performance measurement and cannot be inferred from
 the index level.
 
-## 5. Visibility, Decision Cut-Off, And As-Of History
+## 5. Visibility, Decision Cut-Off, And Separate Data Products
 
 Every NAV and event version must carry these distinct, timezone-aware fields:
 
@@ -437,18 +439,79 @@ Every NAV and event version must carry these distinct, timezone-aware fields:
 | `execution_availability_datetime` | Earliest time the separately evidenced execution rule can use the official unit NAV. | Execution modelling only. |
 
 The strategy must declare a timezone-aware `decision_cutoff_datetime` rule for
-each decision session. A NAV/event version may enter a signal only when its
-`first_visible_datetime` is at or before that decision cut-off. A value may
+each decision session. A NAV/event version may enter a strategy input only when
+its `first_visible_datetime` is at or before that decision cut-off. A value may
 enter an execution rule only when its separate
 `execution_availability_datetime` also permits it. Date-only publication,
 visibility, or availability evidence cannot pass this contract where it leaves
 the order relative to a decision cut-off unknown.
 
-An as-of series at cutoff `a` may contain only the latest authoritative version
-whose `first_visible_datetime <= a`. A corrected NAV or event changes later
-as-of histories only from the correction's own visibility time; no earlier
-history may see that correction. `nav_date`, announcement date, download time,
-or file modification time does not establish any of these fields.
+The transform has two distinct output data products. They must never be
+unlabelled, conflated, or silently substituted for one another.
+
+### 5.1 `performance_economic_series`
+
+`performance_economic_series` is an after-the-fact, economically dated
+performance-measurement series. It represents the complete known economic
+history at each `economic_datetime`. At construction time it may use confirmed
+authoritative latest NAV/event versions and correction records, including a
+later correction that restates an earlier economic point.
+
+Every such output must be labelled `series_purpose=performance_only`. It may
+be used only for after-the-fact performance measurement, audit, and
+reconciliation. It is prohibited as an input to a signal, factor, decision,
+order, or execution. Mathematical correctness of a `total_return_index` does
+not change that prohibition when it belongs to this data product.
+
+### 5.2 `strategy_as_of_series(cutoff)`
+
+`strategy_as_of_series(cutoff)` is the sole strategy data product. Its `cutoff`
+must be a timezone-aware `decision_cutoff_datetime`. For every business NAV or
+event identity, it selects only an authoritative version for which
+`first_visible_datetime <= cutoff`. The selection must use the authoritative
+supersession relationship among only those eligible versions. If a correction
+is not yet visible at `cutoff`, the series must retain the predecessor version
+that was visible at that cutoff; it must not select the ultimately corrected
+history.
+
+A correction enters only `strategy_as_of_series` outputs whose cutoff is at or
+after that correction record's own `first_visible_datetime`. Its
+`economic_datetime` may still identify a historical NAV valuation or event,
+but it does not make the correction visible before that time. Every historical
+decision point must be reconstructed using that decision point's own cutoff.
+Recomputing early signals from the complete history selected at a final cutoff
+is prohibited.
+
+Every `strategy_as_of_series(cutoff)` output must explicitly carry:
+
+- `series_purpose=strategy_as_of`;
+- `as_of_cutoff`, equal to the timezone-aware declared cutoff;
+- `version_selection_policy`, identifying the authoritative
+  visibility-constrained supersession rule; and
+- `source_snapshot_identity`, identifying the immutable selected NAV/event
+  version keys and source-version snapshot sufficient to reproduce the
+  selection.
+
+### 5.3 Strategy Consumer Boundary And Corrections
+
+A strategy consumer may accept only a
+`strategy_as_of_series(cutoff)` carrying every label and evidence required by
+section 5.2. It must reject an unlabelled series, a mixed series,
+`performance_economic_series`, any input without a timezone-aware cutoff, or
+any input without version-selection evidence and source snapshot identity. A
+`total_return_index` from a performance-only product must be rejected as a
+strategy input even when its mathematics is correct. Section 4.2 continues to
+require a separately proven official `unit_nav` execution rule; neither series
+product supplies an execution price.
+
+`performance_economic_series` may restate past economic points when an
+authoritative latest version corrects them. In contrast,
+`strategy_as_of_series(cutoff)` must not backfill a correction into any earlier
+cutoff. A withdrawal, conflict, or unresolved supersession relationship remains
+a rejection condition; it cannot be cured by selecting the final
+`performance_economic_series` history. `nav_date`, announcement date, download
+time, or file modification time does not establish `economic_datetime`,
+`first_visible_datetime`, or any version-selection fact.
 
 ## 6. QDII Timing And Staleness Rules
 
@@ -461,6 +524,12 @@ an official rule under the following table. `max_staleness_duration` is either
 an officially stated maximum or an officially proven alternative rule that
 requires no new valuation until the next actual valuation. It may not be made
 up by the transform.
+
+In this table, an index point is a performance-economic observation and a
+signal rule applies only when the observation is selected by the separately
+labelled `strategy_as_of_series(cutoff)` under section 5. A delayed observation
+is not a strategy input before its own `first_visible_datetime`, even when its
+economic datetime is historical.
 
 | Condition | Required economic and publication evidence | Index-point rule | Signal rule | Staleness boundary |
 | --- | --- | --- | --- | --- |
@@ -518,6 +587,9 @@ best-effort interpretation.
 | RMB-class NAV documented as FX-inclusive plus an added FX overlay return or conversion | reject |
 | QDII timing/staleness observation without a matching section 6 rule and required evidence | reject |
 | `total_return_index` used as an executable NAV, subscription/redemption price, or trade price | reject |
+| Strategy consumer receives an unlabelled, mixed, or `performance_economic_series` input; or a performance-only `total_return_index` is used for a signal, factor, decision, order, or execution | reject |
+| `strategy_as_of_series(cutoff)` lacks `series_purpose=strategy_as_of`, a timezone-aware `as_of_cutoff`, `version_selection_policy`, `source_snapshot_identity`, or evidence that every selected NAV/event version had `first_visible_datetime <= cutoff` | reject |
+| A historical strategy decision is rebuilt from a final cutoff rather than its own decision cutoff; or a correction is backfilled before its own `first_visible_datetime` | reject |
 | `acc_nav` used to infer missing inputs or overwrite the ledger result | reject |
 
 012922 and 021842 remain future minimum pilot identifiers only. This document
@@ -527,7 +599,7 @@ supplies data nor narrows their blocking status.
 
 ## 8. Future Toy-Fixture Acceptance Invariants
 
-Only after the second independent static review passes may a separately
+Only after the third independent static review passes may a separately
 authorized tiny synthetic fixture be considered. It must test contract
 mechanics only and cannot approve a real source, formula, fund, adjusted NAV,
 coverage claim, backtest result, or gate change. At minimum, it must prove:
@@ -555,6 +627,15 @@ coverage claim, backtest result, or gate change. At minimum, it must prove:
   `first_visible_datetime`;
 - a QDII publication after the strategy decision cut-off cannot enter that
   decision, and each section 6 table boundary is enforced;
+- an end-to-end delayed-publication and correction case has original NAV
+  `economic_datetime=T0`, first publication/visibility `T1`, strategy decision
+  cutoff `T2`, a correction for `T0` first visible at `T3`, and a later cutoff
+  `T4`: the final `performance_economic_series` restates `T0` with the `T3`
+  correction, `strategy_as_of_series(T2)` retains only the then-visible old
+  version, and `strategy_as_of_series(T4)` selects the correction under its
+  visibility rule; a delayed publication is likewise invisible before its
+  `first_visible_datetime`, and a strategy consumer rejects a
+  `performance_economic_series` or mixed series;
 - an RMB-class NAV documented as FX-inclusive rejects a second FX return or
   conversion overlay;
 - missing event, unknown receivable/reinvestment facts, unknown conversion
@@ -573,7 +654,7 @@ source, event source, formula, transform output, adjusted NAV, real-data
 sample, or fixture. It does not release `BACKTEST_ELIGIBILITY_BLOCKED` or
 `BACKTEST_CREDIBILITY_BLOCKED`, and keeps every allowed flag false.
 
-The only next step is a second independent static review of this revised
+The only next step is a third independent static review of this revised
 contract. A tiny synthetic fixture is prohibited pending that review, and a
 real-data fetch, event query, sample capture, backfill, transform run, coverage
 claim, checker/test run, backtest, or gate re-evaluation is not authorized.
@@ -597,3 +678,4 @@ sections. It does not itself approve the revision.
 | 9. Currency/FX accounting and single-count rule incomplete | 2.3, 3.1, 3.2, 4.1, 6, 7, 8 | Requires native/ledger currencies and one conversion journal, states the single FX entry point, forbids RMB-NAV overlay FX, and requires rejection coverage. |
 | 10. Performance index and executable NAV conflated | 4.2, 5, 7, 8 | Restricts the index to performance measurement, requires separately proven execution rules for official unit NAV, and rejects index-as-price use. |
 | 11. Future fixture set incomplete | 8 | Adds multi-day receivable, payment-then-reinvestment, correction/withdrawal/supersession, missing-NAV, same-day sequence, QDII cutoff, FX-overlay, `t0`, and index-as-execution rejection cases. |
+| Second review: retrospective performance history can be mistaken for strategy-available history | 4.2, 5.1, 5.2, 5.3, 6, 7, 8 | Defines separately labelled `performance_economic_series` and `strategy_as_of_series(cutoff)` outputs; makes the former performance-only; requires each strategy decision's own visibility-constrained cutoff, version-selection evidence, and source snapshot identity; rejects unlabelled, mixed, performance-only, missing-cutoff, missing-evidence, final-cutoff-rebuilt, and early-correction inputs; and requires the `T0`/`T1`/`T2`/`T3`/`T4` delayed-publication/correction fixture. |
