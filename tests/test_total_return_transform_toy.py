@@ -1191,7 +1191,7 @@ def evaluate_qdii_observation(observation: QDIIObservation, cutoff: object) -> Q
     publication = require_aware_datetime(observation.publication_datetime, "QDII publication datetime")
     visible = require_aware_datetime(observation.visible_datetime, "QDII visible datetime")
     observed = require_aware_datetime(observation.observation_datetime, "QDII observation datetime")
-    require(publication <= visible, "QDII visible before publication")
+    require(economic <= publication <= visible <= observed, "QDII evidence chronology is reversed")
     require(observation.condition in {
         "SYNTH_DOMESTIC_HOLIDAY",
         "SYNTH_OVERSEAS_HOLIDAY",
@@ -1200,8 +1200,6 @@ def evaluate_qdii_observation(observation: QDIIObservation, cutoff: object) -> Q
         "SYNTH_STALE_NAV",
     }, "unknown QDII condition")
     require_text(observation.official_rule_identity, "QDII official rule identity")
-    if observation.actual_valuation:
-        require(economic <= publication <= visible <= observed, "QDII actual valuation chronology is reversed")
     if observation.condition in {"SYNTH_DOMESTIC_HOLIDAY", "SYNTH_OVERSEAS_HOLIDAY"}:
         if not observation.actual_valuation:
             require(observation.max_staleness is None, "holiday no-valuation must defer, not invent staleness")
@@ -1224,7 +1222,6 @@ def evaluate_qdii_observation(observation: QDIIObservation, cutoff: object) -> Q
     require(observation.staleness is not None and observation.max_staleness is not None, "stale NAV lacks staleness evidence")
     require(observation.staleness >= timedelta(0), "negative stale duration")
     require(observation.max_staleness >= timedelta(0), "negative maximum staleness")
-    require(economic <= publication <= visible <= observed, "QDII stale observation chronology is reversed")
     require(observation.staleness == observed - economic,
             "QDII stale duration does not match observation minus economic time")
     require(observation.staleness <= observation.max_staleness, "QDII stale NAV exceeds maximum staleness")
@@ -2103,7 +2100,7 @@ class TotalReturnTransformToyTests(unittest.TestCase):
         holiday_reversed = QDIIObservation(
             "SYNTH_OVERSEAS_HOLIDAY", **{**base, "observation_datetime": synth_time(35)}
         )
-        with self.assertRaisesRegex(ContractViolation, "actual valuation chronology"):
+        with self.assertRaisesRegex(ContractViolation, "evidence chronology"):
             evaluate_qdii_observation(holiday_reversed, synth_time(48))
         lag_too_long = QDIIObservation(
             "SYNTH_VALUATION_LAG",
@@ -2134,6 +2131,21 @@ class TotalReturnTransformToyTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ContractViolation, "exceeds maximum staleness"):
             evaluate_qdii_observation(stale_too_long, synth_time(72))
+
+    def test_qdii_no_valuation_holidays_reject_reversed_chronology(self) -> None:
+        reversed_chronologies = {
+            "SYNTH_DOMESTIC_HOLIDAY": (synth_time(24), synth_time(12), synth_time(18), synth_time(6)),
+            "SYNTH_OVERSEAS_HOLIDAY": (synth_time(24), synth_time(30), synth_time(36), synth_time(35)),
+        }
+        for condition, (economic, publication, visible, observed) in reversed_chronologies.items():
+            observation = QDIIObservation(
+                condition, "SYNTH_QDII_SOURCE", economic, publication, visible, False,
+                "SYNTH_QDII_RULE", None, observed,
+            )
+            with self.subTest(condition=condition), self.assertRaisesRegex(
+                ContractViolation, "QDII evidence chronology"
+            ):
+                evaluate_qdii_observation(observation, synth_time(48))
 
     def test_ledger_owns_fx_deduplication_across_journal_instances(self) -> None:
         state = LedgerState(D("1"), D("10"), D("0"), D("0"), ledger_currency="SYNTH_LEDGER_RMB_CCY")
