@@ -34,6 +34,14 @@ a real backtest, and not a gate unlock.
 No file in this packet currently approves AkShare, local libraries, or any
 adjusted NAV source. No file in this packet currently unlocks any gate.
 
+### Synthetic Fixture Status
+
+The separately authorized `tests/test_total_return_transform_toy.py` fixture
+has tested synthetic ledger, conservation, visibility, FX, and consumer-boundary
+mechanics. This test-only result is not source approval, formula approval,
+transform approval, adjusted NAV approval, real-data evidence, or a gate
+unlock.
+
 ## 3. Commit Map
 
 | Commit | Packet file(s) | Scope |
@@ -53,6 +61,7 @@ adjusted NAV source. No file in this packet currently unlocks any gate.
 | `d82be67` | `total_return_transform_contract_second_static_review.md` | second independent static review: `PASS_WITH_REQUIRED_CHANGES`; only next step is contract revision for performance-economic versus strategy-as-of series separation, then re-review |
 | `506fc8e` | `total_return_transform_proof_contract.md` | series-separation revision defining performance-only and strategy-as-of outputs; third independent static review pending |
 | `64c0d5e` | `total_return_transform_contract_third_static_review.md` | third independent static review: `PASS`; static-review stage complete, no fixture authorization |
+| `b5f335b` | `tests/test_total_return_transform_toy.py` | separately authorized synthetic fixture mechanics tested; no source or transform approval |
 
 ## 4. Workflow Order
 
@@ -79,9 +88,9 @@ Current intended workflow:
    strategy input. The third independent static review in
    `total_return_transform_contract_third_static_review.md` passes the revised
    contract and completes the current static-review stage.
-6. A separately authorized tiny synthetic fixture may now be considered; it is
-   not automatically authorized, cannot use real data, and cannot approve a
-   source or formula.
+6. A separately authorized tiny synthetic fixture has tested mechanics in
+   `tests/test_total_return_transform_toy.py`. It uses no real data and does
+   not approve a source, formula, transform, adjusted NAV, or Gate.
 7. Use `offline_evidence_request_template.md` to request future offline
    evidence.
 8. Use `offline_evidence_intake_packet_template.md` only to record future
