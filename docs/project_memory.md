@@ -1448,6 +1448,46 @@ explicit_non_promotion_statement:
   allowlists, sources, reviews, or Gate state. It does not run a test, checker,
   transform, backtest, fetch, probe, or API call.
 
+### Total Return Transform Proof Contract Third Static Review
+
+- 2026-07-10 independently reviewed the series-separation revision in
+  `docs\evidence_packets\akshare_adjusted_nav_candidate\total_return_transform_proof_contract.md`
+  against both prior reviews, `docs\adjusted_nav_source_contract.md`,
+  `docs\akshare_adjusted_nav_evidence_packet_spec.md`, and this project
+  memory.
+- Result: `PASS`, recorded in
+  `docs\evidence_packets\akshare_adjusted_nav_candidate\total_return_transform_contract_third_static_review.md`
+  by single-file commit `64c0d5e docs: third review total return transform`.
+  The current static-review stage is complete; this is not transform, source,
+  formula, adjusted NAV, real-data, backtest, or Gate approval.
+- The review closes the second review's only remaining no-look-ahead issue.
+  `performance_economic_series` is retrospective and
+  `series_purpose=performance_only`; `strategy_as_of_series(cutoff)` is the
+  sole strategy product, requires its timezone-aware cutoff, visibility-based
+  version selection, and source snapshot identity. Consumers reject unlabelled
+  or mixed series, performance-only series, incomplete identity evidence,
+  final-cutoff reconstruction, early correction backfill, and
+  `total_return_index` as an execution price.
+- The required future `T0` / `T1` / `T2` / `T3` / `T4` fixture case remains
+  consistent: final performance history may restate `T0`, but the historical
+  `strategy_as_of_series(T2)` retains the version visible at `T2`; the
+  correction becomes selectable only at a later eligible cutoff. The prior
+  `U` / `P` / `C` / `R`, dividend/reinvestment, missing-NAV, QDII, FX, and
+  execution-unit-NAV controls remain closed.
+- `docs\evidence_packets\akshare_adjusted_nav_candidate\packet_index.md` was
+  updated by single-file commit `83e0b40 docs: index third transform contract
+  review` to register the review and preserve the authorization boundary.
+- The next possible step is only a separately authorized tiny synthetic
+  fixture; it is not automatically authorized by this pass. Do not approve or
+  use a real source, formula, transform, adjusted NAV, backtest, or Gate.
+  `BACKTEST_ELIGIBILITY_BLOCKED` and `BACKTEST_CREDIBILITY_BLOCKED` remain
+  active; `factor_mining_allowed=false`, `optimization_allowed=false`,
+  `shadow_allowed=false`, and `production_allowed=false`.
+- This review does not modify the proof contract, prior reviews, code,
+  `data/**`, `results/**`, CSVs, manifests, sources, or Gate state. It does
+  not run a fixture, test, checker, transform, backtest, fetch, probe, or API
+  call.
+
 ## Total Return Transform Proof Contract Cutpoint
 
 - 2026-07-10 committed docs-only total-return transform proof contract:
