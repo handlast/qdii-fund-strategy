@@ -38,9 +38,14 @@ adjusted NAV source. No file in this packet currently unlocks any gate.
 
 The separately authorized `tests/test_total_return_transform_toy.py` fixture
 has tested synthetic ledger, conservation, visibility, FX, and consumer-boundary
-mechanics. This test-only result is not source approval, formula approval,
-transform approval, adjusted NAV approval, real-data evidence, or a gate
-unlock.
+mechanics. Its initial limited run reported `30 passed`, `25 subtests`, and
+4,000 fixed-seed property-loop cases. The independent code review in
+`total_return_transform_toy_code_review.md` returned
+`PASS_WITH_REQUIRED_CHANGES`: all 11 required changes remain open. The
+fixture must not be described as complete coverage of the proof contract and
+may not proceed to real-data evidence collection. This test-only result is not
+source approval, formula approval, transform approval, adjusted NAV approval,
+real-data evidence, or a gate unlock.
 
 ## 3. Commit Map
 
@@ -62,6 +67,7 @@ unlock.
 | `506fc8e` | `total_return_transform_proof_contract.md` | series-separation revision defining performance-only and strategy-as-of outputs; third independent static review pending |
 | `64c0d5e` | `total_return_transform_contract_third_static_review.md` | third independent static review: `PASS`; static-review stage complete, no fixture authorization |
 | `b5f335b` | `tests/test_total_return_transform_toy.py` | separately authorized synthetic fixture mechanics tested; no source or transform approval |
+| `48176ae` | `total_return_transform_toy_code_review.md` | independent fixture code review: `PASS_WITH_REQUIRED_CHANGES`; 11 required changes remain open; no real-data evidence collection |
 
 ## 4. Workflow Order
 
@@ -89,8 +95,14 @@ Current intended workflow:
    `total_return_transform_contract_third_static_review.md` passes the revised
    contract and completes the current static-review stage.
 6. A separately authorized tiny synthetic fixture has tested mechanics in
-   `tests/test_total_return_transform_toy.py`. It uses no real data and does
-   not approve a source, formula, transform, adjusted NAV, or Gate.
+   `tests/test_total_return_transform_toy.py`. Its initial limited run reported
+   `30 passed`, `25 subtests`, and 4,000 fixed-seed property-loop cases. The
+   independent review in `total_return_transform_toy_code_review.md` returned
+   `PASS_WITH_REQUIRED_CHANGES`; all 11 required changes remain open. Only a
+   test-only fixture revision is allowed next, followed by the same limited
+   tests and a second independent code review. The fixture does not provide
+   complete proof-contract coverage and cannot enter real-data evidence
+   collection or approve a source, formula, transform, adjusted NAV, or Gate.
 7. Use `offline_evidence_request_template.md` to request future offline
    evidence.
 8. Use `offline_evidence_intake_packet_template.md` only to record future
@@ -122,6 +134,7 @@ feasibility notes cannot substitute for actual offline evidence.
 | Official NAV plus corporate-action transform | next candidate only; not approved |
 | Total-return transform proof contract | revised candidate only; current static-review stage complete; not transform approval |
 | Total-return transform static review | first review `PASS_WITH_REQUIRED_CHANGES`; second review `PASS_WITH_REQUIRED_CHANGES`; third review `PASS`; all required changes closed; tiny synthetic fixture requires separate authorization |
+| Total-return synthetic fixture code review | `PASS_WITH_REQUIRED_CHANGES`; 11 required changes remain open; not complete proof-contract coverage; real-data evidence collection prohibited |
 | Total-return transform approval | no |
 | local libraries approved source | no |
 | adjusted NAV source approved | no |
@@ -157,8 +170,11 @@ official source, or make Tushare coverage available.
 only and does not approve a data source, event source, formula, transform
 output, adjusted NAV, or real-data sample. The third independent static review
 passes the series/consumer separation revision and completes the current
-static-review stage. A tiny synthetic fixture remains prohibited unless it is
-separately authorized; a static-review pass is not fixture authorization.
+static-review stage. The separately authorized tiny synthetic fixture received
+an independent `PASS_WITH_REQUIRED_CHANGES` code review with 11 open required
+changes. It is not complete proof-contract coverage and must remain test-only:
+no real-data evidence collection, source approval, transform execution, or
+Gate action follows from this review.
 
 Current state remains:
 
@@ -174,6 +190,7 @@ Tushare coverage: blocked
 Official NAV plus corporate-action transform: next candidate only; not approved
 Total-return transform proof contract: revised candidate only; current static-review stage complete; not transform approval
 Total-return transform static review: first and second reviews PASS_WITH_REQUIRED_CHANGES; third review PASS; all required changes closed; tiny synthetic fixture requires separate authorization
+Total-return synthetic fixture code review: PASS_WITH_REQUIRED_CHANGES; 11 required changes remain open; not complete proof-contract coverage; real-data evidence collection prohibited
 Total-return transform approval: no
 local libraries approved source: no
 adjusted NAV source approved: no
