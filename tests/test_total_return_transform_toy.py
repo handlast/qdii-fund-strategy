@@ -20,6 +20,7 @@ SEED = 20260710
 D = Decimal
 UTC = timezone.utc
 BASE_TIME = datetime(2026, 7, 10, 9, tzinfo=UTC)
+TimelinePosition = Tuple[datetime, int]
 
 
 class ContractViolation(ValueError):
@@ -90,6 +91,10 @@ class FXJournal:
         self._used_entry_ids: set[str] = set()
         self._used_components: set[str] = set()
 
+    def attach_ledger_history(self, entry_ids: set[str], component_ids: set[str]) -> None:
+        self._used_entry_ids = entry_ids
+        self._used_components = component_ids
+
     def convert_once(
         self,
         amount: Decimal,
@@ -116,6 +121,171 @@ class FXJournal:
 
 
 @dataclass(frozen=True)
+class EventVersionEvidence:
+    source_identity: Optional[str]
+    version_identity: Optional[str]
+    snapshot_identity: Optional[str]
+    event_kind: Optional[str]
+    economic_datetime: object
+    journal_identity: Optional[str]
+
+    def validate(self, expected_kind: str, expected_datetime: object) -> None:
+        require_text(self.source_identity, "event evidence source identity")
+        require_text(self.version_identity, "event evidence version identity")
+        require_text(self.snapshot_identity, "event evidence snapshot identity")
+        require(self.event_kind == expected_kind, "event journal kind does not match evidence")
+        when = require_aware_datetime(self.economic_datetime, "event evidence economic datetime")
+        expected = require_aware_datetime(expected_datetime, "event expected economic datetime")
+        require(when == expected, "event journal time does not match evidence")
+        require_text(self.journal_identity, "event evidence journal identity")
+
+
+@dataclass(frozen=True)
+class DividendEventEvidence:
+    source_identity: Optional[str]
+    version_identity: Optional[str]
+    snapshot_identity: Optional[str]
+    dividend_version_identity: Optional[str]
+    entitlement_cutoff: object
+    ex_nav_economic_datetime: object
+    receivable_recognition: object
+    payment_datetime: object
+    native_amount: object
+    ledger_amount: object
+    native_currency: Optional[str]
+    ledger_currency: Optional[str]
+    fx_evidence: Optional[FXEvidence]
+    path: Optional[str]
+    event_version_evidence: Optional[EventVersionEvidence]
+
+    def validate(self, ledger_currency: str, expected_native_amount: Decimal, expected_ledger_amount: Decimal) -> None:
+        require_text(self.source_identity, "dividend evidence source identity")
+        require_text(self.version_identity, "dividend evidence version identity")
+        require_text(self.snapshot_identity, "dividend evidence snapshot identity")
+        require(self.dividend_version_identity == self.version_identity, "dividend evidence version link is inconsistent")
+        entitlement = require_aware_datetime(self.entitlement_cutoff, "dividend evidence entitlement cutoff")
+        ex_nav = require_aware_datetime(self.ex_nav_economic_datetime, "dividend evidence ex-NAV time")
+        recognition = require_aware_datetime(self.receivable_recognition, "dividend evidence recognition time")
+        payment = require_aware_datetime(self.payment_datetime, "dividend evidence payment time")
+        require(entitlement <= ex_nav <= recognition <= payment, "dividend evidence economic times are reversed")
+        require(require_decimal(self.native_amount, "dividend evidence native amount", positive=True) == expected_native_amount,
+                "dividend evidence native amount does not match facts")
+        require(require_decimal(self.ledger_amount, "dividend evidence ledger amount", positive=True) == expected_ledger_amount,
+                "dividend evidence ledger amount does not match facts")
+        require(self.native_currency == require_text(self.native_currency, "dividend evidence native currency"),
+                "dividend evidence native currency is invalid")
+        require(self.ledger_currency == ledger_currency, "dividend evidence ledger currency does not match ledger")
+        if self.native_currency == ledger_currency:
+            require(self.fx_evidence is None, "same-currency dividend evidence has FX")
+        else:
+            require(self.fx_evidence is not None, "foreign dividend evidence lacks FX")
+            self.fx_evidence.validate(self.native_currency or "", ledger_currency, expected_native_amount)
+        require(self.path == "SYNTH_DIVIDEND", "unknown dividend evidence path")
+        require(self.event_version_evidence is not None, "dividend evidence lacks event version evidence")
+        self.event_version_evidence.validate("SYNTH_DIVIDEND", recognition)
+        require(self.event_version_evidence.source_identity == self.source_identity,
+                "dividend journal evidence source mismatch")
+        require(self.event_version_evidence.version_identity == self.version_identity,
+                "dividend journal evidence version mismatch")
+        require(self.event_version_evidence.snapshot_identity == self.snapshot_identity,
+                "dividend journal evidence snapshot mismatch")
+
+
+@dataclass(frozen=True)
+class PaymentEvidence:
+    source_identity: Optional[str]
+    version_identity: Optional[str]
+    snapshot_identity: Optional[str]
+    dividend_version_identity: Optional[str]
+    native_amount: object
+    ledger_amount: object
+    payment_datetime: object
+    native_currency: Optional[str]
+    ledger_currency: Optional[str]
+    fx_evidence: Optional[FXEvidence]
+    path: Optional[str]
+    event_version_evidence: Optional[EventVersionEvidence]
+
+    def validate(self, dividend: DividendEventEvidence, amount: Decimal, ledger_currency: str) -> None:
+        require_text(self.source_identity, "payment evidence source identity")
+        require_text(self.version_identity, "payment evidence version identity")
+        require_text(self.snapshot_identity, "payment evidence snapshot identity")
+        require(self.dividend_version_identity == dividend.version_identity, "payment evidence dividend version mismatch")
+        require(require_decimal(self.native_amount, "payment evidence native amount", positive=True) == dividend.native_amount,
+                "payment evidence native amount mismatch")
+        require(require_decimal(self.ledger_amount, "payment evidence ledger amount", positive=True) == amount,
+                "payment evidence amount does not match payment")
+        require(self.ledger_amount == dividend.ledger_amount, "payment evidence ledger amount mismatch")
+        require(self.payment_datetime == dividend.payment_datetime, "payment evidence time mismatch")
+        require(self.native_currency == dividend.native_currency, "payment evidence currency mismatch")
+        require(self.ledger_currency == ledger_currency, "payment evidence ledger currency mismatch")
+        require(self.fx_evidence == dividend.fx_evidence, "payment evidence FX reference mismatch")
+        require(self.path == "SYNTH_CASH_PATH", "payment evidence path is not cash")
+        require(self.event_version_evidence is not None, "payment evidence lacks event version evidence")
+        self.event_version_evidence.validate("SYNTH_PAYMENT", require_aware_datetime(self.payment_datetime, "payment evidence time"))
+        require(self.event_version_evidence.source_identity == self.source_identity,
+                "payment journal evidence source mismatch")
+        require(self.event_version_evidence.version_identity == self.version_identity,
+                "payment journal evidence version mismatch")
+        require(self.event_version_evidence.snapshot_identity == self.snapshot_identity,
+                "payment journal evidence snapshot mismatch")
+
+
+@dataclass(frozen=True)
+class DirectReinvestmentEvidence:
+    source_identity: Optional[str]
+    version_identity: Optional[str]
+    snapshot_identity: Optional[str]
+    dividend_version_identity: Optional[str]
+    native_amount: object
+    ledger_amount: object
+    reinvestment_datetime: object
+    native_currency: Optional[str]
+    ledger_currency: Optional[str]
+    fx_evidence: Optional[FXEvidence]
+    path: Optional[str]
+    event_version_evidence: Optional[EventVersionEvidence]
+
+    def validate(
+        self,
+        dividend: DividendEventEvidence,
+        native_amount: Decimal,
+        ledger_amount: Decimal,
+        reinvestment_datetime: object,
+        native_currency: str,
+        ledger_currency: str,
+        fx_evidence: Optional[FXEvidence],
+    ) -> None:
+        require_text(self.source_identity, "direct evidence source identity")
+        require_text(self.version_identity, "direct evidence version identity")
+        require_text(self.snapshot_identity, "direct evidence snapshot identity")
+        require(self.dividend_version_identity == dividend.version_identity, "direct evidence dividend version mismatch")
+        require(require_decimal(self.native_amount, "direct evidence native amount", positive=True) == native_amount,
+                "direct evidence native amount mismatch")
+        require(require_decimal(self.ledger_amount, "direct evidence ledger amount", positive=True) == ledger_amount,
+                "direct evidence ledger amount mismatch")
+        require(self.native_amount == dividend.native_amount, "direct evidence dividend native amount mismatch")
+        require(self.ledger_amount == dividend.ledger_amount, "direct evidence dividend ledger amount mismatch")
+        require(self.native_currency == dividend.native_currency, "direct evidence dividend currency mismatch")
+        require(self.ledger_currency == dividend.ledger_currency, "direct evidence dividend ledger currency mismatch")
+        require(self.fx_evidence == dividend.fx_evidence, "direct evidence dividend FX reference mismatch")
+        require(self.reinvestment_datetime == require_aware_datetime(reinvestment_datetime, "direct reinvestment time"),
+                "direct evidence time mismatch")
+        require(self.native_currency == native_currency, "direct evidence currency mismatch")
+        require(self.ledger_currency == ledger_currency, "direct evidence ledger currency mismatch")
+        require(self.fx_evidence == fx_evidence, "direct evidence FX reference mismatch")
+        require(self.path == "SYNTH_DIRECT_RECEIVABLE_PATH", "direct evidence path is not direct")
+        require(self.event_version_evidence is not None, "direct evidence lacks event version evidence")
+        self.event_version_evidence.validate("SYNTH_DIRECT_REINVESTMENT", self.reinvestment_datetime)
+        require(self.event_version_evidence.source_identity == self.source_identity,
+                "direct journal evidence source mismatch")
+        require(self.event_version_evidence.version_identity == self.version_identity,
+                "direct journal evidence version mismatch")
+        require(self.event_version_evidence.snapshot_identity == self.snapshot_identity,
+                "direct journal evidence snapshot mismatch")
+
+
+@dataclass(frozen=True)
 class DividendFacts:
     source_identity: Optional[str]
     version_identity: Optional[str]
@@ -132,6 +302,7 @@ class DividendFacts:
     fee_rule: Optional[str] = "SYNTH_NO_FEE"
     tax_rule: Optional[str] = "SYNTH_NO_TAX"
     fractional_rule: Optional[str] = "SYNTH_EXACT_UNITS"
+    event_evidence: Optional[DividendEventEvidence] = None
 
     def validate(self, ledger_currency: str) -> Decimal:
         require_text(self.source_identity, "dividend source identity")
@@ -153,7 +324,26 @@ class DividendFacts:
             require(self.fx_evidence is None, "same-currency dividend has duplicate FX")
         else:
             require(self.fx_evidence is not None, "missing dividend FX evidence")
-        return entitled * cash_per_unit
+        native_amount = entitled * cash_per_unit
+        if self.native_currency == ledger_currency:
+            ledger_amount = native_amount
+        else:
+            fx = self.fx_evidence
+            require(fx is not None, "missing dividend FX evidence")
+            ledger_amount = fx.validate(self.native_currency or "", ledger_currency, native_amount)
+            ledger_amount = native_amount * ledger_amount
+        require(self.event_evidence is not None, "dividend lacks typed event evidence")
+        self.event_evidence.validate(ledger_currency, native_amount, ledger_amount)
+        require(self.event_evidence.source_identity == self.source_identity, "dividend evidence source mismatch")
+        require(self.event_evidence.version_identity == self.version_identity, "dividend evidence version mismatch")
+        require(self.event_evidence.snapshot_identity == self.snapshot_identity, "dividend evidence snapshot mismatch")
+        require(self.event_evidence.entitlement_cutoff == entitlement, "dividend evidence entitlement mismatch")
+        require(self.event_evidence.ex_nav_economic_datetime == ex_nav, "dividend evidence ex-NAV mismatch")
+        require(self.event_evidence.receivable_recognition == recognition, "dividend evidence recognition mismatch")
+        require(self.event_evidence.payment_datetime == payment, "dividend evidence payment mismatch")
+        require(self.event_evidence.native_currency == self.native_currency, "dividend evidence currency mismatch")
+        require(self.event_evidence.fx_evidence == self.fx_evidence, "dividend evidence FX mismatch")
+        return native_amount
 
 
 @dataclass(frozen=True)
@@ -167,6 +357,7 @@ class ReinvestmentFacts:
     version_identity: Optional[str] = "SYNTH_REINVESTMENT_VERSION_1"
     snapshot_identity: Optional[str] = "SYNTH_REINVESTMENT_SNAPSHOT_1"
     entitlement_cutoff: object = BASE_TIME + timedelta(hours=1)
+    ex_nav_economic_datetime: object = BASE_TIME + timedelta(hours=2)
     receivable_recognition: object = BASE_TIME + timedelta(hours=3)
     payment_datetime: object = BASE_TIME + timedelta(hours=72)
     allocation_datetime: object = BASE_TIME + timedelta(hours=96)
@@ -182,18 +373,36 @@ class ReinvestmentFacts:
     cash_payment_journal_identity: Optional[str] = "SYNTH_PAYMENT_JOURNAL"
     direct_receivable_journal_identity: Optional[str] = "SYNTH_DIRECT_REINVESTMENT_JOURNAL"
     direct_no_intermediate_cash_rule: Optional[str] = "SYNTH_DIRECT_NO_CASH_CREDIT"
+    dividend_evidence: Optional[DividendEventEvidence] = None
+    payment_evidence: Optional[PaymentEvidence] = None
+    direct_evidence: Optional[DirectReinvestmentEvidence] = None
 
-    def validate(self, expected_path: str, allocation: Optional[Decimal] = None) -> Decimal:
+    def validate(
+        self,
+        expected_path: str,
+        allocation: Optional[Decimal] = None,
+        *,
+        registered_dividend: Optional[DividendEventEvidence] = None,
+        registered_payment: Optional[PaymentEvidence] = None,
+        registered_direct: Optional[DirectReinvestmentEvidence] = None,
+    ) -> Decimal:
         require(self.path == expected_path, "unknown or incompatible reinvestment path")
         price = require_decimal(self.price, "reinvestment price", positive=True)
         require_text(self.source_identity, "reinvestment source identity")
         require_text(self.version_identity, "reinvestment version identity")
         require_text(self.snapshot_identity, "reinvestment snapshot identity")
         entitlement = require_aware_datetime(self.entitlement_cutoff, "reinvestment entitlement cutoff")
+        ex_nav = require_aware_datetime(self.ex_nav_economic_datetime, "reinvestment ex-NAV time")
         recognition = require_aware_datetime(self.receivable_recognition, "reinvestment receivable recognition")
         allocation_time = require_aware_datetime(self.allocation_datetime, "reinvestment allocation time")
         reinvestment_time = require_aware_datetime(self.reinvestment_datetime, "reinvestment economic time")
-        require(entitlement <= recognition <= allocation_time <= reinvestment_time, "reinvestment economic times are reversed")
+        require(self.dividend_evidence is not None, "reinvestment lacks linked dividend evidence")
+        require(self.dividend_evidence is registered_dividend, "reinvestment dividend evidence is not registered")
+        dividend = self.dividend_evidence
+        require(entitlement == dividend.entitlement_cutoff, "reinvestment entitlement is not linked to dividend")
+        require(ex_nav == dividend.ex_nav_economic_datetime, "reinvestment ex-NAV is not linked to dividend")
+        require(recognition == dividend.receivable_recognition, "reinvestment recognition is not linked to dividend")
+        require(entitlement <= ex_nav <= recognition, "reinvestment economic times are reversed")
         require_text(self.native_currency, "reinvestment native currency")
         require_text(self.ledger_currency, "reinvestment ledger currency")
         native_allocation = require_decimal(self.allocation_native, "reinvestment native allocation", positive=True)
@@ -216,22 +425,52 @@ class ReinvestmentFacts:
             require(native_price * price_rate == price, "reinvestment FX price mismatch")
         if allocation is not None:
             require(ledger_allocation == allocation, "reinvestment allocation lacks journal evidence")
-        require_text(self.fee_rule, "reinvestment fee rule")
-        require_text(self.tax_rule, "reinvestment tax rule")
-        require_text(self.fractional_rule, "reinvestment fractional-unit rule")
-        require_text(self.pricing_convention, "reinvestment pricing convention")
+        require(self.fee_rule == "SYNTH_NO_FEE", "reinvestment fee rule is not evidenced")
+        require(self.tax_rule == "SYNTH_NO_TAX", "reinvestment tax rule is not evidenced")
+        require(self.fractional_rule == "SYNTH_EXACT_UNITS", "reinvestment fractional-unit rule is not evidenced")
+        require(self.pricing_convention == "SYNTH_OFFICIAL_REINVESTMENT_PRICE",
+                "reinvestment pricing convention is not evidenced")
         if expected_path == "SYNTH_CASH_PATH":
             payment = require_aware_datetime(self.payment_datetime, "cash-path payment time")
-            require(payment <= allocation_time, "cash reinvestment precedes payment")
+            require(recognition <= payment <= allocation_time <= reinvestment_time,
+                    "cash path requires recognition <= payment <= allocation <= reinvestment")
             require_text(self.cash_payment_journal_identity, "cash payment journal identity")
+            require(self.payment_evidence is registered_payment, "reinvestment payment evidence is not registered")
+            require(self.payment_evidence is not None, "cash reinvestment lacks typed payment evidence")
+            self.payment_evidence.validate(dividend, ledger_allocation, self.ledger_currency or "")
+            require(self.payment_evidence.payment_datetime == payment, "reinvestment payment time is not evidenced")
+            require(self.payment_evidence.event_version_evidence is not None,
+                    "payment evidence lacks event version evidence")
+            require(self.cash_payment_journal_identity == self.payment_evidence.event_version_evidence.journal_identity,
+                    "cash payment journal label does not match typed evidence")
         else:
             require(self.payment_datetime is None, "direct receivable path has intermediate cash credit")
+            require(recognition <= allocation_time <= reinvestment_time,
+                    "direct path requires recognition <= allocation <= reinvestment")
             require_text(self.direct_receivable_journal_identity, "direct reinvestment journal identity")
-            require_text(self.direct_no_intermediate_cash_rule, "direct no-cash rule")
+            require(self.direct_no_intermediate_cash_rule == "SYNTH_DIRECT_NO_CASH_CREDIT",
+                    "direct no-cash rule is not evidenced")
+            require(self.direct_evidence is not None, "direct reinvestment lacks typed evidence")
+            require(self.direct_evidence is registered_direct, "direct reinvestment evidence is not registered")
+            self.direct_evidence.validate(
+                dividend,
+                native_allocation,
+                ledger_allocation,
+                reinvestment_time,
+                self.native_currency or "",
+                self.ledger_currency or "",
+                self.allocation_fx_evidence,
+            )
+            require(self.direct_evidence.event_version_evidence is not None,
+                    "direct evidence lacks event version evidence")
+            require(self.direct_receivable_journal_identity == self.direct_evidence.event_version_evidence.journal_identity,
+                    "direct journal label does not match typed evidence")
         return price
 
-    def consume_fx(self, fx_journal: FXJournal) -> None:
+    def consume_fx(self, fx_journal: FXJournal, ledger_state: Optional["LedgerState"] = None) -> None:
         if self.native_currency != self.ledger_currency:
+            if ledger_state is not None:
+                fx_journal.attach_ledger_history(ledger_state._consumed_fx_entry_ids, ledger_state._consumed_fx_components)
             fx_journal.convert_once(
                 require_decimal(self.allocation_native, "reinvestment native allocation", positive=True),
                 self.native_currency or "",
@@ -258,6 +497,11 @@ class LedgerState:
     share_class: str = "SYNTH_SHARE_CLASS_A"
     _paid_cash_journals: set[str] = field(default_factory=set, init=False, repr=False)
     _used_direct_reinvestment_journals: set[str] = field(default_factory=set, init=False, repr=False)
+    _dividend_evidence: Dict[str, DividendEventEvidence] = field(default_factory=dict, init=False, repr=False)
+    _payment_evidence: Dict[str, PaymentEvidence] = field(default_factory=dict, init=False, repr=False)
+    _direct_evidence: Dict[str, DirectReinvestmentEvidence] = field(default_factory=dict, init=False, repr=False)
+    _consumed_fx_entry_ids: set[str] = field(default_factory=set, init=False, repr=False)
+    _consumed_fx_components: set[str] = field(default_factory=set, init=False, repr=False)
 
     def __post_init__(self) -> None:
         require_decimal(self.U, "units", positive=True)
@@ -286,17 +530,28 @@ class LedgerState:
         require_decimal(nav, "unit NAV", positive=True)
         native_currency = nav_currency or self.ledger_currency
         require_text(native_currency, "NAV currency")
-        require(not (fx_embedded and fx_overlay_rate is not None), "FX-inclusive NAV cannot receive FX overlay")
+        require(fx_overlay_rate is None, "unused FX overlay input is prohibited")
         if native_currency == self.ledger_currency:
             require(fx_evidence is None, "same-currency NAV has FX conversion")
             self.P = nav
         else:
             require(not fx_embedded, "FX-inclusive NAV cannot be converted again")
             require(fx_journal is not None, "cross-currency NAV lacks FX journal")
+            fx_journal.attach_ledger_history(self._consumed_fx_entry_ids, self._consumed_fx_components)
             self.P = fx_journal.convert_once(nav, native_currency, self.ledger_currency, fx_evidence, component_identity)
 
     def recognize_dividend(self, facts: DividendFacts, fx_journal: FXJournal) -> Decimal:
         native_amount = facts.validate(self.ledger_currency)
+        require(facts.event_evidence is not None, "dividend lacks typed event evidence")
+        if facts.native_currency == self.ledger_currency:
+            ledger_amount = native_amount
+        else:
+            require(facts.fx_evidence is not None, "missing dividend FX evidence")
+            ledger_amount = native_amount * facts.fx_evidence.rate  # type: ignore[operator]
+        evidence = facts.event_evidence
+        require(evidence is not None, "dividend lacks typed event evidence")
+        require(evidence.version_identity not in self._dividend_evidence, "dividend evidence already registered")
+        fx_journal.attach_ledger_history(self._consumed_fx_entry_ids, self._consumed_fx_components)
         ledger_amount = fx_journal.convert_once(
             native_amount,
             facts.native_currency or "",
@@ -304,19 +559,58 @@ class LedgerState:
             facts.fx_evidence,
             facts.event_journal_identity or "",
         )
+        require(ledger_amount == evidence.ledger_amount, "dividend ledger amount lacks evidence")
         self.R += ledger_amount
+        self._dividend_evidence[evidence.version_identity or ""] = evidence
         return ledger_amount
 
-    def receivable_to_cash(self, amount: Decimal, journal_identity: Optional[str] = "SYNTH_PAYMENT_JOURNAL") -> None:
+    def register_dividend_evidence(self, evidence: DividendEventEvidence, ledger_amount: Decimal) -> None:
+        require(isinstance(evidence, DividendEventEvidence), "untyped dividend evidence is prohibited")
+        evidence.validate(self.ledger_currency, require_decimal(evidence.native_amount, "dividend native amount", positive=True), ledger_amount)
+        identity = require_text(evidence.version_identity, "dividend evidence version identity")
+        require(identity not in self._dividend_evidence, "dividend evidence already registered")
+        self._dividend_evidence[identity] = evidence
+
+    def receivable_to_cash(
+        self,
+        amount: Decimal,
+        payment_evidence: Optional[PaymentEvidence] = None,
+        journal_identity: Optional[str] = None,
+    ) -> None:
         require_decimal(amount, "payment amount", positive=True)
-        entry = require_text(journal_identity, "payment journal identity")
+        require(isinstance(payment_evidence, PaymentEvidence), "typed payment evidence is required")
+        require(payment_evidence.event_version_evidence is not None, "payment evidence lacks event version evidence")
+        evidenced_entry = payment_evidence.event_version_evidence.journal_identity
+        entry = require_text(journal_identity or evidenced_entry, "payment journal identity")
+        require(entry == evidenced_entry, "payment journal identity does not match evidence")
+        dividend = self._dividend_evidence.get(payment_evidence.dividend_version_identity or "")
+        require(dividend is not None, "payment evidence dividend is not registered")
+        payment_evidence.validate(dividend, amount, self.ledger_currency)
         require(entry not in self._paid_cash_journals, "payment journal reused")
         require(amount <= self.R, "payment exceeds receivable")
         before = self.wealth()
         self.R -= amount
         self.C += amount
         self._paid_cash_journals.add(entry)
+        self._payment_evidence[dividend.version_identity or ""] = payment_evidence
         require(self.wealth() == before, "receivable-to-cash created wealth")
+
+    def register_direct_reinvestment_evidence(self, evidence: DirectReinvestmentEvidence) -> None:
+        require(isinstance(evidence, DirectReinvestmentEvidence), "typed direct reinvestment evidence is required")
+        dividend = self._dividend_evidence.get(evidence.dividend_version_identity or "")
+        require(dividend is not None, "direct evidence dividend is not registered")
+        evidence.validate(
+            dividend,
+            require_decimal(evidence.native_amount, "direct evidence native amount", positive=True),
+            require_decimal(evidence.ledger_amount, "direct evidence ledger amount", positive=True),
+            evidence.reinvestment_datetime,
+            require_text(evidence.native_currency, "direct evidence native currency"),
+            require_text(evidence.ledger_currency, "direct evidence ledger currency"),
+            evidence.fx_evidence,
+        )
+        identity = require_text(evidence.version_identity, "direct evidence version identity")
+        require(identity not in self._direct_evidence, "direct evidence already registered")
+        self._direct_evidence[identity] = evidence
 
     def reinvest_from_cash(
         self,
@@ -325,14 +619,19 @@ class LedgerState:
         units_purchased: Decimal,
         fx_journal: Optional[FXJournal] = None,
     ) -> None:
-        price = facts.validate("SYNTH_CASH_PATH", allocation)
+        dividend = self._dividend_evidence.get((facts.dividend_evidence.version_identity if facts.dividend_evidence else ""))
+        payment = self._payment_evidence.get(dividend.version_identity if dividend else "")
+        price = facts.validate("SYNTH_CASH_PATH", allocation, registered_dividend=dividend, registered_payment=payment)
         require_decimal(allocation, "cash allocation", positive=True)
         require_decimal(units_purchased, "purchased units", positive=True)
         require(allocation <= self.C, "cash allocation exceeds cash")
-        require((facts.cash_payment_journal_identity or "") in self._paid_cash_journals, "cash reinvestment lacks proven payment journal")
+        require(payment is not None, "cash reinvestment lacks registered payment evidence")
+        require(payment.event_version_evidence is not None, "cash payment lacks event evidence")
+        require(payment.event_version_evidence.journal_identity in self._paid_cash_journals,
+                "cash reinvestment lacks proven payment journal")
         if facts.native_currency != facts.ledger_currency:
             require(fx_journal is not None, "cash reinvestment lacks FX journal")
-            facts.consume_fx(fx_journal)
+            facts.consume_fx(fx_journal, self)
         require(price == self.P, "reinvestment price lacks compatible NAV basis")
         require(units_purchased * price == allocation, "reinvestment units do not reconcile to allocation")
         before = self.wealth()
@@ -347,15 +646,23 @@ class LedgerState:
         units_purchased: Decimal,
         fx_journal: Optional[FXJournal] = None,
     ) -> None:
-        price = facts.validate("SYNTH_DIRECT_RECEIVABLE_PATH", allocation)
+        dividend = self._dividend_evidence.get((facts.dividend_evidence.version_identity if facts.dividend_evidence else ""))
+        registered_direct = self._direct_evidence.get(facts.direct_evidence.version_identity if facts.direct_evidence else "")
+        price = facts.validate(
+            "SYNTH_DIRECT_RECEIVABLE_PATH",
+            allocation,
+            registered_dividend=dividend,
+            registered_direct=registered_direct,
+        )
         require_decimal(allocation, "receivable allocation", positive=True)
         require_decimal(units_purchased, "purchased units", positive=True)
         require(allocation <= self.R, "receivable allocation exceeds receivable")
         direct_journal = facts.direct_receivable_journal_identity or ""
         require(direct_journal not in self._used_direct_reinvestment_journals, "direct reinvestment journal reused")
+        require(facts.direct_evidence is not None, "direct reinvestment lacks typed evidence")
         if facts.native_currency != facts.ledger_currency:
             require(fx_journal is not None, "direct reinvestment lacks FX journal")
-            facts.consume_fx(fx_journal)
+            facts.consume_fx(fx_journal, self)
         require(price == self.P, "reinvestment price lacks compatible NAV basis")
         require(units_purchased * price == allocation, "direct reinvestment units do not reconcile")
         before = self.wealth()
@@ -423,6 +730,7 @@ class LedgerState:
             require(native_compensation == cash_compensation, "same-currency conversion compensation differs")
         else:
             require(fx_journal is not None, "conversion compensation lacks FX journal")
+            fx_journal.attach_ledger_history(self._consumed_fx_entry_ids, self._consumed_fx_components)
             converted = fx_journal.convert_once(
                 native_compensation,
                 compensation_currency,
@@ -446,6 +754,11 @@ class IndexPoint:
     economic_datetime: datetime
     total_return_index: Decimal
     unit_nav: Decimal
+    same_time_ordinal: int = 1
+
+    @property
+    def timeline_position(self) -> TimelinePosition:
+        return (self.economic_datetime, self.same_time_ordinal)
 
 
 @dataclass(frozen=True)
@@ -459,21 +772,49 @@ class LedgerJournal:
     delta_units: object = D("0")
     delta_cash: object = D("0")
     delta_receivable: object = D("0")
+    same_time_ordinal: object = None
+    evidence: Optional[EventVersionEvidence] = None
 
-    def validate(self, baseline_datetime: datetime, prior_datetime: Optional[datetime]) -> datetime:
+    def validate(self, baseline_datetime: datetime, prior_position: Optional[TimelinePosition]) -> TimelinePosition:
         require_text(self.identity, "event journal identity")
-        require(self.kind in {"SYNTH_DIVIDEND", "SYNTH_PAYMENT", "SYNTH_REINVESTMENT", "SYNTH_SPLIT", "SYNTH_CONVERSION"}, "unknown event journal kind")
+        require(self.kind in {
+            "SYNTH_DIVIDEND", "SYNTH_PAYMENT", "SYNTH_REINVESTMENT", "SYNTH_DIRECT_REINVESTMENT",
+            "SYNTH_SPLIT", "SYNTH_CONVERSION",
+        }, "unknown event journal kind")
         when = require_aware_datetime(self.economic_datetime, "event journal economic datetime")
-        require(when > baseline_datetime, "event cannot precede or enter baseline")
-        if prior_datetime is not None:
-            require(when >= prior_datetime, "event journal timeline descends")
+        require(isinstance(self.same_time_ordinal, int) and self.same_time_ordinal > 0, "event journal ordinal must be positive")
+        position = (when, self.same_time_ordinal)
+        require(position > (baseline_datetime, 0), "event cannot precede or enter baseline")
+        if prior_position is not None:
+            require(position > prior_position, "event journal timeline descends or reuses ordinal")
         require_decimal(self.before_wealth, "event journal before wealth", positive=True)
         require_decimal(self.after_wealth, "event journal after wealth", positive=True)
         require_decimal(self.delta_units, "event journal unit delta")
         require_decimal(self.delta_cash, "event journal cash delta")
         require_decimal(self.delta_receivable, "event journal receivable delta")
         require(not self.nav_mutation, "unvalued event journal cannot mutate NAV")
-        return when
+        require(self.evidence is not None, "event journal lacks immutable version evidence")
+        self.evidence.validate(self.kind or "", when)
+        require(self.evidence.journal_identity == self.identity, "event journal identity does not match evidence")
+        if self.kind == "SYNTH_DIVIDEND":
+            require(self.delta_units == D("0") and self.delta_cash == D("0") and self.delta_receivable > D("0"),
+                    "dividend journal delta shape is invalid")
+        elif self.kind == "SYNTH_PAYMENT":
+            require(self.delta_units == D("0") and self.delta_receivable < D("0") and self.delta_cash > D("0") and
+                    self.delta_cash == -self.delta_receivable, "payment journal delta shape is invalid")
+        elif self.kind == "SYNTH_REINVESTMENT":
+            require(self.delta_units > D("0") and self.delta_cash < D("0") and self.delta_receivable == D("0"),
+                    "cash reinvestment journal delta shape is invalid")
+        elif self.kind == "SYNTH_DIRECT_REINVESTMENT":
+            require(self.delta_units > D("0") and self.delta_cash == D("0") and self.delta_receivable < D("0"),
+                    "direct reinvestment journal delta shape is invalid")
+        elif self.kind == "SYNTH_SPLIT":
+            require(self.delta_units != D("0") and self.delta_cash == D("0") and self.delta_receivable == D("0"),
+                    "split journal delta shape is invalid")
+        else:
+            require(self.delta_units != D("0") and self.delta_cash >= D("0") and self.delta_receivable == D("0"),
+                    "conversion journal delta shape is invalid")
+        return position
 
 
 class TotalReturnLedger:
@@ -499,12 +840,11 @@ class TotalReturnLedger:
         self.index_base = index_base
         self.points: List[IndexPoint] = []
         self.event_journals: List[LedgerJournal] = []
+        self.last_timeline_position: TimelinePosition = (self.baseline_datetime, 0)
 
     def record_event_without_nav(self, journal: LedgerJournal) -> None:
         require(isinstance(journal, LedgerJournal), "untyped event callback is prohibited")
-        prior = self.event_journals[-1].economic_datetime if self.event_journals else None
-        journal_time = journal.validate(self.baseline_datetime, prior if isinstance(prior, datetime) else None)
-        require(journal_time > self.baseline_datetime, "event lacks post-baseline time")
+        journal_position = journal.validate(self.baseline_datetime, self.last_timeline_position)
         require(self.state.wealth() == journal.before_wealth, "event journal before-state mismatches ledger")
         self.state.U += require_decimal(journal.delta_units, "event journal unit delta")
         self.state.C += require_decimal(journal.delta_cash, "event journal cash delta")
@@ -512,6 +852,7 @@ class TotalReturnLedger:
         require(self.state.U > D("0") and self.state.C >= D("0") and self.state.R >= D("0"), "event journal creates invalid balance")
         require(self.state.wealth() == journal.after_wealth, "event journal after-state mismatches ledger")
         self.event_journals.append(journal)
+        self.last_timeline_position = journal_position
 
     def index_point(
         self,
@@ -520,19 +861,19 @@ class TotalReturnLedger:
         *,
         nav_status: str = "SYNTH_ACTUAL_NAV",
         nav_identity: Optional[str] = "SYNTH_NAV_VERSION",
+        same_time_ordinal: int = 1,
     ) -> IndexPoint:
         when = require_aware_datetime(economic_datetime, "NAV valuation datetime")
         require(nav_status == "SYNTH_ACTUAL_NAV", "forward-filled or stale NAV cannot create index point")
         require_text(nav_identity, "NAV source/version identity")
+        require(isinstance(same_time_ordinal, int) and same_time_ordinal > 0, "index point ordinal must be positive")
         require(when > self.baseline_datetime, "index point must follow baseline")
-        if self.points:
-            require(when > self.points[-1].economic_datetime, "index point time is not increasing")
-        for journal in self.event_journals:
-            journal_time = require_aware_datetime(journal.economic_datetime, "event journal economic datetime")
-            require(journal_time <= when, "event occurs after paired valuation")
+        position = (when, same_time_ordinal)
+        require(position > self.last_timeline_position, "index point timeline descends or reuses ordinal")
         self.state.set_nav(nav)
-        point = IndexPoint(when, self.index_base * self.state.wealth() / self.initial_wealth, nav)
+        point = IndexPoint(when, self.index_base * self.state.wealth() / self.initial_wealth, nav, same_time_ordinal)
         self.points.append(point)
+        self.last_timeline_position = position
         return point
 
 
@@ -658,7 +999,7 @@ class SeriesProduct:
 
 class VersionStore:
     def __init__(self, records: Iterable[VersionRecord]) -> None:
-        self.records = list(records)
+        self.records = tuple(records)
         require(len(self.records) > 0, "version store is empty")
         seen_keys: set[Tuple[object, ...]] = set()
         for record in self.records:
@@ -780,7 +1121,8 @@ class VersionStore:
         return self._series("strategy_as_of", values, selected, cutoff_datetime, self.records)
 
 
-def validate_strategy_consumer(series: SeriesProduct) -> None:
+def validate_strategy_consumer(series: SeriesProduct, trusted_store: VersionStore) -> None:
+    require(isinstance(trusted_store, VersionStore), "strategy consumer lacks trusted version store")
     require(series.series_purpose == "strategy_as_of", "strategy requires labelled strategy_as_of series")
     require_aware_datetime(series.as_of_cutoff, "strategy as-of cutoff")
     require_text(series.version_selection_policy, "version selection policy")
@@ -795,9 +1137,11 @@ def validate_strategy_consumer(series: SeriesProduct) -> None:
         require(not record.withdrawn, "strategy selected a withdrawn record")
         require(series.values[record.business_key or ""] == record.value, "strategy value differs from selected record")
     require(series.source_snapshot_identity == VersionStore._snapshot(series.selected_records), "strategy snapshot is forged")
-    expected = VersionStore(series.audit_records).strategy_as_of_series(series.as_of_cutoff)
-    require(series.selected_records == expected.selected_records, "strategy selected records bypass declared policy")
-    require(dict(series.values) == dict(expected.values), "strategy values bypass declared policy")
+    expected = trusted_store.strategy_as_of_series(series.as_of_cutoff)
+    require(series.selected_records == expected.selected_records, "strategy selection differs from trusted version store")
+    require(dict(series.values) == dict(expected.values), "strategy values differ from trusted version store")
+    require(series.source_snapshot_identity == expected.source_snapshot_identity,
+            "strategy snapshot differs from trusted version store")
 
 
 def require_visible_at(record: VersionRecord, cutoff: object) -> None:
@@ -856,25 +1200,35 @@ def evaluate_qdii_observation(observation: QDIIObservation, cutoff: object) -> Q
         "SYNTH_STALE_NAV",
     }, "unknown QDII condition")
     require_text(observation.official_rule_identity, "QDII official rule identity")
+    if observation.actual_valuation:
+        require(economic <= publication <= visible <= observed, "QDII actual valuation chronology is reversed")
     if observation.condition in {"SYNTH_DOMESTIC_HOLIDAY", "SYNTH_OVERSEAS_HOLIDAY"}:
         if not observation.actual_valuation:
             require(observation.max_staleness is None, "holiday no-valuation must defer, not invent staleness")
             return QDIIOutcome(False, False, True, False)
+        if observation.max_staleness is not None:
+            require(observation.max_staleness >= timedelta(0), "negative QDII staleness rule")
+            require(observed - economic <= observation.max_staleness,
+                    "QDII holiday valuation exceeds maximum staleness")
         return QDIIOutcome(True, visible <= decision, False, False)
     if observation.condition in {"SYNTH_VALUATION_LAG", "SYNTH_DELAYED_PUBLICATION"}:
         require(observation.actual_valuation, "lag/publication condition lacks actual valuation")
         require(observation.max_staleness is not None, "lag/publication lacks staleness rule")
         require(observation.max_staleness >= timedelta(0), "negative QDII staleness rule")
-        require(economic <= publication <= visible, "QDII lag/publication chronology is reversed")
-        require(observed >= publication, "QDII observed before publication")
+        require(observed - economic <= observation.max_staleness,
+                "QDII lag/publication exceeds maximum staleness")
         return QDIIOutcome(True, visible <= decision, visible > decision, False)
     require(not observation.actual_valuation, "stale NAV cannot create actual valuation")
     require(observation.next_actual_valuation_datetime is not None, "stale NAV lacks next actual valuation")
+    next_actual = require_aware_datetime(observation.next_actual_valuation_datetime, "QDII next actual valuation")
     require(observation.staleness is not None and observation.max_staleness is not None, "stale NAV lacks staleness evidence")
     require(observation.staleness >= timedelta(0), "negative stale duration")
     require(observation.max_staleness >= timedelta(0), "negative maximum staleness")
+    require(economic <= publication <= visible <= observed, "QDII stale observation chronology is reversed")
+    require(observation.staleness == observed - economic,
+            "QDII stale duration does not match observation minus economic time")
     require(observation.staleness <= observation.max_staleness, "QDII stale NAV exceeds maximum staleness")
-    require(economic < observed < observation.next_actual_valuation_datetime, "stale NAV timing is not bounded")
+    require(economic < observed < next_actual, "stale NAV timing is not bounded")
     return QDIIOutcome(False, False, True, False)
 
 
@@ -894,7 +1248,7 @@ def validate_qdii_observation(
             True,
             "SYNTH_QDII_DELAY_RULE",
             timedelta(days=3),
-            publication_datetime,
+            visible_datetime,
         ),
         visible_datetime,
     )
@@ -920,7 +1274,119 @@ def synth_dividend_facts(**overrides: object) -> DividendFacts:
         "fx_evidence": None,
     }
     fields.update(overrides)
+    native_amount = (
+        fields["entitled_units"] * fields["cash_per_entitled_unit"]
+        if isinstance(fields["entitled_units"], Decimal) and isinstance(fields["cash_per_entitled_unit"], Decimal)
+        else D("1")
+    )
+    fx_evidence = fields["fx_evidence"] if isinstance(fields["fx_evidence"], FXEvidence) else None
+    ledger_currency = fx_evidence.ledger_currency if fx_evidence is not None else "SYNTH_LEDGER_CCY"
+    ledger_amount = fx_evidence.ledger_amount if fx_evidence is not None else native_amount
+    event_evidence = EventVersionEvidence(
+        fields["source_identity"],
+        fields["version_identity"],
+        fields["snapshot_identity"],
+        "SYNTH_DIVIDEND",
+        fields["receivable_recognition"],
+        "SYNTH_DIVIDEND_JOURNAL",
+    )
+    fields["event_evidence"] = DividendEventEvidence(
+        fields["source_identity"],
+        fields["version_identity"],
+        fields["snapshot_identity"],
+        fields["version_identity"],
+        fields["entitlement_cutoff"],
+        fields["ex_nav_economic_datetime"],
+        fields["receivable_recognition"],
+        fields["payment_datetime"],
+        native_amount,
+        ledger_amount,
+        fields["native_currency"],
+        ledger_currency,
+        fx_evidence,
+        "SYNTH_DIVIDEND",
+        event_evidence,
+    )
     return DividendFacts(**fields)  # type: ignore[arg-type]
+
+
+def synth_payment_evidence(
+    dividend: DividendEventEvidence,
+    *,
+    version: str = "SYNTH_PAYMENT_VERSION_1",
+    dividend_version: Optional[str] = None,
+    native_currency: Optional[str] = None,
+    ledger_currency: Optional[str] = None,
+    fx_evidence: Optional[FXEvidence] = None,
+    path: str = "SYNTH_CASH_PATH",
+) -> PaymentEvidence:
+    event = EventVersionEvidence(
+        "SYNTH_PAYMENT_SOURCE",
+        version,
+        "SYNTH_PAYMENT_SNAPSHOT_1",
+        "SYNTH_PAYMENT",
+        dividend.payment_datetime,
+        "SYNTH_PAYMENT_JOURNAL",
+    )
+    return PaymentEvidence(
+        "SYNTH_PAYMENT_SOURCE",
+        version,
+        "SYNTH_PAYMENT_SNAPSHOT_1",
+        dividend_version or dividend.version_identity,
+        dividend.native_amount,
+        dividend.ledger_amount,
+        dividend.payment_datetime,
+        native_currency or dividend.native_currency,
+        ledger_currency or dividend.ledger_currency,
+        dividend.fx_evidence if fx_evidence is None else fx_evidence,
+        path,
+        event,
+    )
+
+
+def synth_direct_evidence(
+    dividend: DividendEventEvidence,
+    *,
+    version: str = "SYNTH_DIRECT_VERSION_1",
+    dividend_version: Optional[str] = None,
+    native_currency: Optional[str] = None,
+    ledger_currency: Optional[str] = None,
+    fx_evidence: Optional[FXEvidence] = None,
+) -> DirectReinvestmentEvidence:
+    reinvestment_time = synth_time(96)
+    event = EventVersionEvidence(
+        "SYNTH_DIRECT_SOURCE",
+        version,
+        "SYNTH_DIRECT_SNAPSHOT_1",
+        "SYNTH_DIRECT_REINVESTMENT",
+        reinvestment_time,
+        "SYNTH_DIRECT_REINVESTMENT_JOURNAL",
+    )
+    return DirectReinvestmentEvidence(
+        "SYNTH_DIRECT_SOURCE",
+        version,
+        "SYNTH_DIRECT_SNAPSHOT_1",
+        dividend_version or dividend.version_identity,
+        dividend.native_amount,
+        dividend.ledger_amount,
+        reinvestment_time,
+        native_currency or dividend.native_currency,
+        ledger_currency or dividend.ledger_currency,
+        dividend.fx_evidence if fx_evidence is None else fx_evidence,
+        "SYNTH_DIRECT_RECEIVABLE_PATH",
+        event,
+    )
+
+
+def synth_event_version(identity: str, kind: str, when: datetime) -> EventVersionEvidence:
+    return EventVersionEvidence(
+        "SYNTH_EVENT_SOURCE",
+        "SYNTH_EVENT_VERSION_" + identity,
+        "SYNTH_EVENT_SNAPSHOT_" + identity,
+        kind,
+        when,
+        identity,
+    )
 
 
 def synth_fx_evidence(
@@ -949,6 +1415,10 @@ def synth_fx_evidence(
 
 
 def synth_reinvestment_facts(path: str = "SYNTH_CASH_PATH", **overrides: object) -> ReinvestmentFacts:
+    dividend = overrides.get("dividend_evidence")
+    if not isinstance(dividend, DividendEventEvidence):
+        dividend = synth_dividend_facts(cash_per_entitled_unit=D("5")).event_evidence
+    require(isinstance(dividend, DividendEventEvidence), "synthetic reinvestment lacks dividend evidence")
     fields: Dict[str, object] = {
         "path": path,
         "price": D("5"),
@@ -956,6 +1426,12 @@ def synth_reinvestment_facts(path: str = "SYNTH_CASH_PATH", **overrides: object)
         "tax_rule": "SYNTH_NO_TAX",
         "fractional_rule": "SYNTH_EXACT_UNITS",
         "payment_datetime": synth_time(72) if path == "SYNTH_CASH_PATH" else None,
+        "entitlement_cutoff": dividend.entitlement_cutoff,
+        "ex_nav_economic_datetime": dividend.ex_nav_economic_datetime,
+        "receivable_recognition": dividend.receivable_recognition,
+        "dividend_evidence": dividend,
+        "payment_evidence": synth_payment_evidence(dividend) if path == "SYNTH_CASH_PATH" else None,
+        "direct_evidence": synth_direct_evidence(dividend) if path == "SYNTH_DIRECT_RECEIVABLE_PATH" else None,
     }
     fields.update(overrides)
     return ReinvestmentFacts(**fields)  # type: ignore[arg-type]
@@ -996,6 +1472,18 @@ class TotalReturnTransformToyTests(unittest.TestCase):
     def assertDecimalEqual(self, left: Decimal, right: Decimal, message: str = "") -> None:
         self.assertEqual(left, right, message)
 
+    def recognize_synth_dividend(self, state: LedgerState, **overrides: object) -> DividendFacts:
+        facts = synth_dividend_facts(**overrides)
+        state.recognize_dividend(facts, FXJournal())
+        return facts
+
+    def pay_synth_dividend(self, state: LedgerState, facts: DividendFacts, amount: Decimal) -> PaymentEvidence:
+        dividend = facts.event_evidence
+        self.assertIsInstance(dividend, DividendEventEvidence)
+        payment = synth_payment_evidence(dividend)  # type: ignore[arg-type]
+        state.receivable_to_cash(amount, payment)
+        return payment
+
     def test_no_event_index_return_equals_unit_nav_return(self) -> None:
         state = LedgerState(D("10"), D("10"), D("0"), D("0"))
         ledger = TotalReturnLedger(state, synth_time())
@@ -1006,35 +1494,55 @@ class TotalReturnTransformToyTests(unittest.TestCase):
         state = LedgerState(D("1"), D("100"), D("0"), D("0"))
         ledger = TotalReturnLedger(state, synth_time())
         state.set_nav(D("99"))
-        state.recognize_dividend(synth_dividend_facts(), FXJournal())
+        facts = self.recognize_synth_dividend(state)
         ex_point = ledger.index_point(synth_time(3), D("99"))
         self.assertDecimalEqual(state.wealth(), D("100"))
-        state.receivable_to_cash(D("1"))
+        self.pay_synth_dividend(state, facts, D("1"))
         paid_point = ledger.index_point(synth_time(72), D("99"))
         self.assertDecimalEqual(ex_point.total_return_index, paid_point.total_return_index)
 
     def test_receivable_to_cash_does_not_create_return(self) -> None:
         state = LedgerState(D("1"), D("99"), D("0"), D("1"))
+        dividend = synth_dividend_facts().event_evidence
+        self.assertIsInstance(dividend, DividendEventEvidence)
+        state.register_dividend_evidence(dividend, D("1"))  # type: ignore[arg-type]
         before = state.wealth()
-        state.receivable_to_cash(D("1"))
+        state.receivable_to_cash(D("1"), synth_payment_evidence(dividend))  # type: ignore[arg-type]
         self.assertDecimalEqual(state.wealth(), before)
         self.assertDecimalEqual(state.C, D("1"))
         self.assertDecimalEqual(state.R, D("0"))
 
     def test_cash_reinvestment_does_not_double_count(self) -> None:
         state = LedgerState(D("1"), D("5"), D("0"), D("5"))
+        dividend = synth_dividend_facts(
+            entitled_units=D("1"), cash_per_entitled_unit=D("5")
+        ).event_evidence
+        self.assertIsInstance(dividend, DividendEventEvidence)
+        state.register_dividend_evidence(dividend, D("5"))  # type: ignore[arg-type]
+        payment = synth_payment_evidence(dividend)  # type: ignore[arg-type]
         before = state.wealth()
-        state.receivable_to_cash(D("5"))
-        state.reinvest_from_cash(synth_reinvestment_facts(), D("5"), D("1"))
+        state.receivable_to_cash(D("5"), payment)
+        state.reinvest_from_cash(
+            synth_reinvestment_facts(dividend_evidence=dividend, payment_evidence=payment), D("5"), D("1")
+        )
         self.assertDecimalEqual(state.wealth(), before)
         self.assertDecimalEqual(state.U, D("2"))
         self.assertDecimalEqual(state.C, D("0"))
 
     def test_direct_receivable_reinvestment_closes_with_proven_path(self) -> None:
         state = LedgerState(D("1"), D("5"), D("0"), D("5"))
+        dividend = synth_dividend_facts(
+            entitled_units=D("1"), cash_per_entitled_unit=D("5")
+        ).event_evidence
+        self.assertIsInstance(dividend, DividendEventEvidence)
+        state.register_dividend_evidence(dividend, D("5"))  # type: ignore[arg-type]
+        direct = synth_direct_evidence(dividend)  # type: ignore[arg-type]
+        state.register_direct_reinvestment_evidence(direct)
         before = state.wealth()
         state.reinvest_from_receivable(
-            synth_reinvestment_facts("SYNTH_DIRECT_RECEIVABLE_PATH"),
+            synth_reinvestment_facts(
+                "SYNTH_DIRECT_RECEIVABLE_PATH", dividend_evidence=dividend, direct_evidence=direct
+            ),
             D("5"),
             D("1"),
         )
@@ -1086,9 +1594,10 @@ class TotalReturnTransformToyTests(unittest.TestCase):
         for event in events:
             if event.identity == "SYNTH_DIVIDEND":
                 state.set_nav(D("9"))
-                state.recognize_dividend(
-                    synth_dividend_facts(entitled_units=D("10"), cash_per_entitled_unit=D("1")),
-                    FXJournal(),
+                self.recognize_synth_dividend(
+                    state,
+                    entitled_units=D("10"),
+                    cash_per_entitled_unit=D("1"),
                 )
             elif event.identity == "SYNTH_SPLIT":
                 state.apply_split(
@@ -1126,7 +1635,8 @@ class TotalReturnTransformToyTests(unittest.TestCase):
         ledger.record_event_without_nav(
             LedgerJournal(
                 "SYNTH_EVENT_WITHOUT_NAV", "SYNTH_DIVIDEND", synth_time(24), before, before + D("1"),
-                delta_receivable=D("1"),
+                delta_receivable=D("1"), same_time_ordinal=1,
+                evidence=synth_event_version("SYNTH_EVENT_WITHOUT_NAV", "SYNTH_DIVIDEND", synth_time(24)),
             )
         )
         self.assertEqual(ledger.points, [])
@@ -1177,9 +1687,10 @@ class TotalReturnTransformToyTests(unittest.TestCase):
             state.recognize_dividend(facts, journal)
 
     def test_index_is_performance_only_and_unit_nav_is_execution_candidate(self) -> None:
-        performance = VersionStore([synth_version("SYNTH_NAV_V1", D("101"), 1)]).performance_economic_series()
+        store = VersionStore([synth_version("SYNTH_NAV_V1", D("101"), 1)])
+        performance = store.performance_economic_series()
         with self.assertRaises(ContractViolation):
-            validate_strategy_consumer(performance)
+            validate_strategy_consumer(performance, store)
         self.assertDecimalEqual(execution_price("unit_nav", D("10")), D("10"))
         with self.assertRaises(ContractViolation):
             execution_price("total_return_index", D("101"))
@@ -1307,11 +1818,14 @@ class TotalReturnTransformToyTests(unittest.TestCase):
             require_own_decision_cutoff(synth_time(24), synth_time(96))
 
     def test_strategy_rejects_unlabelled_mixed_and_performance_series(self) -> None:
+        trusted = VersionStore([synth_version("SYNTH_TRUSTED", D("100"), 1)])
         for purpose in (None, "mixed", "performance_only"):
             with self.subTest(purpose=purpose), self.assertRaises(ContractViolation):
-                validate_strategy_consumer(SeriesProduct(purpose, {}, synth_time(), "SYNTH_POLICY", "SYNTH_SNAPSHOT"))
+                validate_strategy_consumer(
+                    SeriesProduct(purpose, {}, synth_time(), "SYNTH_POLICY", "SYNTH_SNAPSHOT"), trusted
+                )
         with self.assertRaises(ContractViolation):
-            validate_strategy_consumer(SeriesProduct("strategy_as_of", {}, synth_time(), None, None))
+            validate_strategy_consumer(SeriesProduct("strategy_as_of", {}, synth_time(), None, None), trusted)
 
     def test_qdii_missing_publication_or_visible_time_rejects(self) -> None:
         for publication, visible in ((None, synth_time(2)), (synth_time(1), None)):
@@ -1326,8 +1840,9 @@ class TotalReturnTransformToyTests(unittest.TestCase):
     def test_strategy_consumer_recomputes_selected_provenance_and_rejects_forgery(self) -> None:
         original = synth_version("SYNTH_NAV_V1", D("100"), 1)
         late = synth_version("SYNTH_NAV_V2", D("105"), 72, supersedes="SYNTH_NAV_V1")
-        valid = VersionStore([original, late]).strategy_as_of_series(synth_time(24))
-        validate_strategy_consumer(valid)
+        trusted = VersionStore([original, late])
+        valid = trusted.strategy_as_of_series(synth_time(24))
+        validate_strategy_consumer(valid, trusted)
         forged_values = SeriesProduct(
             valid.series_purpose,
             MappingProxyType({"SYNTH_NAV_T0": D("105")}),
@@ -1357,7 +1872,7 @@ class TotalReturnTransformToyTests(unittest.TestCase):
         )
         for forged in (forged_values, forged_snapshot, mismatched_keys):
             with self.subTest(forged=forged), self.assertRaises(ContractViolation):
-                validate_strategy_consumer(forged)
+                validate_strategy_consumer(forged, trusted)
 
     def test_dividend_and_reinvestment_reversed_order_reject(self) -> None:
         reversed_dividends = (
@@ -1408,12 +1923,20 @@ class TotalReturnTransformToyTests(unittest.TestCase):
                 ledger.index_point(when, D("12"))
         with self.assertRaises(ContractViolation):
             ledger.record_event_without_nav(
-                LedgerJournal("SYNTH_BAD_NAV_EVENT", "SYNTH_DIVIDEND", synth_time(48), D("11"), D("11"), nav_mutation=True)
+                LedgerJournal(
+                    "SYNTH_BAD_NAV_EVENT", "SYNTH_DIVIDEND", synth_time(48), D("11"), D("12"),
+                    nav_mutation=True, delta_receivable=D("1"), same_time_ordinal=1,
+                    evidence=synth_event_version("SYNTH_BAD_NAV_EVENT", "SYNTH_DIVIDEND", synth_time(48)),
+                )
             )
         with self.assertRaises(ContractViolation):
             ledger.record_event_without_nav("SYNTH_CALLBACK")  # type: ignore[arg-type]
         ledger.record_event_without_nav(
-            LedgerJournal("SYNTH_FUTURE_EVENT", "SYNTH_DIVIDEND", synth_time(72), D("11"), D("11"))
+            LedgerJournal(
+                "SYNTH_FUTURE_EVENT", "SYNTH_DIVIDEND", synth_time(72), D("11"), D("12"),
+                delta_receivable=D("1"), same_time_ordinal=1,
+                evidence=synth_event_version("SYNTH_FUTURE_EVENT", "SYNTH_DIVIDEND", synth_time(72)),
+            )
         )
         with self.assertRaises(ContractViolation):
             ledger.index_point(synth_time(48), D("12"))
@@ -1428,7 +1951,7 @@ class TotalReturnTransformToyTests(unittest.TestCase):
         base = dict(
             source_identity="SYNTH_QDII_SOURCE", economic_datetime=synth_time(24), publication_datetime=synth_time(30),
             visible_datetime=synth_time(36), official_rule_identity="SYNTH_QDII_RULE", max_staleness=timedelta(days=3),
-            observation_datetime=synth_time(30),
+            observation_datetime=synth_time(36),
         )
         cases = {
             "SYNTH_DOMESTIC_HOLIDAY": QDIIObservation(
@@ -1494,6 +2017,216 @@ class TotalReturnTransformToyTests(unittest.TestCase):
                 cash_compensation_native=D("2"), cash_compensation_currency="SYNTH_FOREIGN_CCY",
             )
 
+    def test_consumer_rejects_self_consistent_product_outside_trusted_store(self) -> None:
+        trusted_record = synth_version("SYNTH_TRUSTED_LATE", D("100"), 72)
+        trusted_store = VersionStore([trusted_record])
+        forged_record = synth_version("SYNTH_TRUSTED_LATE", D("100"), 1)
+        rogue_product = VersionStore([forged_record]).strategy_as_of_series(synth_time(24))
+        with self.assertRaisesRegex(ContractViolation, "trusted version store"):
+            validate_strategy_consumer(rogue_product, trusted_store)
+        manual_product = SeriesProduct(
+            rogue_product.series_purpose,
+            MappingProxyType(dict(rogue_product.values)),
+            rogue_product.as_of_cutoff,
+            rogue_product.version_selection_policy,
+            rogue_product.source_snapshot_identity,
+            tuple(rogue_product.selected_records),
+            tuple(rogue_product.audit_records),
+        )
+        with self.assertRaisesRegex(ContractViolation, "trusted version store"):
+            validate_strategy_consumer(manual_product, trusted_store)
+
+    def test_reinvestment_rejects_payment_before_receivable_recognition(self) -> None:
+        dividend = synth_dividend_facts(
+            receivable_recognition=synth_time(3), payment_datetime=synth_time(2), cash_per_entitled_unit=D("5")
+        ).event_evidence
+        self.assertIsInstance(dividend, DividendEventEvidence)
+        payment = synth_payment_evidence(dividend)  # type: ignore[arg-type]
+        facts = synth_reinvestment_facts(
+            dividend_evidence=dividend,
+            payment_evidence=payment,
+            receivable_recognition=synth_time(3),
+            payment_datetime=synth_time(2),
+        )
+        with self.assertRaisesRegex(
+            ContractViolation, "recognition <= payment <= allocation <= reinvestment"
+        ):
+            facts.validate(
+                "SYNTH_CASH_PATH", D("5"), registered_dividend=dividend, registered_payment=payment
+            )
+
+    def test_unified_timeline_rejects_retroactive_events_and_ordinal_conflicts(self) -> None:
+        ledger = TotalReturnLedger(LedgerState(D("1"), D("10"), D("0"), D("0")), synth_time())
+        ledger.index_point(synth_time(48), D("11"), same_time_ordinal=1)
+        retroactive = LedgerJournal(
+            "SYNTH_RETROACTIVE", "SYNTH_DIVIDEND", synth_time(24), D("11"), D("12"),
+            delta_receivable=D("1"), same_time_ordinal=99,
+            evidence=synth_event_version("SYNTH_RETROACTIVE", "SYNTH_DIVIDEND", synth_time(24)),
+        )
+        with self.assertRaisesRegex(ContractViolation, "timeline descends"):
+            ledger.record_event_without_nav(retroactive)
+
+        same_time = TotalReturnLedger(LedgerState(D("1"), D("10"), D("0"), D("0")), synth_time())
+        first = LedgerJournal(
+            "SYNTH_FIRST", "SYNTH_DIVIDEND", synth_time(24), D("10"), D("11"),
+            delta_receivable=D("1"), same_time_ordinal=1,
+            evidence=synth_event_version("SYNTH_FIRST", "SYNTH_DIVIDEND", synth_time(24)),
+        )
+        same_time.record_event_without_nav(first)
+        with self.assertRaisesRegex(ContractViolation, "reuses ordinal"):
+            same_time.index_point(synth_time(24), D("9"), same_time_ordinal=1)
+        same_time.index_point(synth_time(24), D("9"), same_time_ordinal=2)
+
+        event_then_earlier_point = TotalReturnLedger(
+            LedgerState(D("1"), D("10"), D("0"), D("0")), synth_time()
+        )
+        event_then_earlier_point.record_event_without_nav(first)
+        with self.assertRaisesRegex(ContractViolation, "timeline descends"):
+            event_then_earlier_point.index_point(synth_time(12), D("9"), same_time_ordinal=99)
+        with self.assertRaisesRegex(ContractViolation, "sequence contradicts economic datetime"):
+            ordered_same_day_events([
+                OrderedEvent("SYNTH_LATER_TIME", synth_time(25), 1),
+                OrderedEvent("SYNTH_EARLIER_TIME", synth_time(24), 2),
+            ])
+
+    def test_qdii_rejects_unproved_chronology_and_elapsed_staleness(self) -> None:
+        base = dict(
+            source_identity="SYNTH_QDII_SOURCE",
+            economic_datetime=synth_time(24),
+            publication_datetime=synth_time(30),
+            visible_datetime=synth_time(36),
+            actual_valuation=True,
+            official_rule_identity="SYNTH_QDII_RULE",
+            max_staleness=timedelta(days=3),
+            observation_datetime=synth_time(36),
+        )
+        holiday_reversed = QDIIObservation(
+            "SYNTH_OVERSEAS_HOLIDAY", **{**base, "observation_datetime": synth_time(35)}
+        )
+        with self.assertRaisesRegex(ContractViolation, "actual valuation chronology"):
+            evaluate_qdii_observation(holiday_reversed, synth_time(48))
+        lag_too_long = QDIIObservation(
+            "SYNTH_VALUATION_LAG",
+            **{**base, "max_staleness": timedelta(hours=12), "observation_datetime": synth_time(48)},
+        )
+        with self.assertRaisesRegex(ContractViolation, "exceeds maximum staleness"):
+            evaluate_qdii_observation(lag_too_long, synth_time(72))
+        stale_mismatch = QDIIObservation(
+            "SYNTH_STALE_NAV", **{
+                **base,
+                "actual_valuation": False,
+                "observation_datetime": synth_time(72),
+                "next_actual_valuation_datetime": synth_time(96),
+                "staleness": timedelta(hours=24),
+            }
+        )
+        with self.assertRaisesRegex(ContractViolation, "does not match observation minus economic time"):
+            evaluate_qdii_observation(stale_mismatch, synth_time(72))
+        stale_too_long = QDIIObservation(
+            "SYNTH_STALE_NAV", **{
+                **base,
+                "actual_valuation": False,
+                "max_staleness": timedelta(hours=24),
+                "observation_datetime": synth_time(72),
+                "next_actual_valuation_datetime": synth_time(96),
+                "staleness": timedelta(hours=48),
+            }
+        )
+        with self.assertRaisesRegex(ContractViolation, "exceeds maximum staleness"):
+            evaluate_qdii_observation(stale_too_long, synth_time(72))
+
+    def test_ledger_owns_fx_deduplication_across_journal_instances(self) -> None:
+        state = LedgerState(D("1"), D("10"), D("0"), D("0"), ledger_currency="SYNTH_LEDGER_RMB_CCY")
+        first = synth_fx_evidence("SYNTH_LEDGER_FX_1", native_amount=D("2"))
+        state.set_nav(
+            D("2"), nav_currency="SYNTH_FOREIGN_CCY", fx_evidence=first,
+            fx_journal=FXJournal(), component_identity="SYNTH_NAV_T24",
+        )
+        with self.assertRaisesRegex(ContractViolation, "duplicate FX conversion entry"):
+            state.set_nav(
+                D("2"), nav_currency="SYNTH_FOREIGN_CCY", fx_evidence=first,
+                fx_journal=FXJournal(), component_identity="SYNTH_NAV_T48",
+            )
+        second = synth_fx_evidence("SYNTH_LEDGER_FX_2", native_amount=D("2"))
+        with self.assertRaisesRegex(ContractViolation, "repeated FX overlay for component"):
+            state.set_nav(
+                D("2"), nav_currency="SYNTH_FOREIGN_CCY", fx_evidence=second,
+                fx_journal=FXJournal(), component_identity="SYNTH_NAV_T24",
+            )
+        with self.assertRaisesRegex(ContractViolation, "unused FX overlay input"):
+            state.set_nav(D("14"), fx_embedded=False, fx_overlay_rate=D("7"))
+
+    def test_reinvestment_requires_registered_matching_typed_evidence(self) -> None:
+        dividend = synth_dividend_facts(cash_per_entitled_unit=D("5")).event_evidence
+        self.assertIsInstance(dividend, DividendEventEvidence)
+        state = LedgerState(D("1"), D("5"), D("0"), D("5"))
+        state.register_dividend_evidence(dividend, D("5"))  # type: ignore[arg-type]
+
+        unrelated = synth_payment_evidence(dividend, version="SYNTH_UNRELATED_PAYMENT")  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ContractViolation, "payment evidence is not registered"):
+            state.reinvest_from_cash(
+                synth_reinvestment_facts(dividend_evidence=dividend, payment_evidence=unrelated), D("5"), D("1")
+            )
+        wrong_version = synth_payment_evidence(dividend, dividend_version="SYNTH_OTHER_DIVIDEND")  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ContractViolation, "dividend is not registered"):
+            state.receivable_to_cash(D("5"), wrong_version)
+        wrong_currency = synth_payment_evidence(
+            dividend, native_currency="SYNTH_FOREIGN_CCY",
+            fx_evidence=synth_fx_evidence("SYNTH_WRONG_PAYMENT_FX", native_amount=D("5")),
+        )  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ContractViolation, "currency mismatch"):
+            state.receivable_to_cash(D("5"), wrong_currency)
+        wrong_fx = synth_payment_evidence(
+            dividend, fx_evidence=synth_fx_evidence("SYNTH_WRONG_PAYMENT_FX", native_amount=D("5"))
+        )  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ContractViolation, "FX reference mismatch"):
+            state.receivable_to_cash(D("5"), wrong_fx)
+
+        payment = synth_payment_evidence(dividend)  # type: ignore[arg-type]
+        state.receivable_to_cash(D("5"), payment)
+        arbitrary_rule = synth_reinvestment_facts(
+            dividend_evidence=dividend, payment_evidence=payment, fee_rule="SYNTH_ARBITRARY_AUTHORIZATION"
+        )
+        with self.assertRaisesRegex(ContractViolation, "fee rule is not evidenced"):
+            state.reinvest_from_cash(arbitrary_rule, D("5"), D("1"))
+
+    def test_ledger_journal_requires_event_evidence_and_kind_specific_deltas(self) -> None:
+        raw_ledger = TotalReturnLedger(LedgerState(D("1"), D("10"), D("0"), D("0")), synth_time())
+        raw = LedgerJournal(
+            "SYNTH_RAW", "SYNTH_DIVIDEND", synth_time(24), D("10"), D("11"),
+            delta_receivable=D("1"), same_time_ordinal=1,
+        )
+        with self.assertRaisesRegex(ContractViolation, "lacks immutable version evidence"):
+            raw_ledger.record_event_without_nav(raw)
+
+        invalid_shapes = {
+            "SYNTH_DIVIDEND": (D("1"), D("0"), D("0"), "dividend journal delta shape"),
+            "SYNTH_PAYMENT": (D("0"), D("1"), D("0"), "payment journal delta shape"),
+            "SYNTH_REINVESTMENT": (D("1"), D("0"), D("0"), "cash reinvestment journal delta shape"),
+            "SYNTH_DIRECT_REINVESTMENT": (D("1"), D("1"), D("-1"), "direct reinvestment journal delta shape"),
+            "SYNTH_SPLIT": (D("0"), D("0"), D("0"), "split journal delta shape"),
+            "SYNTH_CONVERSION": (D("1"), D("-1"), D("0"), "conversion journal delta shape"),
+        }
+        for kind, (delta_u, delta_c, delta_r, message) in invalid_shapes.items():
+            identity = "SYNTH_BAD_SHAPE_" + kind
+            journal = LedgerJournal(
+                identity, kind, synth_time(24), D("10"), D("10"),
+                delta_units=delta_u, delta_cash=delta_c, delta_receivable=delta_r,
+                same_time_ordinal=1, evidence=synth_event_version(identity, kind, synth_time(24)),
+            )
+            with self.assertRaisesRegex(ContractViolation, message):
+                journal.validate(synth_time(), (synth_time(), 0))
+
+        evidenced = LedgerJournal(
+            "SYNTH_EVIDENCED_NO_NAV", "SYNTH_DIVIDEND", synth_time(24), D("10"), D("11"),
+            delta_receivable=D("1"), same_time_ordinal=1,
+            evidence=synth_event_version("SYNTH_EVIDENCED_NO_NAV", "SYNTH_DIVIDEND", synth_time(24)),
+        )
+        raw_ledger.record_event_without_nav(evidenced)
+        self.assertEqual(raw_ledger.points, [])
+        point = raw_ledger.index_point(synth_time(48), D("9"))
+        self.assertDecimalEqual(point.total_return_index, D("100"))
+
     def test_negative_property_visibility_order_for_250_cases(self) -> None:
         rng = Random(SEED + 1)
         for case_index in range(250):
@@ -1535,7 +2268,7 @@ class TotalReturnTransformToyTests(unittest.TestCase):
                                    valid.as_of_cutoff, valid.version_selection_policy, valid.source_snapshot_identity,
                                    valid.selected_records, valid.audit_records)
             with self.assertRaises(ContractViolation, msg="seed=%s case=%s input=%r" % (SEED + 4, case_index, (visible, forged.values))):
-                validate_strategy_consumer(forged)
+                validate_strategy_consumer(forged, VersionStore([record]))
 
     def test_negative_property_qdii_states_for_250_cases(self) -> None:
         rng = Random(SEED + 5)
@@ -1586,11 +2319,11 @@ class TotalReturnTransformToyTests(unittest.TestCase):
             state = LedgerState(holder_units, price + cash_per_unit, D("0"), D("0"))
             before = state.wealth()
             state.set_nav(price)
-            state.recognize_dividend(
-                synth_dividend_facts(entitled_units=holder_units, cash_per_entitled_unit=cash_per_unit), FXJournal()
+            facts = self.recognize_synth_dividend(
+                state, entitled_units=holder_units, cash_per_entitled_unit=cash_per_unit
             )
             after_receivable = state.wealth()
-            state.receivable_to_cash(holder_units * cash_per_unit)
+            payment = self.pay_synth_dividend(state, facts, holder_units * cash_per_unit)
             after_payment = state.wealth()
             state.reinvest_from_cash(
                 synth_reinvestment_facts(
@@ -1598,6 +2331,8 @@ class TotalReturnTransformToyTests(unittest.TestCase):
                     native_price=price,
                     allocation_native=allocation,
                     allocation_ledger=allocation,
+                    dividend_evidence=facts.event_evidence,
+                    payment_evidence=payment,
                 ),
                 allocation,
                 purchased_units,
