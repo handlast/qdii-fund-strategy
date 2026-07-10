@@ -1407,6 +1407,47 @@ explicit_non_promotion_statement:
   allowlists, or the proof contract or first review report. It does not run a
   test, checker, transform, backtest, fetch, probe, or API call.
 
+### Total Return Transform Proof Contract Series-Separation Revision
+
+- 2026-07-10 revised only
+  `docs\evidence_packets\akshare_adjusted_nav_candidate\total_return_transform_proof_contract.md`
+  in response to the one high-severity no-look-ahead finding in the second
+  static review. Neither static review report was modified.
+- The candidate contract now defines two labelled data products:
+  `performance_economic_series`, an after-the-fact economic performance,
+  audit, and reconciliation output marked `series_purpose=performance_only`;
+  and `strategy_as_of_series(cutoff)`, the sole strategy input, whose cutoff
+  is a timezone-aware `decision_cutoff_datetime`.
+- `performance_economic_series` may use confirmed authoritative latest
+  versions and restate an earlier economic point with a later correction, but
+  it is prohibited as a signal, factor, decision, order, or execution input.
+  A strategy consumer must reject that performance-only product, a mixed or
+  unlabelled series, and any series lacking its cutoff, version-selection
+  evidence, or source snapshot identity.
+- `strategy_as_of_series(cutoff)` selects only NAV/event versions with
+  `first_visible_datetime <= cutoff`, retains the visible predecessor before a
+  correction is visible, and admits a correction only from that correction's
+  own visibility time. Every historical decision must use its own cutoff; a
+  final-cutoff history cannot rebuild early signals. Execution price remains
+  subject to separately proven official `unit_nav` execution rules.
+- The future fixture requirement now includes `T0` original economic time,
+  `T1` first publication/visibility, a `T2` strategy decision, a `T3`
+  correction to `T0`, and a later `T4` cutoff. Final performance history may
+  reflect the correction, but `strategy_as_of_series(T2)` must retain the old
+  visible version, `strategy_as_of_series(T4)` may select the correction, and
+  delayed publication remains unavailable before its own visibility time.
+- This remains a candidate contract revision. It approves no source, formula,
+  transform, adjusted NAV, fixture, real data, backtest, or Gate change.
+  `BACKTEST_ELIGIBILITY_BLOCKED` and `BACKTEST_CREDIBILITY_BLOCKED` remain
+  active; `factor_mining_allowed=false`, `optimization_allowed=false`,
+  `shadow_allowed=false`, and `production_allowed=false`.
+- The only next step is a third independent static review of this revised
+  contract. Do not design, create, or run a tiny synthetic fixture unless that
+  review passes.
+- This revision does not modify code, `data/**`, `results/**`, CSVs, manifests,
+  allowlists, sources, reviews, or Gate state. It does not run a test, checker,
+  transform, backtest, fetch, probe, or API call.
+
 ## Total Return Transform Proof Contract Cutpoint
 
 - 2026-07-10 committed docs-only total-return transform proof contract:
