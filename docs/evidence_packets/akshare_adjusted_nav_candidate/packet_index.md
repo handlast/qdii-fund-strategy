@@ -22,6 +22,7 @@ a real backtest, and not a gate unlock.
 | `local_library_cross_route_evidence_matrix.md` | Local-library / route / tooling / transport / adapter evidence matrix covering AkShare, Tiantian, Eastmoney, local libraries, adapters, transport, pandas, and multiple-library consistency. It records that pandas is a processing/tooling layer, not an adjusted NAV source, and that multi-library consistency can only support consistency review, not source approval. | evidence-boundary matrix | none |
 | `direct_adjusted_nav_route_decision.md` | Direct-source route decision for Eastmoney/AkShare and Tushare, plus the next candidate transform route. | decision record; rejects the named direct routes | none |
 | `total_return_transform_proof_contract.md` | Static proof contract for the candidate official unit NAV plus official corporate-action event route. It defines input identity, holdings/cash-ledger formula requirements, timing, QDII, completeness, rejection, and future toy-fixture invariants. | candidate proof contract; not transform approval | none |
+| `total_return_transform_contract_static_review.md` | Independent static review of the total-return transform proof contract. It records required changes for dividend receivables, event accounting, timing, versioning, FX, and fixture coverage. | review result: `PASS_WITH_REQUIRED_CHANGES`; contract revision and re-review required | none |
 | `offline_evidence_request_template.md` | Template for requesting future offline evidence categories. | request template | none |
 | `offline_evidence_review_checklist.md` | Checklist for future human completeness review of submitted offline evidence. | checklist | none |
 | `source_approval_review_rubric.md` | Rubric for a future source approval review after evidence completeness. | rubric | none |
@@ -45,6 +46,7 @@ adjusted NAV source. No file in this packet currently unlocks any gate.
 | `91a5ffb` | `local_library_cross_route_evidence_matrix.md` | local library cross-route evidence matrix |
 | `fb3b64b` | `direct_adjusted_nav_route_decision.md` | direct adjusted NAV route decision |
 | pending this documentation series | `total_return_transform_proof_contract.md` | total-return transform proof contract |
+| `eee41a1` | `total_return_transform_contract_static_review.md` | independent static review: `PASS_WITH_REQUIRED_CHANGES` |
 
 ## 4. Workflow Order
 
@@ -62,20 +64,24 @@ Current intended workflow:
 4. Use `total_return_transform_proof_contract.md` only for static review of
    the candidate official unit NAV plus official corporate-action route. It
    does not permit real-data evidence intake, a transform, or a fixture.
-5. Only after the static contract review passes, a separately authorized tiny
+5. `total_return_transform_contract_static_review.md` currently records
+   `PASS_WITH_REQUIRED_CHANGES`. Revise the proof contract and obtain a new
+   independent static review; a tiny synthetic fixture is prohibited while
+   those required changes remain.
+6. Only after a static contract review passes, a separately authorized tiny
    synthetic fixture may be considered; it cannot use real data or approve a
    source or formula.
-6. Use `offline_evidence_request_template.md` to request future offline
+7. Use `offline_evidence_request_template.md` to request future offline
    evidence.
-7. Use `offline_evidence_intake_packet_template.md` only to record future
+8. Use `offline_evidence_intake_packet_template.md` only to record future
    submitted material inventory and receipt status.
-8. Use `offline_evidence_review_checklist.md` only after evidence is submitted
+9. Use `offline_evidence_review_checklist.md` only after evidence is submitted
    to assess completeness.
-9. Use `source_approval_review_rubric.md` only after evidence completeness to
+10. Use `source_approval_review_rubric.md` only after evidence completeness to
    assess whether the candidate can enter source approval review.
-10. Use `source_approval_decision_record_template.md` only for a future
+11. Use `source_approval_decision_record_template.md` only for a future
    independent source approval decision record.
-11. Consider any gate review only after a separate approval decision exists and
+12. Consider any gate review only after a separate approval decision exists and
    only if separately authorized.
 
 Templates, checklists, rubrics, intake records, evidence-boundary matrices, and
@@ -94,7 +100,8 @@ feasibility notes cannot substitute for actual offline evidence.
 | Tushare sole direct total-return route | rejected |
 | Tushare coverage | blocked |
 | Official NAV plus corporate-action transform | next candidate only; not approved |
-| Total-return transform proof contract | candidate only; static review pending |
+| Total-return transform proof contract | candidate only; static review is `PASS_WITH_REQUIRED_CHANGES`; revision and re-review required |
+| Total-return transform static review | `PASS_WITH_REQUIRED_CHANGES`; toy fixture prohibited until the contract is revised and passes a new independent static review |
 | Total-return transform approval | no |
 | local libraries approved source | no |
 | adjusted NAV source approved | no |
@@ -128,9 +135,11 @@ official source, or make Tushare coverage available.
 
 `total_return_transform_proof_contract.md` fixes proof obligations for the
 candidate transform route only. It does not approve a data source, event source,
-formula, transform output, adjusted NAV, real-data sample, or toy fixture. Its
-only permitted successor is static contract review; only after that review may a
-separately authorized tiny synthetic fixture be considered.
+formula, transform output, adjusted NAV, real-data sample, or toy fixture.
+`total_return_transform_contract_static_review.md` records
+`PASS_WITH_REQUIRED_CHANGES`: the contract must be revised and independently
+re-reviewed before a separately authorized tiny synthetic fixture may be
+considered.
 
 Current state remains:
 
@@ -144,7 +153,8 @@ Eastmoney/AkShare direct adjusted NAV route: rejected
 Tushare sole direct total-return route: rejected
 Tushare coverage: blocked
 Official NAV plus corporate-action transform: next candidate only; not approved
-Total-return transform proof contract: candidate only; static review pending
+Total-return transform proof contract: candidate only; static review is PASS_WITH_REQUIRED_CHANGES; revision and re-review required
+Total-return transform static review: PASS_WITH_REQUIRED_CHANGES; toy fixture prohibited pending revised-contract review
 Total-return transform approval: no
 local libraries approved source: no
 adjusted NAV source approved: no
@@ -177,3 +187,5 @@ The packet index does not authorize any of the following:
 - real-data transform evidence intake or transform execution.
 - tiny synthetic fixture before static review of
   `total_return_transform_proof_contract.md` passes.
+- tiny synthetic fixture while the required changes in
+  `total_return_transform_contract_static_review.md` remain unresolved.
