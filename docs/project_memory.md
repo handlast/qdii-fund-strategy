@@ -1370,6 +1370,43 @@ explicit_non_promotion_statement:
   allowlists, source approvals, or Gate state. It does not run a test,
   checker, transform, backtest, fetch, probe, or API call.
 
+### Total Return Transform Proof Contract Second Static Review
+
+- 2026-07-10 independently re-reviewed the revised
+  `docs\evidence_packets\akshare_adjusted_nav_candidate\total_return_transform_proof_contract.md`
+  against its first static review, `docs\adjusted_nav_source_contract.md`,
+  `docs\akshare_adjusted_nav_evidence_packet_spec.md`, and this project
+  memory.
+- Result: `PASS_WITH_REQUIRED_CHANGES`, recorded in
+  `docs\evidence_packets\akshare_adjusted_nav_candidate\total_return_transform_contract_second_static_review.md`.
+  The re-review finds all eleven required changes from the first review closed:
+  receivable `R` wealth accounting, cash/reinvestment journals, economic-time
+  ordering and `t0`, compatible event-conservation bridges, missing-NAV
+  handling, version and visibility fields, QDII rules, identity/supersession,
+  one-time FX, index-versus-execution separation, and the required fixture
+  inventory.
+- The re-review also finds the formula, prose, rejection table, and fixture
+  list consistent, and confirms that internal-event conservation is correctly
+  limited to compatible before/after event valuation bases rather than ordinary
+  market-price movement.
+- One high-severity no-look-ahead closure remains: the contract must explicitly
+  separate a retrospective `performance_economic_series` from a
+  `strategy_as_of_series(cutoff)`, reject an economic-performance or mixed
+  series as a strategy input, and require a delayed-publication plus correction
+  fixture proving an earlier strategy decision cannot see later-visible facts.
+- The only next step is to revise that proof-contract requirement and obtain
+  another independent static review. Do not design, create, or run a tiny
+  synthetic fixture unless that future review passes.
+- This second review does not approve an official source, event source,
+  formula, transform output, adjusted NAV, real data, backtest, source
+  approval, or Gate. `BACKTEST_ELIGIBILITY_BLOCKED` and
+  `BACKTEST_CREDIBILITY_BLOCKED` remain active;
+  `factor_mining_allowed=false`, `optimization_allowed=false`,
+  `shadow_allowed=false`, and `production_allowed=false`.
+- This review does not modify code, `data/**`, `results/**`, CSVs, manifests,
+  allowlists, or the proof contract or first review report. It does not run a
+  test, checker, transform, backtest, fetch, probe, or API call.
+
 ## Total Return Transform Proof Contract Cutpoint
 
 - 2026-07-10 committed docs-only total-return transform proof contract:
