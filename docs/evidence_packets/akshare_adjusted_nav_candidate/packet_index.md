@@ -21,6 +21,7 @@ a real backtest, and not a gate unlock.
 | `route_feasibility_review.md` | Docs-only route feasibility review for AkShare / Tiantian / Eastmoney / local-library route boundaries. | feasibility review | none |
 | `local_library_cross_route_evidence_matrix.md` | Local-library / route / tooling / transport / adapter evidence matrix covering AkShare, Tiantian, Eastmoney, local libraries, adapters, transport, pandas, and multiple-library consistency. It records that pandas is a processing/tooling layer, not an adjusted NAV source, and that multi-library consistency can only support consistency review, not source approval. | evidence-boundary matrix | none |
 | `direct_adjusted_nav_route_decision.md` | Direct-source route decision for Eastmoney/AkShare and Tushare, plus the next candidate transform route. | decision record; rejects the named direct routes | none |
+| `total_return_transform_proof_contract.md` | Static proof contract for the candidate official unit NAV plus official corporate-action event route. It defines input identity, holdings/cash-ledger formula requirements, timing, QDII, completeness, rejection, and future toy-fixture invariants. | candidate proof contract; not transform approval | none |
 | `offline_evidence_request_template.md` | Template for requesting future offline evidence categories. | request template | none |
 | `offline_evidence_review_checklist.md` | Checklist for future human completeness review of submitted offline evidence. | checklist | none |
 | `source_approval_review_rubric.md` | Rubric for a future source approval review after evidence completeness. | rubric | none |
@@ -43,6 +44,7 @@ adjusted NAV source. No file in this packet currently unlocks any gate.
 | `eadf2c8` | `offline_evidence_intake_packet_template.md` | offline evidence intake packet template |
 | `91a5ffb` | `local_library_cross_route_evidence_matrix.md` | local library cross-route evidence matrix |
 | `fb3b64b` | `direct_adjusted_nav_route_decision.md` | direct adjusted NAV route decision |
+| pending this documentation series | `total_return_transform_proof_contract.md` | total-return transform proof contract |
 
 ## 4. Workflow Order
 
@@ -57,17 +59,23 @@ Current intended workflow:
 3. Use `direct_adjusted_nav_route_decision.md` as the current rejection record
    for Eastmoney/AkShare as a direct adjusted NAV source and Tushare as a sole
    direct total-return basis. Its next transform route is a candidate only.
-4. Use `offline_evidence_request_template.md` to request future offline
+4. Use `total_return_transform_proof_contract.md` only for static review of
+   the candidate official unit NAV plus official corporate-action route. It
+   does not permit real-data evidence intake, a transform, or a fixture.
+5. Only after the static contract review passes, a separately authorized tiny
+   synthetic fixture may be considered; it cannot use real data or approve a
+   source or formula.
+6. Use `offline_evidence_request_template.md` to request future offline
    evidence.
-5. Use `offline_evidence_intake_packet_template.md` only to record future
+7. Use `offline_evidence_intake_packet_template.md` only to record future
    submitted material inventory and receipt status.
-6. Use `offline_evidence_review_checklist.md` only after evidence is submitted
+8. Use `offline_evidence_review_checklist.md` only after evidence is submitted
    to assess completeness.
-7. Use `source_approval_review_rubric.md` only after evidence completeness to
+9. Use `source_approval_review_rubric.md` only after evidence completeness to
    assess whether the candidate can enter source approval review.
-8. Use `source_approval_decision_record_template.md` only for a future
+10. Use `source_approval_decision_record_template.md` only for a future
    independent source approval decision record.
-9. Consider any gate review only after a separate approval decision exists and
+11. Consider any gate review only after a separate approval decision exists and
    only if separately authorized.
 
 Templates, checklists, rubrics, intake records, evidence-boundary matrices, and
@@ -86,6 +94,8 @@ feasibility notes cannot substitute for actual offline evidence.
 | Tushare sole direct total-return route | rejected |
 | Tushare coverage | blocked |
 | Official NAV plus corporate-action transform | next candidate only; not approved |
+| Total-return transform proof contract | candidate only; static review pending |
+| Total-return transform approval | no |
 | local libraries approved source | no |
 | adjusted NAV source approved | no |
 | real backtest credibility | still blocked |
@@ -116,6 +126,12 @@ checksum, timing proof, or independent source approval.
 does not close the packet gaps, approve a self-built transform, approve an
 official source, or make Tushare coverage available.
 
+`total_return_transform_proof_contract.md` fixes proof obligations for the
+candidate transform route only. It does not approve a data source, event source,
+formula, transform output, adjusted NAV, real-data sample, or toy fixture. Its
+only permitted successor is static contract review; only after that review may a
+separately authorized tiny synthetic fixture be considered.
+
 Current state remains:
 
 ```text
@@ -128,6 +144,8 @@ Eastmoney/AkShare direct adjusted NAV route: rejected
 Tushare sole direct total-return route: rejected
 Tushare coverage: blocked
 Official NAV plus corporate-action transform: next candidate only; not approved
+Total-return transform proof contract: candidate only; static review pending
+Total-return transform approval: no
 local libraries approved source: no
 adjusted NAV source approved: no
 real backtest credibility: still blocked
@@ -156,3 +174,6 @@ The packet index does not authorize any of the following:
 - processing `docs/backtest_result_artifact_manifest_schema.md`.
 - source approval.
 - gate unlock.
+- real-data transform evidence intake or transform execution.
+- tiny synthetic fixture before static review of
+  `total_return_transform_proof_contract.md` passes.
