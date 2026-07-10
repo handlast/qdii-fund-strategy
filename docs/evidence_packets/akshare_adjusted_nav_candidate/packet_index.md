@@ -20,6 +20,7 @@ a real backtest, and not a gate unlock.
 | `evidence_gap_log.md` | Gap log for missing source, semantics, timing, coverage, checksum, and approval evidence. | gap log | none |
 | `route_feasibility_review.md` | Docs-only route feasibility review for AkShare / Tiantian / Eastmoney / local-library route boundaries. | feasibility review | none |
 | `local_library_cross_route_evidence_matrix.md` | Local-library / route / tooling / transport / adapter evidence matrix covering AkShare, Tiantian, Eastmoney, local libraries, adapters, transport, pandas, and multiple-library consistency. It records that pandas is a processing/tooling layer, not an adjusted NAV source, and that multi-library consistency can only support consistency review, not source approval. | evidence-boundary matrix | none |
+| `direct_adjusted_nav_route_decision.md` | Direct-source route decision for Eastmoney/AkShare and Tushare, plus the next candidate transform route. | decision record; rejects the named direct routes | none |
 | `offline_evidence_request_template.md` | Template for requesting future offline evidence categories. | request template | none |
 | `offline_evidence_review_checklist.md` | Checklist for future human completeness review of submitted offline evidence. | checklist | none |
 | `source_approval_review_rubric.md` | Rubric for a future source approval review after evidence completeness. | rubric | none |
@@ -41,6 +42,7 @@ adjusted NAV source. No file in this packet currently unlocks any gate.
 | `9426f0b` | `source_approval_decision_record_template.md` | source approval decision record template |
 | `eadf2c8` | `offline_evidence_intake_packet_template.md` | offline evidence intake packet template |
 | `91a5ffb` | `local_library_cross_route_evidence_matrix.md` | local library cross-route evidence matrix |
+| `fb3b64b` | `direct_adjusted_nav_route_decision.md` | direct adjusted NAV route decision |
 
 ## 4. Workflow Order
 
@@ -52,17 +54,20 @@ Current intended workflow:
    local-library, route, tooling, transport, adapter, pandas, and
    multiple-library consistency boundaries. This can support route feasibility
    and consistency planning only; it cannot substitute for source approval.
-3. Use `offline_evidence_request_template.md` to request future offline
+3. Use `direct_adjusted_nav_route_decision.md` as the current rejection record
+   for Eastmoney/AkShare as a direct adjusted NAV source and Tushare as a sole
+   direct total-return basis. Its next transform route is a candidate only.
+4. Use `offline_evidence_request_template.md` to request future offline
    evidence.
-4. Use `offline_evidence_intake_packet_template.md` only to record future
+5. Use `offline_evidence_intake_packet_template.md` only to record future
    submitted material inventory and receipt status.
-5. Use `offline_evidence_review_checklist.md` only after evidence is submitted
+6. Use `offline_evidence_review_checklist.md` only after evidence is submitted
    to assess completeness.
-6. Use `source_approval_review_rubric.md` only after evidence completeness to
+7. Use `source_approval_review_rubric.md` only after evidence completeness to
    assess whether the candidate can enter source approval review.
-7. Use `source_approval_decision_record_template.md` only for a future
+8. Use `source_approval_decision_record_template.md` only for a future
    independent source approval decision record.
-8. Consider any gate review only after a separate approval decision exists and
+9. Consider any gate review only after a separate approval decision exists and
    only if separately authorized.
 
 Templates, checklists, rubrics, intake records, evidence-boundary matrices, and
@@ -77,6 +82,10 @@ feasibility notes cannot substitute for actual offline evidence.
 | `source_approval_review_eligible` | no |
 | `source_approval_status` | not_approved |
 | AkShare route approved source | no |
+| Eastmoney/AkShare direct adjusted NAV route | rejected |
+| Tushare sole direct total-return route | rejected |
+| Tushare coverage | blocked |
+| Official NAV plus corporate-action transform | next candidate only; not approved |
 | local libraries approved source | no |
 | adjusted NAV source approved | no |
 | real backtest credibility | still blocked |
@@ -103,6 +112,10 @@ adjusted NAV source. Multiple-library consistency remains consistency support
 only and cannot replace source identity, field semantics, license, coverage,
 checksum, timing proof, or independent source approval.
 
+`direct_adjusted_nav_route_decision.md` rejects named direct routes only. It
+does not close the packet gaps, approve a self-built transform, approve an
+official source, or make Tushare coverage available.
+
 Current state remains:
 
 ```text
@@ -111,6 +124,10 @@ evidence_complete: no
 source_approval_review_eligible: no
 source_approval_status: not_approved
 AkShare route approved source: no
+Eastmoney/AkShare direct adjusted NAV route: rejected
+Tushare sole direct total-return route: rejected
+Tushare coverage: blocked
+Official NAV plus corporate-action transform: next candidate only; not approved
 local libraries approved source: no
 adjusted NAV source approved: no
 real backtest credibility: still blocked
