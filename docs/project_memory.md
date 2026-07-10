@@ -1331,6 +1331,45 @@ explicit_non_promotion_statement:
   approvals, or Gate state. It does not run a test, checker, transform,
   backtest, fetch, probe, or API call.
 
+### Total Return Transform Proof Contract Revision
+
+- 2026-07-10 revised only
+  `docs\evidence_packets\akshare_adjusted_nav_candidate\total_return_transform_proof_contract.md`
+  to implement all eleven required changes from the independent static review.
+  The original review report remains unchanged.
+- The revised candidate contract now requires a separate dividend receivable
+  balance `R` and uses `V = U * P + C + R`; cash payment is `R- / C+`, and
+  automatic/elected reinvestment is permitted only through an officially
+  evidenced cash-intermediate or direct-receivable-to-unit journal.
+- It adds timezone-aware economic, publication, visibility, and execution
+  times; closing-state `t0`; post-event NAV valuation; versioned event/NAV
+  keys with corrections, withdrawal, supersession, and as-of visibility rules;
+  conservation of internal corporate actions; explicit external investor-flow
+  separation; single-entry FX journals; and performance-index versus execution
+  NAV rejection rules.
+- The revised contract records validated events without a same-date index point
+  where no compatible official NAV exists; it permits valuation only at the
+  next compatible official NAV and forbids forward-fill or stale-NAV
+  valuation.
+- QDII domestic/overseas holiday, valuation-lag, delayed-publication, and
+  stale-NAV conditions now have explicit index, signal, visibility, and
+  staleness boundaries. The future fixture requirements now cover all eleven
+  review gaps, including receivables, two-stage reinvestment, corrections,
+  missing NAV, same-day order, `t0`, QDII cutoff, embedded-FX duplication,
+  and index-as-execution rejection.
+- The contract remains candidate-only. This revision does not approve any
+  source, formula, transform, adjusted NAV, real-data sample, or fixture; it
+  does not unlock any Gate or change allowed flags.
+- The only next step is a second independent static review of the revised
+  contract. A toy fixture remains prohibited until that review passes.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
+  `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false`.
+- This revision does not modify code, data, results, CSVs, manifests,
+  allowlists, source approvals, or Gate state. It does not run a test,
+  checker, transform, backtest, fetch, probe, or API call.
+
 ## Total Return Transform Proof Contract Cutpoint
 
 - 2026-07-10 committed docs-only total-return transform proof contract:
