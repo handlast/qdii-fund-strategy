@@ -21,9 +21,10 @@ a real backtest, and not a gate unlock.
 | `route_feasibility_review.md` | Docs-only route feasibility review for AkShare / Tiantian / Eastmoney / local-library route boundaries. | feasibility review | none |
 | `local_library_cross_route_evidence_matrix.md` | Local-library / route / tooling / transport / adapter evidence matrix covering AkShare, Tiantian, Eastmoney, local libraries, adapters, transport, pandas, and multiple-library consistency. It records that pandas is a processing/tooling layer, not an adjusted NAV source, and that multi-library consistency can only support consistency review, not source approval. | evidence-boundary matrix | none |
 | `direct_adjusted_nav_route_decision.md` | Direct-source route decision for Eastmoney/AkShare and Tushare, plus the next candidate transform route. | decision record; rejects the named direct routes | none |
-| `total_return_transform_proof_contract.md` | Revised static proof contract for the candidate official unit NAV plus official corporate-action event route. It defines versioned input identity, units/cash/receivable wealth accounting, event timing, QDII, FX, rejection, future toy-fixture invariants, and the separation of retrospective performance-economic output from strategy as-of output. | revised candidate proof contract; series-separation revision recorded; third independent static review required; not transform approval | none |
+| `total_return_transform_proof_contract.md` | Revised static proof contract for the candidate official unit NAV plus official corporate-action event route. It defines versioned input identity, units/cash/receivable wealth accounting, event timing, QDII, FX, rejection, future toy-fixture invariants, and the separation of retrospective performance-economic output from strategy as-of output. | revised candidate proof contract; current static-review stage complete; not transform approval | none |
 | `total_return_transform_contract_static_review.md` | Independent static review of the total-return transform proof contract. It records required changes for dividend receivables, event accounting, timing, versioning, FX, and fixture coverage. | review result: `PASS_WITH_REQUIRED_CHANGES`; contract revision and re-review required | none |
 | `total_return_transform_contract_second_static_review.md` | Second independent static review of the revised proof contract. It rechecks all eleven first-review changes and the required consistency boundaries. | review result: `PASS_WITH_REQUIRED_CHANGES`; all eleven first-review changes closed, but it required the now-recorded no-look-ahead series/consumer separation revision and a third independent static review; toy fixture prohibited | none |
+| `total_return_transform_contract_third_static_review.md` | Third independent static review of the series-separation revision. It verifies the performance-only/as-of consumer boundary, version visibility rules, T0-T4 future fixture invariant, and prior accounting/timing controls. | review result: `PASS`; current static-review stage complete; a tiny synthetic fixture requires separate authorization | none |
 | `offline_evidence_request_template.md` | Template for requesting future offline evidence categories. | request template | none |
 | `offline_evidence_review_checklist.md` | Checklist for future human completeness review of submitted offline evidence. | checklist | none |
 | `source_approval_review_rubric.md` | Rubric for a future source approval review after evidence completeness. | rubric | none |
@@ -51,6 +52,7 @@ adjusted NAV source. No file in this packet currently unlocks any gate.
 | `ffac043` | `total_return_transform_proof_contract.md` | revised contract addressing static-review required changes; independent re-review pending |
 | `d82be67` | `total_return_transform_contract_second_static_review.md` | second independent static review: `PASS_WITH_REQUIRED_CHANGES`; only next step is contract revision for performance-economic versus strategy-as-of series separation, then re-review |
 | `506fc8e` | `total_return_transform_proof_contract.md` | series-separation revision defining performance-only and strategy-as-of outputs; third independent static review pending |
+| `64c0d5e` | `total_return_transform_contract_third_static_review.md` | third independent static review: `PASS`; static-review stage complete, no fixture authorization |
 
 ## 4. Workflow Order
 
@@ -74,11 +76,12 @@ Current intended workflow:
    remaining no-look-ahead series/consumer separation rule. The contract now
    records that revision, separating `performance_economic_series` from
    `strategy_as_of_series(cutoff)` and rejecting performance-only or mixed
-   strategy input. The only next step is a third independent static review; a
-   tiny synthetic fixture remains prohibited.
-6. Only after a future independent static review passes, a separately
-   authorized tiny synthetic fixture may be considered; it cannot use real data
-   or approve a source or formula.
+   strategy input. The third independent static review in
+   `total_return_transform_contract_third_static_review.md` passes the revised
+   contract and completes the current static-review stage.
+6. A separately authorized tiny synthetic fixture may now be considered; it is
+   not automatically authorized, cannot use real data, and cannot approve a
+   source or formula.
 7. Use `offline_evidence_request_template.md` to request future offline
    evidence.
 8. Use `offline_evidence_intake_packet_template.md` only to record future
@@ -108,8 +111,8 @@ feasibility notes cannot substitute for actual offline evidence.
 | Tushare sole direct total-return route | rejected |
 | Tushare coverage | blocked |
 | Official NAV plus corporate-action transform | next candidate only; not approved |
-| Total-return transform proof contract | revised candidate only; performance-economic versus strategy-as-of separation now recorded; third independent static review required |
-| Total-return transform static review | first review `PASS_WITH_REQUIRED_CHANGES`; second review `PASS_WITH_REQUIRED_CHANGES`; all first-review changes closed and the remaining series/consumer requirement is revised in the contract, but a third independent static review is required; toy fixture prohibited |
+| Total-return transform proof contract | revised candidate only; current static-review stage complete; not transform approval |
+| Total-return transform static review | first review `PASS_WITH_REQUIRED_CHANGES`; second review `PASS_WITH_REQUIRED_CHANGES`; third review `PASS`; all required changes closed; tiny synthetic fixture requires separate authorization |
 | Total-return transform approval | no |
 | local libraries approved source | no |
 | adjusted NAV source approved | no |
@@ -143,12 +146,10 @@ official source, or make Tushare coverage available.
 
 `total_return_transform_proof_contract.md` remains a candidate proof contract
 only and does not approve a data source, event source, formula, transform
-output, adjusted NAV, real-data sample, or toy fixture. The second independent
-static review closes all eleven first-review changes and required a
-performance-economic versus strategy-as-of series/consumer separation. That
-revision is now recorded in the contract, but a third independent static review
-is still required. No tiny synthetic fixture may be considered unless that
-future review passes.
+output, adjusted NAV, or real-data sample. The third independent static review
+passes the series/consumer separation revision and completes the current
+static-review stage. A tiny synthetic fixture remains prohibited unless it is
+separately authorized; a static-review pass is not fixture authorization.
 
 Current state remains:
 
@@ -162,8 +163,8 @@ Eastmoney/AkShare direct adjusted NAV route: rejected
 Tushare sole direct total-return route: rejected
 Tushare coverage: blocked
 Official NAV plus corporate-action transform: next candidate only; not approved
-Total-return transform proof contract: revised candidate only; performance-economic versus strategy-as-of separation recorded; third independent static review required
-Total-return transform static review: first and second reviews PASS_WITH_REQUIRED_CHANGES; all first-review changes closed, series/consumer requirement revised, third independent static review required; toy fixture prohibited
+Total-return transform proof contract: revised candidate only; current static-review stage complete; not transform approval
+Total-return transform static review: first and second reviews PASS_WITH_REQUIRED_CHANGES; third review PASS; all required changes closed; tiny synthetic fixture requires separate authorization
 Total-return transform approval: no
 local libraries approved source: no
 adjusted NAV source approved: no
@@ -194,8 +195,5 @@ The packet index does not authorize any of the following:
 - source approval.
 - gate unlock.
 - real-data transform evidence intake or transform execution.
-- tiny synthetic fixture before static review of
-  `total_return_transform_proof_contract.md` passes.
-- tiny synthetic fixture until the third independent static review of the
-  performance-economic versus strategy-as-of series/consumer separation
-  revision passes.
+- tiny synthetic fixture without separate authorization, including after the
+  third static-review pass.
