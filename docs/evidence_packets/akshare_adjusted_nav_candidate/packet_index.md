@@ -33,6 +33,7 @@ a real backtest, and not a gate unlock.
 | `total_return_transform_toy_code_review.md` | First independent code review of the separately authorized synthetic total-return fixture. | review result: `PASS_WITH_REQUIRED_CHANGES`; superseded as the current fixture review by the second review | none |
 | `total_return_transform_toy_second_code_review.md` | Second independent code review of hardened synthetic fixture commit `b40321b`. | review result: `PASS_WITH_REQUIRED_CHANGES`; seven required changes remain; no real-data evidence work | none |
 | `total_return_transform_toy_third_code_review.md` | Third independent convergence review of synthetic fixture commit `abc69e4`. | review result: `PASS_WITH_REQUIRED_CHANGES`; one QDII no-valuation chronology required change remains; no real-data evidence work | none |
+| `total_return_transform_toy_final_code_review.md` | Final independent code review of synthetic fixture commit `be4a9e8`. | review result: `PASS`; completes only the synthetic contract-mechanics stage; no real-data evidence work, source approval, transform approval, adjusted NAV approval, backtest, or Gate unlock | none |
 
 No file in this packet currently approves AkShare, local libraries, or any
 adjusted NAV source. No file in this packet currently unlocks any gate.
@@ -41,22 +42,19 @@ adjusted NAV source. No file in this packet currently unlocks any gate.
 
 The separately authorized `tests/test_total_return_transform_toy.py` fixture
 has tested synthetic ledger, conservation, visibility, FX, and consumer-boundary
-mechanics. Its hardened limited run reported `41 passed`, `43 subtests`, and
-1,250 fixed-seed negative-property cases plus the existing positive-property
-loops. The first independent code review returned
-`PASS_WITH_REQUIRED_CHANGES` with eleven required changes. The second
-independent review in `total_return_transform_toy_second_code_review.md`
-returns `PASS_WITH_REQUIRED_CHANGES`: seven required changes remained for
-trusted audit provenance, complete cash-path timing, unified event/index
-chronology, QDII timestamp and staleness proof, ledger-scoped FX uniqueness,
-typed reinvestment linkage, and evidenced event journals. The third review of
-`abc69e4` closed six items, but retains one required change: no-valuation QDII
-holiday paths must reject reversed economic/publication/visible/observation
-chronology before deferring. The fixture must not be described as complete
-coverage of the proof contract and may not proceed to real-data evidence
-collection. This test-only result is not source approval, formula approval,
-transform approval, adjusted NAV approval, real-data evidence, or a gate
-unlock.
+mechanics. Earlier reviews returned `PASS_WITH_REQUIRED_CHANGES`; the third
+review left one QDII no-valuation chronology change. The final independent
+review in `total_return_transform_toy_final_code_review.md` of `be4a9e8`
+returns `PASS`: `49 passed`, `45 subtests passed`, 4,000 positive property
+cases, and 1,250 negative property cases. It confirms the common chronology
+rule `economic <= publication <= visible <= observation` is enforced before
+condition dispatch, including domestic and overseas holiday states with no
+actual valuation.
+
+This completes only the synthetic contract-mechanics stage. The fixture is not
+complete proof-contract coverage and may not proceed to real-data evidence
+collection. It does not approve a real source, production transform, adjusted
+NAV, real backtest, or Gate unlock.
 
 ## 3. Commit Map
 
@@ -81,6 +79,7 @@ unlock.
 | `48176ae` | `total_return_transform_toy_code_review.md` | independent fixture code review: `PASS_WITH_REQUIRED_CHANGES`; 11 required changes remain open; no real-data evidence collection |
 | pending this documentation series | `total_return_transform_toy_second_code_review.md` | second independent fixture code review: `PASS_WITH_REQUIRED_CHANGES`; seven required changes remain; no real-data evidence collection |
 | `bf49a5d` | `total_return_transform_toy_third_code_review.md` | third independent fixture convergence review: `PASS_WITH_REQUIRED_CHANGES`; one QDII no-valuation chronology required change remains; no real-data evidence collection |
+| `44a1a4b` | `total_return_transform_toy_final_code_review.md` | final independent fixture code review: `PASS`; `49 passed`, `45 subtests passed`, 4,000 positive and 1,250 negative property cases; synthetic contract-mechanics stage only |
 
 ## 4. Workflow Order
 
@@ -108,20 +107,16 @@ Current intended workflow:
    `total_return_transform_contract_third_static_review.md` passes the revised
    contract and completes the current static-review stage.
 6. A separately authorized tiny synthetic fixture has tested mechanics in
-   `tests/test_total_return_transform_toy.py`. Its initial limited run reported
-   `30 passed`, `25 subtests`, and 4,000 fixed-seed property-loop cases. The
-   hardened limited run reported `41 passed`, `43 subtests`, and five 250-case
-   negative-property families. The first independent review in
-   `total_return_transform_toy_code_review.md` returned
-   `PASS_WITH_REQUIRED_CHANGES` with 11 required changes. The second independent
-   review in `total_return_transform_toy_second_code_review.md` also returns
-   `PASS_WITH_REQUIRED_CHANGES` with seven remaining required changes. The third
-   review closes six and returns `PASS_WITH_REQUIRED_CHANGES` for one QDII
-   no-valuation chronology acceptance path. Only a fixture-only minimal
-   revision is allowed next, followed by the same limited tests and another
-   independent code review. The fixture does not provide complete proof-contract
-   coverage and cannot enter real-data evidence collection or approve a source,
-   formula, transform, adjusted NAV, or Gate.
+   `tests/test_total_return_transform_toy.py`. The final independent review in
+   `total_return_transform_toy_final_code_review.md` returns `PASS` with `49
+   passed`, `45 subtests passed`, 4,000 positive property cases, and 1,250
+   negative property cases. It confirms the common chronology rule
+   `economic <= publication <= visible <= observation` before QDII condition
+   dispatch, including domestic and overseas no-actual-valuation holiday
+   states. This completes only the synthetic contract-mechanics stage. The
+   fixture does not provide complete proof-contract coverage and cannot enter
+   real-data evidence collection or approve a real source, production transform,
+   adjusted NAV, real backtest, or Gate unlock.
 7. Use `offline_evidence_request_template.md` to request future offline
    evidence.
 8. Use `offline_evidence_intake_packet_template.md` only to record future
@@ -153,7 +148,7 @@ feasibility notes cannot substitute for actual offline evidence.
 | Official NAV plus corporate-action transform | next candidate only; not approved |
 | Total-return transform proof contract | revised candidate only; current static-review stage complete; not transform approval |
 | Total-return transform static review | first review `PASS_WITH_REQUIRED_CHANGES`; second review `PASS_WITH_REQUIRED_CHANGES`; third review `PASS`; all required changes closed; tiny synthetic fixture requires separate authorization |
-| Total-return synthetic fixture code review | third review `PASS_WITH_REQUIRED_CHANGES`; one QDII no-valuation chronology required change remains; not complete proof-contract coverage; real-data evidence collection prohibited |
+| Total-return synthetic fixture code review | final independent review `PASS`; `49 passed`, `45 subtests passed`, 4,000 positive and 1,250 negative property cases; common chronology is `economic <= publication <= visible <= observation`, including domestic and overseas no-actual-valuation holidays; synthetic contract-mechanics stage only, not complete proof-contract coverage |
 | Total-return transform approval | no |
 | local libraries approved source | no |
 | adjusted NAV source approved | no |
@@ -189,15 +184,15 @@ official source, or make Tushare coverage available.
 only and does not approve a data source, event source, formula, transform
 output, adjusted NAV, or real-data sample. The third independent static review
 passes the series/consumer separation revision and completes the current
-static-review stage. The separately authorized tiny synthetic fixture received a
-first independent `PASS_WITH_REQUIRED_CHANGES` code review with 11 required
-changes, a second independent `PASS_WITH_REQUIRED_CHANGES` review with seven
-remaining required changes, and a third independent
-`PASS_WITH_REQUIRED_CHANGES` review with one QDII no-valuation chronology
-required change. It is not complete proof-contract coverage and must remain
-test-only:
-no real-data evidence collection, source approval, transform execution, or
-Gate action follows from this review.
+static-review stage. The separately authorized tiny synthetic fixture's final
+independent review is `PASS`: `49 passed`, `45 subtests passed`, 4,000 positive
+property cases, and 1,250 negative property cases. It confirms the common
+chronology `economic <= publication <= visible <= observation`, including
+domestic and overseas no-actual-valuation holiday states. This completes only
+the synthetic contract-mechanics stage. It is not complete proof-contract
+coverage and must remain test-only: no real-data evidence collection, real
+source approval, production transform, adjusted NAV, real backtest, or Gate
+action follows from this review.
 
 Current state remains:
 
@@ -213,7 +208,7 @@ Tushare coverage: blocked
 Official NAV plus corporate-action transform: next candidate only; not approved
 Total-return transform proof contract: revised candidate only; current static-review stage complete; not transform approval
 Total-return transform static review: first and second reviews PASS_WITH_REQUIRED_CHANGES; third review PASS; all required changes closed; tiny synthetic fixture requires separate authorization
-Total-return synthetic fixture code review: third review PASS_WITH_REQUIRED_CHANGES; one QDII no-valuation chronology required change remains; not complete proof-contract coverage; real-data evidence collection prohibited
+Total-return synthetic fixture code review: final independent review PASS; 49 passed; 45 subtests passed; 4,000 positive property cases; 1,250 negative property cases; common chronology economic <= publication <= visible <= observation, including domestic and overseas no-actual-valuation holidays; synthetic contract-mechanics stage only; not complete proof-contract coverage; real-data evidence collection prohibited
 Total-return transform approval: no
 local libraries approved source: no
 adjusted NAV source approved: no
