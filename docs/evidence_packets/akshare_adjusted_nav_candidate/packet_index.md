@@ -39,6 +39,7 @@ a real backtest, and not a gate unlock.
 | `minimum_real_source_evidence_packet_contract_second_independent_review.md` | Second independent static review of revised contract baseline `b8757749dcd275b13e06ebd435fc0c74687c5956`. | `PASS_WITH_REQUIRED_CHANGES`; F-01/F-02/F-04/F-06/F-07 `CLOSED`; F-03/F-05: 修订候选等待第三轮独立复审; 0 new required findings; real packet not submitted; probe eligibility remains false | only next step: new independent Sol third-round review; all allowed flags remain false and Gate remains blocked |
 | `minimum_real_source_evidence_packet_contract_third_independent_review.md` | Third independent static review of fixed baseline `2e29c62127d70bf873ed0deacdcc776e92d4dcba`. | `PASS_WITH_REQUIRED_CHANGES`; F-01/F-02/F-03/F-04/F-06/F-07 `CLOSED`; F-05 `PARTIALLY_CLOSED`; N-01 has a minimal revision candidate; `REAL_SOURCE_PACKET_NOT_SUBMITTED`; probe eligibility false | only next step: new independent Sol fourth-round review; all allowed flags false; both backtest states and Gate blocked |
 | `minimum_real_source_evidence_packet_contract_fourth_independent_review.md` | Fourth independent static review of fixed baseline `e2e11a126210d84d47ffd8efd72955e9b68a9167`. | `PASS`; N-01 and F-01 through F-07 `CLOSED`; 0 new required findings; formal contract status closed as `REAL_SOURCE_CONTRACT_APPROVED`; `REAL_SOURCE_PACKET_NOT_SUBMITTED`; `read_only_evidence_probe_eligible=false` | contract design fourth independent review passed and formal status closed; no probe, packet, source, transform, adjusted NAV, backtest, or Gate approval |
+| `minimum_real_source_evidence_packet_assembly_plan.md` | Docs-only assembly plan for a future real-source evidence packet under the approved contract. It freezes source identity, event/FX/QDII/completeness assembly, artifact layers, intake/reject/defer rules, probe envelope design, and the R-01 through R-15 audit matrix mapping. | `ASSEMBLY_PLAN_REVIEW_READY`; not approved; does not submit a packet; does not set probe eligibility | assembly-plan design candidate only; no packet, probe, source, transform, adjusted NAV, backtest, or Gate approval |
 
 No file in this packet currently approves AkShare, local libraries, or any
 adjusted NAV source. No file in this packet currently unlocks any gate.
@@ -118,6 +119,7 @@ NAV, real backtest, or Gate unlock.
 | `2e29c621` | `minimum_real_source_evidence_packet_contract.md`, `packet_index.md` | F-03/F-05 second revision candidate fixed as the third-review baseline; probe remained ineligible and unauthorized; Gate blocked |
 | `e2e11a12` | `minimum_real_source_evidence_packet_contract.md`, `packet_index.md` | N-01 fee-continuity revision candidate fixed as the fourth-review baseline; packet not submitted; probe false; Gate and all allowed flags blocked/false |
 | pending this review commit | `minimum_real_source_evidence_packet_contract_fourth_independent_review.md`, `packet_index.md` | fourth independent review of `e2e11a126210d84d47ffd8efd72955e9b68a9167`: `PASS`; N-01 and F-01 through F-07 `CLOSED`; 0 new required findings; packet not submitted; probe false; Gate and all allowed flags blocked/false |
+| pending this assembly-plan commit | `minimum_real_source_evidence_packet_assembly_plan.md`, `packet_index.md` | docs-only assembly plan under approved contract baseline `e2e11a126210d84d47ffd8efd72955e9b68a9167`; status `ASSEMBLY_PLAN_REVIEW_READY`; packet remains `REAL_SOURCE_PACKET_NOT_SUBMITTED`; probe false; Gate and all allowed flags blocked/false |
 
 ## 4. Workflow Order
 
@@ -166,16 +168,19 @@ Current intended workflow:
    while F-05 and N-01 required the fee-continuity correction. The fourth
    independent review of fixed baseline `e2e11a126210d84d47ffd8efd72955e9b68a9167`
    records `PASS`: N-01 and F-01 through F-07 are `CLOSED`, with 0 new required
-   findings. Formal contract status is now `REAL_SOURCE_CONTRACT_APPROVED`.
-   This is contract-design approval only. The only next step is to design and
-   freeze the assembly scope and authorization boundary for a real-source
-   evidence packet under the approved contract; then submit the actual packet;
-   then complete independent packet admission review. Only a later packet
-   admission `PASS` may establish probe eligibility, and eligibility still
-   requires a separate bounded execution authorization.
-   The read-only probe remains unqualified and unauthorized, and the Gate
-   remains blocked; no real-source call, endpoint probe, sample capture,
-   transform, or execution prompt is eligible.
+findings. Formal contract status is now `REAL_SOURCE_CONTRACT_APPROVED`.
+    This is contract-design approval only. The only next step is independent
+    Sol design review of the fixed assembly-plan commit for
+    `minimum_real_source_evidence_packet_assembly_plan.md`, currently
+    `ASSEMBLY_PLAN_REVIEW_READY` and not approved. After that plan is
+    independently approved and a later separate assembly authorization exists,
+    submit the actual packet; then complete independent packet admission
+    review. Only a later packet admission `PASS` may establish probe
+    eligibility, and eligibility still requires a separate bounded execution
+    authorization.
+    The read-only probe remains unqualified and unauthorized, and the Gate
+    remains blocked; no real-source call, endpoint probe, sample capture,
+    transform, or execution prompt is eligible.
 8. Use `offline_evidence_request_template.md` to request future offline
    evidence.
 9. Use `offline_evidence_intake_packet_template.md` only to record future
@@ -199,6 +204,7 @@ feasibility notes cannot substitute for actual offline evidence.
 | `evidence_received` | no |
 | `evidence_complete` | no |
 | `real_source_contract_status` | `REAL_SOURCE_CONTRACT_APPROVED`; fourth independent review of `e2e11a126210d84d47ffd8efd72955e9b68a9167` is `PASS`; N-01 and F-01 through F-07 `CLOSED`; 0 new required findings; formal status closeout complete; packet and probe remain blocked |
+| `real_source_assembly_plan_status` | `ASSEMBLY_PLAN_REVIEW_READY`; docs-only assembly plan candidate under approved contract; not approved; does not submit a packet or set probe eligibility |
 | `real_source_packet_status` | `REAL_SOURCE_PACKET_NOT_SUBMITTED` |
 | `read_only_evidence_probe_eligible` | false; unqualified and unauthorized |
 | `source_approval_review_eligible` | no |
@@ -212,6 +218,7 @@ feasibility notes cannot substitute for actual offline evidence.
 | Total-return transform static review | first review `PASS_WITH_REQUIRED_CHANGES`; second review `PASS_WITH_REQUIRED_CHANGES`; third review `PASS`; all required changes closed; tiny synthetic fixture requires separate authorization |
 | Total-return synthetic fixture code review | final independent review `PASS`; `49 passed`, `45 subtests passed`, 4,000 positive and 1,250 negative property cases; common chronology is `economic <= publication <= visible <= observation`, including domestic and overseas no-actual-valuation holidays; synthetic contract-mechanics stage only, not complete proof-contract coverage |
 | Minimum real-source evidence packet contract | fourth independent review of fixed baseline `e2e11a126210d84d47ffd8efd72955e9b68a9167`: `PASS`; N-01 and F-01 through F-07 `CLOSED`; 0 new required findings; formal status `REAL_SOURCE_CONTRACT_APPROVED`; no probe eligibility |
+| Minimum real-source evidence packet assembly plan | `ASSEMBLY_PLAN_REVIEW_READY`; docs-only candidate under approved contract baseline `e2e11a126210d84d47ffd8efd72955e9b68a9167`; not approved; no packet submission; no probe eligibility |
 | Actual real-source evidence packet | `REAL_SOURCE_PACKET_NOT_SUBMITTED` |
 | Read-only real-source evidence probe | not eligible; not authorized |
 | Total-return transform approval | no |
@@ -277,9 +284,18 @@ blocked. An actual packet submission, independent packet admission `PASS`,
 and separate bounded execution authorization would still be required before
 any probe execution.
 
-The only next step is to design and freeze the assembly scope and
-authorization boundary for a real-source evidence packet under this approved
-contract. After that design is frozen, submit the actual packet, complete
+`minimum_real_source_evidence_packet_assembly_plan.md` is a docs-only assembly
+plan candidate. Its status is `ASSEMBLY_PLAN_REVIEW_READY` and it is not
+approved by authoring or indexing. It freezes how a future packet would be
+assembled under the approved contract, including source identity, event and FX
+rules, artifact layers, intake/reject/defer conditions, probe envelope design,
+and the R-01 through R-15 audit matrix mapping. It does not submit a real
+packet, does not set `read_only_evidence_probe_eligible=true`, and does not
+raise any Gate or allowed flag.
+
+The only next step is an independent Sol design review of the fixed commit that
+contains the assembly plan. After that plan is independently approved and a
+later separate assembly authorization exists, submit the actual packet, complete
 independent packet admission review, and only then discuss probe eligibility.
 Probe eligibility still requires a separate, bounded, explicit execution
 authorization.
@@ -290,6 +306,7 @@ Current state remains:
 evidence_received: no
 evidence_complete: no
 real_source_contract_status: REAL_SOURCE_CONTRACT_APPROVED (fourth independent review of e2e11a126210d84d47ffd8efd72955e9b68a9167 PASS; N-01 and F-01 through F-07 CLOSED; 0 new required findings; formal status closeout complete)
+real_source_assembly_plan_status: ASSEMBLY_PLAN_REVIEW_READY (docs-only candidate; not approved; no packet; no probe eligibility)
 real_source_packet_status: REAL_SOURCE_PACKET_NOT_SUBMITTED
 read_only_evidence_probe_eligible: false (unqualified; not authorized)
 source_approval_review_eligible: no
@@ -303,6 +320,7 @@ Total-return transform proof contract: revised candidate only; current static-re
 Total-return transform static review: first and second reviews PASS_WITH_REQUIRED_CHANGES; third review PASS; all required changes closed; tiny synthetic fixture requires separate authorization
 Total-return synthetic fixture code review: final independent review PASS; 49 passed; 45 subtests passed; 4,000 positive property cases; 1,250 negative property cases; common chronology economic <= publication <= visible <= observation, including domestic and overseas no-actual-valuation holidays; synthetic contract-mechanics stage only; not complete proof-contract coverage; real-data evidence collection prohibited
 Minimum real-source evidence packet contract: fourth independent review of baseline e2e11a126210d84d47ffd8efd72955e9b68a9167 is PASS; N-01 and F-01 through F-07 CLOSED; 0 new required findings; formal status REAL_SOURCE_CONTRACT_APPROVED; no packet admission; no probe eligibility
+Minimum real-source evidence packet assembly plan: ASSEMBLY_PLAN_REVIEW_READY; not approved; no packet admission; no probe eligibility
 Actual real-source evidence packet: REAL_SOURCE_PACKET_NOT_SUBMITTED
 Read-only real-source evidence probe: unqualified; not authorized
 Total-return transform approval: no
