@@ -4,6 +4,47 @@ Last updated: 2026-07-11
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
+## Bounded Offline Intake Authorization Cutpoint
+
+- Authorization `AA-20260711-OFFLINE-INTAKE-01` is recorded in commit
+  `8838ff6355493c53a3261f11169ec51ab5299732` (`docs: authorize bounded
+  offline evidence intake`).
+- Scope is `offline_intake_only` for pilot share classes `012922` and `021842`.
+  The exact authorized input root is
+  `D:\tmp\real_source_evidence_inbox\AA-20260711-OFFLINE-INTAKE-01`. The
+  authorization expires at `2026-07-18T23:59:59+08:00` unless invalidated
+  earlier.
+- The authorization binds approved plan commit
+  `6f6c24af4478809dbbf71c88c5461e0da8ffe688`, independent PASS review commit
+  `b117b176e250b952aee0add4e97f2ba72ba8cc8c`, and formal closeout commit
+  `1aca06767cbe4426ae1ebf56f578dd0af10ccf65`. The approved plan blob remains
+  `e6844901dcd9100459a2daf2861e76ca2d7c2840`.
+- `assembly_authorized=true` means only that a future, separately instructed
+  task may perform bounded receipt accounting for user-supplied offline
+  materials under `offline_intake_only`. It does not authorize packet creation,
+  normalization, candidate output, probe, fetch, transform, backtest, source
+  approval, or Gate action.
+- No evidence has been received, inspected, read, hashed, copied, or assembled.
+  `evidence_received=no`, `evidence_complete=no`, the packet remains
+  `REAL_SOURCE_PACKET_NOT_SUBMITTED`, and
+  `read_only_evidence_probe_eligible=false`.
+- Source approval remains `not_approved`; no adjusted NAV source is approved;
+  `BACKTEST_ELIGIBILITY_BLOCKED` and `BACKTEST_CREDIBILITY_BLOCKED` remain;
+  `factor_mining_allowed=false`, `optimization_allowed=false`,
+  `shadow_allowed=false`, `production_allowed=false`, and `gate_unlock=false`.
+- This authorization-record task did not create or inspect the inbox and did
+  not execute intake. It created no packet directory, raw/normalized/candidate
+  artifact, manifest, CSV, allowlist, sample, or NAV file and made no API,
+  network, probe, fetch, backfill, `data/**`, or `results/**` action.
+- Only next step: wait for the user to manually provide offline materials under
+  the exact input root. After material exists, a separate restricted-intake
+  instruction is required before reading it. Without material, only waiting is
+  allowed; nothing may be fetched, inferred, or manufactured.
+- The authorization becomes invalid at expiry, upon user withdrawal, any plan
+  byte change, invalidation of the PASS or closeout, any operation outside
+  `offline_intake_only`, or any unapproved pilot, route, input-root, or scope
+  change.
+
 ## Assembly Plan Formal Approval Cutpoint
 
 - 2026-07-11 independent formal closeout approves only the evidence-packet
