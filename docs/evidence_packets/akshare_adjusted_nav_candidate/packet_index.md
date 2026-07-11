@@ -34,11 +34,33 @@ a real backtest, and not a gate unlock.
 | `total_return_transform_toy_second_code_review.md` | Second independent code review of hardened synthetic fixture commit `b40321b`. | review result: `PASS_WITH_REQUIRED_CHANGES`; seven required changes remain; no real-data evidence work | none |
 | `total_return_transform_toy_third_code_review.md` | Third independent convergence review of synthetic fixture commit `abc69e4`. | review result: `PASS_WITH_REQUIRED_CHANGES`; one QDII no-valuation chronology required change remains; no real-data evidence work | none |
 | `total_return_transform_toy_final_code_review.md` | Final independent code review of synthetic fixture commit `be4a9e8`. | review result: `PASS`; completes only the synthetic contract-mechanics stage; no real-data evidence work, source approval, transform approval, adjusted NAV approval, backtest, or Gate unlock | none |
-| `minimum_real_source_evidence_packet_contract.md` | Pre-probe admission contract for official unit NAV, official distributions, splits/conversions, revisions, QDII publication/visibility timing, FX, and inception-to-cutoff completeness. | fixed commit `4bcb6179ef2b2a797940f6574004db5e96e3ee6e` independently reviewed: `PASS_WITH_REQUIRED_CHANGES`; contract status `REAL_SOURCE_CONTRACT_REVIEW_FAILED`; seven required changes remain; actual source packet `REAL_SOURCE_PACKET_NOT_SUBMITTED`; read-only probe not eligible | none; Gate remains blocked |
+| `minimum_real_source_evidence_packet_contract.md` | Pre-probe admission contract for official unit NAV, official distributions, splits/conversions, revisions, QDII publication/visibility timing, FX, and inception-to-cutoff completeness. | revised candidate addressing the independent review's seven blocking findings; `real_source_contract_status: REAL_SOURCE_CONTRACT_REVIEW_READY`; not a review outcome; actual source packet `REAL_SOURCE_PACKET_NOT_SUBMITTED`; read-only probe not eligible | none; Gate remains blocked |
 | `minimum_real_source_evidence_packet_contract_independent_review.md` | Independent static review of the minimum real-source contract at `4bcb6179ef2b2a797940f6574004db5e96e3ee6e`. | `PASS_WITH_REQUIRED_CHANGES`; seven required changes: data quality, artifact provenance/persistence, acceptance matrix, event ordering, split/conversion continuity, state transitions, and FX fail-closure; read-only probe remains ineligible | none; Gate remains blocked |
 
 No file in this packet currently approves AkShare, local libraries, or any
 adjusted NAV source. No file in this packet currently unlocks any gate.
+
+### Minimum Real-Source Contract Required-Change Register
+
+The fixed independent Sol review at
+`a8cbd26bbde12e07184fd65b1df311f113cd9d50` records
+`PASS_WITH_REQUIRED_CHANGES` for contract commit
+`4bcb6179ef2b2a797940f6574004db5e96e3ee6e`. The contract has been submitted
+as a revised candidate. Each finding remains blocking and has only the status
+`等待独立复审`.
+
+| Finding | Severity | Category | Revised contract section(s) | Finding status |
+| --- | --- | --- | --- | --- |
+| F-01 | High | row-level data quality and full coverage | 6.1, 12, 16 | 等待独立复审 |
+| F-02 | High | frozen artifacts, provenance, and persistence boundary | 4.1, 13, 14 R-11/R-13, 16 | 等待独立复审 |
+| F-03 | High | normative requirement acceptance matrix | 14 | 等待独立复审 |
+| F-04 | High | same-instant cross-event total order | 7, 9.1, 14 R-12, 16 | 等待独立复审 |
+| F-05 | High | split/conversion unit-NAV continuity bridge | 8.1, 14 R-06, 16 | 等待独立复审 |
+| F-06 | Medium | state transitions, decision records, and revalidation | 15.1 | 等待独立复审 |
+| F-07 | Medium | FX fail-closed rejection/defer rules | 11.1, 14 R-08, 16 | 等待独立复审 |
+
+The only next step is a new independent Sol review of this revised candidate.
+The probe remains unqualified and unauthorized. The Gate remains blocked.
 
 ### Synthetic Fixture Status
 
@@ -84,6 +106,7 @@ NAV, real backtest, or Gate unlock.
 | `44a1a4b` | `total_return_transform_toy_final_code_review.md` | final independent fixture code review: `PASS`; `49 passed`, `45 subtests passed`, 4,000 positive and 1,250 negative property cases; synthetic contract-mechanics stage only |
 | `4bcb6179` | `minimum_real_source_evidence_packet_contract.md`, `packet_index.md` | minimum real-source pre-probe admission contract fixed for independent review |
 | pending this review commit | `minimum_real_source_evidence_packet_contract_independent_review.md` | independent review of fixed contract commit `4bcb6179ef2b2a797940f6574004db5e96e3ee6e`: `PASS_WITH_REQUIRED_CHANGES`; seven required changes; probe ineligible; Gate blocked |
+| pending this revision commit | `minimum_real_source_evidence_packet_contract.md`, `packet_index.md` | revised candidate addressing F-01 through F-07; all findings `等待独立复审`; only next step is new independent Sol review; probe unqualified and unauthorized; Gate blocked |
 
 ## 4. Workflow Order
 
@@ -123,13 +146,14 @@ Current intended workflow:
    adjusted NAV, real backtest, or Gate unlock.
 7. The independent Sol review of fixed contract commit
    `4bcb6179ef2b2a797940f6574004db5e96e3ee6e` records
-   `PASS_WITH_REQUIRED_CHANGES`: seven required changes cover data quality,
+   `PASS_WITH_REQUIRED_CHANGES`: seven blocking findings cover data quality,
    artifact provenance/persistence, the acceptance matrix, event ordering,
-   split/conversion continuity, state transitions, and FX fail-closure. The
-   read-only probe remains ineligible and the Gate remains blocked. Contract
-   revision requires a separately scheduled window and another independent
-   review; no real-source call, endpoint probe, sample capture, transform, or
-   execution prompt is eligible.
+   split/conversion continuity, state transitions, and FX fail-closure. A
+   revised contract candidate has been submitted against those findings; each
+   remains `等待独立复审`. The only next step is a new independent Sol review.
+   The read-only probe remains unqualified and unauthorized, and the Gate
+   remains blocked; no real-source call, endpoint probe, sample capture,
+   transform, or execution prompt is eligible.
 8. Use `offline_evidence_request_template.md` to request future offline
    evidence.
 9. Use `offline_evidence_intake_packet_template.md` only to record future
@@ -152,6 +176,9 @@ feasibility notes cannot substitute for actual offline evidence.
 | --- | --- |
 | `evidence_received` | no |
 | `evidence_complete` | no |
+| `real_source_contract_status` | `REAL_SOURCE_CONTRACT_REVIEW_READY`; revised candidate review-ready only, not `PASS` or approved |
+| `real_source_packet_status` | `REAL_SOURCE_PACKET_NOT_SUBMITTED` |
+| `read_only_evidence_probe_eligible` | false; unqualified and unauthorized |
 | `source_approval_review_eligible` | no |
 | `source_approval_status` | not_approved |
 | AkShare route approved source | no |
@@ -162,13 +189,17 @@ feasibility notes cannot substitute for actual offline evidence.
 | Total-return transform proof contract | revised candidate only; current static-review stage complete; not transform approval |
 | Total-return transform static review | first review `PASS_WITH_REQUIRED_CHANGES`; second review `PASS_WITH_REQUIRED_CHANGES`; third review `PASS`; all required changes closed; tiny synthetic fixture requires separate authorization |
 | Total-return synthetic fixture code review | final independent review `PASS`; `49 passed`, `45 subtests passed`, 4,000 positive and 1,250 negative property cases; common chronology is `economic <= publication <= visible <= observation`, including domestic and overseas no-actual-valuation holidays; synthetic contract-mechanics stage only, not complete proof-contract coverage |
-| Minimum real-source evidence packet contract | independent review of fixed commit `4bcb6179ef2b2a797940f6574004db5e96e3ee6e`: `PASS_WITH_REQUIRED_CHANGES`; `REAL_SOURCE_CONTRACT_REVIEW_FAILED`; seven required changes remain; no probe eligibility |
+| Minimum real-source evidence packet contract | fixed-commit independent review: `PASS_WITH_REQUIRED_CHANGES`; seven blocking findings have a revised candidate; `REAL_SOURCE_CONTRACT_REVIEW_READY` means revised candidate review-ready only, not `PASS` or approval; every finding is `等待独立复审`; no probe eligibility |
 | Actual real-source evidence packet | `REAL_SOURCE_PACKET_NOT_SUBMITTED` |
 | Read-only real-source evidence probe | not eligible; not authorized |
 | Total-return transform approval | no |
 | local libraries approved source | no |
 | adjusted NAV source approved | no |
 | real backtest credibility | still blocked |
+| `factor_mining_allowed` | false |
+| `optimization_allowed` | false |
+| `shadow_allowed` | false |
+| `production_allowed` | false |
 | gate unlock | no |
 | eligibility state | `BACKTEST_ELIGIBILITY_BLOCKED` |
 | credibility state | `BACKTEST_CREDIBILITY_BLOCKED` |
@@ -216,17 +247,21 @@ unit NAV, corporate-action, revision, QDII visibility, FX, and
 inception-to-cutoff completeness evidence before a probe may be considered.
 Its design-ready status does not mean that a filled evidence packet exists.
 The independent Sol review of fixed commit `4bcb6179ef2b2a797940f6574004db5e96e3ee6e`
-records `PASS_WITH_REQUIRED_CHANGES` with seven required changes. The read-only
-probe remains ineligible and the Gate remains blocked. A revised contract still
-requires an independent `PASS`, followed by actual packet submission and an
-independent admission `PASS`, before separate bounded execution authorization
-may be considered.
+records `PASS_WITH_REQUIRED_CHANGES` with seven blocking findings. A revised
+candidate has been submitted and each finding status is `等待独立复审`. The
+read-only probe remains unqualified and unauthorized, and the Gate remains
+blocked. A revised contract still requires an independent `PASS`, followed by
+actual packet submission and an independent admission `PASS`, before separate
+bounded execution authorization may be considered.
 
 Current state remains:
 
 ```text
 evidence_received: no
 evidence_complete: no
+real_source_contract_status: REAL_SOURCE_CONTRACT_REVIEW_READY (revised candidate review-ready only; not PASS; not approved)
+real_source_packet_status: REAL_SOURCE_PACKET_NOT_SUBMITTED
+read_only_evidence_probe_eligible: false (unqualified; not authorized)
 source_approval_review_eligible: no
 source_approval_status: not_approved
 AkShare route approved source: no
@@ -237,14 +272,18 @@ Official NAV plus corporate-action transform: next candidate only; not approved
 Total-return transform proof contract: revised candidate only; current static-review stage complete; not transform approval
 Total-return transform static review: first and second reviews PASS_WITH_REQUIRED_CHANGES; third review PASS; all required changes closed; tiny synthetic fixture requires separate authorization
 Total-return synthetic fixture code review: final independent review PASS; 49 passed; 45 subtests passed; 4,000 positive property cases; 1,250 negative property cases; common chronology economic <= publication <= visible <= observation, including domestic and overseas no-actual-valuation holidays; synthetic contract-mechanics stage only; not complete proof-contract coverage; real-data evidence collection prohibited
-Minimum real-source evidence packet contract: fixed commit 4bcb6179ef2b2a797940f6574004db5e96e3ee6e independently reviewed PASS_WITH_REQUIRED_CHANGES; REAL_SOURCE_CONTRACT_REVIEW_FAILED; seven required changes; revision and independent re-review required
+Minimum real-source evidence packet contract: fixed commit 4bcb6179ef2b2a797940f6574004db5e96e3ee6e independently reviewed PASS_WITH_REQUIRED_CHANGES; revised candidate is REAL_SOURCE_CONTRACT_REVIEW_READY only; seven blocking findings each 等待独立复审; not PASS and not approved
 Actual real-source evidence packet: REAL_SOURCE_PACKET_NOT_SUBMITTED
-Read-only real-source evidence probe: not eligible; not authorized
+Read-only real-source evidence probe: unqualified; not authorized
 Total-return transform approval: no
 local libraries approved source: no
 adjusted NAV source approved: no
 real backtest credibility: still blocked
-gate unlock: no
+factor_mining_allowed: false
+optimization_allowed: false
+shadow_allowed: false
+production_allowed: false
+gate_unlock: false
 BACKTEST_ELIGIBILITY_BLOCKED
 BACKTEST_CREDIBILITY_BLOCKED
 ```
