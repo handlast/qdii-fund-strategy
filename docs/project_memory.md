@@ -6,24 +6,30 @@ This file records confirmed project decisions so future work does not reopen set
 
 ## Minimum Real-Source Evidence Packet Contract Cutpoint
 
-- 2026-07-11 assembly-plan F-01..F-07 revision candidate frozen in
-  `6f6c24af4478809dbbf71c88c5461e0da8ffe688` (`docs: revise real-source assembly
-  plan`). Touched only
-  `minimum_real_source_evidence_packet_assembly_plan.md` and `packet_index.md`.
-- Prior independent Sol design review
-  `462966e1103f4be7af65bcf05d1ae67aa8a932f4` of fixed plan commit
-  `1cc0617e8c1d0cbe83fe151378b4ca98171427c4` remains
-  `PASS_WITH_REQUIRED_CHANGES`. F-01 through F-07 remain open for independent
-  re-review; author revision does **not** mark them `CLOSED`, `PASS`, or
-  `ASSEMBLY_PLAN_APPROVED`.
-- Author view: the new immutable plan revision is a revision candidate only
-  (`REVISION_CANDIDATE_PENDING_INDEPENDENT_REVIEW`). The only next step is a
-  new independent Sol design re-review of exact commit
-  `6f6c24af4478809dbbf71c88c5461e0da8ffe688`. Do not formal closeout, assemble
-  real evidence, submit a packet, or discuss/execute a probe from this author
-  step.
-- Formal status unchanged:
-  `ASSEMBLY_PLAN_REVIEW_READY`; `assembly_plan_approved=false`;
+- 2026-07-11 second independent Sol design re-review of fixed assembly-plan
+  commit `6f6c24af4478809dbbf71c88c5461e0da8ffe688` is recorded in
+  `b117b176e250b952aee0add4e97f2ba72ba8cc8c` (`docs: second review real-source
+  assembly plan`). Touched only the second-review report and `packet_index.md`.
+- Verdict: **PASS**. F-01 through F-07 are **CLOSED**. New required findings: 0.
+  New advisory findings: 0.
+- Landing state from this design re-review only:
+  `ASSEMBLY_PLAN_DESIGN_REVIEW_PASS_RECORDED`.
+  `assembly_plan_approved` remains **false**. This review does **not** set
+  `ASSEMBLY_PLAN_APPROVED`, `assembly_authorized`,
+  `read_only_evidence_probe_eligible=true`, or any Gate/allowed flag.
+- Prior first independent review
+  `462966e1103f4be7af65bcf05d1ae67aa8a932f4` of `1cc0617...` remains the
+  historical `PASS_WITH_REQUIRED_CHANGES` record; current plan status is driven
+  by the second re-review of `6f6c24a`.
+- Only next step: a **separate** independent formal closeout may set
+  `ASSEMBLY_PLAN_APPROVED` for exact plan commit
+  `6f6c24af4478809dbbf71c88c5461e0da8ffe688` if plan bytes are unchanged and this
+  design-review PASS remains valid. Do not assemble real evidence, submit a
+  packet, or discuss/execute a probe until formal closeout and a later separate
+  assembly authorization exist.
+- Formal status after this re-review:
+  `ASSEMBLY_PLAN_DESIGN_REVIEW_PASS_RECORDED`;
+  `assembly_plan_approved=false`;
   `REAL_SOURCE_CONTRACT_APPROVED` (contract baseline still
   `e2e11a126210d84d47ffd8efd72955e9b68a9167`);
   `REAL_SOURCE_PACKET_NOT_SUBMITTED`;
@@ -31,9 +37,19 @@ This file records confirmed project decisions so future work does not reopen set
   `BACKTEST_ELIGIBILITY_BLOCKED`; `BACKTEST_CREDIBILITY_BLOCKED`;
   `factor_mining_allowed=false`; `optimization_allowed=false`;
   `shadow_allowed=false`; `production_allowed=false`; `gate_unlock=false`.
-- This revision window ran no API, network/endpoint probe, fetch, backfill,
+- This re-review window ran no API, network/endpoint probe, fetch, backfill,
   sample generation, pytest, checker, pipeline, transform, backtest, or
-  `data/**` / `results/**` write.
+  `data/**` / `results/**` write. Assembly-plan body and first independent review
+  report were not modified.
+- 2026-07-11 assembly-plan F-01..F-07 revision candidate frozen in
+  `6f6c24af4478809dbbf71c88c5461e0da8ffe688` (`docs: revise real-source assembly
+  plan`). Touched only
+  `minimum_real_source_evidence_packet_assembly_plan.md` and `packet_index.md`.
+- Prior independent Sol design review
+  `462966e1103f4be7af65bcf05d1ae67aa8a932f4` of fixed plan commit
+  `1cc0617e8c1d0cbe83fe151378b4ca98171427c4` was
+  `PASS_WITH_REQUIRED_CHANGES`; that historical baseline is superseded for
+  current plan design status by the second re-review PASS above.
 - 2026-07-11 synthetic contract-mechanics documentation closeout is complete.
   The final synthetic review and index closeout commits are `44a1a4b` and
   `7746214`.
@@ -79,12 +95,12 @@ This file records confirmed project decisions so future work does not reopen set
      reviews.
   3. Complete: formal contract status closeout
      (`REAL_SOURCE_CONTRACT_APPROVED`).
-  4. In progress: assembly-plan design revision candidate
-     `6f6c24af4478809dbbf71c88c5461e0da8ffe688` pending independent Sol
-     re-review after prior `PASS_WITH_REQUIRED_CHANGES` on `1cc0617`; do not
-     execute a probe.
-  5. Then: after plan approval and separate assembly authorization, submit the
-     real evidence packet.
+  4. Complete for design re-review only: assembly-plan revision
+     `6f6c24af4478809dbbf71c88c5461e0da8ffe688` second independent Sol review
+     `PASS` -> `ASSEMBLY_PLAN_DESIGN_REVIEW_PASS_RECORDED`; formal plan
+     closeout still required separately; do not execute a probe.
+  5. Then: after formal plan approval and separate assembly authorization,
+     submit the real evidence packet.
   6. Then: independent packet admission review.
   7. Only after packet `PASS` may bounded probe eligibility be discussed.
   8. Probe execution still requires a separate, bounded, explicit authorization.
