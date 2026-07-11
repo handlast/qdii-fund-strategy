@@ -34,10 +34,10 @@ a real backtest, and not a gate unlock.
 | `total_return_transform_toy_second_code_review.md` | Second independent code review of hardened synthetic fixture commit `b40321b`. | review result: `PASS_WITH_REQUIRED_CHANGES`; seven required changes remain; no real-data evidence work | none |
 | `total_return_transform_toy_third_code_review.md` | Third independent convergence review of synthetic fixture commit `abc69e4`. | review result: `PASS_WITH_REQUIRED_CHANGES`; one QDII no-valuation chronology required change remains; no real-data evidence work | none |
 | `total_return_transform_toy_final_code_review.md` | Final independent code review of synthetic fixture commit `be4a9e8`. | review result: `PASS`; completes only the synthetic contract-mechanics stage; no real-data evidence work, source approval, transform approval, adjusted NAV approval, backtest, or Gate unlock | none |
-| `minimum_real_source_evidence_packet_contract.md` | Pre-probe admission contract for official unit NAV, official distributions, splits/conversions, revisions, QDII publication/visibility timing, FX, and inception-to-cutoff completeness. | Third review of `2e29c62127d70bf873ed0deacdcc776e92d4dcba`: `PASS_WITH_REQUIRED_CHANGES`; F-01/F-02/F-03/F-04/F-06/F-07 `CLOSED`; F-05 `PARTIALLY_CLOSED`; 1 new required finding; `REAL_SOURCE_PACKET_NOT_SUBMITTED`; probe false | correct the fee-adjustment side/sign and independently re-review; Gate remains blocked |
+| `minimum_real_source_evidence_packet_contract.md` | Pre-probe admission contract for official unit NAV, official distributions, splits/conversions, revisions, QDII publication/visibility timing, FX, and inception-to-cutoff completeness. | Third review of `2e29c62127d70bf873ed0deacdcc776e92d4dcba`: `PASS_WITH_REQUIRED_CHANGES`; F-01/F-02/F-03/F-04/F-06/F-07 `CLOSED`; F-05 `PARTIALLY_CLOSED`; N-01 has a minimal revision candidate; `REAL_SOURCE_PACKET_NOT_SUBMITTED`; probe false | only next step: new independent Sol fourth-round review; Gate remains blocked |
 | `minimum_real_source_evidence_packet_contract_independent_review.md` | Independent static review of the minimum real-source contract at `4bcb6179ef2b2a797940f6574004db5e96e3ee6e`. | `PASS_WITH_REQUIRED_CHANGES`; seven required changes: data quality, artifact provenance/persistence, acceptance matrix, event ordering, split/conversion continuity, state transitions, and FX fail-closure; read-only probe remains ineligible | none; Gate remains blocked |
 | `minimum_real_source_evidence_packet_contract_second_independent_review.md` | Second independent static review of revised contract baseline `b8757749dcd275b13e06ebd435fc0c74687c5956`. | `PASS_WITH_REQUIRED_CHANGES`; F-01/F-02/F-04/F-06/F-07 `CLOSED`; F-03/F-05: 修订候选等待第三轮独立复审; 0 new required findings; real packet not submitted; probe eligibility remains false | only next step: new independent Sol third-round review; all allowed flags remain false and Gate remains blocked |
-| `minimum_real_source_evidence_packet_contract_third_independent_review.md` | Third independent static review of fixed baseline `2e29c62127d70bf873ed0deacdcc776e92d4dcba`. | `PASS_WITH_REQUIRED_CHANGES`; F-01/F-02/F-03/F-04/F-06/F-07 `CLOSED`; F-05 `PARTIALLY_CLOSED`; 1 new required finding; `REAL_SOURCE_PACKET_NOT_SUBMITTED`; probe eligibility false | correct the fee-adjustment side/sign and independently re-review; all allowed flags false; both backtest states and Gate blocked |
+| `minimum_real_source_evidence_packet_contract_third_independent_review.md` | Third independent static review of fixed baseline `2e29c62127d70bf873ed0deacdcc776e92d4dcba`. | `PASS_WITH_REQUIRED_CHANGES`; F-01/F-02/F-03/F-04/F-06/F-07 `CLOSED`; F-05 `PARTIALLY_CLOSED`; N-01 has a minimal revision candidate; `REAL_SOURCE_PACKET_NOT_SUBMITTED`; probe eligibility false | only next step: new independent Sol fourth-round review; all allowed flags false; both backtest states and Gate blocked |
 
 No file in this packet currently approves AkShare, local libraries, or any
 adjusted NAV source. No file in this packet currently unlocks any gate.
@@ -47,9 +47,10 @@ adjusted NAV source. No file in this packet currently unlocks any gate.
 The third independent Sol review of fixed baseline
 `2e29c62127d70bf873ed0deacdcc776e92d4dcba` records
 `PASS_WITH_REQUIRED_CHANGES`. F-03 is closed by the exhaustive matrix. F-05
-remains partially closed because the holder fee adjustment is placed on the
-wrong side of the continuity comparison. One new required finding records that
-same blocking defect.
+remains `PARTIALLY_CLOSED`; N-01's minimum correction is now a revision
+candidate that moves the non-negative holder fee to the pre-net side of the
+continuity bridge. This is neither a finding closure nor an approval and must
+receive a new independent Sol fourth-round review.
 
 | Finding | Severity | Category | Revised contract section(s) | Finding status |
 | --- | --- | --- | --- | --- |
@@ -57,12 +58,12 @@ same blocking defect.
 | F-02 | High | frozen artifacts, provenance, and persistence boundary | 4.1, 13, 14 R-11/R-13, 16 | CLOSED |
 | F-03 | High | normative requirement acceptance matrix | 14 | CLOSED |
 | F-04 | High | same-instant cross-event total order | 7, 9.1, 14 R-12, 16 | CLOSED |
-| F-05 | High | split/conversion unit-NAV continuity bridge | 8.1, 14 R-06, 16 | PARTIALLY_CLOSED; fee adjustment is applied to the wrong side |
+| F-05 | High | split/conversion unit-NAV continuity bridge | 8.1, 14 R-06, 16 | PARTIALLY_CLOSED; N-01 minimal revision candidate awaits fourth independent Sol review |
 | F-06 | Medium | state transitions, decision records, and revalidation | 15.1 | CLOSED |
 | F-07 | Medium | FX fail-closed rejection/defer rules | 11.1, 14 R-08, 16 | CLOSED |
 
-The only next step is a minimal fee-adjustment correction followed by another
-independent review. The real evidence packet remains
+N-01 has a minimal revision candidate; F-05 remains `PARTIALLY_CLOSED`. The
+only next step is a new independent Sol fourth-round review. The real evidence packet remains
 `REAL_SOURCE_PACKET_NOT_SUBMITTED`; probe eligibility remains false.
 `factor_mining_allowed`, `optimization_allowed`, `shadow_allowed`, and
 `production_allowed` remain false. The Gate remains blocked.
@@ -114,7 +115,7 @@ NAV, real backtest, or Gate unlock.
 | `b8757749` | `minimum_real_source_evidence_packet_contract.md`, `packet_index.md` | revised candidate addressing F-01 through F-07; superseded by the current F-03/F-05: 修订候选等待第三轮独立复审; probe remained unqualified and unauthorized; Gate blocked |
 | `a2ff393` | `minimum_real_source_evidence_packet_contract_second_independent_review.md`, `packet_index.md` | second independent review of baseline `b8757749dcd275b13e06ebd435fc0c74687c5956`: `PASS_WITH_REQUIRED_CHANGES`; F-01/F-02/F-04/F-06/F-07 closed; F-03/F-05: 修订候选等待第三轮独立复审; 0 new required findings; packet not submitted; probe false; Gate and all allowed flags blocked/false |
 | `2e29c621` | `minimum_real_source_evidence_packet_contract.md`, `packet_index.md` | F-03/F-05 second revision candidate fixed as the third-review baseline; probe remained ineligible and unauthorized; Gate blocked |
-| pending this third-review commit | `minimum_real_source_evidence_packet_contract_third_independent_review.md`, `packet_index.md` | third independent review of `2e29c62127d70bf873ed0deacdcc776e92d4dcba`: `PASS_WITH_REQUIRED_CHANGES`; F-01/F-02/F-03/F-04/F-06/F-07 closed; F-05 partially closed; 1 new required finding; packet not submitted; probe false; Gate and all allowed flags blocked/false |
+| pending fourth independent review | `minimum_real_source_evidence_packet_contract.md`, `packet_index.md` | N-01 minimal fee-continuity revision candidate after third review: F-01/F-02/F-03/F-04/F-06/F-07 remain `CLOSED`; F-05 remains `PARTIALLY_CLOSED`; packet not submitted; probe false; Gate and all allowed flags blocked/false |
 
 ## 4. Workflow Order
 
@@ -160,9 +161,8 @@ Current intended workflow:
    third independent review of fixed baseline
    `2e29c62127d70bf873ed0deacdcc776e92d4dcba` is
    `PASS_WITH_REQUIRED_CHANGES`: F-01/F-02/F-03/F-04/F-06/F-07 are `CLOSED`,
-   F-05 is `PARTIALLY_CLOSED`, and one new required finding records the same
-   fee-adjustment defect. The only next step is a minimal correction followed
-   by another independent review.
+   F-05 is `PARTIALLY_CLOSED`, and N-01 has a minimal revision candidate.
+   The only next step is a new independent Sol fourth-round review.
    The read-only probe remains unqualified and unauthorized, and the Gate
    remains blocked; no real-source call, endpoint probe, sample capture,
    transform, or execution prompt is eligible.
@@ -188,7 +188,7 @@ feasibility notes cannot substitute for actual offline evidence.
 | --- | --- |
 | `evidence_received` | no |
 | `evidence_complete` | no |
-| `real_source_contract_status` | Fixed baseline remains `REAL_SOURCE_CONTRACT_REVIEW_READY`; third review `PASS_WITH_REQUIRED_CHANGES`; F-01/F-02/F-03/F-04/F-06/F-07 `CLOSED`; F-05 `PARTIALLY_CLOSED`; 1 new required finding; not approved |
+| `real_source_contract_status` | `REAL_SOURCE_CONTRACT_REVIEW_READY`; third review `PASS_WITH_REQUIRED_CHANGES`; F-01/F-02/F-03/F-04/F-06/F-07 `CLOSED`; F-05 `PARTIALLY_CLOSED`; N-01 minimal revision candidate awaits independent Sol fourth-round review; not approved |
 | `real_source_packet_status` | `REAL_SOURCE_PACKET_NOT_SUBMITTED` |
 | `read_only_evidence_probe_eligible` | false; unqualified and unauthorized |
 | `source_approval_review_eligible` | no |
@@ -201,7 +201,7 @@ feasibility notes cannot substitute for actual offline evidence.
 | Total-return transform proof contract | revised candidate only; current static-review stage complete; not transform approval |
 | Total-return transform static review | first review `PASS_WITH_REQUIRED_CHANGES`; second review `PASS_WITH_REQUIRED_CHANGES`; third review `PASS`; all required changes closed; tiny synthetic fixture requires separate authorization |
 | Total-return synthetic fixture code review | final independent review `PASS`; `49 passed`, `45 subtests passed`, 4,000 positive and 1,250 negative property cases; common chronology is `economic <= publication <= visible <= observation`, including domestic and overseas no-actual-valuation holidays; synthetic contract-mechanics stage only, not complete proof-contract coverage |
-| Minimum real-source evidence packet contract | third independent review of fixed baseline `2e29c62127d70bf873ed0deacdcc776e92d4dcba`: `PASS_WITH_REQUIRED_CHANGES`; F-01/F-02/F-03/F-04/F-06/F-07 `CLOSED`; F-05 `PARTIALLY_CLOSED`; 1 new required finding; no probe eligibility |
+| Minimum real-source evidence packet contract | third independent review of fixed baseline `2e29c62127d70bf873ed0deacdcc776e92d4dcba`: `PASS_WITH_REQUIRED_CHANGES`; F-01/F-02/F-03/F-04/F-06/F-07 `CLOSED`; F-05 `PARTIALLY_CLOSED`; N-01 minimal revision candidate awaits independent Sol fourth-round review; no probe eligibility |
 | Actual real-source evidence packet | `REAL_SOURCE_PACKET_NOT_SUBMITTED` |
 | Read-only real-source evidence probe | not eligible; not authorized |
 | Total-return transform approval | no |
@@ -261,10 +261,10 @@ Its design-ready status does not mean that a filled evidence packet exists.
 The third independent review of fixed baseline
 `2e29c62127d70bf873ed0deacdcc776e92d4dcba` is
 `PASS_WITH_REQUIRED_CHANGES`: F-01/F-02/F-03/F-04/F-06/F-07 are `CLOSED`, F-05
-is `PARTIALLY_CLOSED`, and one new required finding records the same
-fee-adjustment defect. The read-only probe remains unqualified and unauthorized,
-and the Gate remains blocked. The only next step is a minimal correction and
-another independent review; a later independent `PASS`, actual packet
+is `PARTIALLY_CLOSED`, and N-01 has a minimal revision candidate. The read-only
+probe remains unqualified and unauthorized, and the Gate remains blocked. The
+only next step is a new independent Sol fourth-round review; a later
+independent `PASS`, actual packet
 submission, and independent admission `PASS` would still be required before
 separate bounded execution authorization may be considered.
 
@@ -273,7 +273,7 @@ Current state remains:
 ```text
 evidence_received: no
 evidence_complete: no
-real_source_contract_status: REAL_SOURCE_CONTRACT_REVIEW_READY (third review PASS_WITH_REQUIRED_CHANGES; not approved)
+real_source_contract_status: REAL_SOURCE_CONTRACT_REVIEW_READY (third review PASS_WITH_REQUIRED_CHANGES; N-01 minimal revision candidate awaits independent Sol fourth-round review; not approved)
 real_source_packet_status: REAL_SOURCE_PACKET_NOT_SUBMITTED
 read_only_evidence_probe_eligible: false (unqualified; not authorized)
 source_approval_review_eligible: no
@@ -286,7 +286,7 @@ Official NAV plus corporate-action transform: next candidate only; not approved
 Total-return transform proof contract: revised candidate only; current static-review stage complete; not transform approval
 Total-return transform static review: first and second reviews PASS_WITH_REQUIRED_CHANGES; third review PASS; all required changes closed; tiny synthetic fixture requires separate authorization
 Total-return synthetic fixture code review: final independent review PASS; 49 passed; 45 subtests passed; 4,000 positive property cases; 1,250 negative property cases; common chronology economic <= publication <= visible <= observation, including domestic and overseas no-actual-valuation holidays; synthetic contract-mechanics stage only; not complete proof-contract coverage; real-data evidence collection prohibited
-Minimum real-source evidence packet contract: third independent review of baseline 2e29c62127d70bf873ed0deacdcc776e92d4dcba is PASS_WITH_REQUIRED_CHANGES; F-01/F-02/F-03/F-04/F-06/F-07 CLOSED; F-05 PARTIALLY_CLOSED; 1 new required finding; candidate remains REAL_SOURCE_CONTRACT_REVIEW_READY only; not approved
+Minimum real-source evidence packet contract: third independent review of baseline 2e29c62127d70bf873ed0deacdcc776e92d4dcba is PASS_WITH_REQUIRED_CHANGES; F-01/F-02/F-03/F-04/F-06/F-07 CLOSED; F-05 PARTIALLY_CLOSED; N-01 minimal revision candidate awaits independent Sol fourth-round review; candidate remains REAL_SOURCE_CONTRACT_REVIEW_READY only; not approved
 Actual real-source evidence packet: REAL_SOURCE_PACKET_NOT_SUBMITTED
 Read-only real-source evidence probe: unqualified; not authorized
 Total-return transform approval: no

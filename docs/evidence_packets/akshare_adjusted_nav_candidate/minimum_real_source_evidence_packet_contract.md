@@ -320,15 +320,16 @@ The bridge record must define every symbol and retain its source evidence ID:
 | `Q_post_retained` | Actual fund shares retained after the event, including only a retained fractional share, in `post-event shares`. |
 | `NAV_post` | Official post-event NAV, in `L / post-event share`. |
 | `r` | Official directed ratio, exactly `post-event shares / pre-event share`; numerator is post-event shares and denominator is pre-event shares. |
-| `C_regular` | Ordinary cash consideration excluding cash-in-lieu, in `L`. |
-| `C_cash_in_lieu` | Cash paid solely instead of a fractional share entitlement, in `L`; it is recorded nowhere else. |
-| `V_non_cash` | Fair value in `L` of all non-cash consideration other than actual retained fund shares. |
+| `C_regular` | Gross ordinary cash consideration excluding cash-in-lieu, in `L`. |
+| `C_cash_in_lieu` | Gross cash paid solely instead of a fractional share entitlement, in `L`; it is recorded nowhere else. |
+| `V_non_cash` | Gross fair value in `L` of all non-cash consideration other than actual retained fund shares. |
 | `V_residual` | Fair value in `L` of an unsettled residual entitlement. It is never included in a passing bridge. |
-| `F_event` | Total direct event fee and tax paid by the holder, in `L`, recorded as a non-negative cost. `F_event_adjustment = -F_event` is the sole formula term for that cost. |
+| `F_event` | Total holder-borne event fee and tax cost, in `L`, at `T_bridge`, with `F_event >= 0`. It is the sum of separately evidenced positive fee components and is applied exactly once to derive `V_pre_net`. An event may set `F_event = 0` only when authoritative evidence explicitly proves that the holder bears no event fee or tax. |
 | `FX_x` | For native-currency component `x`, authority-issued rate in `L / native_currency_x`, fixed at the authority-specified time for `T_bridge`; it identifies pair direction, fixing/economic, publication, first-visible time, source event ID, version, and section 11.1 source. |
 | `epsilon` | Non-negative bridge tolerance in `L`, derived only from an authority rounding rule or a precision contract frozen before packet review. |
-| `V_pre` | Pre-event economic value, in `L`. |
-| `V_post_accounted` | Fully accounted post-event economic value, in `L`; it excludes `V_residual`. |
+| `V_pre_gross` | Pre-event gross economic value, in `L`, before holder-borne event fees and taxes. |
+| `V_pre_net` | Pre-event net economic value, in `L`, after the one permitted `F_event` deduction. |
+| `V_post_consideration` | Fully accounted gross post-event retained holdings and consideration, in `L`; it excludes `V_residual` and does not deduct `F_event`. |
 | `continuity_error` | Absolute bridge difference, in `L`. |
 
 `FX_x` converts a native amount exactly once: `amount_L = amount_native * FX_x`.
@@ -378,9 +379,29 @@ Each ordinary-cash, cash-in-lieu, non-cash, fee, tax, and residual component
 must have a unique `component_id`, `type`, `amount` or `quantity`, `unit`,
 valuation source, valuation timestamp, currency, checksum/provenance, and the
 source event ID to which it belongs. A non-cash component additionally records
-its instrument/right identity and fair-value method. The bridge must cite each
-component once only. A missing required field, unclear valuation basis, or a
-repeated `component_id` or component reference is a hard rejection.
+its instrument/right identity and fair-value method. A fee/tax component must
+also identify the holder as the bearer, its component currency and `T_bridge`
+mapping, and whether it is a tax, transaction fee, cash-in-lieu fee, or
+conversion fee. Each of those fee types must remain separately traceable before
+their positive amounts are summed into `F_event`.
+
+`C_regular`, `C_cash_in_lieu`, and `V_non_cash` always store gross amounts;
+fees are recorded only in their own positive `F_event` components and are
+deducted only through `V_pre_net`. If an authority supplies only a net amount,
+the packet must also supply a verifiable gross-to-net bridge that identifies
+every deduction and component ID; otherwise it is a hard rejection. A fee
+already deducted from a cash or non-cash component must not enter `F_event`, and
+a fee in `F_event` must not enter any consideration component. A fee borne by
+the fund rather than the holder is not in `F_event` and must not be deducted
+from this holder bridge unless authoritative NAV or event evidence explicitly
+states its holder-level effect.
+
+Refunds, rebates, and other positive compensation are not negative fees. They
+must be independently identified positive consideration components in the
+applicable existing bucket (`C_regular`, `C_cash_in_lieu`, or `V_non_cash`),
+with their own `component_id` and provenance. The bridge must cite every
+component once only; a missing required field, unclear valuation basis, a
+repeated `component_id`, or a repeated component reference is a hard rejection.
 
 Every fractional or residual entitlement must have a unique `entitlement_id`
 and exactly one of these dispositions:
@@ -417,23 +438,47 @@ After the directed share bridge and exclusive component classification pass,
 the authoritative value bridge is:
 
 ```text
-V_pre = Q_pre * NAV_pre
+V_pre_gross = Q_pre * NAV_pre
 
-V_post_accounted = Q_post_retained * NAV_post
-                 + C_regular
-                 + C_cash_in_lieu
-                 + V_non_cash
-                 + F_event_adjustment
+V_pre_net = V_pre_gross - F_event
 
-continuity_error = abs(V_pre - V_post_accounted)
+V_post_consideration = Q_post_retained * NAV_post
+                     + C_regular
+                     + C_cash_in_lieu
+                     + V_non_cash
+
+continuity_error = abs(V_pre_net - V_post_consideration)
+```
+
+The equivalent form is:
+
+```text
+continuity_error = abs(V_pre_gross - (V_post_consideration + F_event))
 ```
 
 The bridge passes only when `continuity_error <= epsilon`, every value is in
 `L` at `T_bridge`, no `V_residual` is present, and every component and
-entitlement is exclusively and completely classified. Because `F_event` is a
-non-negative cost and `F_event_adjustment = -F_event`, a fee or tax may be
-entered once only and may not also reduce `C_regular`, `C_cash_in_lieu`, or
-`V_non_cash`.
+entitlement is exclusively and completely classified. `F_event` is a
+non-negative holder cost and appears once only in `V_pre_net`; it must not also
+reduce `C_regular`, `C_cash_in_lieu`, or `V_non_cash`. A separate negative fee
+adjustment is not permitted. Putting a negative fee on the post side is
+prohibited because it would incorrectly require post-event wealth to exceed
+pre-event wealth by the fee amount. For example, `V_pre_gross = 100 L`,
+`F_event = 1 L`, and `V_post_consideration = 99 L` produce
+`V_pre_net = 99 L` and `continuity_error = 0 L`.
+
+An event with authoritative evidence that the holder bears no event fee or tax
+may set `F_event = 0` and proceed to the continuity check. Any other zero,
+including a zero inferred from incomplete, unknown, or unsettled fee evidence,
+is a hard rejection unless the deterministic defer below applies.
+
+An unsettled holder fee or tax may never be assumed to be zero or inserted into
+a passing bridge. It may use the existing R-06 deterministic defer path only
+when the authority supplies the same fixed future settlement event, identity,
+time, terms, positive amount, bearer, currency, and provenance required for
+`UNSETTLED_RESIDUAL`; it remains a fee component, not `V_residual`. Otherwise,
+including when its amount is unknown, it is a hard rejection. That defer keeps
+the bridge from passing and grants no permission.
 
 The following are deterministic R-06 hard-rejection scenarios:
 
@@ -447,7 +492,16 @@ The following are deterministic R-06 hard-rejection scenarios:
   lacks the required source/timestamp/direction;
 - `continuity_error > epsilon`, or `epsilon` lacks an authority or frozen
   precision-contract source;
-- a fee/tax sign is ambiguous or the fee/tax is counted twice; or
+- a positive fee or tax is deducted from the post side, `F_event < 0`, or a
+  refund, rebate, or positive compensation is encoded as a negative fee;
+- the same fee component enters both `F_event` and a cash/non-cash
+  consideration component, a net consideration is combined with the full
+  `F_event`, or gross/net treatment lacks a verifiable bridge;
+- a fee bearer, amount, currency, FX conversion, `T_bridge` mapping, source,
+  checksum/provenance, source event ID, or fee type is missing or ambiguous;
+- a fee `component_id` or fee component reference is duplicated, a fund-borne
+  fee is deducted without authoritative holder-level evidence, or an unknown
+  fee is assumed to be zero; or
 - a `component_id` is duplicated.
 
 Except for the explicitly defined `UNSETTLED_RESIDUAL` defer above, each case
@@ -699,7 +753,7 @@ factor-mining permission.
 | R-03 schema and field parsing | Official dictionary evidence ID for every inspected field/type/unit/null/order/error semantic. | Each required field parses exactly into its documented type/unit/timezone. | Missing required field; unparseable date/time/timezone/currency/number; schema drift. | Hard reject. | Independent Sol reviewer; R-03 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-04 only. Reject: packet author may only replace R-03 evidence through `evidence_incomplete`. Defer: none. |
 | R-04 NAV basis and identity | Official `unit_nav` field evidence ID, share-class/currency/basis identity, and embedded-FX statement. | The field is official unit NAV for exactly one legal share class/currency/basis. | Generic/accumulated/adjusted/estimated/market value used as unit NAV; identity unclear. | Hard reject. | Independent Sol reviewer; R-04 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-05 only. Reject: packet author may only replace R-04 evidence through `evidence_incomplete`. Defer: none. |
 | R-05 distributions and reinvestment | Evidence IDs for complete category scope, notice/event IDs, entitlement/ex/payment/reinvestment path, amount/currency/fee/tax/rounding, and visibility. | Every required distribution leg maps to evidence and section 9.1 order. | Missing path, price/formula, currency, fee/tax/rounding, event ID, visibility, or ordering. | Hard reject. | Independent Sol reviewer; R-05 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-06 only. Reject: packet author may only replace R-05 evidence through `evidence_incomplete`. Defer: none. |
-| R-06 splits, conversions, classes | Evidence IDs for taxonomy, class mapping, directed ratio, all consideration components, timestamps, and section 8.1 bridge. | The directed share bridge and value bridge both close within `epsilon`, every disposition is exclusive, and class identity is exact. | Any section 8.1.4 hard-rejection scenario, missing bridge input/provenance, incompatible basis, ambiguous class, or ratio inversion. | Hard reject except the explicit `UNSETTLED_RESIDUAL` defer in section 8.1.3. | Independent Sol reviewer; R-06 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | Only `UNSETTLED_RESIDUAL` with fixed authoritative settlement identity/time/terms: `requirement_deferred`; `REAL_SOURCE_PACKET_INCOMPLETE`, reason `continuity_deferred_pending_settlement`; resubmission needs the final settlement component; only the independent Sol reviewer re-evaluates R-06. | Pass: evaluate R-07 only. Reject: packet author may only replace R-06 evidence through `evidence_incomplete`. Defer: submit only the named settlement evidence; no other permission. |
+| R-06 splits, conversions, classes | Evidence IDs for taxonomy, class mapping, directed ratio, every gross consideration component, every holder-borne positive fee/tax component, bearer, currency/FX, timestamps, and the section 8.1 bridge. | The directed share bridge and the gross-to-net value bridge both close within `epsilon`; `F_event >= 0` is deducted once only from `V_pre_gross`; every disposition is exclusive; and class identity is exact. | Any section 8.1.4 hard-rejection scenario, missing bridge input/provenance, incompatible basis, ambiguous class, ratio inversion, fee double count, unknown gross/net basis, or `F_event < 0`. | Hard reject except the explicit fixed-authority `UNSETTLED_RESIDUAL` defer in section 8.1.3, which section 8.1.4 extends to an otherwise fully evidenced unsettled holder fee/tax and never permits a passing bridge. | Independent Sol reviewer; R-06 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | Only `UNSETTLED_RESIDUAL`, or the section 8.1.4 fully evidenced unsettled-holder-fee/tax extension, with fixed authoritative settlement identity/time/terms: `requirement_deferred`; `REAL_SOURCE_PACKET_INCOMPLETE`, reason `continuity_deferred_pending_settlement`; resubmission needs the final settlement component; only the independent Sol reviewer re-evaluates R-06. | Pass: evaluate R-07 only. Reject: packet author may only replace R-06 evidence through `evidence_incomplete`. Defer: submit only the named settlement evidence; no other permission. |
 | R-07 QDII chronology | Evidence IDs for economic/publication/visible/observation timestamps and named market calendars. | Every record satisfies `economic <= publication <= visible <= observation` with timezone-aware instants. | Date-only inference where intraday order matters; synthetic holiday NAV; cutoff-invisible record. | Hard reject. | Independent Sol reviewer; R-07 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-08 only. Reject: packet author may only replace R-07 evidence through `evidence_incomplete`. Defer: none. |
 | R-08 FX | Evidence IDs for native/ledger currency, embedded-or-conversion route, pair/direction/fixing/version/calendar, and journal. | Exactly one route applies; all mandatory section 11.1 fields exist and rate is positive/finite. | Any section 11.1 hard-rejection condition or double conversion. | Only `stale_fx` may defer under section 11.1; every other unknown is hard reject. | Independent Sol reviewer; R-08 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | Only `stale_fx` with the exact authority-defined fixing, maximum staleness, calendar, and as-of rule: `requirement_deferred`; `REAL_SOURCE_PACKET_INCOMPLETE`, reason `fx_deferred_pending_authoritative_fixing`; resubmission needs that authoritative FX evidence; only the independent Sol reviewer re-evaluates R-08. | Pass: evaluate R-09 only. Reject: packet author may only replace R-08 evidence through `evidence_incomplete`. Defer: submit only the named FX evidence; no other permission. |
 | R-09 completeness and no-event proof | Inception/cutoff, pagination/archive, coverage reconciliation, migration, and authoritative no-event evidence IDs. | Every component covers the full interval or has exact authoritative no-event proof. | Missing interval, partial sample asserted complete, undocumented empty result, gap, or unbridged migration. | Hard reject. | Independent Sol reviewer; R-09 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-10 only. Reject: packet author may only replace R-09 evidence through `evidence_incomplete`. Defer: none. |
@@ -868,7 +922,9 @@ substitution, or selection:
   version, or unresolved economically material same-instant tie;
 - missing or nonclosing split/conversion bridge, incompatible NAV basis,
   unexplained continuity residual, error beyond fixed tolerance, missing
-  cash-in-lieu/fractional/fee/tax treatment, or ambiguous class mapping;
+  cash-in-lieu/fractional/fee/tax treatment, non-gross or unknown gross/net
+  consideration, a duplicated or negative holder fee, an unknown fee assumed
+  zero, or ambiguous class mapping;
 - temporary-probe raw persistence outside its declared directory, undeclared
   cache/temp/log/history write, missing cleanup proof, automatic frozen
   artifact creation, or treating a checksum-bearing probe output as an
