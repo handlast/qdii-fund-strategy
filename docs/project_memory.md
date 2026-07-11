@@ -4,6 +4,51 @@ Last updated: 2026-07-11
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
+## Official Source Metadata Discovery Deliverables Cutpoint
+
+- Under authorization `AA-20260711-OFFICIAL-DISCOVERY-01`, three docs-only
+  discovery deliverables are complete:
+  `official_source_metadata_012922.md`,
+  `official_source_metadata_021842.md`, and
+  `official_source_shared_evidence_layers.md`.
+- The fixed discovery-deliverables commit is
+  `c26578727478799fe5970771b5e507fe4fee447a` (`docs: add two-pilot official
+  source metadata`); it contains only
+  the three discovery reports, `packet_index.md`, and the packet `README.md`.
+- `012922` official E Fund metadata establishes the exact C RMB share-class
+  identity, inception date, official discovery pages, and selected contract,
+  prospectus, product-summary, and custody-agreement link metadata. Its
+  parent-fund code and classification code remain `not_established`; neither
+  was inferred.
+- `021842` official Franklin Templeton Sealand and CSRC metadata establishes
+  `021842 -> 006373 -> fundId 5717 -> classification 2030-1040`, plus selected
+  official document-link metadata. Previously observed page/record counts and
+  a current "no data" distribution listing are discovery context only, not NAV
+  completeness or authoritative no-event evidence.
+- The shared-layer report separates reusable data-source, fund-company, and
+  parent-fund metadata from share-class and event-specific facts. It confirms
+  that legal documents should not be collected again for every share class;
+  reuse must still be claim-, version-, scope-, and effective-period-specific.
+- Discovery-stage `metadata_reference_id` values are not packet `evidence_id`
+  values. No webpage or PDF content was retained, no SHA-256 was produced for
+  source content, no NAV/event interface was called, and no evidence was
+  received.
+- Shared blockers remain: explicit access/retention rights; official
+  field/schema, pagination, revision, withdrawal, and error semantics;
+  historical `first_visible_datetime`; inception-to-cutoff completeness;
+  authoritative no-event semantics; FX basis; and frozen provenance.
+- Formal state remains `ASSEMBLY_PLAN_APPROVED`,
+  `assembly_plan_approved=true`, and `assembly_authorized=true` only within
+  `official_source_metadata_discovery_only`; `evidence_received=no`,
+  `evidence_complete=no`, `REAL_SOURCE_PACKET_NOT_SUBMITTED`, and
+  `read_only_evidence_probe_eligible=false`. Source approval and all
+  Gate/allowed flags remain false/blocked.
+- The next decision is whether to issue a separate bounded authorization for
+  official source terms/schema/document-content review. Current authorization
+  does not permit downloading/retaining content, inspecting PDF content,
+  collecting NAV/events, creating packet artifacts, or running any validation,
+  transform, test, pipeline, or backtest.
+
 ## Official Source Metadata Discovery Authorization Cutpoint
 
 - Authorization `AA-20260711-OFFLINE-INTAKE-01` is withdrawn by
