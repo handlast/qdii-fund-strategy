@@ -46,6 +46,9 @@ a real backtest, and not a gate unlock.
 | `minimum_real_source_evidence_packet_assembly_authorization.md` | Historical human-owner authorization record `AA-20260711-OFFLINE-INTAKE-01`. | withdrawn; superseded by the recorded official-source discovery authorization | grants no current permission |
 | `minimum_real_source_evidence_packet_assembly_authorization_withdrawal.md` | Formal withdrawal record for `AA-20260711-OFFLINE-INTAKE-01`. | `status: withdrawn`; no evidence received or read; no packet created | preserves `ASSEMBLY_PLAN_APPROVED` and `assembly_plan_approved=true`; no operational approval |
 | `minimum_real_source_evidence_packet_official_source_discovery_authorization.md` | Human-owner authorization record `AA-20260711-OFFICIAL-DISCOVERY-01`. | active; `assembly_authorized=true` only for `official_source_metadata_discovery_only`; fixed pilots `012922`, `021842`, and parent `006373` for `021842`; no evidence received | permits only docs-only official-source metadata discovery and evidence-layer reporting; packet, artifact, NAV, source approval, backtest, and Gate actions remain unauthorized |
+| `official_source_metadata_012922.md` | Official-page metadata directory for pilot share class `012922`. | Records verified E Fund and CSRC page titles, displayed dates, official URLs, linked PDF URLs, applicability levels, and gaps; parent-fund code/classification remain `not_established` | metadata discovery only; no content retained, evidence received, source approval, packet, or Gate impact |
+| `official_source_metadata_021842.md` | Official-page metadata directory for pilot share class `021842`. | Records the official `021842 -> 006373 -> fundId 5717 -> classification 2030-1040` mapping, selected official link metadata, evidence layers, and gaps | metadata discovery only; observed directory counts are not completeness or NAV evidence; no source approval, packet, or Gate impact |
+| `official_source_shared_evidence_layers.md` | Scalable shared-reference model and two-pilot minimum metadata matrix. | Separates data-source, fund-company, parent-fund, share-class, and event metadata; defines reusable versus fund-specific facts and fail-closed scale-out prerequisites | docs-only discovery result; metadata references are not `evidence_id`; no download, intake, packet, source approval, or Gate impact |
 
 No file in this packet currently approves AkShare, local libraries, or any
 adjusted NAV source. No file in this packet currently unlocks any gate.
@@ -133,6 +136,7 @@ NAV, real backtest, or Gate unlock.
 | pending this assembly-plan formal closeout | `minimum_real_source_evidence_packet_assembly_plan_formal_closeout.md`, `packet_index.md`, `README.md` | formal closeout binds plan `6f6c24af4478809dbbf71c88c5461e0da8ffe688` and PASS review `b117b176e250b952aee0add4e97f2ba72ba8cc8c`; status `ASSEMBLY_PLAN_APPROVED`; `assembly_plan_approved=true`; `assembly_authorized=false`; packet not submitted; probe false; Gate and all allowed flags blocked/false |
 | pending this authorization withdrawal | `minimum_real_source_evidence_packet_assembly_authorization_withdrawal.md`, `packet_index.md`, `README.md` | authorization `AA-20260711-OFFLINE-INTAKE-01` withdrawn; no evidence received/read and no packet created; `ASSEMBLY_PLAN_APPROVED` and `assembly_plan_approved=true` preserved |
 | pending this official discovery authorization | `minimum_real_source_evidence_packet_official_source_discovery_authorization.md`, `packet_index.md`, `README.md` | authorization `AA-20260711-OFFICIAL-DISCOVERY-01`; `assembly_authorized=true` only for `official_source_metadata_discovery_only`; fixed pilots `012922`, `021842`, and parent `006373` for `021842`; no evidence received; packet not submitted; probe false; Gate and all allowed flags blocked/false |
+| pending this official metadata discovery closeout | `official_source_metadata_012922.md`, `official_source_metadata_021842.md`, `official_source_shared_evidence_layers.md`, `packet_index.md`, `README.md` | two-pilot official-page metadata directories and scalable shared-layer report; no source content retained, NAV collected, evidence received, packet created, source approved, or Gate changed |
 
 ## 4. Workflow Order
 
@@ -201,9 +205,16 @@ Current intended workflow:
      artifacts, run any transform/checker/pipeline/test/backtest, approve a
      source, or change a Gate or allowed flag. The read-only probe remains
      unqualified and unauthorized, and the Gate remains blocked.
-8. The only next step is the authorized two-pilot official-source metadata
-   directory and shared evidence-layer report; no material download or NAV
-   collection is allowed.
+8. The authorized two-pilot official-source metadata directories and shared
+   evidence-layer report are complete. They establish selected official link
+   metadata and the `021842 -> 006373 -> 2030-1040` mapping, while leaving the
+   `012922` parent/classification mapping unestablished. No material was
+   downloaded and no NAV was collected.
+9. The next decision is whether to issue a separate bounded authorization for
+   official source terms/schema/document-content review. Current metadata does
+   not establish retention rights, field/revision semantics, historical first
+   visibility, authoritative no-event semantics, complete coverage, or FX
+   basis. No content intake or NAV/event collection is currently authorized.
 
 Templates, checklists, rubrics, intake records, evidence-boundary matrices, and
 feasibility notes cannot substitute for actual offline evidence.
@@ -316,12 +327,14 @@ promotion controls, and self-adversarial bypass closure. It does not submit a
 real packet, does not set `read_only_evidence_probe_eligible=true`, and does not
 raise any Gate or allowed flag.
 
-The only next step is to establish the two-pilot official-source metadata
-directory and shared evidence-layer report under
-`AA-20260711-OFFICIAL-DISCOVERY-01`. The task may read only the authorized
-public official pages and record metadata and gaps. It must not download or
-retain materials, collect NAV, create a packet or artifact, infer a missing
-semantic, approve a source, or unlock a Gate.
+The two-pilot official-source metadata directories and shared evidence-layer
+report under `AA-20260711-OFFICIAL-DISCOVERY-01` are complete. They establish
+metadata references only, not packet `evidence_id` values. A later task must
+not download or retain materials, inspect document content, collect NAV/events,
+create a packet or artifact, infer missing semantics, approve a source, or
+unlock a Gate without a new explicit authorization. The next decision is a
+bounded terms/schema/document-content review authorization focused on the
+remaining shared-source blockers.
 
 Current state remains:
 

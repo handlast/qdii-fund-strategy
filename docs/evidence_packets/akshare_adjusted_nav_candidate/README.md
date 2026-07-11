@@ -64,6 +64,14 @@ validation results, source approval, or gate approval.
 - `minimum_real_source_evidence_packet_official_source_discovery_authorization.md`:
   active, bounded official-source metadata discovery authorization for the two
   fixed pilots.
+- `official_source_metadata_012922.md`: official-page metadata directory for
+  the `012922` pilot; no source content retained and no parent/classification
+  code inferred.
+- `official_source_metadata_021842.md`: official-page metadata directory for
+  the `021842` pilot, including the officially supported `021842 -> 006373 ->
+  2030-1040` mapping.
+- `official_source_shared_evidence_layers.md`: scalable shared-reference model
+  and two-pilot minimum metadata acceptance matrix.
 
 ## Explicit Non-Goals
 
@@ -94,10 +102,17 @@ Franklin Templeton Sealand Fund Management, and legal-publisher pages directly
 referenced there. It may record official-page metadata, share-class to
 parent-fund to classification mappings, evidence layers, and stated gaps.
 
-The only next step is to build the two-pilot official-source metadata directory
-and shared evidence-layer report. It must not download or retain materials,
-collect NAV, create a packet or artifact, run a transform/checker/pipeline/test/
-backtest, approve a source, or unlock a Gate.
+The two-pilot official-source metadata directories and shared evidence-layer
+report are complete. They show that company and parent-fund references can be
+shared rather than collected once per share class. They do not establish
+retention rights, source schema/revision semantics, historical first-visible
+timestamps, authoritative no-event semantics, complete coverage, or FX basis.
+
+The next decision is whether to issue a separate bounded authorization for
+official source terms/schema/document-content review. Until then, do not
+download or retain materials, inspect PDF content, collect NAV/events, create a
+packet or artifact, run a transform/checker/pipeline/test/backtest, approve a
+source, or unlock a Gate.
 
 ## Forbidden Actions
 
