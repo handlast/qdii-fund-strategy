@@ -20,7 +20,9 @@ validation results, source approval, or gate approval.
 - Adjusted NAV source approved: no.
 - Real-source assembly plan status: `ASSEMBLY_PLAN_APPROVED`.
 - `assembly_plan_approved=true`.
-- `assembly_authorized=false`.
+- `assembly_authorized=true`, limited to future `offline_intake_only` under
+  authorization `AA-20260711-OFFLINE-INTAKE-01`.
+- `assembly_authorization_scope=offline_intake_only`.
 - Real evidence received: no.
 - Real evidence assembled: no.
 - Actual packet status: `REAL_SOURCE_PACKET_NOT_SUBMITTED`.
@@ -52,7 +54,10 @@ validation results, source approval, or gate approval.
   `6f6c24af4478809dbbf71c88c5461e0da8ffe688`.
 - `minimum_real_source_evidence_packet_assembly_plan_formal_closeout.md`:
   independent formal transition from design-review PASS recorded to
-  `ASSEMBLY_PLAN_APPROVED`; no assembly authorization.
+  `ASSEMBLY_PLAN_APPROVED`.
+- `minimum_real_source_evidence_packet_assembly_authorization.md`: bounded
+  authorization for a future, separately invoked offline intake of
+  user-supplied materials for `012922` and `021842`; no intake in this task.
 
 ## Explicit Non-Goals
 
@@ -75,11 +80,18 @@ only. Real evidence has not been received or assembled, the packet remains
 `REAL_SOURCE_PACKET_NOT_SUBMITTED`, and
 `read_only_evidence_probe_eligible=false`.
 
-The only next step is to request a separate, explicit, bounded assembly
-authorization. Until that authorization is granted, real evidence must not be
-assembled. Even if it is granted later, it permits only offline assembly under
-the approved plan; it does not establish packet admission, probe eligibility,
-probe execution authorization, source or adjusted NAV approval, real-backtest
+Bounded authorization `AA-20260711-OFFLINE-INTAKE-01` permits only a future,
+separately instructed offline intake of materials manually supplied under
+`D:\tmp\real_source_evidence_inbox\AA-20260711-OFFLINE-INTAKE-01`. It expires at
+`2026-07-18T23:59:59+08:00`. This task did not create or inspect that root and
+did not start intake.
+
+The only next step is to wait for the user to manually provide offline
+materials. After materials exist, a separate restricted-intake instruction is
+required before reading them. If no material exists, only waiting is allowed;
+nothing may be fetched or manufactured. The authorization does not permit
+packet creation, normalization, candidate output, packet admission, probe
+eligibility or execution, source or adjusted NAV approval, real-backtest
 authorization, or Gate clearance.
 
 ## Forbidden Actions
@@ -87,6 +99,9 @@ authorization, or Gate clearance.
 - Do not fetch data.
 - Do not backfill data.
 - Do not probe live endpoints.
+- Do not create or inspect the authorized input root during this task.
+- Do not start intake without a separate restricted-intake instruction.
+- Do not create `packets/<packet_id>`, raw, normalized, or candidate artifacts.
 - Do not run a real backtest.
 - Do not run checker, pytest, pipeline, market/news/LLM, factor mining,
   optimization, shadow, or production flows.
