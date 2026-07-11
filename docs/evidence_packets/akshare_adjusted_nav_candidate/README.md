@@ -20,15 +20,17 @@ validation results, source approval, or gate approval.
 - Adjusted NAV source approved: no.
 - Real-source assembly plan status: `ASSEMBLY_PLAN_APPROVED`.
 - `assembly_plan_approved=true`.
-- `assembly_authorized=true`, limited to future `offline_intake_only` under
-  authorization `AA-20260711-OFFLINE-INTAKE-01`.
-- `assembly_authorization_scope=offline_intake_only`.
-- Real evidence received: no.
+- `assembly_authorized=true`, limited to
+  `official_source_metadata_discovery_only` under authorization
+  `AA-20260711-OFFICIAL-DISCOVERY-01`.
+- `assembly_authorization_scope=official_source_metadata_discovery_only`.
+- `evidence_received=no`.
+- `evidence_complete=no`.
 - Real evidence assembled: no.
 - Actual packet status: `REAL_SOURCE_PACKET_NOT_SUBMITTED`.
 - `read_only_evidence_probe_eligible=false`.
 - Real backtest credibility: still blocked.
-- Gate unlock: no.
+- `gate_unlock=false`.
 - Current gate state remains `BACKTEST_ELIGIBILITY_BLOCKED` /
   `BACKTEST_CREDIBILITY_BLOCKED`.
 - `adjusted_nav_complete_count=0`.
@@ -56,8 +58,12 @@ validation results, source approval, or gate approval.
   independent formal transition from design-review PASS recorded to
   `ASSEMBLY_PLAN_APPROVED`.
 - `minimum_real_source_evidence_packet_assembly_authorization.md`: bounded
-  authorization for a future, separately invoked offline intake of
-  user-supplied materials for `012922` and `021842`; no intake in this task.
+  offline-intake authorization `AA-20260711-OFFLINE-INTAKE-01`, now withdrawn.
+- `minimum_real_source_evidence_packet_assembly_authorization_withdrawal.md`:
+  withdrawal record for `AA-20260711-OFFLINE-INTAKE-01`.
+- `minimum_real_source_evidence_packet_official_source_discovery_authorization.md`:
+  active, bounded official-source metadata discovery authorization for the two
+  fixed pilots.
 
 ## Explicit Non-Goals
 
@@ -80,28 +86,28 @@ only. Real evidence has not been received or assembled, the packet remains
 `REAL_SOURCE_PACKET_NOT_SUBMITTED`, and
 `read_only_evidence_probe_eligible=false`.
 
-Bounded authorization `AA-20260711-OFFLINE-INTAKE-01` permits only a future,
-separately instructed offline intake of materials manually supplied under
-`D:\tmp\real_source_evidence_inbox\AA-20260711-OFFLINE-INTAKE-01`. It expires at
-`2026-07-18T23:59:59+08:00`. This task did not create or inspect that root and
-did not start intake.
+Authorization `AA-20260711-OFFLINE-INTAKE-01` is withdrawn. Active
+authorization `AA-20260711-OFFICIAL-DISCOVERY-01` permits only automatic,
+docs-only official-source metadata discovery for `012922` and `021842` within
+the Chinese CSRC disclosure platform, the official websites of E Fund and
+Franklin Templeton Sealand Fund Management, and legal-publisher pages directly
+referenced there. It may record official-page metadata, share-class to
+parent-fund to classification mappings, evidence layers, and stated gaps.
 
-The only next step is to wait for the user to manually provide offline
-materials. After materials exist, a separate restricted-intake instruction is
-required before reading them. If no material exists, only waiting is allowed;
-nothing may be fetched or manufactured. The authorization does not permit
-packet creation, normalization, candidate output, packet admission, probe
-eligibility or execution, source or adjusted NAV approval, real-backtest
-authorization, or Gate clearance.
+The only next step is to build the two-pilot official-source metadata directory
+and shared evidence-layer report. It must not download or retain materials,
+collect NAV, create a packet or artifact, run a transform/checker/pipeline/test/
+backtest, approve a source, or unlock a Gate.
 
 ## Forbidden Actions
 
 - Do not fetch data.
 - Do not backfill data.
 - Do not probe live endpoints.
-- Do not create or inspect the authorized input root during this task.
-- Do not start intake without a separate restricted-intake instruction.
 - Do not create `packets/<packet_id>`, raw, normalized, or candidate artifacts.
+- Do not download or retain PDF or webpage copies.
+- Do not call historical NAV or corporate-action data interfaces.
+- Do not bulk scrape funds.
 - Do not run a real backtest.
 - Do not run checker, pytest, pipeline, market/news/LLM, factor mining,
   optimization, shadow, or production flows.
