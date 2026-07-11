@@ -36,6 +36,10 @@ validation results, source approval, or gate approval.
 - `source_identity.md`: candidate route identity fields, local evidence, and
   source decision status.
 - `evidence_gap_log.md`: explicit missing or blocked evidence items.
+- `minimum_real_source_evidence_packet_contract.md`: minimum official-source
+  identity, semantics, timing, completeness, and bounded-probe requirements
+  that must pass independent contract review before an actual source packet
+  can enter admission review.
 
 ## Explicit Non-Goals
 
@@ -51,9 +55,22 @@ validation results, source approval, or gate approval.
 
 ## Next Allowed Action
 
-The next allowed action is docs-only evidence indexing against the committed
-spec. Any future evidence packet work must stay read-only and must not fetch,
-backfill, probe, validate, or promote any source unless separately authorized.
+The next allowed action is to design and freeze the assembly scope and
+authorization boundary for a real-source evidence packet under the approved
+contract design in
+`minimum_real_source_evidence_packet_contract.md`. Formal contract status is
+`REAL_SOURCE_CONTRACT_APPROVED` based on independent review decision
+`d3c6966812cf269fae4c985082ca17b6f6d14d20` of normative baseline
+`e2e11a126210d84d47ffd8efd72955e9b68a9167` (`PASS`; N-01 and F-01 through F-07
+`CLOSED`; 0 new required findings). Actual packet status remains
+`REAL_SOURCE_PACKET_NOT_SUBMITTED`, and
+`read_only_evidence_probe_eligible=false`. After the assembly design is frozen,
+submit the actual packet, complete independent packet admission review, and only
+then discuss probe eligibility. Probe eligibility still requires a separate,
+bounded, explicit execution authorization. Any future evidence packet work must
+stay read-only and must not fetch, backfill, probe, validate, or promote any
+source unless those later reviews pass and the exact later action is separately
+authorized.
 
 ## Forbidden Actions
 

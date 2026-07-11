@@ -823,9 +823,12 @@ Neither status substitutes for the other: a contract state never proves that a
 real packet exists, and a packet state never approves the contract, source,
 transform, adjusted NAV, backtest, or Gate. `PASS_WITH_REQUIRED_CHANGES` maps
 to a blocking contract-review result, never `REAL_SOURCE_CONTRACT_APPROVED`.
-For the current revised candidate, the only valid contract-design status is
-`REAL_SOURCE_CONTRACT_REVIEW_READY` until a new independent review records an
-outcome.
+For the current approved instance, the formal contract-design status is
+`REAL_SOURCE_CONTRACT_APPROVED` after the independent Sol review recorded
+`PASS` for normative baseline
+`e2e11a126210d84d47ffd8efd72955e9b68a9167` in review decision
+`d3c6966812cf269fae4c985082ca17b6f6d14d20`. That formal status closeout is
+documented in section 18 and does not admit a packet or make a probe eligible.
 
 The evidence lifecycle labels below map to the packet statuses in the prior
 table. `candidate_unverified` can describe a probe observation but does not
@@ -964,7 +967,7 @@ Current status is:
 
 ```text
 synthetic_contract_mechanics: complete
-real_source_contract_status: REAL_SOURCE_CONTRACT_REVIEW_READY
+real_source_contract_status: REAL_SOURCE_CONTRACT_APPROVED
 real_source_packet_status: REAL_SOURCE_PACKET_NOT_SUBMITTED
 read_only_evidence_probe_eligible: false
 source_approval_status: not_approved
@@ -979,18 +982,27 @@ BACKTEST_ELIGIBILITY_BLOCKED
 BACKTEST_CREDIBILITY_BLOCKED
 ```
 
-`REAL_SOURCE_CONTRACT_REVIEW_READY` means this is a revised candidate prepared
-for a new independent design review. It is not `PASS`, not approved, and does
-not close the earlier `PASS_WITH_REQUIRED_CHANGES` result. No actual source
-packet has been submitted. The only next step is a new independent Sol review
-of this revised contract. Until that review records `PASS`, no actual packet
-may enter admission review and no Terra execution prompt may authorize a
-real-source call, endpoint probe, sample capture, transform, or other
-execution.
+Status basis for this formal closeout:
 
-Even after the contract design passes, an actual source packet must be supplied
-and independently pass sections 4-15. Only then may it receive
-`READ_ONLY_EVIDENCE_PROBE_ELIGIBLE`, after which a separate prompt must still
-authorize the bounded probe. Probe eligibility would not approve a source,
-transform, adjusted NAV series, real backtest, strategy input, Gate change,
-shadow mode, or production use.
+- normative contract baseline:
+  `e2e11a126210d84d47ffd8efd72955e9b68a9167`
+- independent review decision:
+  `d3c6966812cf269fae4c985082ca17b6f6d14d20`
+- N-01 and F-01 through F-07: `CLOSED`
+- new required findings: `0`
+
+`REAL_SOURCE_CONTRACT_APPROVED` means only that the contract design for the
+exact reviewed baseline passed independent design review and that this
+documentation closeout records that result. It does not mean that a real
+evidence packet has been submitted. It does not mean packet admission `PASS`.
+It does not set `read_only_evidence_probe_eligible=true`. It does not authorize
+a probe. It does not approve a real source, transform, adjusted NAV series,
+real backtest, strategy input, Gate change, shadow mode, or production use.
+All allowed flags remain false, and both backtest states remain blocked.
+
+The only next step is to design and freeze the assembly scope and authorization
+boundary for a real-source evidence packet under this approved contract design.
+After that design is frozen, an actual source packet must still be submitted,
+then independently pass sections 4-15. Only a later packet admission `PASS` may
+establish probe eligibility. Probe eligibility still requires a separate,
+bounded, explicit execution authorization before any probe may run.
