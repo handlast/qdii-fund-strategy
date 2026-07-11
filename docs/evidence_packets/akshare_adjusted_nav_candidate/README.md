@@ -72,6 +72,10 @@ validation results, source approval, or gate approval.
   2030-1040` mapping.
 - `official_source_shared_evidence_layers.md`: scalable shared-reference model
   and two-pilot minimum metadata acceptance matrix.
+- `official_source_agent_discovery_workflow.md`: repeatable three-agent
+  workflow for bounded fund discovery, shared-layer deduplication, root review,
+  and future delta-only reuse. The first run was agent-led research, not a
+  collector script.
 
 ## Explicit Non-Goals
 
