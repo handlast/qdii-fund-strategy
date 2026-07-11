@@ -292,35 +292,169 @@ documents complete category coverage and empty-response semantics.
 ### 8.1 Split And Conversion Continuity Bridge
 
 Every split, consolidation, merger, conversion, or share-class transition must
-include an authoritative before/after continuity bridge with all of these
-inputs: pre-event NAV and entitled shares, event ratio with direction,
-post-event NAV and shares, pre/post currency, pre/post share-class identities,
-effective/publication/first-visible timestamps, every fee, tax, cash-in-lieu,
-and residual fractional-share leg, source event ID, source version, and
-row/event provenance. Pre/post NAV must have compatible official valuation
-bases; a cross-class transition must prove the identity mapping rather than
-infer it from a code or name.
+include one authoritative before/after continuity bridge. The bridge is a
+single-event, single-source-event-ID record. It must identify the official
+event, version, pre/post fund and share-class identities, effective,
+publication, and first-visible timestamps, the official valuation boundary
+`T_bridge`, and row/event provenance. A cross-class mapping must be proved by
+the authority; a code/name similarity is not a mapping.
 
-The bridge must reconcile in the stated ledger currency using the authority's
-documented rounding rule and fixed tolerance. The packet must state the
-authority's rounding increment `q` in that ledger currency. The only allowed
-tolerance is `0.5 * q` per independently rounded cash or NAV multiplication;
-the aggregate tolerance is the sum of those stated per-leg tolerances. The
-bridge equation is:
+All value terms below must be expressed in one declared ledger/valuation
+currency `L` and at the same declared `T_bridge`. `NAV_pre` is the official
+NAV immediately before the event and `NAV_post` is the official NAV immediately
+after the event, each on the authority-documented valuation basis applicable at
+that boundary. The bridge must reject an incompatible valuation basis or a
+missing/ambiguous `T_bridge`; it may not use an adjacent-date value, smoothing,
+or an inferred splice.
+
+#### 8.1.1 Symbols, Units, And FX
+
+The bridge record must define every symbol and retain its source evidence ID:
+
+| Symbol | Meaning and unit |
+| --- | --- |
+| `L` | Declared single ledger/valuation currency for this bridge. |
+| `T_bridge` | Authority-defined common valuation boundary, as a timezone-aware instant. |
+| `Q_pre` | Actual entitled holding immediately before the event, in `pre-event shares`. |
+| `NAV_pre` | Official pre-event NAV, in `L / pre-event share`. |
+| `Q_post_retained` | Actual fund shares retained after the event, including only a retained fractional share, in `post-event shares`. |
+| `NAV_post` | Official post-event NAV, in `L / post-event share`. |
+| `r` | Official directed ratio, exactly `post-event shares / pre-event share`; numerator is post-event shares and denominator is pre-event shares. |
+| `C_regular` | Ordinary cash consideration excluding cash-in-lieu, in `L`. |
+| `C_cash_in_lieu` | Cash paid solely instead of a fractional share entitlement, in `L`; it is recorded nowhere else. |
+| `V_non_cash` | Fair value in `L` of all non-cash consideration other than actual retained fund shares. |
+| `V_residual` | Fair value in `L` of an unsettled residual entitlement. It is never included in a passing bridge. |
+| `F_event` | Total direct event fee and tax paid by the holder, in `L`, recorded as a non-negative cost. `F_event_adjustment = -F_event` is the sole formula term for that cost. |
+| `FX_x` | For native-currency component `x`, authority-issued rate in `L / native_currency_x`, fixed at the authority-specified time for `T_bridge`; it identifies pair direction, fixing/economic, publication, first-visible time, source event ID, version, and section 11.1 source. |
+| `epsilon` | Non-negative bridge tolerance in `L`, derived only from an authority rounding rule or a precision contract frozen before packet review. |
+| `V_pre` | Pre-event economic value, in `L`. |
+| `V_post_accounted` | Fully accounted post-event economic value, in `L`; it excludes `V_residual`. |
+| `continuity_error` | Absolute bridge difference, in `L`. |
+
+`FX_x` converts a native amount exactly once: `amount_L = amount_native * FX_x`.
+It must not be applied to a value already in `L`, or reapplied to an amount
+already converted to `L`. Missing, stale outside section 11.1's explicit defer
+rule, ambiguous, inferred, or repeat FX is a hard rejection. The bridge must
+state its complete `L` conversion ledger and the authoritative source and
+timestamp for every `FX_x`.
+
+The packet must state the authority's rounding increment `q` in `L` for every
+independently rounded cash or NAV multiplication. `epsilon` is the sum of the
+declared `0.5 * q` allowances for exactly those legs, unless a stricter
+authority rule applies. A precision contract may supply an allowance only when
+its identity, version, authority, and frozen-before-review timestamp are bound
+to the bridge. A reviewer may not choose or enlarge `epsilon` per event. A
+missing authority/pre-frozen source for `epsilon` is a hard rejection.
+
+#### 8.1.2 Ratio And Share Bridge
+
+The bridge must record the ratio's official numerator, denominator, direction,
+source event ID, and source version. It must calculate, before any rounding:
 
 ```text
-post_shares + cashed_fractional_shares
-= pre_entitled_shares * conversion_or_split_ratio
+Q_theoretical_post = Q_pre * r
 
-pre_nav * pre_entitled_shares - fees - tax
-= post_nav * post_shares + cash_in_lieu + residual_fraction_value
+Q_theoretical_post = Q_post_retained
+                   + Q_settled_cash_in_lieu
+                   + Q_settled_other_non_cash
+                   + Q_unsettled_residual
 ```
 
-All terms must be converted exactly once under the approved FX route, when one
-is required. A missing input, incompatible basis, unexplained residual, error
-above the aggregate tolerance, ambiguous class identity, missing provenance,
-or incomplete bridge is a hard rejection. No smoothing, inferred splice,
-imputed cash leg, or automatic ratio inversion is allowed.
+All quantities on the second line are `post-event shares`. Apply `r` to the
+full-precision `Q_pre` first. Then apply rounding only at the official,
+documented holding-allocation or settlement step, retaining the rounding
+increment and each allocation quantity. `Q_post_retained` decomposes into
+officially recorded whole shares plus any `RETAINED_AS_FRACTIONAL_SHARES`
+quantity. A cash-in-lieu or other-consideration settlement must record its
+corresponding post-event-share-equivalent quantity; it must not remain in
+`Q_post_retained`. A share-class conversion must bind the official pre-class
+identity to the official post-class identity before this equation is evaluated.
+Ratio direction, ratio/share arithmetic, rounding location, or class identity
+that cannot be proved is a hard rejection; ratio inversion is prohibited.
+
+#### 8.1.3 Consideration Components And Exclusive Entitlements
+
+Each ordinary-cash, cash-in-lieu, non-cash, fee, tax, and residual component
+must have a unique `component_id`, `type`, `amount` or `quantity`, `unit`,
+valuation source, valuation timestamp, currency, checksum/provenance, and the
+source event ID to which it belongs. A non-cash component additionally records
+its instrument/right identity and fair-value method. The bridge must cite each
+component once only. A missing required field, unclear valuation basis, or a
+repeated `component_id` or component reference is a hard rejection.
+
+Every fractional or residual entitlement must have a unique `entitlement_id`
+and exactly one of these dispositions:
+
+| Disposition | Required and exclusive accounting bucket |
+| --- | --- |
+| `RETAINED_AS_FRACTIONAL_SHARES` | Its quantity enters only `Q_post_retained`. |
+| `SETTLED_AS_CASH_IN_LIEU` | Its cash value enters only `C_cash_in_lieu`. |
+| `SETTLED_AS_OTHER_NON_CASH_CONSIDERATION` | Its fair value enters only `V_non_cash`. |
+| `UNSETTLED_RESIDUAL` | Its fair value enters only `V_residual`; the bridge cannot pass while it remains unsettled. |
+
+`C_regular` must exclude every cash-in-lieu component. `V_non_cash` must
+exclude actual post-event fund shares already represented by
+`Q_post_retained * NAV_post`; it may contain multiple independently identified
+securities or rights. The same entitlement may not occupy two buckets, and the
+share-allocation equation above must close. A duplicate classification, missing
+`entitlement_id`, omitted disposition, or non-closing bucket total is a hard
+rejection.
+
+For `UNSETTLED_RESIDUAL`, the authority must provide a fixed future settlement
+event, identity, time, and terms. When those facts are present, the only result
+is `requirement_deferred` with packet lifecycle state `evidence_incomplete`
+and packet status `REAL_SOURCE_PACKET_INCOMPLETE`, tagged
+`continuity_deferred_pending_settlement`; the independent Sol reviewer may
+re-evaluate R-06 only after the final authoritative settlement component is
+submitted. No probe, source approval, transform, adjusted NAV, backtest, or
+Gate permission exists during defer. Without that fixed authoritative
+settlement evidence, `UNSETTLED_RESIDUAL` is a hard rejection. `V_residual`
+must never be inserted into the value equation to make it close.
+
+#### 8.1.4 General Value Continuity Test
+
+After the directed share bridge and exclusive component classification pass,
+the authoritative value bridge is:
+
+```text
+V_pre = Q_pre * NAV_pre
+
+V_post_accounted = Q_post_retained * NAV_post
+                 + C_regular
+                 + C_cash_in_lieu
+                 + V_non_cash
+                 + F_event_adjustment
+
+continuity_error = abs(V_pre - V_post_accounted)
+```
+
+The bridge passes only when `continuity_error <= epsilon`, every value is in
+`L` at `T_bridge`, no `V_residual` is present, and every component and
+entitlement is exclusively and completely classified. Because `F_event` is a
+non-negative cost and `F_event_adjustment = -F_event`, a fee or tax may be
+entered once only and may not also reduce `C_regular`, `C_cash_in_lieu`, or
+`V_non_cash`.
+
+The following are deterministic R-06 hard-rejection scenarios:
+
+- cash-in-lieu also appears in `C_regular`;
+- a fractional share is both retained and cash-settled;
+- non-cash consideration is also represented in post-event fund holdings;
+- an unsettled residual is treated as settled value;
+- ratio direction is absent or reversed;
+- pre/post share classes cannot be authoritatively mapped;
+- values remain in different currencies, FX is applied more than once, or FX
+  lacks the required source/timestamp/direction;
+- `continuity_error > epsilon`, or `epsilon` lacks an authority or frozen
+  precision-contract source;
+- a fee/tax sign is ambiguous or the fee/tax is counted twice; or
+- a `component_id` is duplicated.
+
+Except for the explicitly defined `UNSETTLED_RESIDUAL` defer above, each case
+results in `requirement_rejected` and
+`REAL_SOURCE_PACKET_REVIEW_FAILED` when found by the independent Sol reviewer.
+No smoothing, inferred splice, imputed consideration, automatic ratio
+inversion, silent correction, or unapproved state promotion is allowed.
 
 ## 9. Revision And As-Of History Evidence
 
@@ -546,36 +680,65 @@ reviewed.
 
 Every row below is mandatory. `author` may assemble or classify evidence but
 may not pass, approve, or advance a state. `independent Sol reviewer` records
-the required decision evidence. `hard reject` means the packet enters
-`REAL_SOURCE_PACKET_INCOMPLETE` before review or `REAL_SOURCE_PACKET_REVIEW_FAILED`
-when found by independent review. `defer` has only the explicit meaning stated
-in the row. No row grants a probe, source, transform, NAV, backtest, Gate,
-shadow, production, optimization, or factor-mining permission.
+the required decision evidence. `requirement_passed`,
+`requirement_rejected`, and `requirement_deferred` are mutually exclusive
+decision-record results for one row; they are not packet or contract states.
+The specified packet and contract states below are the only state results. A
+hard reject found in the independent decision is always
+`REAL_SOURCE_PACKET_REVIEW_FAILED`, except R-14 which is a contract-design
+decision and therefore results in `REAL_SOURCE_CONTRACT_REVIEW_FAILED`.
+`unknown`, `missing`, and `ambiguous` evidence can never pass or defer unless a
+row names one deterministic defer condition. No row grants a probe, source,
+transform, NAV, backtest, Gate, shadow, production, optimization, or
+factor-mining permission.
 
-| Requirement ID | Required evidence | Objective pass condition | Hard rejection condition | Unknown/missing/ambiguous behavior | Decision actor and record | Resulting state | Downstream permission |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| R-01 source identity | Manifest evidence IDs for legal publisher, owner, endpoint/file, wrapper mapping, source/schema version, and retrieval binding. | Every claimed source component has all bindings in sections 3-5 and 4.1. | Wrapper substitutes for authority; any identity/version/schema binding absent. | Hard reject. | Independent Sol reviewer; R-01 decision record. | Packet incomplete/review failed. | None. |
-| R-02 license | Terms evidence ID with version/effective date and exact access/retention method. | Terms explicitly permit the declared read-only method and declared retention. | Terms prohibit, expire, contradict, or omit the declared method. | Hard reject. | Independent Sol reviewer; R-02 decision record. | Packet incomplete/review failed. | None. |
-| R-03 schema and field parsing | Official dictionary evidence ID for every inspected field/type/unit/null/order/error semantic. | Each required field parses exactly into its documented type/unit/timezone. | Missing required field; unparseable date/time/timezone/currency/number; schema drift. | Hard reject. | Independent Sol reviewer; R-03 decision record. | Packet incomplete/review failed. | None. |
-| R-04 NAV basis and identity | Official `unit_nav` field evidence ID, share-class/currency/basis identity, and embedded-FX statement. | The field is official unit NAV for exactly one legal share class/currency/basis. | Generic/accumulated/adjusted/estimated/market value used as unit NAV; identity unclear. | Hard reject. | Independent Sol reviewer; R-04 decision record. | Packet incomplete/review failed. | None. |
-| R-05 distributions and reinvestment | Evidence IDs for complete category scope, notice/event IDs, entitlement/ex/payment/reinvestment path, amount/currency/fee/tax/rounding, and visibility. | Every required distribution leg maps to evidence and section 9.1 order. | Missing path, price/formula, currency, fee/tax/rounding, event ID, visibility, or ordering. | Hard reject. | Independent Sol reviewer; R-05 decision record. | Packet incomplete/review failed. | None. |
-| R-06 splits, conversions, classes | Evidence IDs for taxonomy, class mapping, ratio direction, all consideration, timestamps, and section 8.1 bridge. | The bridge equation closes within its fixed aggregate tolerance and class identity is exact. | Missing bridge input/provenance, incompatible basis, residual above tolerance, ambiguous class, or ratio inversion. | Hard reject. | Independent Sol reviewer; R-06 decision record. | Packet incomplete/review failed. | None. |
-| R-07 QDII chronology | Evidence IDs for economic/publication/visible/observation timestamps and named market calendars. | Every record satisfies `economic <= publication <= visible <= observation` with timezone-aware instants. | Date-only inference where intraday order matters; synthetic holiday NAV; cutoff-invisible record. | Hard reject. | Independent Sol reviewer; R-07 decision record. | Packet incomplete/review failed. | None. |
-| R-08 FX | Evidence IDs for native/ledger currency, embedded-or-conversion route, pair/direction/fixing/version/calendar, and journal. | Exactly one route applies; all mandatory section 11.1 fields exist and rate is positive/finite. | Any section 11.1 hard-rejection condition or double conversion. | `stale_fx` only: deterministic defer under section 11.1; every other unknown is hard reject. | Independent Sol reviewer; R-08 decision record. | Deferred observation or packet incomplete/review failed. | None. |
-| R-09 completeness and no-event proof | Inception/cutoff, pagination/archive, coverage reconciliation, migration, and authoritative no-event evidence IDs. | Every component covers the full interval or has exact authoritative no-event proof. | Missing interval, partial sample asserted complete, undocumented empty result, gap, or unbridged migration. | Hard reject. | Independent Sol reviewer; R-09 decision record. | Packet incomplete/review failed. | None. |
-| R-10 revisions and as-of | Version keys, original/revised values, timestamps, supersedes links, frozen lineage evidence IDs. | Historical as-of selection uses only records visible by cutoff and preserves all versions. | Destructive overwrite, missing lineage, or later revision used before visibility. | Hard reject. | Independent Sol reviewer; R-10 decision record. | Packet incomplete/review failed. | None. |
-| R-11 checksum and provenance | Section 4.1 artifact manifest with all raw/normalized/candidate SHA-256 parent links and row/event locators. | Every child reaches immutable raw evidence and all required identity/version/tool bindings exist. | Missing checksum, parent, locator, source/version, transform/checker/config/commit binding, or undeclared persistence. | Hard reject. | Independent Sol reviewer; R-11 decision record. | Packet incomplete/review failed. | None. |
-| R-12 deterministic event order | All section 9.1 key fields, authority precedence evidence when applicable, and source event IDs. | Every event has a unique total key and identical inputs yield identical order. | File/API/wrapper order used; missing key; non-comparable version; unresolved material tie. | Hard reject. | Independent Sol reviewer; R-12 decision record. | Packet incomplete/review failed. | None. |
-| R-13 probe boundary | Frozen envelope, endpoint/method/window/call/byte cap, all output channels, temp cleanup, and no-write controls. | A design names every channel and permits only section 4.1 temporary behavior. | Out-of-envelope flow, undeclared persistence, absent cleanup, prohibited write, or automatic promotion. | Hard reject. | Independent Sol reviewer; R-13 decision record. | Contract review failed or packet incomplete/review failed. | None. |
-| R-14 contract design review | Revised contract, independent review record, and status record. | An independent Sol reviewer records `PASS` for this exact contract revision. | Author self-approval, skipped review, or `PASS_WITH_REQUIRED_CHANGES`. | `PASS_WITH_REQUIRED_CHANGES` is blocking. | Independent Sol reviewer; R-14 decision record. | Contract review ready or failed; not approved. | Packet assembly only after independent PASS. |
-| R-15 packet admission review | Complete packet, matrix decision record, and approved contract revision. | Independent Sol reviewer records `PASS` on every R-01 through R-13. | Any failed/hard-rejected row, author decision, or missing record. | Hard reject. | Independent Sol reviewer; R-15 decision record. | Packet review failed/incomplete. | `READ_ONLY_EVIDENCE_PROBE_ELIGIBLE` only after the pass; separate execution authorization still required. |
+| Requirement ID | Required evidence | Objective pass condition | Hard rejection condition | Unknown/missing/ambiguous behavior | Decision actor and record | Pass result | Reject result | Defer result | Next permission by result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| R-01 source identity | Manifest evidence IDs for legal publisher, owner, endpoint/file, wrapper mapping, source/schema version, and retrieval binding. | Every claimed source component has all bindings in sections 3-5 and 4.1. | Wrapper substitutes for authority; any identity/version/schema binding absent. | Hard reject. | Independent Sol reviewer; R-01 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-02 only. Reject: packet author may only replace R-01 evidence through `evidence_incomplete`. Defer: none. |
+| R-02 license | Terms evidence ID with version/effective date and exact access/retention method. | Terms explicitly permit the declared read-only method and declared retention. | Terms prohibit, expire, contradict, or omit the declared method. | Hard reject. | Independent Sol reviewer; R-02 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-03 only. Reject: packet author may only replace R-02 evidence through `evidence_incomplete`. Defer: none. |
+| R-03 schema and field parsing | Official dictionary evidence ID for every inspected field/type/unit/null/order/error semantic. | Each required field parses exactly into its documented type/unit/timezone. | Missing required field; unparseable date/time/timezone/currency/number; schema drift. | Hard reject. | Independent Sol reviewer; R-03 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-04 only. Reject: packet author may only replace R-03 evidence through `evidence_incomplete`. Defer: none. |
+| R-04 NAV basis and identity | Official `unit_nav` field evidence ID, share-class/currency/basis identity, and embedded-FX statement. | The field is official unit NAV for exactly one legal share class/currency/basis. | Generic/accumulated/adjusted/estimated/market value used as unit NAV; identity unclear. | Hard reject. | Independent Sol reviewer; R-04 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-05 only. Reject: packet author may only replace R-04 evidence through `evidence_incomplete`. Defer: none. |
+| R-05 distributions and reinvestment | Evidence IDs for complete category scope, notice/event IDs, entitlement/ex/payment/reinvestment path, amount/currency/fee/tax/rounding, and visibility. | Every required distribution leg maps to evidence and section 9.1 order. | Missing path, price/formula, currency, fee/tax/rounding, event ID, visibility, or ordering. | Hard reject. | Independent Sol reviewer; R-05 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-06 only. Reject: packet author may only replace R-05 evidence through `evidence_incomplete`. Defer: none. |
+| R-06 splits, conversions, classes | Evidence IDs for taxonomy, class mapping, directed ratio, all consideration components, timestamps, and section 8.1 bridge. | The directed share bridge and value bridge both close within `epsilon`, every disposition is exclusive, and class identity is exact. | Any section 8.1.4 hard-rejection scenario, missing bridge input/provenance, incompatible basis, ambiguous class, or ratio inversion. | Hard reject except the explicit `UNSETTLED_RESIDUAL` defer in section 8.1.3. | Independent Sol reviewer; R-06 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | Only `UNSETTLED_RESIDUAL` with fixed authoritative settlement identity/time/terms: `requirement_deferred`; `REAL_SOURCE_PACKET_INCOMPLETE`, reason `continuity_deferred_pending_settlement`; resubmission needs the final settlement component; only the independent Sol reviewer re-evaluates R-06. | Pass: evaluate R-07 only. Reject: packet author may only replace R-06 evidence through `evidence_incomplete`. Defer: submit only the named settlement evidence; no other permission. |
+| R-07 QDII chronology | Evidence IDs for economic/publication/visible/observation timestamps and named market calendars. | Every record satisfies `economic <= publication <= visible <= observation` with timezone-aware instants. | Date-only inference where intraday order matters; synthetic holiday NAV; cutoff-invisible record. | Hard reject. | Independent Sol reviewer; R-07 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-08 only. Reject: packet author may only replace R-07 evidence through `evidence_incomplete`. Defer: none. |
+| R-08 FX | Evidence IDs for native/ledger currency, embedded-or-conversion route, pair/direction/fixing/version/calendar, and journal. | Exactly one route applies; all mandatory section 11.1 fields exist and rate is positive/finite. | Any section 11.1 hard-rejection condition or double conversion. | Only `stale_fx` may defer under section 11.1; every other unknown is hard reject. | Independent Sol reviewer; R-08 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | Only `stale_fx` with the exact authority-defined fixing, maximum staleness, calendar, and as-of rule: `requirement_deferred`; `REAL_SOURCE_PACKET_INCOMPLETE`, reason `fx_deferred_pending_authoritative_fixing`; resubmission needs that authoritative FX evidence; only the independent Sol reviewer re-evaluates R-08. | Pass: evaluate R-09 only. Reject: packet author may only replace R-08 evidence through `evidence_incomplete`. Defer: submit only the named FX evidence; no other permission. |
+| R-09 completeness and no-event proof | Inception/cutoff, pagination/archive, coverage reconciliation, migration, and authoritative no-event evidence IDs. | Every component covers the full interval or has exact authoritative no-event proof. | Missing interval, partial sample asserted complete, undocumented empty result, gap, or unbridged migration. | Hard reject. | Independent Sol reviewer; R-09 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-10 only. Reject: packet author may only replace R-09 evidence through `evidence_incomplete`. Defer: none. |
+| R-10 revisions and as-of | Version keys, original/revised values, timestamps, supersedes links, frozen lineage evidence IDs. | Historical as-of selection uses only records visible by cutoff and preserves all versions. | Destructive overwrite, missing lineage, or later revision used before visibility. | Hard reject. | Independent Sol reviewer; R-10 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-11 only. Reject: packet author may only replace R-10 evidence through `evidence_incomplete`. Defer: none. |
+| R-11 checksum and provenance | Section 4.1 artifact manifest with all raw/normalized/candidate SHA-256 parent links and row/event locators. | Every child reaches immutable raw evidence and all required identity/version/tool bindings exist. | Missing checksum, parent, locator, source/version, transform/checker/config/commit binding, or undeclared persistence. | Hard reject. | Independent Sol reviewer; R-11 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-12 only. Reject: packet author may only replace R-11 evidence through `evidence_incomplete`. Defer: none. |
+| R-12 deterministic event order | All section 9.1 key fields, authority precedence evidence when applicable, and source event IDs. | Every event has a unique total key and identical inputs yield identical order. | File/API/wrapper order used; missing key; non-comparable version; unresolved material tie. | Hard reject. | Independent Sol reviewer; R-12 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-13 only. Reject: packet author may only replace R-12 evidence through `evidence_incomplete`. Defer: none. |
+| R-13 probe boundary | Frozen envelope, endpoint/method/window/call/byte cap, all output channels, temp cleanup, and no-write controls. | A design names every channel and permits only section 4.1 temporary behavior. | Out-of-envelope flow, undeclared persistence, absent cleanup, prohibited write, or automatic promotion. | Hard reject. | Independent Sol reviewer; R-13 decision record. | `requirement_passed`; lifecycle remains `review_eligible` / `REAL_SOURCE_PACKET_REVIEW_READY`, with no packet-status promotion. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-14 only. Reject: packet author may only replace R-13 evidence through `evidence_incomplete`. Defer: none. |
+| R-14 contract design review | Revised contract, independent review record, and status record. | An independent Sol reviewer records `PASS` for this exact contract revision. | Author self-approval, skipped review, or `PASS_WITH_REQUIRED_CHANGES`. | Hard reject; `PASS_WITH_REQUIRED_CHANGES` is blocking. | Independent Sol reviewer; R-14 decision record. | `requirement_passed`; only the independent `PASS` record may set `REAL_SOURCE_CONTRACT_APPROVED`; the packet remains `REAL_SOURCE_PACKET_NOT_SUBMITTED` until later submitted. | `requirement_rejected`; `REAL_SOURCE_CONTRACT_REVIEW_FAILED`; packet remains `REAL_SOURCE_PACKET_NOT_SUBMITTED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: evaluate R-15 only after a later actual packet is submitted; no probe or source permission. Reject: only revise the contract and return it to `REAL_SOURCE_CONTRACT_REVIEW_READY`. Defer: none. |
+| R-15 packet admission review | Complete packet, all prior matrix decision records, and approved exact contract revision. | The independent Sol reviewer records `PASS` for R-01 through R-14 on that immutable packet and exact approved contract. | Any failed/hard-rejected row, author decision, missing record, or unapproved/changed contract. | Hard reject. | Independent Sol reviewer; R-15 decision record. | `requirement_passed`; the matrix is complete and only the independent Sol reviewer may set `READ_ONLY_EVIDENCE_PROBE_ELIGIBLE` under section 15.1. | `requirement_rejected`; `REAL_SOURCE_PACKET_REVIEW_FAILED`. | `DEFER_NOT_PERMITTED`; use the stated reject result. | Pass: no operational action; a separately authorized bounded execution request is the only later possible step. Reject: packet author may only replace evidence through `evidence_incomplete`. Defer: none. |
 
 The decision record for each row must include its requirement ID, the exact
-evidence IDs reviewed, the reviewer identity, timestamp, pass/reject/defer
-result, and the cited objective condition. Terms such as "reasonable",
-"sufficient", "adequate", "normally", or "as necessary" have no decision
-effect unless an authority evidence ID supplies a numeric threshold used in the
-row.
+evidence IDs reviewed, reviewer identity, timestamp, one pass/reject/defer
+result, cited objective condition, and resulting formal state. Terms such as
+"reasonable", "sufficient", "adequate", "normally", or "as necessary" have
+no decision effect unless an authority evidence ID supplies a numeric threshold
+used in the row.
+
+#### 14.1 Matrix Aggregation Rule
+
+`matrix_complete` is a decision-record predicate, not a packet state. It is
+true only when every mandatory R-01 through R-15 record is
+`requirement_passed`, every mandatory evidence item is complete, and the exact
+contract and packet revisions remain bound to their provenance records.
+
+- Any hard-rejected row prevents `matrix_complete` and prevents entry to
+  `review_eligible` or `READ_ONLY_EVIDENCE_PROBE_ELIGIBLE`.
+- Any R-06 or R-08 deterministic defer prevents `matrix_complete` and prevents
+  entry to `review_eligible` or `READ_ONLY_EVIDENCE_PROBE_ELIGIBLE` until the
+  named evidence is supplied and independently re-evaluated.
+- A row-level pass is not packet approval, source approval, probe eligibility,
+  transform approval, adjusted NAV approval, backtest permission, or Gate
+  unlock. Before all mandatory rows pass, the packet remains
+  `candidate_unverified` or `evidence_incomplete`, as applicable.
+- `matrix_complete` is not source approval. It can yield only the existing
+  packet state transition specified in section 15.1, executed and recorded by
+  its designated independent Sol reviewer; it cannot grant execution authority.
+- No actor may automatically promote a state. Contract and packet state changes
+  require the existing designated actor, immutable decision record, and the
+  revalidation rules in section 15.1.
 
 ## 15. Admission Decision
 
