@@ -4,12 +4,58 @@ Last updated: 2026-07-11
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
-## Bounded Offline Intake Authorization Cutpoint
+## Official Source Metadata Discovery Authorization Cutpoint
 
-- Authorization `AA-20260711-OFFLINE-INTAKE-01` is recorded in commit
+- Authorization `AA-20260711-OFFLINE-INTAKE-01` is withdrawn by
+  `minimum_real_source_evidence_packet_assembly_authorization_withdrawal.md`.
+  Withdrawal reason: 手工逐基金投递不可扩展，改为官方来源分层发现. No evidence
+  was received or read, and no packet was created under the withdrawn
+  authorization.
+- Active authorization `AA-20260711-OFFICIAL-DISCOVERY-01` is recorded in
+  `minimum_real_source_evidence_packet_official_source_discovery_authorization.md`.
+  Its sole scope is `official_source_metadata_discovery_only` for pilots
+  `012922` (易方达全球成长精选混合(QDII)人民币C) and `021842` (国富全球科技互联混合(QDII)人民币C),
+  including parent fund `006373` for `021842`.
+- The source boundary is limited to the 中国证监会资本市场统一信息披露平台, the
+  official websites of 易方达基金 and 国海富兰克林基金, and legal-publisher pages
+  directly referenced by those official sources. No aggregator, mirror,
+  third-party provider, API, or local library is authorized.
+- The active authorization permits public-page metadata discovery only: query
+  the fixed codes and parent codes; record title, publication date, official
+  URL, PDF URL, classification, and applicability; establish only
+  official-evidence-supported `share_class_code -> parent_fund_code ->
+  classification_code` mappings; distinguish data-source, fund-company,
+  parent-fund, share-class, and event evidence; and record stated license,
+  retention right, `first_visible`, authoritative no-event semantics, and
+  completeness gaps.
+- It does not permit downloading or retaining PDFs/webpage copies; NAV or
+  corporate-action interface calls; bulk collection; `data/**` or `results/**`
+  writes; packet/manifest/CSV/raw/normalized/candidate artifacts; transform,
+  checker, pipeline, test, or backtest execution; inference of a missing
+  license, retention, visibility, no-event, or completeness fact; source
+  approval; or Gate unlock.
+- `ASSEMBLY_PLAN_APPROVED` and `assembly_plan_approved=true` remain unchanged
+  for plan commit `6f6c24af4478809dbbf71c88c5461e0da8ffe688` and blob
+  `e6844901dcd9100459a2daf2861e76ca2d7c2840`. The current authorization state
+  is `assembly_authorized=true` only within
+  `official_source_metadata_discovery_only`.
+- Formal state remains `evidence_received=no`, `evidence_complete=no`,
+  `REAL_SOURCE_PACKET_NOT_SUBMITTED`, and
+  `read_only_evidence_probe_eligible=false`. Source approval remains
+  `not_approved`; `BACKTEST_ELIGIBILITY_BLOCKED` and
+  `BACKTEST_CREDIBILITY_BLOCKED` remain; `factor_mining_allowed=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`,
+  `production_allowed=false`, and `gate_unlock=false`.
+- Only next step: under the active authorization, automatically establish the
+  two-pilot official-source metadata directory and shared evidence-layer
+  report. Do not download materials or collect NAV.
+
+## Superseded Bounded Offline Intake Authorization Cutpoint
+
+- Historical authorization `AA-20260711-OFFLINE-INTAKE-01` was recorded in commit
   `8838ff6355493c53a3261f11169ec51ab5299732` (`docs: authorize bounded
   offline evidence intake`).
-- Scope is `offline_intake_only` for pilot share classes `012922` and `021842`.
+- Its former scope was `offline_intake_only` for pilot share classes `012922` and `021842`.
   The exact authorized input root is
   `D:\tmp\real_source_evidence_inbox\AA-20260711-OFFLINE-INTAKE-01`. The
   authorization expires at `2026-07-18T23:59:59+08:00` unless invalidated
@@ -19,11 +65,9 @@ This file records confirmed project decisions so future work does not reopen set
   `b117b176e250b952aee0add4e97f2ba72ba8cc8c`, and formal closeout commit
   `1aca06767cbe4426ae1ebf56f578dd0af10ccf65`. The approved plan blob remains
   `e6844901dcd9100459a2daf2861e76ca2d7c2840`.
-- `assembly_authorized=true` means only that a future, separately instructed
-  task may perform bounded receipt accounting for user-supplied offline
-  materials under `offline_intake_only`. It does not authorize packet creation,
-  normalization, candidate output, probe, fetch, transform, backtest, source
-  approval, or Gate action.
+- The former `assembly_authorized=true` applied only to bounded receipt
+  accounting for user-supplied offline materials under `offline_intake_only`.
+  It is now withdrawn and grants no current permission.
 - No evidence has been received, inspected, read, hashed, copied, or assembled.
   `evidence_received=no`, `evidence_complete=no`, the packet remains
   `REAL_SOURCE_PACKET_NOT_SUBMITTED`, and
@@ -36,10 +80,9 @@ This file records confirmed project decisions so future work does not reopen set
   not execute intake. It created no packet directory, raw/normalized/candidate
   artifact, manifest, CSV, allowlist, sample, or NAV file and made no API,
   network, probe, fetch, backfill, `data/**`, or `results/**` action.
-- Only next step: wait for the user to manually provide offline materials under
-  the exact input root. After material exists, a separate restricted-intake
-  instruction is required before reading it. Without material, only waiting is
-  allowed; nothing may be fetched, inferred, or manufactured.
+- At the time of its historical record, the only next step was to wait for the
+  user to manually provide offline materials. That workflow is withdrawn and
+  superseded by `AA-20260711-OFFICIAL-DISCOVERY-01`.
 - The authorization becomes invalid at expiry, upon user withdrawal, any plan
   byte change, invalidation of the PASS or closeout, any operation outside
   `offline_intake_only`, or any unapproved pilot, route, input-root, or scope
