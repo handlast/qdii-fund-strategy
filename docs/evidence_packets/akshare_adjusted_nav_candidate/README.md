@@ -68,6 +68,10 @@ validation results, source approval, or gate approval.
   active, bounded authorization for a separately invoked public-browser review
   of official terms, schema, and document content; it permits only a docs-only
   report and no content retention, data interface, packet, or Gate action.
+- `official_source_terms_schema_document_content_review.md`: the bounded
+  review attempt under that authorization; browser access failed before
+  external navigation, so no official content was read and every new
+  terms/schema/documentary conclusion remains fail-closed.
 - `official_source_metadata_012922.md`: official-page metadata directory for
   the `012922` pilot; no source content retained and no parent/classification
   code inferred.
@@ -124,6 +128,15 @@ locations, URLs, dates, observation times, applicability, and
 `established`/`partial`/`not_established` conclusions for access rights,
 schema, timing, completeness/no-event, and FX blockers. This authorization
 does not itself perform that review.
+
+The separately invoked review attempt is recorded in
+`official_source_terms_schema_document_content_review.md`. The required browser
+runtime could not initialize before external navigation, so it did not visit an
+official URL or read page/PDF content. It did not use a fallback network method.
+Terms, schema, historical visibility, completeness, no-event, QDII, and FX
+findings remain `not_established`; pre-existing identity metadata remains
+metadata only. This report is not frozen evidence and does not change
+`evidence_received`, approvals, packet status, or any Gate.
 
 The content-review authorization does not permit saving or submitting source
 content, creating frozen evidence/SHA-256/`evidence_id`, calling data
