@@ -34,6 +34,7 @@ a real backtest, and not a gate unlock.
 | `total_return_transform_toy_second_code_review.md` | Second independent code review of hardened synthetic fixture commit `b40321b`. | review result: `PASS_WITH_REQUIRED_CHANGES`; seven required changes remain; no real-data evidence work | none |
 | `total_return_transform_toy_third_code_review.md` | Third independent convergence review of synthetic fixture commit `abc69e4`. | review result: `PASS_WITH_REQUIRED_CHANGES`; one QDII no-valuation chronology required change remains; no real-data evidence work | none |
 | `total_return_transform_toy_final_code_review.md` | Final independent code review of synthetic fixture commit `be4a9e8`. | review result: `PASS`; completes only the synthetic contract-mechanics stage; no real-data evidence work, source approval, transform approval, adjusted NAV approval, backtest, or Gate unlock | none |
+| `minimum_real_source_evidence_packet_contract.md` | Pre-probe admission contract for official unit NAV, official distributions, splits/conversions, revisions, QDII publication/visibility timing, FX, and inception-to-cutoff completeness. | contract design: `REAL_SOURCE_CONTRACT_REVIEW_READY`; actual source packet: `REAL_SOURCE_PACKET_NOT_SUBMITTED`; independent contract and later packet reviews required before any bounded read-only probe can become eligible | none |
 
 No file in this packet currently approves AkShare, local libraries, or any
 adjusted NAV source. No file in this packet currently unlocks any gate.
@@ -80,6 +81,7 @@ NAV, real backtest, or Gate unlock.
 | pending this documentation series | `total_return_transform_toy_second_code_review.md` | second independent fixture code review: `PASS_WITH_REQUIRED_CHANGES`; seven required changes remain; no real-data evidence collection |
 | `bf49a5d` | `total_return_transform_toy_third_code_review.md` | third independent fixture convergence review: `PASS_WITH_REQUIRED_CHANGES`; one QDII no-valuation chronology required change remains; no real-data evidence collection |
 | `44a1a4b` | `total_return_transform_toy_final_code_review.md` | final independent fixture code review: `PASS`; `49 passed`, `45 subtests passed`, 4,000 positive and 1,250 negative property cases; synthetic contract-mechanics stage only |
+| pending this documentation series | `minimum_real_source_evidence_packet_contract.md` | minimum real-source pre-probe admission contract; design only, independent review pending |
 
 ## 4. Workflow Order
 
@@ -117,17 +119,24 @@ Current intended workflow:
    fixture does not provide complete proof-contract coverage and cannot enter
    real-data evidence collection or approve a real source, production transform,
    adjusted NAV, real backtest, or Gate unlock.
-7. Use `offline_evidence_request_template.md` to request future offline
+7. Submit `minimum_real_source_evidence_packet_contract.md` to a separate
+   independent Sol review. Until that review records `PASS`, no real-source
+   call, endpoint probe, sample capture, transform, or Terra execution prompt
+   is eligible. A future contract pass permits an actual packet to be
+   assembled and reviewed; only a later actual-packet pass may establish
+   `READ_ONLY_EVIDENCE_PROBE_ELIGIBLE`. A separate bounded execution
+   authorization would still be required after that.
+8. Use `offline_evidence_request_template.md` to request future offline
    evidence.
-8. Use `offline_evidence_intake_packet_template.md` only to record future
+9. Use `offline_evidence_intake_packet_template.md` only to record future
    submitted material inventory and receipt status.
-9. Use `offline_evidence_review_checklist.md` only after evidence is submitted
+10. Use `offline_evidence_review_checklist.md` only after evidence is submitted
    to assess completeness.
-10. Use `source_approval_review_rubric.md` only after evidence completeness to
+11. Use `source_approval_review_rubric.md` only after evidence completeness to
    assess whether the candidate can enter source approval review.
-11. Use `source_approval_decision_record_template.md` only for a future
+12. Use `source_approval_decision_record_template.md` only for a future
    independent source approval decision record.
-12. Consider any gate review only after a separate approval decision exists and
+13. Consider any gate review only after a separate approval decision exists and
    only if separately authorized.
 
 Templates, checklists, rubrics, intake records, evidence-boundary matrices, and
@@ -149,6 +158,9 @@ feasibility notes cannot substitute for actual offline evidence.
 | Total-return transform proof contract | revised candidate only; current static-review stage complete; not transform approval |
 | Total-return transform static review | first review `PASS_WITH_REQUIRED_CHANGES`; second review `PASS_WITH_REQUIRED_CHANGES`; third review `PASS`; all required changes closed; tiny synthetic fixture requires separate authorization |
 | Total-return synthetic fixture code review | final independent review `PASS`; `49 passed`, `45 subtests passed`, 4,000 positive and 1,250 negative property cases; common chronology is `economic <= publication <= visible <= observation`, including domestic and overseas no-actual-valuation holidays; synthetic contract-mechanics stage only, not complete proof-contract coverage |
+| Minimum real-source evidence packet contract | design complete; `REAL_SOURCE_CONTRACT_REVIEW_READY`; independent contract review pending |
+| Actual real-source evidence packet | `REAL_SOURCE_PACKET_NOT_SUBMITTED` |
+| Read-only real-source evidence probe | not eligible; not authorized |
 | Total-return transform approval | no |
 | local libraries approved source | no |
 | adjusted NAV source approved | no |
@@ -194,6 +206,15 @@ coverage and must remain test-only: no real-data evidence collection, real
 source approval, production transform, adjusted NAV, real backtest, or Gate
 action follows from this review.
 
+`minimum_real_source_evidence_packet_contract.md` is a pre-probe admission
+contract only. It requires official identity, endpoint/file, terms, version,
+unit NAV, corporate-action, revision, QDII visibility, FX, and
+inception-to-cutoff completeness evidence before a probe may be considered.
+Its design-ready status does not mean that a filled evidence packet exists.
+It requires a separate independent Sol contract-design `PASS`, a later actual
+packet submission and independent admission `PASS`, and then a separate bounded
+execution authorization before any read-only real-source probe may occur.
+
 Current state remains:
 
 ```text
@@ -209,6 +230,9 @@ Official NAV plus corporate-action transform: next candidate only; not approved
 Total-return transform proof contract: revised candidate only; current static-review stage complete; not transform approval
 Total-return transform static review: first and second reviews PASS_WITH_REQUIRED_CHANGES; third review PASS; all required changes closed; tiny synthetic fixture requires separate authorization
 Total-return synthetic fixture code review: final independent review PASS; 49 passed; 45 subtests passed; 4,000 positive property cases; 1,250 negative property cases; common chronology economic <= publication <= visible <= observation, including domestic and overseas no-actual-valuation holidays; synthetic contract-mechanics stage only; not complete proof-contract coverage; real-data evidence collection prohibited
+Minimum real-source evidence packet contract: design complete; REAL_SOURCE_CONTRACT_REVIEW_READY; independent contract review pending
+Actual real-source evidence packet: REAL_SOURCE_PACKET_NOT_SUBMITTED
+Read-only real-source evidence probe: not eligible; not authorized
 Total-return transform approval: no
 local libraries approved source: no
 adjusted NAV source approved: no
