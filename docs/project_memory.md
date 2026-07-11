@@ -4,6 +4,43 @@ Last updated: 2026-07-11
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
+## Assembly Plan Formal Approval Cutpoint
+
+- 2026-07-11 independent formal closeout approves only the evidence-packet
+  assembly method frozen in plan commit
+  `6f6c24af4478809dbbf71c88c5461e0da8ffe688` after independent PASS review
+  `b117b176e250b952aee0add4e97f2ba72ba8cc8c`.
+- Formal closeout commit:
+  `1aca06767cbe4426ae1ebf56f578dd0af10ccf65` (`docs: close real-source
+  assembly plan status`). The closeout touched only the new formal-closeout
+  record, `packet_index.md`, and the packet `README.md`.
+- Formal transition:
+  `ASSEMBLY_PLAN_DESIGN_REVIEW_PASS_RECORDED` ->
+  `ASSEMBLY_PLAN_APPROVED`; `assembly_plan_approved=true`.
+- Approval scope is the assembly-method design only. `assembly_authorized=false`;
+  evidence has not been received or assembled; the actual packet remains
+  `REAL_SOURCE_PACKET_NOT_SUBMITTED`; and
+  `read_only_evidence_probe_eligible=false`.
+- `REAL_SOURCE_CONTRACT_APPROVED` remains unchanged. Source approval remains
+  `not_approved`; no adjusted NAV source is approved; both backtest states stay
+  blocked; `factor_mining_allowed=false`, `optimization_allowed=false`,
+  `shadow_allowed=false`, `production_allowed=false`, and `gate_unlock=false`.
+- Only next step: separately request an explicit, bounded assembly
+  authorization. Real evidence assembly must not begin before that separate
+  authorization. A future assembly authorization would permit only offline
+  assembly under the approved plan and would not establish packet admission,
+  probe eligibility, execution authorization, source approval, adjusted NAV
+  approval, real-backtest authorization, or Gate clearance.
+- This closeout performed no real evidence collection, receipt, or assembly; no
+  API, network/endpoint probe, fetch, backfill, third-party import validation,
+  test, checker, pipeline, transform, or backtest; and no `data/**` or
+  `results/**` write. It did not change `execution_score` or `buy_amount`.
+- The plan body was not modified. Its working-tree and fixed-commit blob at
+  closeout were both `e6844901dcd9100459a2daf2861e76ca2d7c2840`.
+- Any later byte change to the plan immediately invalidates this approval,
+  returns the plan to `ASSEMBLY_PLAN_REVIEW_READY`, and requires a new fixed
+  plan commit, independent design review, and independent formal closeout.
+
 ## Minimum Real-Source Evidence Packet Contract Cutpoint
 
 - 2026-07-11 second independent Sol design re-review of fixed assembly-plan
