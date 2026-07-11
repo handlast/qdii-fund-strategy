@@ -4,6 +4,41 @@ Last updated: 2026-07-11
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
+## Official Content Review Execution Cutpoint
+
+- Authorization `AA-20260711-OFFICIAL-CONTENT-REVIEW-01` was executed within
+  its fixed `official_source_terms_schema_document_content_review_only` scope.
+  The docs-only report is
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/official_source_terms_schema_document_content_review.md`.
+- The required browser runtime failed before external navigation because the
+  restricted environment lacked required sandbox metadata. No official URL,
+  webpage, document page, PDF body, terms page, schema/help page, or data
+  interface was actually visited. The fixed intended E Fund, Franklin Templeton
+  Sealand, and CSRC URLs are listed as `access_blocked` in the report.
+- Consequently, terms/access/retention rights, schema/field/pagination/error/
+  revision behavior, QDII chronology, historical `first_visible`, completeness,
+  authoritative no-event semantics, document-level NAV/distribution/conversion
+  clauses, and RMB FX/anti-double-count treatment are `not_established`.
+  Pre-existing metadata identity mapping is only `partial`; `021842 -> 006373
+  -> 2030-1040` is not extended to unread substantive clauses, and `012922`
+  parent code remains `not_established`.
+- Hard blockers remain browser access, explicit method-specific rights, official
+  versioned schema and source behavior, historical visibility/revision
+  semantics, complete coverage/no-event proof, QDII FX treatment, and all
+  fixed-document substantive clauses. No fallback network method is authorized
+  for this review. The next decision is whether to restore permitted browser
+  access and issue a new bounded review invocation; no source-content retention
+  or packet work follows from this report.
+- This report is not frozen evidence. `evidence_received=no`,
+  `evidence_complete=no`, and
+  `real_source_packet_status=REAL_SOURCE_PACKET_NOT_SUBMITTED` are unchanged.
+  Source approval remains `not_approved`,
+  `adjusted_nav_source_approved=false`, both backtest states remain blocked,
+  and `read_only_evidence_probe_eligible=false`.
+- All Gate and allowed flags remain unchanged: `factor_mining_allowed=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`,
+  `production_allowed=false`, and `gate_unlock=false`.
+
 ## Official Content Review Authorization Cutpoint
 
 - Active authorization `AA-20260711-OFFICIAL-CONTENT-REVIEW-01` is recorded
