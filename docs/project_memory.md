@@ -4,6 +4,50 @@ Last updated: 2026-07-11
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
+## Tonight Pause - Browser Runtime Repair Cutpoint
+
+- 2026-07-11 work is paused for the night. Do not continue the official
+  content review, evidence retention, packet assembly, probe, source approval,
+  backtest, factor research, optimization, shadow, or production flow tonight.
+- The official content review remains unexecuted at the source-content level.
+  Both the original attempt and a fresh-session retry failed before any
+  JavaScript or external navigation with
+  `codex/sandbox-state-meta: missing field sandboxPolicy`. No official URL or
+  PDF body was opened, and no alternative network method was used.
+- Runtime diagnosis confirmed a component mismatch: the `node_repl` binding
+  points to Codex Desktop CLI `0.133.0`, while the current caller CLI is
+  `0.143.0` and the observed sandbox command component is `0.144.1`. This is
+  the current browser-runtime blocker; it is not a finding against E Fund,
+  Franklin Templeton Sealand, CSRC, or their source content.
+- The official Codex Desktop update flow has been started through
+  `ChatGPT Installer.exe`, but the installer is still awaiting interactive
+  completion. No updated Desktop component or successful browser verification
+  has been confirmed. Do not describe the runtime as repaired yet.
+- Global configuration was backed up outside the repository at
+  `C:\Users\32427\.codex\config.toml.pre-codex-desktop-update.20260711-230900.bak`.
+  The original config was not modified during that step.
+- A separate Microsoft Store cache issue was observed, but Store cache reset
+  is not currently authorized and is not part of the next mainline action.
+  The separate broken `ponytail-local` marketplace manifest is also not a
+  proven cause of the browser failure and must not be changed as part of the
+  mainline without a separate decision.
+- Next-session resume order: finish the official Codex Desktop installer;
+  restart only the affected Codex Desktop processes; verify compatible
+  Desktop/CLI/`node_repl` components; require
+  `nodeRepl.write("node-repl-ok")` to succeed; then verify Browser bootstrap
+  and one bounded navigation to the `012922` official E Fund page. Only after
+  those checks pass may the already authorized official terms/schema/document
+  content review be re-invoked.
+- Formal project state is unchanged: `evidence_received=no`,
+  `evidence_complete=no`,
+  `real_source_packet_status=REAL_SOURCE_PACKET_NOT_SUBMITTED`,
+  `read_only_evidence_probe_eligible=false`,
+  `source_approval_status=not_approved`,
+  `adjusted_nav_source_approved=false`, `BACKTEST_ELIGIBILITY_BLOCKED`,
+  `BACKTEST_CREDIBILITY_BLOCKED`, `factor_mining_allowed=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`,
+  `production_allowed=false`, and `gate_unlock=false`.
+
 ## Official Content Review Execution Cutpoint
 
 - Authorization `AA-20260711-OFFICIAL-CONTENT-REVIEW-01` was executed within
