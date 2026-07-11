@@ -4,6 +4,54 @@ Last updated: 2026-07-11
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
+## Official Content Review Authorization Cutpoint
+
+- Active authorization `AA-20260711-OFFICIAL-CONTENT-REVIEW-01` is recorded
+  in `minimum_real_source_evidence_packet_official_content_review_authorization.md`.
+  Its fixed scope is `official_source_terms_schema_document_content_review_only`.
+  This round created the authorization record only; no online content review
+  has been executed.
+- A future separately invoked task may temporarily use public browser pages
+  within the allowed Chinese CSRC disclosure platform, the official websites
+  of 易方达基金 and 国海富兰克林基金, and lawful publisher pages directly linked by
+  those official pages. It may read official HTML, terms, help, copyright and
+  field explanations, and directly linked PDF body text solely to make a
+  docs-only report. Search engines, aggregators, mirrors, third-party data
+  providers, AkShare, Tushare, and local libraries remain inadmissible.
+- Fixed objects are `012922` (易方达全球成长精选混合(QDII)人民币C), `021842`
+  (国富全球科技互联混合(QDII)人民币C), and confirmed parent `006373` for
+  `021842`. The parent-fund code for `012922` can be recorded only when
+  official content explicitly supports it; no inference, additional fund, or
+  batch/full-fund expansion is authorized.
+- The future report may assess documentary prerequisites for R-01 through
+  R-03, R-07 through R-10, and R-12: method-specific access and retention
+  rights; schema/field/pagination/error/revision semantics; QDII chronology
+  and historical `first_visible`; completeness and authoritative no-event
+  semantics; FX and anti-double-count rules; and deterministic event-order
+  inputs. Every conclusion must be `established`, `partial`, or
+  `not_established`; missing or ambiguous support remains fail-closed.
+- Expected output is docs-only: access/retention, schema/field/pagination/
+  error/revision, and two-pilot applicability matrices; historical visibility,
+  completeness/no-event, and FX findings; short necessary quotations with
+  section/page, official URL, displayed date, observation time, and scope;
+  plus remaining hard blockers and a fail-closed conclusion. It cannot mark a
+  contract row passed or create an `evidence_id`.
+- The authorization still prohibits saving/submitting source files, webpages,
+  screenshots, complete text, frozen evidence, SHA-256, evidence repositories,
+  data-interface calls, API/curl/crawler/batch collection, credentials or
+  technical-limit bypass, packet/manifest/CSV/raw/normalized/candidate/pilot
+  NAV artifacts, `data/**` or `results/**` writes, transform/checker/pytest/
+  pipeline/backtest execution, approvals, and any mutation of
+  `execution_score`, `buy_amount`, Gate, or allowed flags.
+- Formal state is unchanged: `assembly_plan_approved=true`,
+  `evidence_received=no`, `evidence_complete=no`,
+  `REAL_SOURCE_PACKET_NOT_SUBMITTED`, and
+  `read_only_evidence_probe_eligible=false`; source approval remains
+  `not_approved`, `adjusted_nav_source_approved=false`, both backtest states
+  remain blocked, and `factor_mining_allowed`, `optimization_allowed`,
+  `shadow_allowed`, `production_allowed`, and `gate_unlock` remain false.
+  This authorization does not change the prior discovery-only assembly scope.
+
 ## Official Source Discovery Agent Workflow Cutpoint
 
 - The `012922` / `021842` official-source discovery was performed by three
