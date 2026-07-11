@@ -1,8 +1,74 @@
 # Project Memory
 
-Last updated: 2026-07-10
+Last updated: 2026-07-11
 
 This file records confirmed project decisions so future work does not reopen settled questions.
+
+## Minimum Real-Source Evidence Packet Contract Cutpoint
+
+- 2026-07-11 synthetic contract-mechanics documentation closeout is complete.
+  The final synthetic review and index closeout commits are `44a1a4b` and
+  `7746214`.
+- `packet_index.md` and
+  `total_return_transform_toy_final_code_review.md` now record final synthetic
+  review `PASS`: `49 passed`, `45 subtests passed`, 4,000 positive property
+  cases, 1,250 negative property cases, and common QDII chronology
+  `economic <= publication <= visible <= observation` including no-valuation
+  holiday states.
+- This closes only synthetic contract mechanics. It does not approve a real
+  source, transform, adjusted NAV, backtest, strategy input, or Gate action.
+- Added
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/minimum_real_source_evidence_packet_contract.md`
+  as the pre-probe admission contract for the official unit NAV plus official
+  corporate-action candidate route.
+- The contract requires, before any later probe is considered: legal publisher
+  and upstream authority; exact endpoint/file/archive identity; permission for
+  the actual access and evidence-retention method; source/schema/document and
+  wrapper versions; official unit NAV semantics; complete distribution and
+  split/conversion semantics; immutable corrections and as-of history; QDII
+  economic/publication/first-visible/observation timing; single-count FX;
+  authoritative inception-to-cutoff enumerability or no-event semantics; and a
+  deterministic bounded no-write probe design.
+- Core rule: a probe may verify documented behavior but may not discover or
+  invent permission, publisher identity, economic field/event semantics,
+  historical first visibility, revision history, or completeness rules.
+- Minimum pilots remain `012922` and `021842` for future review scope only.
+  This contract provides no real sample and approves neither fund nor source.
+- The fixed contract baseline `e2e11a126210d84d47ffd8efd72955e9b68a9167`
+  passed its fourth independent review in `d3c6966812cf269fae4c985082ca17b6f6d14d20`.
+  N-01 and F-01 through F-07 are `CLOSED`; new required findings are zero.
+- Formal contract status is now `REAL_SOURCE_CONTRACT_APPROVED` via formal
+  closeout commit `ff24762ee35f81c4702eba4d2a27ca5021066c5b`. The reviewed
+  normative baseline remains `e2e11a126210d84d47ffd8efd72955e9b68a9167`. The
+  fourth-round `PASS` and this closeout approve contract design only; they are
+  not source, packet, probe, transform, adjusted NAV, backtest, strategy-input,
+  or Gate approval.
+- Actual packet status remains `REAL_SOURCE_PACKET_NOT_SUBMITTED`, and
+  `read_only_evidence_probe_eligible=false`.
+- Ordered status:
+  1. Complete: synthetic contract mechanics.
+  2. Complete: minimum real-source contract design and four independent
+     reviews.
+  3. Complete: formal contract status closeout
+     (`REAL_SOURCE_CONTRACT_APPROVED`).
+  4. Next: design and freeze the assembly scope for a real-source evidence
+     packet; do not execute a probe.
+  5. Then: submit the real evidence packet.
+  6. Then: independent packet admission review.
+  7. Only after packet `PASS` may bounded probe eligibility be discussed.
+  8. Probe execution still requires a separate, bounded, explicit authorization.
+  9. After adjusted NAV and backtest Gate clearance, GP/RF factor research may
+     be considered.
+  10. RF remains only a research challenger after IC/IR prefilter and does not
+      enter `buy_amount`.
+- Currently forbidden: no GP, GA, or random-forest runs; no factor mining or
+  optimization; no API or endpoint probe; no fetch, backfill, or real sample
+  generation; no transform, checker, pipeline, or backtest; no `data/**` or
+  `results/**` writes; no change to `execution_score` or `buy_amount`.
+- Current state remains `BACKTEST_ELIGIBILITY_BLOCKED` and
+  `BACKTEST_CREDIBILITY_BLOCKED`; `factor_mining_allowed=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false`.
 
 ## Daily Signal Pipeline
 
@@ -734,6 +800,101 @@ explicit_non_promotion_statement:
 - GA is not allowed to continue from the current state because there are no valid GP candidates.
 - GA may be used only as research-only validation weighting after fixed, non-no-op GP candidates already satisfy the tightened gates.
 - Test data must remain fully locked; do not tune on 2025-2026.
+
+## GP And Random-Forest Factor Selection Decision
+
+- GP remains a research-only candidate-factor discovery mechanism. It may
+  propose nonlinear expressions, but a GP expression is not a strategy, an
+  approved factor, or evidence of investable alpha by itself.
+- The current GP paths are separate:
+  - `scripts\gp_factor_evolve.py` writes walk-forward expression candidates to
+    `data\factor\ic\gp_evolve_*.json` for research and UI display.
+  - The `/api/gp_register` path can compute, cache, and register a specifically
+    selected expression through `data\factor\gp\gp_factors.json`, but that file
+    was absent during the 2026-07-11 read-only inspection; current evolved
+    expressions were therefore not active registered GP factors.
+  - `composite_evolved_mom_quality = abs(mom_1m) * gain_loss_ratio` is a prior
+    GP discovery manually frozen as an ordinary composite research factor.
+  - A-share market-state GP is a separate DCA multiplier study and remains
+    failed with `no_gp_rule`.
+- Historical GP artifacts must not be promoted on headline IC alone. In
+  particular, very high reported OOS IC requires a timing, label, fill,
+  duplicate-sample, and NAV-basis audit before it can be interpreted as signal.
+- Random forest is approved only as a future research challenger for factor
+  selection after the data and backtest gates permit factor research. It must
+  not replace the current rule score, write `execution_score`, affect
+  `buy_amount`, enter shadow mode, or become a production recommendation.
+- Intended random-forest role: screen base factors and GP candidates for
+  incremental nonlinear information after data-quality, economic-identity,
+  IC/IR, significance, stability, and correlation filtering.
+- Do not select factors from impurity/Gini importance alone. Required research
+  design is time-ordered walk-forward training, test-only permutation
+  importance, grouped permutation for correlated factors, multiple seeds and
+  windows, and locked holdout data. Random train/test splitting is prohibited.
+- The future comparison must use the same frozen universe, labels, timing,
+  costs, and execution assumptions for three challengers: current rule score,
+  IC/IR selection, and IC/IR-prefiltered random-forest selection. Evaluate OOS
+  IC/IR and importance stability first; only after credible return data exists
+  may cost-adjusted return, drawdown, turnover, exposure, and benchmark-relative
+  performance be cited.
+- Candidate retention should prefer the intersection of stable IC/IR, stable
+  grouped OOS permutation importance, independent economic meaning, and low
+  redundancy. Random-forest importance is supporting evidence, not automatic
+  factor admission.
+- Current authorization remains unchanged: `factor_mining_allowed=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false`. No random-forest implementation or experiment is
+  authorized while the backtest credibility and eligibility gates are blocked.
+
+### TODO - GP And Random-Forest Route
+
+1. Complete: synthetic contract mechanics.
+2. Complete: minimum real-source contract design and four independent reviews.
+3. Complete: formal contract status closeout
+   (`REAL_SOURCE_CONTRACT_APPROVED` via
+   `ff24762ee35f81c4702eba4d2a27ca5021066c5b`).
+4. Next: design and freeze the assembly scope for a real-source evidence packet;
+   do not execute a probe.
+5. Then: submit the real evidence packet.
+6. Then: independent packet admission review.
+7. Only after packet `PASS` may bounded probe eligibility be discussed.
+8. Probe execution still requires a separate, bounded, explicit authorization.
+9. After adjusted NAV and backtest Gate clearance, GP/RF factor research may be
+   considered.
+10. RF remains only a research challenger after IC/IR prefilter and does not
+    enter `buy_amount`.
+11. Before any factor experiment, obtain an approved return basis and explicit
+    Gate re-evaluation that permits factor mining and optimization research.
+12. Perform a read-only design audit of factor timestamps, labels, cross-fund
+    forward-fill behavior, duplicate samples, frozen universe membership, and
+    QDII publication/visibility timing. Treat the current high GP OOS IC as
+    untrusted until this audit closes.
+13. Freeze a research protocol: universe, factor dictionary, train/test windows,
+    purge/embargo rule, forward-return label, costs, seeds, correlation groups,
+    baselines, metrics, and rejection thresholds. Keep the final holdout locked.
+14. Only after explicit authorization, build a research-only random-forest
+    challenger using training-window IC/IR preselection and test-window grouped
+    permutation importance. Do not connect it to production scoring.
+15. Compare current rules, IC/IR, and RF-assisted selection on identical
+    walk-forward folds. Reject RF if importance is unstable, incremental OOS
+    signal is absent, or any apparent gain disappears after costs and exposure
+    matching.
+16. Independently review any surviving factor set. A later shadow proposal
+    requires a separate decision; production wiring always requires explicit
+    approval.
+
+### Explicit non-TODO / forbidden now
+
+- No random-forest training, feature selection, parameter search, or report.
+- No new GP evolution, GP registration, GA continuation, or factor promotion.
+- No use of current GP result files as production evidence.
+- No change to `core\scoring.py`, `daily_strategy`, `execution_score`,
+  `score_to_amount`, or `buy_amount` from GP or random-forest results.
+- No factor mining, optimization, shadow mode, production wiring, or Gate
+  bypass while the current allowed flags remain false.
+- No API call, endpoint probe, fetch, scrape, real sample generation,
+  transform, checker, pipeline, or backtest for the real-source route.
+- No `data/**` or `results/**` writes for that route.
 
 ## Do Not Do Without Explicit User Approval
 
