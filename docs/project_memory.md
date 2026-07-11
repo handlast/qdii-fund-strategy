@@ -4,6 +4,49 @@ Last updated: 2026-07-11
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
+## Official Source Discovery Agent Workflow Cutpoint
+
+- The `012922` / `021842` official-source discovery was performed by three
+  agents, not by a collector script, crawler, batch downloader, NAV fetcher, or
+  reusable software pipeline. Two agents independently inspected each fund's
+  allowed official pages; a third agent designed the shared evidence layers and
+  scale-out rules. The root agent reviewed, indexed, committed, and pushed the
+  combined results.
+- No script currently automates this discovery. Do not tell the user that a
+  batch collector exists. A future script requires separate authorization for
+  its actual access and retention method, then implementation review against
+  the agent-verified pilot outputs.
+- Added `official_source_agent_discovery_workflow.md` as the standard reusable
+  method. The topology is two parallel fund-discovery agents plus one shared
+  governance agent. Fund agents own separate output files and do not commit;
+  the governance agent owns evidence layering, reuse, gap and scale-out logic;
+  the root owns cross-checking, index/README/memory, staging, commits, and push.
+- The fixed workflow commit is
+  `0795333e27fc03412bdbde8c1b2eae0e5bcf8552` (`docs: add official source
+  agent workflow`); it contains only the workflow, `packet_index.md`, and the
+  packet `README.md`.
+- Each run freezes exact codes, allowed official domains, allowed metadata
+  fields, prohibited actions, and output paths before delegation. Unsupported
+  mappings or semantics stay `not_established`; agents must not infer them from
+  adjacent codes, names, page structure, publication dates, current empty
+  lists, record counts, or third-party data.
+- Evidence reuse is hierarchical: source/company/parent references are reused
+  only for their exact claim, version, scope, and effective interval;
+  share-class identity and event facts remain specific. For a future fund under
+  an already-covered company/parent, dispatch a delta-only agent rather than
+  repeating the full legal-document search.
+- Efficiency rule: check the shared-layer report first, then choose exactly one
+  of source/company discovery, parent/share-class delta discovery, or event-only
+  discovery. Human review is reserved for ambiguous mappings, unusual FX,
+  special clauses, and complex company actions.
+- Quality gates require official citations for every mapping edge; page/record
+  counts are not completeness; empty listings are not no-event proof; document
+  titles are not verified document contents; publication dates are not
+  historical first visibility; public access is not retention permission; and
+  discovery metadata is not packet evidence.
+- The workflow itself is process documentation and grants no new permission.
+  Current authorization and formal blocked/false states remain unchanged.
+
 ## Official Source Metadata Discovery Deliverables Cutpoint
 
 - Under authorization `AA-20260711-OFFICIAL-DISCOVERY-01`, three docs-only
