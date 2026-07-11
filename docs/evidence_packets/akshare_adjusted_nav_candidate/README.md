@@ -64,6 +64,10 @@ validation results, source approval, or gate approval.
 - `minimum_real_source_evidence_packet_official_source_discovery_authorization.md`:
   active, bounded official-source metadata discovery authorization for the two
   fixed pilots.
+- `minimum_real_source_evidence_packet_official_content_review_authorization.md`:
+  active, bounded authorization for a separately invoked public-browser review
+  of official terms, schema, and document content; it permits only a docs-only
+  report and no content retention, data interface, packet, or Gate action.
 - `official_source_metadata_012922.md`: official-page metadata directory for
   the `012922` pilot; no source content retained and no parent/classification
   code inferred.
@@ -112,11 +116,22 @@ shared rather than collected once per share class. They do not establish
 retention rights, source schema/revision semantics, historical first-visible
 timestamps, authoritative no-event semantics, complete coverage, or FX basis.
 
-The next decision is whether to issue a separate bounded authorization for
-official source terms/schema/document-content review. Until then, do not
-download or retain materials, inspect PDF content, collect NAV/events, create a
-packet or artifact, run a transform/checker/pipeline/test/backtest, approve a
-source, or unlock a Gate.
+Authorization `AA-20260711-OFFICIAL-CONTENT-REVIEW-01` now permits a future
+separately invoked task to temporarily read allowed official public-browser
+HTML, terms, schema/help content, and directly linked PDF body text for the
+two fixed pilots. It may produce only a docs-only report of short quotations,
+locations, URLs, dates, observation times, applicability, and
+`established`/`partial`/`not_established` conclusions for access rights,
+schema, timing, completeness/no-event, and FX blockers. This authorization
+does not itself perform that review.
+
+The content-review authorization does not permit saving or submitting source
+content, creating frozen evidence/SHA-256/`evidence_id`, calling data
+interfaces, using an API/curl/crawler/batch downloader, logging in or
+bypassing restrictions, creating any packet artifact, writing `data/**` or
+`results/**`, running a transform/checker/pytest/pipeline/backtest, approving
+a source or adjusted NAV, or unlocking any Gate. The parent code for `012922`
+remains recordable only when official content explicitly establishes it.
 
 ## Forbidden Actions
 

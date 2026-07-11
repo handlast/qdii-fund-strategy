@@ -46,6 +46,7 @@ a real backtest, and not a gate unlock.
 | `minimum_real_source_evidence_packet_assembly_authorization.md` | Historical human-owner authorization record `AA-20260711-OFFLINE-INTAKE-01`. | withdrawn; superseded by the recorded official-source discovery authorization | grants no current permission |
 | `minimum_real_source_evidence_packet_assembly_authorization_withdrawal.md` | Formal withdrawal record for `AA-20260711-OFFLINE-INTAKE-01`. | `status: withdrawn`; no evidence received or read; no packet created | preserves `ASSEMBLY_PLAN_APPROVED` and `assembly_plan_approved=true`; no operational approval |
 | `minimum_real_source_evidence_packet_official_source_discovery_authorization.md` | Human-owner authorization record `AA-20260711-OFFICIAL-DISCOVERY-01`. | active; `assembly_authorized=true` only for `official_source_metadata_discovery_only`; fixed pilots `012922`, `021842`, and parent `006373` for `021842`; no evidence received | permits only docs-only official-source metadata discovery and evidence-layer reporting; packet, artifact, NAV, source approval, backtest, and Gate actions remain unauthorized |
+| `minimum_real_source_evidence_packet_official_content_review_authorization.md` | Human-owner authorization record `AA-20260711-OFFICIAL-CONTENT-REVIEW-01`. | active; scope `official_source_terms_schema_document_content_review_only`; fixed pilots `012922`, `021842`, and confirmed `021842` parent `006373`; `012922` parent code remains official-content-only | permits a separately invoked public-browser, temporary official-content review and a docs-only report only; no source-content retention, data interface, packet, source approval, backtest, or Gate action |
 | `official_source_metadata_012922.md` | Official-page metadata directory for pilot share class `012922`. | Records verified E Fund and CSRC page titles, displayed dates, official URLs, linked PDF URLs, applicability levels, and gaps; parent-fund code/classification remain `not_established` | metadata discovery only; no content retained, evidence received, source approval, packet, or Gate impact |
 | `official_source_metadata_021842.md` | Official-page metadata directory for pilot share class `021842`. | Records the official `021842 -> 006373 -> fundId 5717 -> classification 2030-1040` mapping, selected official link metadata, evidence layers, and gaps | metadata discovery only; observed directory counts are not completeness or NAV evidence; no source approval, packet, or Gate impact |
 | `official_source_shared_evidence_layers.md` | Scalable shared-reference model and two-pilot minimum metadata matrix. | Separates data-source, fund-company, parent-fund, share-class, and event metadata; defines reusable versus fund-specific facts and fail-closed scale-out prerequisites | docs-only discovery result; metadata references are not `evidence_id`; no download, intake, packet, source approval, or Gate impact |
@@ -139,6 +140,7 @@ NAV, real backtest, or Gate unlock.
 | pending this official discovery authorization | `minimum_real_source_evidence_packet_official_source_discovery_authorization.md`, `packet_index.md`, `README.md` | authorization `AA-20260711-OFFICIAL-DISCOVERY-01`; `assembly_authorized=true` only for `official_source_metadata_discovery_only`; fixed pilots `012922`, `021842`, and parent `006373` for `021842`; no evidence received; packet not submitted; probe false; Gate and all allowed flags blocked/false |
 | pending this official metadata discovery closeout | `official_source_metadata_012922.md`, `official_source_metadata_021842.md`, `official_source_shared_evidence_layers.md`, `packet_index.md`, `README.md` | two-pilot official-page metadata directories and scalable shared-layer report; no source content retained, NAV collected, evidence received, packet created, source approved, or Gate changed |
 | pending this agent-workflow commit | `official_source_agent_discovery_workflow.md`, `packet_index.md`, `README.md` | records that the first run used three agents rather than a collector script and freezes an efficient future workflow based on parallel fund discovery plus shared-layer governance and delta-only reuse |
+| pending this official content-review authorization | `minimum_real_source_evidence_packet_official_content_review_authorization.md`, `packet_index.md`, `README.md` | authorization `AA-20260711-OFFICIAL-CONTENT-REVIEW-01`; scope `official_source_terms_schema_document_content_review_only`; permits only a future separately invoked public-browser content review and docs-only report for `012922`, `021842`, and confirmed parent `006373` for `021842`; no content review has run, no source content retained, no evidence received, packet created, source approved, or Gate changed |
 
 ## 4. Workflow Order
 
@@ -212,11 +214,14 @@ Current intended workflow:
    metadata and the `021842 -> 006373 -> 2030-1040` mapping, while leaving the
    `012922` parent/classification mapping unestablished. No material was
    downloaded and no NAV was collected.
-9. The next decision is whether to issue a separate bounded authorization for
-   official source terms/schema/document-content review. Current metadata does
-   not establish retention rights, field/revision semantics, historical first
-   visibility, authoritative no-event semantics, complete coverage, or FX
-   basis. No content intake or NAV/event collection is currently authorized.
+9. Authorization `AA-20260711-OFFICIAL-CONTENT-REVIEW-01` is now active for a
+   future separately invoked official-source terms/schema/document-content
+   review. It is limited to temporary public-browser reading and a docs-only
+   report for the two fixed pilots; no content review has yet run. Current
+   metadata still does not establish retention rights, field/revision semantics,
+   historical first visibility, authoritative no-event semantics, complete
+   coverage, or FX basis. Content retention, NAV/event collection, packet
+   creation, and all execution actions remain unauthorized.
 
 Templates, checklists, rubrics, intake records, evidence-boundary matrices, and
 feasibility notes cannot substitute for actual offline evidence.
@@ -232,6 +237,7 @@ feasibility notes cannot substitute for actual offline evidence.
 | `assembly_plan_approved` | true |
 | `assembly_authorized` | true; only for `official_source_metadata_discovery_only` under authorization `AA-20260711-OFFICIAL-DISCOVERY-01`; the former `AA-20260711-OFFLINE-INTAKE-01` is withdrawn |
 | `assembly_authorization_scope` | `official_source_metadata_discovery_only` |
+| `official_content_review_authorization` | active; `AA-20260711-OFFICIAL-CONTENT-REVIEW-01`, scope `official_source_terms_schema_document_content_review_only`; future separately invoked public-browser docs-only review only; no content review has run |
 | `real_source_packet_status` | `REAL_SOURCE_PACKET_NOT_SUBMITTED` |
 | `read_only_evidence_probe_eligible` | false; unqualified and unauthorized |
 | `source_approval_review_eligible` | no |
@@ -331,12 +337,14 @@ raise any Gate or allowed flag.
 
 The two-pilot official-source metadata directories and shared evidence-layer
 report under `AA-20260711-OFFICIAL-DISCOVERY-01` are complete. They establish
-metadata references only, not packet `evidence_id` values. A later task must
-not download or retain materials, inspect document content, collect NAV/events,
-create a packet or artifact, infer missing semantics, approve a source, or
-unlock a Gate without a new explicit authorization. The next decision is a
-bounded terms/schema/document-content review authorization focused on the
-remaining shared-source blockers.
+metadata references only, not packet `evidence_id` values.
+`AA-20260711-OFFICIAL-CONTENT-REVIEW-01` separately permits a future
+docs-only official-content review, but it has not yet been executed. That
+review may temporarily read official terms, schema, and directly linked
+document body text for the fixed pilots and report only supported or
+`not_established` findings. It may not download/retain materials, call NAV or
+event interfaces, create a packet/artifact, infer missing semantics, approve a
+source, or unlock a Gate.
 
 Current state remains:
 
