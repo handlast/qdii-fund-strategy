@@ -1,42 +1,43 @@
 # Project Memory
 
-Last updated: 2026-07-14
+Last updated: 2026-07-15
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
 ## Current Snapshot
 
-Snapshot time: `2026-07-14 23:55 +08:00`
+Snapshot time: `2026-07-15 +08:00`
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
-- Current mainline:
-  `legacy_ic_backtest_retirement_readiness_committed_local_pending_push`.
-- Parent / baseline inventory tip remains
-  `dbe451c756a50028763cf73b4d91ac17ea6716fc`
-  (`chore(api): inventory legacy IC backtest routes`). That tip is on
-  `origin/master`. **Git tip presence is not runtime deploy evidence.**
-- This local commit records retirement readiness assessment + minimal
-  `legacy_route_call` invoke telemetry for:
-  - `POST /api/ic_test`
-  - `GET /api/ga_ic_test`
-- The commit hash for this readiness/telemetry commit is intentionally **not**
-  inlined here; read it from Git history after the commit lands
-  (`git log` / `git rev-parse HEAD`).
-- Files in this local commit (exactly four):
+- Current mainline: `legacy_ic_backtest_route_410_retirement_implemented`.
+- Parent / baseline before this retirement:
+  `c8bcbfec51c4cd5e2f28d9ca5dccb8dc6f191174`
+  (`chore(api): add legacy route retirement telemetry`).
+- Inventory tip remains `dbe451c756a50028763cf73b4d91ac17ea6716fc`.
+- Owner attestation (personal-local project):
+  - pure personal local use;
+  - no external API users / out-of-repo callers;
+  - owner accepts unknown-caller residual risk;
+  - proposed 14-day silent-window policy **explicitly waived** for this
+    retirement only.
+- Implemented retirement (source):
+  - `POST /api/ic_test` → HTTP **410**, `legacy_disposition=retired_gone`,
+    successor `POST /api/ic/test + GET /api/ic/test_results`
+  - `GET /api/ga_ic_test` → HTTP **410**, `legacy_disposition=retired_gone`,
+    successor `POST /api/gp_ic_test`
+  - public handlers do not run original IC/GA calculation and do not require
+    the old request model (empty body / invalid JSON / missing fields → 410);
+  - unbound retired implementations retained as
+    `_retired_impl_api_ic_test_raw_series` / `_retired_impl_api_ga_ic_test`;
+  - `legacy_route_call` logs use `disposition=retired_gone` with no
+    body/query/header/token/user fields.
+- Files in this retirement change set (exactly five):
   - `api/server.py`
   - `tests/test_legacy_ic_backtest_routes.py`
+  - `docs/legacy_ic_backtest_route_inventory.md`
   - `docs/legacy_ic_backtest_route_retirement_readiness.md`
   - `docs/project_memory.md`
-- Readiness verdict remains **`EVIDENCE_UNAVAILABLE` / `NOT_READY`**.
-  Silent window is **not started** and **not claimed**. No deploy of this tip
-  is claimed by this memory update.
-- Logging design: one structured `legacy_route_call event=invoke` per real
-  handler entry; fields only `route`, `method`, `disposition`,
-  `research_only=true`. No process-local aggregate counters. No body / query /
-  header / token / user-id logging. Successor routes unchanged.
-- Proposed (not pre-existing formal) silent-window length: 14 consecutive
-  calendar days after a proven instrumented deploy — see readiness doc.
 - Formal Gate remains fail-closed (unchanged):
   - `gate_status=BACKTEST_CREDIBILITY_BLOCKED`
   - `factor_mining_allowed=false`
@@ -44,27 +45,33 @@ Snapshot time: `2026-07-14 23:55 +08:00`
   - `shadow_allowed=false`
   - `production_allowed=false`
   - `gate_unlock=false`
-- Push is **not** authorized. Do not push. Do not deploy. Do not delete/410
-  routes. Do not unlock Gate. Do not run real backtests, factor mining, or
-  optimization unless separately authorized.
-- Next action only: wait for separate **push authorization**; afterward still
-  requires separate authorization to deploy the instrumented tip into a named
-  observed environment before any silent window can start.
-- Pre-existing dirty scripts/tools/docs/data/results outside these four files
+- Push is **not** authorized. Do not push. Do not deploy. Do not unlock Gate.
+  Do not run real backtests, factor mining, or optimization unless separately
+  authorized.
+- Next action only: wait for separate **push authorization**.
+- Pre-existing dirty scripts/tools/docs/data/results outside these five files
   remain protected and out of scope.
 - Memory maintenance rules are defined in `docs/memory_protocol.md`.
 
+## 2026-07-15 Legacy Route 410 Retirement Implemented Cutpoint
+
+- Status: `confirmed` for owner-authorized 410 implementation of the two
+  inventory retire-candidates. Push/deploy remain unauthorized.
+- Mainline: `legacy_ic_backtest_route_410_retirement_implemented`.
+- Parent: `c8bcbfec51c4cd5e2f28d9ca5dccb8dc6f191174`.
+- Silent-window waiver recorded; prior readiness was `EVIDENCE_UNAVAILABLE` /
+  `NOT_READY` before waiver.
+- Explicit non-actions: no push; no deploy; no Gate unlock; no successor/secondary
+  route deletion; no physical delete of `_retired_impl_*`.
+
 ## 2026-07-14 Legacy Route Retirement Readiness Local Commit Cutpoint
 
-- Status: `confirmed` for local readiness/telemetry commit scope; push remains
-  `pending` (not authorized). Deploy and silent window remain unstarted.
-- Mainline: `legacy_ic_backtest_retirement_readiness_committed_local_pending_push`.
+- Status: `historical` for telemetry/readiness tip
+  `c8bcbfec51c4cd5e2f28d9ca5dccb8dc6f191174`; superseded as live mainline by the
+  410 retirement cutpoint above.
 - Parent: `dbe451c756a50028763cf73b4d91ac17ea6716fc`.
-- Verdict retained: `EVIDENCE_UNAVAILABLE` / `NOT_READY`.
-- Scope: exactly the four files listed in Current Snapshot. Commit hash not
-  inlined; obtain from Git history after commit.
-- Explicit non-actions: no route deletion/410; no successor change; no Gate
-  unlock; no fabricated zero-traffic claim; no deploy claim.
+- Verdict at that tip: `EVIDENCE_UNAVAILABLE` / `NOT_READY` (pre-waiver).
+- Scope was four files: server telemetry helper, tests, readiness doc, memory.
 
 ## 2026-07-14 Legacy Route Retirement Readiness Assessment Cutpoint
 

@@ -1,32 +1,35 @@
 # Legacy IC/Backtest Route Retirement Readiness
 
-Last updated: 2026-07-14
+Last updated: 2026-07-15
 
-Mainline: `legacy_ic_backtest_retirement_readiness_in_progress`
+Mainline: `legacy_ic_backtest_route_410_retirement_implemented`
 
 ## Verdict
 
-**`EVIDENCE_UNAVAILABLE`** (also **`NOT_READY`** for retirement).
+**`410 retirement implemented`** under owner attestation (silent-window waived).
 
-Do **not** delete or 410:
+Former candidates now return HTTP 410:
 
 - `POST /api/ic_test`
 - `GET /api/ga_ic_test`
 
-Repo-only absence of frontend callers is **not** sufficient to start or close a
-silent window. This assessment found no deploy proof for tip `dbe451c` and no
-pre-existing access logs that can attribute traffic to these two routes.
+Prior label before owner waiver was `EVIDENCE_UNAVAILABLE` / `NOT_READY` (no
+deploy proof / no attributable access logs for tip `dbe451c` / telemetry tip).
+Owner later attested personal-local use, no external API users, acceptance of
+unknown-caller risk, and **waived** the proposed 14-day silent window for this
+retirement only.
 
 Gate remains fail-closed: `BACKTEST_CREDIBILITY_BLOCKED`. This document does not
-unlock any formal gate flag.
+unlock any formal gate flag. Push/deploy remain separate decisions.
 
 ## Baseline Checkpoint
 
 | Item | Value |
 |------|--------|
-| Local HEAD | `dbe451c756a50028763cf73b4d91ac17ea6716fc` |
-| `origin/master` (read at assessment) | `dbe451c756a50028763cf73b4d91ac17ea6716fc` |
+| Parent baseline before 410 | `c8bcbfec51c4cd5e2f28d9ca5dccb8dc6f191174` |
+| Inventory tip | `dbe451c756a50028763cf73b4d91ac17ea6716fc` |
 | Inventory commit message | `chore(api): inventory legacy IC backtest routes` |
+| Telemetry tip | `c8bcbfec51c4cd5e2f28d9ca5dccb8dc6f191174` |
 | Candidate routes | `POST /api/ic_test`, `GET /api/ga_ic_test` |
 | Successors | `POST /api/ic/test` + `GET /api/ic/test_results`; `POST /api/gp_ic_test` |
 | Gate | `BACKTEST_CREDIBILITY_BLOCKED` |
@@ -47,7 +50,7 @@ unlock any formal gate flag.
 
 | Location | Role |
 |----------|------|
-| `api/server.py` `@app.post("/api/ic_test")` / `api_ic_test_raw_series` | Definition + legacy metadata + invoke log |
+| `api/server.py` `@app.post("/api/ic_test")` / `api_ic_test_retired_gone` | HTTP 410 + invoke log (`retired_gone`) |
 | `docs/legacy_ic_backtest_route_inventory.md` | Inventory / disposition |
 | `docs/project_memory.md` | Memory references |
 | `docs/legacy_ic_backtest_route_retirement_readiness.md` | This readiness doc |
@@ -69,7 +72,7 @@ refer to the **task** started by `POST /api/ic/test`, not the legacy REST path
 
 | Location | Role |
 |----------|------|
-| `api/server.py` `@app.get("/api/ga_ic_test")` / `api_ga_ic_test` | Definition + legacy metadata + invoke log |
+| `api/server.py` `@app.get("/api/ga_ic_test")` / `api_ga_ic_test` | HTTP 410 + invoke log (`retired_gone`) |
 | docs / tests / memory | Documentation and contracts only |
 
 **Not found as HTTP client** in frontend, tools, scripts, or deploy configs.
@@ -141,7 +144,7 @@ logger output. Until then, call volume remains unavailable.
 | 7 | Known callers | Inventory of all known clients; none remaining on candidates | Repo: none; external: unknown |
 | 8 | Successor availability | `POST /api/ic/test`, `GET /api/ic/test_results`, `POST /api/gp_ic_test` still present and FE-used | Met in source |
 | 9 | Rollback plan | Re-add route handlers from `dbe451c` (or later tip) in a single revert commit; no data migration | Documented below |
-| 10 | Separate retirement authorization | Explicit user/orchestrator authorization for delete/410 | Not granted |
+| 10 | Separate retirement authorization | Explicit user/orchestrator authorization for delete/410 | **Granted** (owner attestation + silent-window waiver) |
 | 11 | Gate unchanged | Still `BACKTEST_CREDIBILITY_BLOCKED`; no production unlock | Met |
 
 ### Rollback plan (for a future authorized retirement only)
@@ -170,12 +173,12 @@ explicit adoption:
 
 | Field | Value |
 |-------|--------|
-| Status | **NOT_STARTED / UNVERIFIABLE** |
-| Start | unknown |
-| End | unknown |
-| Minimum duration | **Proposed** 14 calendar days (readiness proposal only; no prior formal policy found in repo docs) |
-| Call counts | unknown (no attributable logs yet) |
-| Blocking reason | no deploy proof + no access attribution |
+| Status | **WAIVED by owner attestation** (proposed policy only; never formal repo-wide) |
+| Start | n/a (waived) |
+| End | n/a (waived) |
+| Minimum duration | **Proposed** 14 calendar days — waived for this retirement only |
+| Call counts | not required under waiver |
+| Notes | Prior state was NOT_STARTED / UNVERIFIABLE without deploy proof |
 
 ## Minimum Actions To Start A Real Silent Window
 
@@ -187,22 +190,34 @@ explicit adoption:
 3. Ensure `logging` for logger `api` is captured (stdout file or host log) for
    the whole window; filter on `legacy_route_call`.
 4. Mark silent-window start only after steps 1–3 are evidenced.
-5. After the proposed 14-day window with zero matching lines for both routes, re-run readiness and
-   only then seek **separate** delete/410 authorization.
+5. (Superseded for these two routes by owner-authorized 410 with silent-window
+   waiver. Keep as historical procedure for any future retire candidates.)
+
+## 410 Implementation Notes
+
+- Public handlers return 410 without executing `batch_test_factors`.
+- Stable JSON: `error`, `legacy_route`, `legacy_successor`,
+  `legacy_disposition=retired_gone` (successors match inventory).
+- No body/query model on public handlers → empty body, invalid JSON, and missing
+  fields all get 410 (not 422).
+- Unbound retired implementations retained:
+  `_retired_impl_api_ic_test_raw_series`, `_retired_impl_api_ga_ic_test`.
+- `legacy_route_call` disposition distinguishes 410 via `retired_gone`.
+- Successors / keep_secondary / gate-blocked routes unchanged.
 
 ## Explicit Non-Actions
 
-- No route deletion / 410 in this pass.
-- No successor behavior change.
+- No physical delete of retired implementation bodies in this pass.
+- No successor / keep_secondary behavior change.
 - No gate unlock.
 - No real backtest, factor mining, or optimization.
-- No commit/push in this pass unless separately authorized later.
+- No push/deploy unless separately authorized later.
 
 ## Summary Table
 
-| Route | Repo HTTP callers | Deployed with dbe451c? | Traffic evidence | Ready to retire? |
-|-------|-------------------|------------------------|------------------|------------------|
-| `POST /api/ic_test` | none | unproven | unavailable | **NO** |
-| `GET /api/ga_ic_test` | none | unproven | unavailable | **NO** |
+| Route | Repo HTTP callers | HTTP | Disposition | Successor |
+|-------|-------------------|------|-------------|-----------|
+| `POST /api/ic_test` | none | 410 | `retired_gone` | `POST /api/ic/test` + `GET /api/ic/test_results` |
+| `GET /api/ga_ic_test` | none | 410 | `retired_gone` | `POST /api/gp_ic_test` |
 
-**Final readiness label:** `EVIDENCE_UNAVAILABLE` / `NOT_READY`.
+**Final label:** `legacy_ic_backtest_route_410_retirement_implemented`.

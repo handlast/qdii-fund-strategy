@@ -1546,6 +1546,46 @@ def _log_legacy_route_call(
 
 
 
+def _legacy_route_gone_payload(
+    *,
+    route: str,
+    successor: str,
+    reason: str,
+) -> dict[str, object]:
+    """Stable JSON body for owner-authorized 410 retirement of legacy IC routes."""
+    return {
+        "error": "Gone: legacy route retired",
+        "legacy_route": route,
+        "legacy_successor": successor,
+        "legacy_disposition": "retired_gone",
+        "legacy_reason": reason,
+        "research_only": True,
+        "production_allowed": False,
+    }
+
+
+def _legacy_route_gone_response(
+    *,
+    route: str,
+    method: str,
+    successor: str,
+    reason: str,
+) -> JSONResponse:
+    """Return HTTP 410 without executing retired IC/GA calculation code."""
+    _log_legacy_route_call(
+        route=route,
+        method=method,
+        disposition="retired_gone",
+    )
+    return JSONResponse(
+        _legacy_route_gone_payload(
+            route=route,
+            successor=successor,
+            reason=reason,
+        ),
+        status_code=410,
+    )
+
 
 def _formal_gate_response(scope: str) -> JSONResponse | None:
     decision = evaluate_formal_gate(scope)
@@ -2286,8 +2326,27 @@ async def api_gp_register(body: dict):
 
 
 @app.post("/api/ic_test")
-async def api_ic_test_raw_series(body: dict):
-    """IC 显著性检验（Newey-West + BH-FDR）。
+async def api_ic_test_retired_gone():
+    """Retired public route (HTTP 410). Successor: POST /api/ic/test + GET /api/ic/test_results.
+
+    No request-body parameter on purpose: empty body, invalid JSON, and missing
+    fields must all return 410 (not 422). Named distinctly from POST /api/ic/test
+    handler `api_ic_test` to avoid Python attribute overwrite on the module.
+    """
+    return _legacy_route_gone_response(
+        route="/api/ic_test",
+        method="POST",
+        successor="POST /api/ic/test + GET /api/ic/test_results",
+        reason=(
+            "Owner-authorized 410 retirement for personal-local project; "
+            "14-day silent window waived by owner attestation; "
+            "frontend/task path uses /api/ic/test."
+        ),
+    )
+
+
+async def _retired_impl_api_ic_test_raw_series(body: dict):
+    """Retired implementation (unbound from public route). Keep for rollback reference only.
 
     body: {
         "expressions": [
@@ -2298,7 +2357,6 @@ async def api_ic_test_raw_series(body: dict):
         "alpha": 0.05  // optional: FDR 水平
     }
     """
-    _log_legacy_route_call(route="/api/ic_test", method="POST")
     from core.ic_significance import batch_test_factors
 
     expressions = body.get("expressions", [])
@@ -2327,22 +2385,35 @@ async def api_ic_test_raw_series(body: dict):
         log.exception("ic_test failed")
         return _error(f"IC test failed: {e}", 500)
 
-    return _with_legacy_route_fields(
-        {"ok": True, "method": method, "alpha": alpha, "results": results},
-        route="/api/ic_test",
-        successor="POST /api/ic/test + GET /api/ic/test_results",
-        disposition="retire_candidate",
-        reason="Frontend and task path use /api/ic/test; this raw-series helper is orphan dual path.",
-    )
+    return {
+        "ok": True,
+        "method": method,
+        "alpha": alpha,
+        "results": results,
+        "retired_implementation": True,
+    }
 
 
 @app.get("/api/ga_ic_test")
-def api_ga_ic_test(mode: str = "gp", alpha: float = 0.05, method: str = "newey_west"):
-    """GP/GA 表达式 IC 显著性检验（读取已保存的 per-window IC）。
+def api_ga_ic_test():
+    """Retired public route (HTTP 410). Successor: POST /api/gp_ic_test.
 
-    Returns: {results: {expression: {significant, p_value, adjusted_p, ...}}}
+    No query parameters on purpose so typed query validation cannot return 422.
     """
-    _log_legacy_route_call(route="/api/ga_ic_test", method="GET")
+    return _legacy_route_gone_response(
+        route="/api/ga_ic_test",
+        method="GET",
+        successor="POST /api/gp_ic_test",
+        reason=(
+            "Owner-authorized 410 retirement for personal-local project; "
+            "14-day silent window waived by owner attestation; "
+            "GP live path uses /api/gp_ic_test."
+        ),
+    )
+
+
+def _retired_impl_api_ga_ic_test(mode: str = "gp", alpha: float = 0.05, method: str = "newey_west"):
+    """Retired implementation (unbound from public route). Keep for rollback reference only."""
     from core.ic_significance import batch_test_factors
 
     ic_dir = DATA / "factor" / "ic"
@@ -2362,13 +2433,12 @@ def api_ga_ic_test(mode: str = "gp", alpha: float = 0.05, method: str = "newey_w
     top_expressions = result.get("top_expressions", [])
 
     if not top_expressions:
-        return _with_legacy_route_fields(
-            {"ok": True, "results": {}, "message": "no top expressions available"},
-            route="/api/ga_ic_test",
-            successor="POST /api/gp_ic_test",
-            disposition="retire_candidate",
-            reason="No frontend consumer; GP live path uses /api/gp_ic_test.",
-        )
+        return {
+            "ok": True,
+            "results": {},
+            "message": "no top expressions available",
+            "retired_implementation": True,
+        }
 
     # 从 top_expressions[].ics 提取 per-window IC series
     factor_ics: dict[str, list[float]] = {}
@@ -2379,13 +2449,12 @@ def api_ga_ic_test(mode: str = "gp", alpha: float = 0.05, method: str = "newey_w
             factor_ics[expr] = [float(x) for x in ics if x is not None]
 
     if not factor_ics:
-        return _with_legacy_route_fields(
-            {"ok": True, "results": {}, "message": "no IC series found (need >=3 windows per expression)"},
-            route="/api/ga_ic_test",
-            successor="POST /api/gp_ic_test",
-            disposition="retire_candidate",
-            reason="No frontend consumer; GP live path uses /api/gp_ic_test.",
-        )
+        return {
+            "ok": True,
+            "results": {},
+            "message": "no IC series found (need >=3 windows per expression)",
+            "retired_implementation": True,
+        }
 
     try:
         results = batch_test_factors(factor_ics, method=method, alpha=alpha)
@@ -2393,13 +2462,13 @@ def api_ga_ic_test(mode: str = "gp", alpha: float = 0.05, method: str = "newey_w
         log.exception("ga_ic_test failed")
         return _error(f"IC test failed: {e}", 500)
 
-    return _with_legacy_route_fields(
-        {"ok": True, "method": method, "alpha": alpha, "results": results},
-        route="/api/ga_ic_test",
-        successor="POST /api/gp_ic_test",
-        disposition="retire_candidate",
-        reason="No frontend consumer; GP live path uses /api/gp_ic_test.",
-    )
+    return {
+        "ok": True,
+        "method": method,
+        "alpha": alpha,
+        "results": results,
+        "retired_implementation": True,
+    }
 
 
 @app.post("/api/gp_ic_test")
