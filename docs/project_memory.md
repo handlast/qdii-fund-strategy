@@ -1,8 +1,366 @@
 # Project Memory
 
-Last updated: 2026-07-11
+Last updated: 2026-07-14
 
 This file records confirmed project decisions so future work does not reopen settled questions.
+
+## Current Snapshot
+
+Snapshot time: `2026-07-14 20:43 +08:00`
+
+- Read this section first. It is the authoritative current state; dated sections
+  below are history and may have been superseded.
+- Current mainline: `source_checkpoint_documented_local_pending_push_decision`.
+- Checkpoint status: `CHECKPOINT_DOCUMENTED_LOCAL`. Scheduler status: `accepted`.
+  Docs-only local recording of the accepted integration checkpoint is complete.
+  Push is **not** authorized; do not push; do not amend; do not update remote refs.
+- Accepted integration commit: `ccb5639de24a3d0a49fabf1ea7cb9fe63c64a697`.
+- Integration parent: `cf64eb3e71d414ec45e60ce85c48ca7537cc6682`.
+- Integration tree: `7b7b2757639d214f31ac0af9f66644babc45d4af`.
+- Integration commit title:
+  `feat: integrate research UI, formal gate, and factor analysis stack`.
+- Integration scope: `70` files, `20788` insertions, `1262` deletions.
+- This snapshot and `docs/memory_protocol.md` are included together as the
+  docs-only child commit of that integration commit. The docs commit's own hash
+  is intentionally **not** recorded inside this file (avoids self-reference);
+  read the precise docs commit hash from Git history (`git log` / `git rev-parse`).
+- After this docs-only commit, `master` is expected to be ahead of
+  `origin/master` by `7` commits. Index relative to the new docs HEAD should be
+  empty for these two files.
+- `docs/project_memory.md` and `docs/memory_protocol.md` are included in this
+  docs-only child commit (no longer left as unstaged/untracked memory work).
+- Verification retained from acceptance (still valid for the integration tree):
+  - full suite: `483 passed, 1 skipped, 11 warnings, 45 subtests passed`
+  - focused frontend contracts: `13 passed`
+  - `node --check api/static/app.js` passed
+  - Playwright visual acceptance at 1440/1024/390: `PASS` (no medium/high issues;
+    host-only evidence under `D:\tmp\browser_qa_20260714_rerun\`, not a repo
+    artifact). Low residual only: KaTeX external CDN font CORS/404 with display
+    fallback.
+- Formal Gate remains fail-closed (unchanged):
+  - `gate_status=BACKTEST_CREDIBILITY_BLOCKED`
+  - `factor_mining_allowed=false`
+  - `optimization_allowed=false`
+  - `shadow_allowed=false`
+  - `production_allowed=false`
+  - `gate_unlock=false`
+- No real backtest, factor mining, optimization, data pull, production write, or
+  push was authorized by documenting this checkpoint.
+- Next action only: separate **push decision**. Do not push unless separately
+  authorized.
+- This snapshot is authoritative for integration identity, documented-local
+  status, verification carry-forward, Gate, and next action. It deliberately
+  does **not** claim that the integration commit hash is the live docs HEAD
+  after the docs-only child is created. Older dated sections remain historical.
+- Memory maintenance rules are defined in `docs/memory_protocol.md`. Update
+  this snapshot whenever the mainline, blocker, authorization, formal state, or
+  verification result changes.
+
+## 2026-07-14 Memory Protocol Adoption Cutpoint
+
+- Status: `confirmed` for local docs-only adoption; push remains `pending`
+  (not authorized).
+- Mainline: `source_checkpoint_documented_local_pending_push_decision`.
+- Checkpoint status: `CHECKPOINT_DOCUMENTED_LOCAL`; scheduler `accepted`.
+- Files in this docs-only child commit (exactly two):
+  - `docs/project_memory.md` — single project-memory entrypoint; records the
+    accepted integration checkpoint and retained verification.
+  - `docs/memory_protocol.md` — read/update protocol for durable handoffs; not a
+    second state file.
+- Parent of the docs-only commit: integration
+  `ccb5639de24a3d0a49fabf1ea7cb9fe63c64a697` (tree
+  `7b7b2757639d214f31ac0af9f66644babc45d4af`). The docs commit hash itself is
+  not inlined here; obtain it from Git history after the commit lands.
+- Expected branch state after docs commit: `master` ahead of `origin/master` by
+  `7`. Next decision is push only.
+
+## 2026-07-14 Integration Commit Cutpoint
+
+- Status: `confirmed` for local integration commit; push remains `pending`
+  (not authorized). The earlier visual-acceptance commit-pending state is
+  completed by this cutpoint and must not be read as the current mainline.
+- Mainline: `source_checkpoint_committed_pending_memory_docs_decision`.
+- Checkpoint status: `CHECKPOINT_COMMITTED_LOCAL`; scheduler `accepted`.
+- Commit: `ccb5639de24a3d0a49fabf1ea7cb9fe63c64a697`
+  - parent: `cf64eb3e71d414ec45e60ce85c48ca7537cc6682`
+  - tree: `7b7b2757639d214f31ac0af9f66644babc45d4af`
+  - title: `feat: integrate research UI, formal gate, and factor analysis stack`
+  - scope: `70` files, `+20788` / `-1262`
+- Branch after commit: `master` ahead of `origin/master` by `6`; index empty vs HEAD.
+- Verification carry-forward: full `483 passed, 1 skipped, 11 warnings, 45
+  subtests`; focused frontend `13 passed`; Playwright 1440/1024/390 PASS; node
+  and staged-diff checks passed pre-commit.
+- Gate unchanged fail-closed (`BACKTEST_CREDIBILITY_BLOCKED`; mining /
+  optimization / shadow / production / unlock all false).
+- Not pushed. Memory docs (`project_memory.md` unstaged, `memory_protocol.md`
+  untracked) intentionally excluded from the code commit; next decision is docs
+  only.
+
+## 2026-07-14 Visual Acceptance Cutpoint
+
+- Status: `confirmed` for visual checkpoint acceptance; commit remains
+  `pending` (not authorized).
+- Mainline advanced to
+  `source_checkpoint_visual_accepted_pending_commit_decision`; checkpoint
+  status `CHECKPOINT_ACCEPTED_VISUAL`; scheduler `accepted`.
+- Frozen identity: HEAD `cf64eb3e71d414ec45e60ce85c48ca7537cc6682`; staged
+  files `70`; staged tree `7b7b2757639d214f31ac0af9f66644babc45d4af` (from prior
+  `33f756b9a51c0e83d64f8d0dc21f166fcf9152c1` via empty-chart fix only on
+  `api/static/app.js` and `tests/test_frontend_empty_chart_contract.py`).
+- Verification: focused `13 passed`; full
+  `483 passed, 1 skipped, 11 warnings, 45 subtests passed`;
+  `node --check api/static/app.js` and `git diff --cached --check` passed.
+- Browser residual closed: `MANUAL_DAYTIME_CHECK_PENDING` completed via
+  authorized Playwright/Chromium headless substitute (in-app Browser Skill
+  unavailable). Host report/screenshots under `D:\tmp\browser_qa_20260714_rerun\`
+  are ephemeral host evidence, not repository products. Result PASS; only low
+  KaTeX CDN font residual with fallback.
+- Gate unchanged and fail-closed (`BACKTEST_CREDIBILITY_BLOCKED`; mining /
+  optimization / shadow / production / unlock all false). No real restricted
+  workload run. No commit, push, or refs update.
+
+## 2026-07-13 Backend Finalization and Frontend Integration Handoff Cutpoint
+
+- Cutpoint status is `confirmed` for backend finalization and `pending` for
+  frontend integration and independent checkpoint acceptance.
+- Frozen staged tree: `835a21ef2b0e4540ab9e88032325800f865fde9d`; staged file count:
+  `66`.
+- Full verification in both the current workspace and isolated staged tree:
+  `465 passed, 1 skipped, 11 warnings, 45 subtests passed`. Focused NAV/WF/review
+  verification: `68 passed, 5 warnings`. Compile/import, staged diff checks,
+  and safety scanning passed.
+- The checkpoint remains uncommitted. Frontend/backend integration has not
+  entered the real repository. The frontend prototype is
+  `D:\tmp\frontend_ux_proto_20260713` and is not in the staged tree.
+- Formal Browser Skill visual acceptance is pending, and checkpoint acceptance
+  is pending. The Gate remains fail-closed; no production or factor-mining
+  permission was granted.
+- Handoff residual risk: standalone IC/backtest legacy routes still need a
+  separately authorized migration or explicit retirement review.
+
+## 2026-07-13 Verification and Commit Scope Cutpoint
+
+- Repair verification was repeated without changing, staging, reverting, or
+  committing any code: `python -m pytest -q tests/test_review_fixes.py` passed
+  `28`; `python -m pytest -q tests` passed `425 passed, 1 skipped, 45 subtests
+  passed`; and `git diff --check` reported only existing CRLF conversion
+  warnings.
+- Commit-scope isolation was assessed and is pending confirmation, not blocked
+  by tests. The late-starting-fund panel fix in `core/ic_engine.py` depends on
+  vectorized NAV-factor helpers in the mixed, uncommitted
+  `core/factor_utils.py`; the malformed-`is_real` fix depends on the untracked
+  `core/extraction/` framework. Neither is safe to present as an independent
+  partial-hunk commit relative to `HEAD`.
+- No files are staged. Existing user source, data, results, logs, evidence
+  packets, and unrelated worktree changes remain preserved. The formal
+  credibility Gate is unchanged and remains fail-closed.
+
+## 2026-07-13 Review Finding Remediation Cutpoint
+
+- The review finding that a late-starting fund could enter a NAV factor panel
+  before its own `min_nav` history was fixed. Factor and composite-panel writes
+  now require each fund's finite NAV count to meet the configured threshold.
+- The review finding that a malformed LLM `is_real` object could be truthy and
+  enter the policy output was fixed. Only booleans and explicitly recognized
+  boolean strings are accepted; all other types become `false`.
+- The unused composite-factor `_safe` helper, which always returned zero, was
+  removed rather than left as a future silent-failure path.
+- Added regression coverage for late-starting fund exclusion and malformed
+  `is_real` rejection. `tests/test_review_fixes.py` passed `28`; the project
+  test contract `python -m pytest -q tests` passed `425 passed, 1 skipped, 45
+  subtests passed`; `git diff --check` and targeted `py_compile` passed.
+- The formal credibility Gate remains unchanged. Commit scope isolation is the
+  next mainline action; no files have been staged.
+
+## 2026-07-12 Independent Repair Review Cutpoint
+
+- External old-credential deletion was confirmed by the user. The local project
+  was separately scanned without reading `.env`; the direct credential-format
+  occurrence was redacted from an untracked log and no remaining source-format
+  matches were found.
+- Independent review confirmed and repaired four defects before acceptance:
+  flat Hurst inputs now use a finite default; a missing interior monthly point
+  no longer suppresses an observed drawdown; incompatible cache axes now reject
+  incremental builds rather than preserving partial old panels; and GP cache
+  axis validation now occurs before any factor file write.
+- Verification passed: `python -m pytest -q tests` reported `423 passed, 1
+  skipped, 45 subtests passed`; `tests/test_review_fixes.py` reported `26
+  passed`; `git diff --check` and targeted `py_compile` passed.
+- A repo-root pytest invocation collected vendored `_libs` tests and failed on
+  their missing optional `nose_parameterized` dependency. That is outside the
+  project test contract and does not affect the `tests/` result above.
+- Review status is `REVIEW_PASSED_PENDING_SCOPE_ISOLATION`. The worktree still
+  contains unrelated source, document, data, and result changes, so no commit
+  has been staged. The formal credibility Gate is unchanged.
+
+## 2026-07-12 Repair Verification Cutpoint
+
+- Corrected the focused test contract: a true zero-Spearman sample, approximate
+  float comparison, standard-sector validation, a price-moving staggered-start
+  cash case, and source-only credential scanning that does not read `.env`.
+- `scripts/ic_all_sources.py` now treats calculation failures as invalid rather
+  than real zero IC, filters non-finite observations, compounds monthly returns,
+  aligns each month-end market factor with the next month's return, and does not
+  attach a fake panel IC to time-series factors.
+- Provider-specific keys now route through `OPENAI_API_KEY`,
+  `ANTHROPIC_API_KEY`, and `DEEPSEEK_API_KEY`; the active provider may still use
+  `LLM_API_KEY` as its generic fallback. Weekly and monthly news reports now use
+  the same provider-aware model resolver as item analysis.
+- Added focused checks for market-factor chronology, zero-versus-invalid IC,
+  provider-specific key selection, and the per-factor cache/API status contract.
+- Verification passed: focused repair set `26 passed`; expanded acceptance set
+  `87 passed, 1 skipped`; full suite `411 passed, 1 skipped, 45 subtests passed`;
+  `git diff --check` clean; actual eligibility stayed research-only and
+  production/Gate flags stayed blocked/false.
+- No commit or staging was performed because the worktree contains unrelated
+  changes and independent review plus external credential-rotation confirmation
+  remain pending.
+
+## 2026-07-12 Research-Only Policy Boundary
+
+- The current policy separates execution scope from credibility. Existing local
+  inputs may be used for a bounded internal research-only calculation when the
+  eligibility checker returns `RESEARCH_BACKTEST_ELIGIBLE` and every input row
+  is explicitly marked with `research_only=true` and a recognized NAV/return
+  basis. Local presence is not treated as proof of source permission,
+  retention rights, or redistribution rights; R-02 remains `not_established`.
+- `RESEARCH_BACKTEST_ELIGIBLE` does not approve AkShare, local libraries, an
+  adjusted NAV source, or a credible total-return basis. The credibility state
+  remains `BACKTEST_CREDIBILITY_BLOCKED`, `adjusted_nav_source_approved=false`,
+  and all factor/optimization/shadow/production flags remain false.
+- Research-only scope must state fund/date coverage, NAV basis, missing-data
+  handling, and `research_only=true`; missing or unit-only rows cannot be
+  silently dropped. No network fetch, backfill, source approval, evidence
+  retention, redistribution, factor mining, optimization, shadow, production,
+  or new `data/**` / `results/**` write is authorized by this boundary.
+- The next mainline implementation step is a separately scoped local
+  research-only calculation or read-only checker work. It must not be called a
+  credible, production-grade, or approved backtest and cannot clear any
+  existing source or Gate blocker.
+- The 2026-07-12 read-only default-input check returned
+  `status=RESEARCH_BACKTEST_ELIGIBLE`, `eligible_for_research_backtest=true`,
+  `eligible_for_production_backtest=false`, and
+  `gate_status=BACKTEST_CREDIBILITY_BLOCKED`. The snapshot contains 1,986
+  research-only rows, 3 complete positive `acc_nav` rows, 1,977 unit-only
+  degraded rows, and 6 frozen-universe missing-NAV codes
+  (`026207`, `026247`, `026292`, `026439`, `026647`, `026704`). This is an
+  eligibility classification only; no strategy calculation or result artifact
+  was run or written.
+
+## 2026-07-12 PDF Skill Documentary Review Completion Cutpoint
+
+- The browser PDF plugin remains unusable for text extraction, but this is no
+  longer the project blocker. Under the user's explicit direction, the
+  approved `pdf:pdf` skill read the fixed official PDF URLs as bounded
+  in-memory streams with `pypdf`; no PDF was written to the repository, retained
+  as an artifact, hashed, or added to an evidence packet.
+- Parsed official materials were: `012922` contract (119 pages), updated
+  prospectus, C-RMB product summary, custody agreement; `021842` contract (91
+  pages), updated prospectus, C-RMB product summary, C-class amendment notice,
+  and 2026 overseas-holiday notice.
+- Established documentary clauses include: class-specific NAV identity and
+  cumulative NAV disclosure; RMB/USD class relationship and FX conversion;
+  shared investment and FX-conversion cost treatment; QDII open-day and
+  overseas-market closure rules; valuation/publication timing; cash
+  distribution and reinvestment rules; class-conversion restrictions; document
+  update cadence; valuation-error correction; `021842` C-class effective date
+  `2024-07-25`; and dated 2026 holiday applicability for `021842`.
+- Documentary status is now: `R-01=partial`, `R-02=not_established`,
+  `R-03=partial`, `R-07=partial`, `R-08=partial`, `R-09=not_established`,
+  `R-10=partial`, `R-12=partial`. The full page-level excerpts and URLs are in
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/official_source_terms_schema_document_content_review.md`.
+- Remaining blockers are explicit method-specific automation/processing/
+  retention rights; official machine-readable NAV/event schema and source
+  behavior; historical `first_visible_datetime` and revision/as-of semantics;
+  inception-to-cutoff completeness and authoritative no-event proof; and a
+  computationally closed QDII FX anti-double-counting rule.
+- No NAV/event interface, API, crawler, automated pagination, data/result write,
+  packet assembly, source approval, backtest, Gate mutation, factor mining,
+  optimization, shadow, or production flow occurred.
+- Formal state is unchanged: `evidence_received=no`,
+  `evidence_complete=no`, `REAL_SOURCE_PACKET_NOT_SUBMITTED`,
+  `source_approval_status=not_approved`, `adjusted_nav_source_approved=false`,
+  `BACKTEST_ELIGIBILITY_BLOCKED`, `BACKTEST_CREDIBILITY_BLOCKED`,
+  `factor_mining_allowed=false`, `optimization_allowed=false`,
+  `shadow_allowed=false`, `production_allowed=false`, and `gate_unlock=false`.
+- Next mainline action is limited to resolving the remaining documentary
+  blockers or executing the separately recorded bounded research-only path.
+  Do not collect NAV/events, retain evidence, approve a source, run a credible
+  or production backtest, or unlock any downstream research/production flow.
+
+## 2026-07-12 Official Content Review Resume Cutpoint
+
+- Browser access is now working for the bounded official-source review. The
+  resumed execution reached the fixed E Fund `012922`, Franklin Templeton
+  Sealand `021842`, and CSRC `006373`/public-fund pages through the permitted
+  browser boundary.
+- The docs-only addendum is
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/official_source_terms_schema_document_content_review.md`.
+  It records current page identity, visible NAV field labels, official
+  disclosure-directory metadata, the CSRC legal declaration, and the remaining
+  fail-closed gaps.
+- The `012922` current contract PDF opened in the browser viewer and showed a
+  119-page document, but the supported page DOM exposed no readable PDF text
+  layer. No PDF body clause, source file, webpage copy, screenshot, hash, or
+  evidence ID was retained through that browser-only path.
+- At the user's direction, the approved `pdf:pdf` skill then read the fixed
+  official PDF URLs as bounded in-memory streams using `pypdf`, without writing
+  or retaining source files. It parsed the `012922` contract (119 pages),
+  `021842` contract (91 pages), both updated prospectuses, both C-RMB product
+  summaries, the `012922` custody agreement, the `021842` C-class amendment
+  notice, and the 2026 overseas-holiday notice.
+- The document review now establishes contract-level clauses for NAV identity,
+  open-day/overseas-market timing, valuation/publication timing, RMB/USD class
+  relationships, FX conversion relationships, distributions, conversion
+  restrictions, document-update cadence, valuation-error correction, and the
+  dated `021842` C-class effective date. It does not establish machine-readable
+  schema behavior, historical first-visible, complete inception-to-cutoff
+  coverage, authoritative no-event semantics, or method-specific
+  automation/retention rights.
+- The resumed review established browser reachability, partial source
+  identity/field-label facts, and the document clauses recorded in the report.
+  It did not establish automation/retention rights, official machine-readable
+  schema semantics, historical first-visible/revision rules,
+  completeness/no-event semantics, or computationally closed QDII FX treatment.
+- No NAV/event interface, API, crawler, automated pagination, download,
+  fallback network method, packet assembly, data/result write, source approval,
+  backtest, or Gate mutation occurred.
+- Formal state remains unchanged: `evidence_received=no`,
+  `evidence_complete=no`, `REAL_SOURCE_PACKET_NOT_SUBMITTED`,
+  `source_approval_status=not_approved`, `adjusted_nav_source_approved=false`,
+  `BACKTEST_ELIGIBILITY_BLOCKED`, `BACKTEST_CREDIBILITY_BLOCKED`,
+  `factor_mining_allowed=false`, `optimization_allowed=false`,
+  `shadow_allowed=false`, `production_allowed=false`, and `gate_unlock=false`.
+- Next mainline action is limited to the remaining documentary blockers:
+  explicit method-specific rights, official machine-readable schema and source
+  behavior, historical visibility/revision semantics, completeness/no-event
+  proof, and computationally closed QDII FX/anti-double-counting treatment.
+  Do not proceed to source approval, evidence retention, NAV/event collection,
+  backtest, factor research, optimization, shadow, or production flow.
+
+## 2026-07-12 Superseded PDF Body Access Blocker Cutpoint
+
+- The official `012922` contract PDF remains visible in the native browser PDF
+  viewer, but its supported page DOM has no readable text layer. Standard PDF
+  page-fragment navigation also failed to expose a usable text view, and the
+  screenshot channel timed out during a second-page positioning attempt.
+- An internal viewer-address workaround was rejected by the browser safety
+  policy. No raw CDP route, alternate browser surface, download, network
+  fetch, local PDF parser, or third-party conversion was attempted.
+- At that cutpoint the remaining blocker was the permitted browser's PDF-body
+  reading capability. Do not reinterpret that historical browser-plugin failure
+  as a source-content finding.
+- Runtime restoration checks found the current Desktop executable at
+  Chromium version `150.0.7871.101`, installed WebView2 version
+  `150.0.4078.65`, caller CLI `codex-cli 0.143.0`, and only
+  `visibility`/`viewport` browser capabilities. A fresh PDF tab still
+  had an empty DOM, zero observable page assets, and a screenshot timeout.
+  This is not a stale-tab or old-install issue.
+- This cutpoint was superseded later the same day when the user authorized the
+  `pdf:pdf` skill path and the fixed official PDFs were read as bounded
+  in-memory streams. Formal project state remains unchanged; source approval,
+  evidence retention, NAV/event collection, backtest, factor research,
+  optimization, shadow, and production remain prohibited.
 
 ## Tonight Pause - Browser Runtime Repair Cutpoint
 
