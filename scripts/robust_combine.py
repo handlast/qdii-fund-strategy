@@ -2,7 +2,7 @@
 
 方法：
 1. 选因子：IC>0.03 + 相关性<0.5 → 最多6个
-2. 组合：等权 / IC加权 / cvxpy优化
+2. 组合：等权 / IC加权 / cvxpy优化 / LightGBM非线性
 3. 验证：滚动窗口 OOS（前5年训练，后1年测试）
 
 已知限制：
@@ -37,6 +37,7 @@ from core.factor_utils import (
     load_static_factors,
     load_universe,
 )
+from scripts.custom_factors import compute_custom_factors
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger(__name__)
@@ -139,6 +140,40 @@ def combine_cvxpy(
     return None
 
 
+def combine_lgbm(
+    train_data: pd.DataFrame,
+    selected: list[str],
+) -> object | None:
+    """LightGBM非线性组合。返回训练好的模型，predict时用。"""
+    try:
+        import lightgbm as lgb
+    except ImportError:
+        log.warning("lightgbm 未安装，跳过LGBM组合")
+        return None
+
+    X = train_data[selected].values
+    y = train_data["fwd_ret"].values
+    mask = np.all(np.isfinite(X), axis=1) & np.isfinite(y)
+    X, y = X[mask], y[mask]
+    if len(X) < 50:
+        return None
+
+    model = lgb.LGBMRegressor(
+        n_estimators=100,
+        max_depth=4,
+        learning_rate=0.05,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        reg_alpha=0.1,
+        reg_lambda=0.1,
+        min_child_samples=20,
+        verbose=-1,
+        random_state=42,
+    )
+    model.fit(X, y)
+    return model
+
+
 # ── 滚动验证 ──────────────────────────────────────────────────────────────────
 
 def rolling_validation(
@@ -198,6 +233,9 @@ def rolling_validation(
         # cvxpy权重
         cvxpy_weights = combine_cvxpy(train_df, selected)
 
+        # LightGBM模型
+        lgbm_model = combine_lgbm(train_df, selected)
+
         # IC加权的IC（仅训练集）
         train_ics: dict[str, float] = {}
         for fname in selected:
@@ -233,9 +271,18 @@ def rolling_validation(
                 score_ic = combine_ic_weighted(factors, selected, train_ics)
                 score_cvxpy = combine_ic_weighted(factors, selected, cvxpy_weights) if cvxpy_weights else score_ic
 
+                score_lgbm = 0.0
+                if lgbm_model is not None:
+                    try:
+                        x_df = pd.DataFrame([{f: factors.get(f, 0.0) for f in selected}])
+                        score_lgbm = float(lgbm_model.predict(x_df)[0])
+                    except Exception:
+                        score_lgbm = score_ic
+
                 oos_results.append({
                     "date": dt, "code": code, "fwd_ret": fwd_ret,
-                    "score_equal": score_equal, "score_ic": score_ic, "score_cvxpy": score_cvxpy,
+                    "score_equal": score_equal, "score_ic": score_ic,
+                    "score_cvxpy": score_cvxpy, "score_lgbm": score_lgbm,
                 })
 
     if not oos_results:
@@ -245,7 +292,7 @@ def rolling_validation(
 
     # 计算OOS IC
     results: dict[str, dict[str, float]] = {}
-    for method in ["score_equal", "score_ic", "score_cvxpy"]:
+    for method in ["score_equal", "score_ic", "score_cvxpy", "score_lgbm"]:
         ics: list[float] = []
         for dt in oos["date"].unique():
             sub = oos[oos["date"] == dt]
@@ -267,7 +314,7 @@ def rolling_validation(
         }
 
     # 分组收益
-    for method in ["score_equal", "score_ic", "score_cvxpy"]:
+    for method in ["score_equal", "score_ic", "score_cvxpy", "score_lgbm"]:
         name = method.replace("score_", "")
         if name not in results:
             continue
@@ -373,22 +420,49 @@ def main() -> None:
     }
     static_cache: dict[str, dict[str, float]] = {}
 
+    # 加载finta市场级因子（CSV, index=date）
+    finta_path = DATA_DIR / "historical" / "factor" / "finta_factors.csv"
+    finta_df: pd.DataFrame | None = None
+    if finta_path.exists():
+        finta_df = pd.read_csv(finta_path, parse_dates=["date"]).set_index("date")
+        log.info("  finta因子: %d行, %d列", len(finta_df), len(finta_df.columns))
+
     for di, dt in enumerate(monthly_dates):
         for code, df in nav_data.items():
             mask = df["date"] <= dt
             if mask.sum() < args.min_nav:
                 continue
             as_of = int(mask.sum()) - 1
-            factors = compute_nav_factors(df["nav"].values[:as_of + 1].astype(float))
+            nav_arr = df["nav"].values[:as_of + 1].astype(float)
+
+            # NAV因子 (30)
+            factors = compute_nav_factors(nav_arr)
             for fname, val in factors.items():
                 if fname in all_panels:
                     all_panels[fname].setdefault(dt, {})[code] = val
 
+            # 自定义NAV衍生因子 (8)
+            custom = compute_custom_factors(df, dt)
+            for fname, val in custom.items():
+                if fname in all_panels:
+                    all_panels[fname].setdefault(dt, {})[code] = val
+
+            # 静态因子 (11)
             if code not in static_cache:
                 static_cache[code] = load_static_factors(code)
             for fname, val in static_cache[code].items():
                 if fname in all_panels:
                     all_panels[fname].setdefault(dt, {})[code] = val
+
+        # finta市场级因子：同值广播到所有基金
+        if finta_df is not None and dt in finta_df.index:
+            for col in finta_df.columns:
+                if col in all_panels:
+                    val = float(finta_df.loc[dt, col])
+                    if np.isfinite(val):
+                        all_panels[col].setdefault(dt, {})
+                        for code in nav_data:
+                            all_panels[col][dt][code] = val
 
         if (di + 1) % 36 == 0:
             log.info("  %d/%d 月", di + 1, len(monthly_dates))

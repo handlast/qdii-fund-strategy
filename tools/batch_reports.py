@@ -10,7 +10,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
+
+log = logging.getLogger(__name__)
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -90,7 +93,8 @@ def _fetch_reports_first_page(code: str) -> list[dict] | None:
         if not items:
             return None
         return items
-    except Exception:
+    except Exception as e:
+        log.debug("研报数据获取失败: %s", e)
         return None
 
 

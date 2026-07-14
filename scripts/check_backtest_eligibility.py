@@ -3,6 +3,7 @@
 This checker composes the existing NAV basis coverage, credibility gate,
 unit-only split audit, and allowlist policy reader. It does not fetch data,
 run backfills, create output files, or enter any strategy/backtest path.
+It reports research-only eligibility separately from the credibility gate.
 """
 
 from __future__ import annotations
@@ -28,6 +29,29 @@ from scripts import check_nav_basis_coverage as coverage
 STATUS_BLOCKED = "BACKTEST_ELIGIBILITY_BLOCKED"
 STATUS_RESEARCH_ELIGIBLE = "RESEARCH_BACKTEST_ELIGIBLE"
 
+# Runtime actions that require the formal credibility gate.  The permission
+# names below are read from the existing credibility summary; this mapping
+# does not create a second authorization state.
+FORMAL_GATE_SCOPES = frozenset({
+    "factor_mine",
+    "gp_evolve",
+    "walkforward",
+    "ga_save",
+    "gp_register",
+    "backtest_compare",
+    "backtest_run",
+    "backtest_unified",
+    "backtest_dual",
+})
+FORMAL_GATE_PERMISSION_FIELDS = (
+    "factor_mining_allowed",
+    "optimization_allowed",
+    "shadow_allowed",
+    "production_allowed",
+)
+FORMAL_GATE_BLOCKED_STATUS = "blocked"
+FORMAL_GATE_BLOCKED_REASON = "formal_gate_blocked"
+
 SUMMARY_FIELDS = (
     "status",
     "eligible_for_research_backtest",
@@ -44,12 +68,78 @@ SUMMARY_FIELDS = (
     "production_allowed",
     "nav_basis_summary",
     "blockers",
+    "credibility_blockers",
+    "research_blockers",
     "warnings",
     "allowed_actions",
     "forbidden_actions",
+    "research_only_constraints",
     "evidence_requirements",
     "input_manifest_summary",
 )
+
+
+def evaluate_formal_gate(scope: str) -> dict[str, Any]:
+    """Evaluate a runtime scope against the existing credibility checker.
+
+    Restricted scopes require both a non-blocked credibility status and every
+    existing permission flag.  Any checker error is fail-closed and returns a
+    stable blocked decision without creating artifacts.
+    """
+    if scope not in FORMAL_GATE_SCOPES:
+        return {
+            "allowed": True,
+            "status": "allowed",
+            "reason": "",
+            "scope": scope,
+            "gate_status": "",
+            "permissions": {},
+            "adjusted_nav_source_approved": False,
+            "gate_unlock": False,
+            "blockers": [],
+        }
+
+    try:
+        summary = build_eligibility_summary()
+        gate_status = str(summary.get("gate_status") or credibility.STATUS_BLOCKED)
+        permissions = {
+            field: summary.get(field) is True
+            for field in FORMAL_GATE_PERMISSION_FIELDS
+        }
+        blockers = [
+            str(item) for item in (summary.get("credibility_blockers") or summary.get("blockers") or [])
+        ]
+        adjusted_nav_source_approved = (
+            _as_int(summary.get("adjusted_nav_complete_count")) > 0
+            and "no_approved_adjusted_nav_source_contract" not in blockers
+            and "source_contract_not_approved" not in blockers
+        )
+        allowed = gate_status != credibility.STATUS_BLOCKED and all(permissions.values())
+        if not allowed:
+            blockers.append(FORMAL_GATE_BLOCKED_REASON)
+        return {
+            "allowed": allowed,
+            "status": "allowed" if allowed else FORMAL_GATE_BLOCKED_STATUS,
+            "reason": "" if allowed else FORMAL_GATE_BLOCKED_REASON,
+            "scope": scope,
+            "gate_status": gate_status,
+            "permissions": permissions,
+            "adjusted_nav_source_approved": adjusted_nav_source_approved,
+            "gate_unlock": allowed,
+            "blockers": list(dict.fromkeys(blockers)),
+        }
+    except Exception:
+        return {
+            "allowed": False,
+            "status": FORMAL_GATE_BLOCKED_STATUS,
+            "reason": FORMAL_GATE_BLOCKED_REASON,
+            "scope": scope,
+            "gate_status": credibility.STATUS_BLOCKED,
+            "permissions": {field: False for field in FORMAL_GATE_PERMISSION_FIELDS},
+            "adjusted_nav_source_approved": False,
+            "gate_unlock": False,
+            "blockers": ["formal_gate_check_failed", FORMAL_GATE_BLOCKED_REASON],
+        }
 
 MANIFEST_REQUIRED_FIELDS = (
     "code",
@@ -347,11 +437,85 @@ def build_eligibility_summary_from_inputs(
     if unapproved_contract_codes:
         warnings.append("unapproved_source_contract_codes=" + ",".join(unapproved_contract_codes))
 
-    blockers = _dedupe(blockers)
-    eligible_for_research = not blockers
+    credibility_blockers = _dedupe(blockers)
+
+    # ponytail: research mode is a labeled exploratory path; it never clears
+    # the credibility blockers or permits a production-grade conclusion.
+    research_basis_values = {
+        "adjusted_nav",
+        "adjusted_nav_research_candidate",
+        "acc_nav",
+        "acc_nav_research_only",
+        "unit_nav_unadjusted",
+        "unit_nav_unadjusted_research_only",
+        "execution_price_unit_nav",
+    }
+    research_inputs = [
+        row
+        for row in coverage_rows
+        if _truthy(row.get("research_only"))
+        and _truthy(row.get("has_nav_file"))
+        and str(row.get("return_basis") or "") in research_basis_values
+    ]
+    unlabeled_research_codes = [
+        str(row.get("code") or "")
+        for row in coverage_rows
+        if _truthy(row.get("has_nav_file"))
+        and (
+            not _truthy(row.get("research_only"))
+            or str(row.get("return_basis") or "") not in research_basis_values
+        )
+    ]
+    research_blockers: list[str] = []
+    if not research_inputs:
+        research_blockers.append("no_research_only_nav_inputs")
+    if unlabeled_research_codes:
+        research_blockers.append("research_inputs_missing_explicit_labels")
+    if row_findings["acc_nav_impersonation_codes"]:
+        research_blockers.append("acc_nav_impersonates_adjusted_nav")
+    if row_findings["unit_nav_production_claim_codes"]:
+        research_blockers.append("unit_nav_production_return_basis_claim")
+    if row_findings["unexplained_nav_basis_codes"] or manifest_summary["unexplained_nav_basis_codes"]:
+        research_blockers.append("nav_basis_unexplained")
+    if allowlist_overlap:
+        research_blockers.append("allowlist_blocker_queue_overlap")
+    if _as_int(gate_summary.get("production_allowed_count")) > 0:
+        research_blockers.append("production_allowed_claim_present")
+    if any(
+        gate_summary.get(field) is not False
+        for field in (
+            "factor_mining_allowed",
+            "optimization_allowed",
+            "shadow_allowed",
+            "production_allowed",
+        )
+    ):
+        research_blockers.append("forbidden_permission_flag_true")
+    for control_blocker in ("allowlist_policy_invalid", "acc_nav_backfill_guard_failed"):
+        if control_blocker in credibility_blockers:
+            research_blockers.append(control_blocker)
+
+    if gate_status == credibility.STATUS_BLOCKED:
+        warnings.append("research_only_does_not_clear_credibility_gate")
+    if adjusted_count == 0:
+        warnings.append("research_only_without_approved_adjusted_nav_source")
+    if missing_codes:
+        warnings.append("research_scope_must_explicitly_handle_missing_universe_codes")
+    if unit_only_in > 0:
+        warnings.append("research_scope_contains_unit_only_in_universe_rows")
+    if unlabeled_research_codes:
+        warnings.append(
+            "research_inputs_missing_explicit_labels_codes="
+            + ",".join(unlabeled_research_codes)
+        )
+    if research_blockers:
+        warnings.append("research_blockers=" + ",".join(_dedupe(research_blockers)))
+
+    research_blockers = _dedupe(research_blockers)
+    eligible_for_research = not research_blockers
 
     return {
-        "status": STATUS_BLOCKED if blockers else STATUS_RESEARCH_ELIGIBLE,
+        "status": STATUS_RESEARCH_ELIGIBLE if eligible_for_research else STATUS_BLOCKED,
         "eligible_for_research_backtest": eligible_for_research,
         "eligible_for_production_backtest": False,
         "gate_status": gate_status,
@@ -369,11 +533,13 @@ def build_eligibility_summary_from_inputs(
             coverage_summary,
             gate_summary,
         ),
-        "blockers": blockers,
+        "blockers": credibility_blockers,
+        "credibility_blockers": credibility_blockers,
+        "research_blockers": research_blockers,
         "warnings": _dedupe(warnings),
         "allowed_actions": (
             [
-                "research_backtest_with_explicit_research_only_basis",
+                "research_backtest_with_explicit_research_only_basis_and_scope",
                 "read_only_audit",
                 "checker_fixture_tests",
             ]
@@ -391,6 +557,14 @@ def build_eligibility_summary_from_inputs(
             "network_fetch",
             "treat_acc_nav_as_adjusted_nav",
             "treat_unit_nav_as_production_return_basis",
+        ],
+        "research_only_constraints": [
+            "results_must_be_marked_research_only=true",
+            "results_must_not_be_called_credible_total_return_or_production_grade",
+            "fund_and_date_scope_must_be_explicit",
+            "missing_or_unit_only_rows_must_be_reported_not_silently_dropped",
+            "no_network_fetch_backfill_or_source_approval",
+            "no_new_data_or_results_artifacts_without_explicit_write_authorization",
         ],
         "evidence_requirements": [
             "approved_adjusted_nav_source_contract",

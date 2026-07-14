@@ -102,6 +102,38 @@
   .gp-ic-status { font-size: 13px; margin-left: 4px; position: relative; }
   .gp-ic-status .gp-ic-tip { display: none; position: absolute; bottom: 100%; left: 0; background: var(--card); border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; font-size: 11px; white-space: nowrap; z-index: 10; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
   .gp-ic-status:hover .gp-ic-tip { display: block; }
+
+  .status-blocked { background: rgba(210,153,34,.18); color: var(--yellow); border: 1px solid rgba(210,153,34,.45); }
+  .status-error { background: rgba(248,81,73,.15); color: var(--red); border: 1px solid rgba(248,81,73,.4); }
+  .btn-locked { opacity: 0.55; cursor: not-allowed; outline: 1px dashed var(--yellow); }
+  .btn-locked::before { content: '[L] '; }
+  .gate-lock-hint { font-size: 11px; color: var(--yellow); margin-left: 6px; white-space: nowrap; }
+  .gate-bar { border-bottom: 1px solid var(--border); background: #12171f; padding: 8px 24px; font-size: 12px; }
+  .gate-bar-main { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .gate-bar-detail { margin-top: 8px; color: var(--text2); }
+  .gate-bar-detail ul { margin: 0; padding-left: 18px; }
+  .gate-bar-detail li { word-break: break-word; }
+
+  .header { flex-wrap: wrap; }
+  .tabs { max-width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  .tab { white-space: nowrap; flex: 0 0 auto; }
+  .tab.active { box-shadow: inset 0 -2px 0 #fff; font-weight: 600; }
+  .tab:focus-visible, .btn:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .kpi { flex-wrap: wrap; }
+  .kpi-item { min-width: 120px; }
+  .table-scroll { max-height: 360px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+  table.sticky-table thead th, .content table thead th { position: sticky; top: 0; background: var(--card); z-index: 2; }
+  .modal-box { min-width: 0 !important; width: min(800px, calc(100vw - 32px)); max-width: calc(100vw - 32px) !important; }
+  .cred-banner { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; background: #12171f; }
+  .cred-research { border-color: rgba(210,153,34,.5); }
+  .cred-fail { border-color: rgba(248,81,73,.55); }
+  .cred-meta { color: var(--text2); font-size: 12px; margin-top: 6px; word-break: break-word; }
+  .cred-raw pre { white-space: pre-wrap; word-break: break-word; font-size: 11px; color: var(--text2); max-height: 240px; overflow: auto; }
+  .content { overflow-x: hidden; max-width: 100%; }
+  body { overflow-x: hidden; }
+  @media (max-width: 1100px) { .header { padding: 12px 14px; } .gate-bar { padding: 8px 14px; } .content { padding: 14px; } .grid-2 { grid-template-columns: 1fr; } .search-input { width: 100%; max-width: 100%; } .chart, .chart-lg, .chart-xl { height: 320px; } }
+  @media (max-width: 480px) { .header h1 { font-size: 15px; width: 100%; } .tabs { gap: 2px; } .tab { padding: 6px 10px; font-size: 12px; } .kpi-item .value { font-size: 18px; } }
+
 </style>
 </head>
 <body>
@@ -129,6 +161,10 @@
   </div>
 </div>
 
+<div class="gate-bar" id="gateBar" role="status" aria-live="polite">
+  <div class="gate-bar-main"><span class="status-badge status-pending">loading capability...</span></div>
+</div>
+
 <div class="content">
   <!-- 总览 -->
   <div class="section active" id="sec-overview">
@@ -147,7 +183,7 @@
         <label for="factorSource" style="font-size:12px;color:#8b949e;margin-right:4px">数据源</label><select id="factorSource"><option value="all">全部来源</option></select>
         <label for="factorSort" style="font-size:12px;color:#8b949e;margin-right:4px">排序</label><select id="factorSort"><option value="ic">按 |IC|</option><option value="icir">按 |ICIR|</option></select>
       </div>
-      <div style="max-height:600px;overflow:auto"><table id="factorTable"><thead><tr>
+      <div style="max-height:600px;overflow:auto"><table id="factorTable" class="sticky-table"><thead><tr>
         <th>因子</th><th>来源</th><th>类别</th><th>计算</th><th>IC</th><th>ICIR</th><th>正IC%</th><th>方向</th>
       </tr></thead><tbody></tbody></table></div>
     </div>
@@ -162,7 +198,7 @@
     </div>
     <!-- 因子详情弹窗 -->
     <div class="modal-overlay" id="factorDetailModal" style="display:none" onclick="if(event.target===this)this.style.display='none'">
-      <div class="modal-box" style="min-width:600px;max-width:800px">
+      <div class="modal-box" style="max-width:min(800px, calc(100vw - 32px))">
         <h4 id="factorDetailTitle">因子详情</h4>
         <div id="factorDetailMeta" style="margin-bottom:12px;font-size:13px;color:var(--text2)"></div>
         <div class="chart" id="chartFactorDetailIc" style="height:300px"></div>
@@ -222,10 +258,11 @@
         <div id="btFactorList" style="max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:4px"></div>
       </div>
     </div>
+    <div id="btCred" class="cred-slot"></div>
     <div class="kpi" id="btKpi"></div>
     <div class="card" style="margin-bottom:16px"><h3>NAV 曲线</h3><div class="chart-lg" id="chartBtNav"></div></div>
     <div class="card"><h3>交易记录 <span id="btTradeCount" style="color:var(--text2)"></span></h3>
-      <div style="max-height:400px;overflow:auto"><table id="btTrades"><thead><tr>
+      <div style="max-height:400px;overflow:auto"><table id="btTrades" class="sticky-table"><thead><tr>
         <th>日期</th><th>操作</th><th>金额</th><th>NAV</th><th>原因</th>
       </tr></thead><tbody></tbody></table></div>
     </div>
@@ -336,6 +373,7 @@
 
   <!-- GA 因子挖掘 -->
   <div class="section" id="sec-ga">
+    <div id="gaCred" class="cred-slot"></div>
     <div class="kpi" id="gaKpi"></div>
     <!-- 因子组合 -->
     <div class="card" style="margin-bottom:16px">
@@ -404,7 +442,7 @@
       <div class="card">
         <h3>选中因子 <span id="gaFactorCount" style="color:var(--text2)"></span></h3>
         <div style="max-height:320px;overflow:auto">
-          <table id="gaFactorTable"><thead><tr>
+          <table id="gaFactorTable" class="sticky-table"><thead><tr>
             <th>因子</th><th>权重</th><th>IC</th><th>来源</th>
           </tr></thead><tbody></tbody></table>
         </div>
@@ -428,6 +466,7 @@
 
   <!-- Walk-Forward 回测 -->
   <div class="section" id="sec-wf">
+    <div id="wfCred" class="cred-slot"></div>
     <div class="kpi" id="wfKpi2"></div>
     <div class="grid grid-2">
       <!-- 左：控制面板 -->
@@ -458,7 +497,7 @@
       <div class="card">
         <h3>方案对比 <span id="wfSchemeCount" style="color:var(--text2)"></span></h3>
         <div style="max-height:320px;overflow:auto">
-          <table id="wfSchemeTable"><thead><tr>
+          <table id="wfSchemeTable" class="sticky-table"><thead><tr>
             <th>方案</th><th>年化</th><th>Sharpe</th><th>回撤</th><th>胜率</th><th>Alpha</th>
           </tr></thead><tbody></tbody></table>
         </div>
@@ -471,7 +510,7 @@
     <!-- 周期明细 -->
     <div class="card" style="margin-top:16px"><h3>周期明细</h3>
       <div style="max-height:300px;overflow:auto">
-        <table id="wfPeriodTable"><thead><tr>
+        <table id="wfPeriodTable" class="sticky-table"><thead><tr>
           <th>#</th><th>训练期</th><th>测试期</th><th>基准收益</th><th>基金数</th>
         </tr></thead><tbody></tbody></table>
       </div>
@@ -504,13 +543,14 @@
         <span id="ubt-status" style="font-size:12px;color:var(--text2)"></span>
       </div>
     </div>
+    <div id="ubtCred" class="cred-slot"></div>
     <div class="kpi" id="ubtKpi"></div>
     <div class="grid grid-2" style="margin-top:16px">
       <div class="card"><h3>累计收益（策略 vs 基准）</h3><div class="chart" id="chartUbtNav"></div></div>
       <div class="card"><h3>逐月超额收益</h3><div class="chart" id="chartUbtExcess"></div></div>
     </div>
     <div class="card" style="margin-top:16px"><h3>基金明细</h3>
-      <div style="max-height:500px;overflow:auto"><table id="ubtFundTable"><thead><tr>
+      <div style="max-height:500px;overflow:auto"><table id="ubtFundTable" class="sticky-table"><thead><tr>
         <th>月份</th><th>代码</th><th>名称</th><th>行业</th><th>质量分</th><th>仓位</th><th>涨幅</th><th>重仓股</th>
       </tr></thead><tbody></tbody></table></div>
     </div>
@@ -878,6 +918,7 @@
       </div>
     </div>
     <!-- 混合KPI -->
+    <div id="dualCred" class="cred-slot"></div>
     <div class="kpi" id="dualBlendKpi"></div>
     <div class="grid grid-2" style="margin-top:16px">
       <!-- 左：国内 -->
@@ -924,6 +965,7 @@
         <span id="cmp-status" style="font-size:12px;color:var(--text2)"></span>
       </div>
     </div>
+    <div id="cmpCred" class="cred-slot"></div>
     <div class="kpi" id="cmpKpi"></div>
     <div class="card" style="margin-bottom:16px"><h3>NAV 曲线对比</h3><div class="chart-lg" id="chartCompareNav"></div></div>
     <div class="grid grid-2">

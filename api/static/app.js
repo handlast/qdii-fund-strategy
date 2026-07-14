@@ -4,7 +4,244 @@ const API = '';
 const fmt = (v, d = 4) => (v == null || isNaN(v)) ? '-' : Number(v).toFixed(d);
 const pct = (v) => (v == null || isNaN(v)) ? '-' : (v * 100).toFixed(2) + '%';
 const cls = (v) => (v == null || isNaN(v)) ? '' : v >= 0 ? 'pos' : 'neg';
+
 const htmlEscape = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// Gate / capability helpers (UI pre-hints only; POST/WS remain final enforcement)
+const GATE_SCOPES = [
+  'factor_mine', 'gp_evolve', 'walkforward',
+  'backtest_run', 'backtest_unified', 'backtest_dual', 'backtest_compare',
+  'gp_register', 'daily_signal',
+];
+const SCOPE_BUTTONS = [
+  { id: 'gaRunBtn', scopeFrom: () => (document.getElementById('ga-arg-mode')?.value === 'gp' ? 'gp_evolve' : 'factor_mine') },
+  { id: 'wfRunBtn', scope: 'walkforward' },
+  { id: 'btRunBtn', scope: 'backtest_run' },
+  { id: 'ubtRunBtn', scope: 'backtest_unified' },
+  { id: 'dualRunBtn', scope: 'backtest_dual' },
+  { id: 'btnCompareRun', scope: 'backtest_compare' },
+  { id: 'dailyRunBtn', scope: 'daily_signal' },
+];
+let _gateCapabilities = null;
+let _gateCapabilitiesFailed = false;
+
+function numOrNull(v) {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function formatBlockedMessage(d, fallbackScope) {
+  if (!d || typeof d !== 'object') return 'Gate 阻止：响应无效';
+  const scope = d.scope || d.task_name || fallbackScope || '-';
+  const reason = d.reason || d.status || 'formal_gate_blocked';
+  const gate = d.gate_status || 'BACKTEST_CREDIBILITY_BLOCKED';
+  const blockers = Array.isArray(d.blockers) ? d.blockers : [];
+  const blockTxt = blockers.length ? blockers.join(', ') : '(none)';
+  return `Gate 阻止 | scope=${scope} | reason=${reason} | gate_status=${gate} | blockers=[${blockTxt}]`;
+}
+
+function isBlockedPayload(d) {
+  return !!(d && (d.status === 'blocked' || d.type === 'blocked'));
+}
+
+function hasCredibilityMeta(d) {
+  if (!d || typeof d !== 'object') return false;
+  const hasResearch = d.research_only === true || d.research_only === false;
+  const hasProd = d.production_allowed === true || d.production_allowed === false;
+  const hasGate = !!(d.gate_status || (d.gate_snapshot && d.gate_snapshot.gate_status));
+  const hasBasis = !!(d.return_basis || d.nav_basis_used || d.return_basis_by_code || d.nav_basis_used_by_code);
+  return hasResearch && hasProd && hasGate && hasBasis;
+}
+
+function renderCredibilityBanner(targetEl, data, opts) {
+  if (!targetEl) return false;
+  opts = opts || {};
+  if (!hasCredibilityMeta(data)) {
+    targetEl.innerHTML =
+      `<div class="cred-banner cred-fail">` +
+      `<strong>结果口径不完整，不能作为可信回测结论</strong>` +
+      `<div class="cred-meta">缺少 research_only / production_allowed / gate_status / return_basis|nav_basis_used 之一。</div>` +
+      (opts.allowRaw
+        ? `<details class="cred-raw"><summary>诊断区：原始字段（不可作为结论）</summary><pre>${htmlEscape(JSON.stringify(data || {}, null, 2))}</pre></details>`
+        : '') +
+      `</div>`;
+    return false;
+  }
+  const gs = data.gate_status || data.gate_snapshot?.gate_status || '-';
+  const basis = data.return_basis || '-';
+  const nav = data.nav_basis_used || '-';
+  const deg = data.degraded_reason || data.gate_snapshot?.degraded_reason || '-';
+  const unlock = data.gate_unlock === true || data.gate_snapshot?.gate_unlock === true;
+  const srcOk = data.source_approved === true;
+  targetEl.innerHTML =
+    `<div class="cred-banner cred-research">` +
+    `<span class="status-badge status-blocked">research-only=${data.research_only === true}</span> ` +
+    `<span class="status-badge status-pending">production_allowed=${data.production_allowed === true}</span> ` +
+    `<span class="status-badge status-pending">gate_status=${htmlEscape(String(gs))}</span> ` +
+    `<span class="status-badge status-pending">gate_unlock=${unlock}</span>` +
+    `<div class="cred-meta">return_basis=${htmlEscape(String(basis))} · nav_basis_used=${htmlEscape(String(nav))} · source_approved=${srcOk} · degraded_reason=${htmlEscape(String(deg))}</div>` +
+    (opts.note ? `<div class="cred-meta">${htmlEscape(opts.note)}</div>` : '') +
+    `</div>`;
+  return true;
+}
+
+async function apiRequest(url, options) {
+  try {
+    const r = await fetch(url, options);
+    let data = null;
+    const ct = r.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      try { data = await r.json(); } catch { data = null; }
+    } else {
+      try { data = await r.text(); } catch { data = null; }
+    }
+    const blocked = isBlockedPayload(data);
+    return {
+      ok: r.ok && !blocked,
+      status: r.status,
+      data,
+      blocked,
+      errorKind: blocked ? 'blocked' : (r.ok ? null : 'http_error'),
+    };
+  } catch (e) {
+    return { ok: false, status: 0, data: null, blocked: false, errorKind: 'network', message: String(e.message || e) };
+  }
+}
+
+function scopeDecision(scope) {
+  if (!_gateCapabilities || !_gateCapabilities.capabilities) return null;
+  return _gateCapabilities.capabilities[scope] || null;
+}
+
+function isWriteScopeAllowed(scope) {
+  if (_gateCapabilitiesFailed) return false; // fail closed on capability load failure
+  const dec = scopeDecision(scope);
+  if (!dec) return !_gateCapabilitiesFailed && _gateCapabilities != null ? false : !_gateCapabilitiesFailed;
+  return dec.allowed === true;
+}
+
+function applyCapabilityLocks() {
+  SCOPE_BUTTONS.forEach((cfg) => {
+    const scope = cfg.scope || cfg.scopeFrom();
+    const btn = document.getElementById(cfg.id);
+    if (!btn) return;
+    let allowed = true;
+    let why = '';
+    if (_gateCapabilitiesFailed) {
+      allowed = false;
+      why = 'capability 加载失败 · 写操作 fail-closed';
+    } else {
+      const dec = scopeDecision(scope);
+      if (!dec) return;
+      allowed = dec.allowed === true;
+      why = formatBlockedMessage({ ...dec, scope }, scope);
+    }
+    if (!allowed) {
+      btn.disabled = true;
+      btn.dataset.gateLocked = '1';
+      btn.classList.add('btn-locked');
+      btn.title = why;
+      btn.setAttribute('aria-disabled', 'true');
+      let hint = btn.parentElement?.querySelector('.gate-lock-hint[data-for="' + cfg.id + '"]');
+      if (!hint) {
+        hint = document.createElement('span');
+        hint.className = 'gate-lock-hint';
+        hint.dataset.for = cfg.id;
+        btn.insertAdjacentElement('afterend', hint);
+      }
+      hint.textContent = '[L] 已锁定 · Gate';
+      hint.title = why;
+    } else {
+      btn.dataset.gateLocked = '';
+      btn.classList.remove('btn-locked');
+      btn.removeAttribute('aria-disabled');
+      btn.title = '';
+      if (btn.dataset.running !== '1') btn.disabled = false;
+      const hint = btn.parentElement?.querySelector('.gate-lock-hint[data-for="' + cfg.id + '"]');
+      if (hint) hint.remove();
+    }
+  });
+  document.querySelectorAll('.btn-gp-reg').forEach((btn) => {
+    let allowed = true;
+    let why = '';
+    if (_gateCapabilitiesFailed) {
+      allowed = false;
+      why = 'capability 加载失败 · 写操作 fail-closed';
+    } else {
+      const dec = scopeDecision('gp_register');
+      if (!dec) return;
+      allowed = dec.allowed === true;
+      why = formatBlockedMessage({ ...dec, scope: 'gp_register' }, 'gp_register');
+    }
+    if (!allowed) {
+      btn.disabled = true;
+      btn.dataset.gateLocked = '1';
+      btn.classList.add('btn-locked');
+      btn.title = why;
+    }
+  });
+}
+
+function renderGateBar() {
+  const el = document.getElementById('gateBar');
+  if (!el) return;
+  if (_gateCapabilitiesFailed || !_gateCapabilities) {
+    el.innerHTML = `<div class="gate-bar-main"><span class="status-badge status-error">capability 加载失败 · 写操作 fail-closed</span></div>`;
+    return;
+  }
+  const cap = _gateCapabilities;
+  const n = (cap.blockers || []).length;
+  const researchLabel = cap.research_only === true ? 'research-only=true' : 'research-only=false';
+  const prodLabel = cap.production_allowed === true ? 'production=true' : 'production=false';
+  el.innerHTML =
+    `<div class="gate-bar-main">` +
+    `<span class="status-badge status-blocked" title="gate_status">Gate: ${htmlEscape(String(cap.gate_status || '-'))}</span>` +
+    `<span class="status-badge status-pending">${htmlEscape(researchLabel)}</span>` +
+    `<span class="status-badge status-pending">${htmlEscape(prodLabel)}</span>` +
+    `<span class="status-badge status-pending">adj_src=${cap.adjusted_nav_source_approved === true}</span>` +
+    `<span class="status-badge status-pending">unlock=${cap.gate_unlock === true}</span>` +
+    `<span class="status-badge status-blocked">blockers: ${n}</span>` +
+    `<button type="button" class="btn btn-sm gate-toggle" id="gateToggle" aria-expanded="false">明细</button>` +
+    `</div>` +
+    `<div class="gate-bar-detail" id="gateDetail" hidden>` +
+    `<ul>${(cap.blockers || []).map((b) => `<li>${htmlEscape(String(b))}</li>`).join('') || '<li>(none)</li>'}</ul>` +
+    `</div>`;
+  document.getElementById('gateToggle')?.addEventListener('click', () => {
+    const d = document.getElementById('gateDetail');
+    const btn = document.getElementById('gateToggle');
+    if (!d || !btn) return;
+    const open = d.hasAttribute('hidden');
+    if (open) d.removeAttribute('hidden'); else d.setAttribute('hidden', '');
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.textContent = open ? '收起' : '明细';
+  });
+}
+
+async function loadCapabilities() {
+  const res = await apiRequest(API + '/api/gate/capabilities');
+  if (res.ok && res.data && res.data.capabilities) {
+    _gateCapabilities = res.data;
+    _gateCapabilitiesFailed = false;
+  } else {
+    _gateCapabilities = null;
+    _gateCapabilitiesFailed = true;
+  }
+  renderGateBar();
+  applyCapabilityLocks();
+}
+
+function restoreScopedButton(btnId) {
+  const b = document.getElementById(btnId);
+  if (!b) return;
+  if (b.dataset.gateLocked === '1') {
+    b.disabled = true;
+  } else {
+    b.disabled = false;
+  }
+  b.dataset.running = '';
+}
+
 
 // ponytail: 禁用 inside dataZoom 的滚轮，改用 DOM 层拦截 Ctrl+wheel
 const DZ_INSIDE = { type: 'inside', zoomOnMouseWheel: false, moveOnMouseWheel: false };
@@ -80,6 +317,59 @@ function fillSourceSelect(sel, meta, allValue, allLabel) {
 
 /** 所有图表实例，用于全局 resize */
 const charts = {};
+/** Track last empty-state flag per chart id so data can replace placeholders. */
+const chartEmptyState = {};
+
+function seriesHasPlottableData(series) {
+  if (series == null) return false;
+  const list = Array.isArray(series) ? series : [series];
+  for (const s of list) {
+    if (!s) continue;
+    const d = s.data;
+    if (!Array.isArray(d) || !d.length) continue;
+    for (const v of d) {
+      if (v == null) continue;
+      if (typeof v === 'object' && !Array.isArray(v)) {
+        if (v.value != null && v.value !== '' && !Number.isNaN(Number(v.value))) return true;
+        if (Array.isArray(v.value) && v.value.length) return true;
+        continue;
+      }
+      if (Array.isArray(v)) {
+        if (v.some(x => x != null && x !== '')) return true;
+        continue;
+      }
+      if (v !== '' && !Number.isNaN(Number(v))) return true;
+      if (typeof v === 'string' && v.length) return true;
+    }
+  }
+  return false;
+}
+
+function isEmptyChartOption(option) {
+  if (option == null || typeof option !== 'object') return true;
+  if (option.__empty === true) return true;
+  if (Object.prototype.hasOwnProperty.call(option, 'series')) {
+    return !seriesHasPlottableData(option.series);
+  }
+  return true;
+}
+
+function emptyChartOption(message) {
+  return {
+    __empty: true,
+    animation: false,
+    backgroundColor: 'transparent',
+    title: {
+      text: message || '暂无数据',
+      left: 'center',
+      top: 'middle',
+      textStyle: { color: '#8b949e', fontSize: 14, fontWeight: 'normal' },
+    },
+    xAxis: { show: false },
+    yAxis: { show: false },
+    series: [],
+  };
+}
 
 function getChart(id) {
   if (!charts[id]) {
@@ -90,9 +380,71 @@ function getChart(id) {
   return charts[id];
 }
 
-function updateChart(id, option) {
+function updateChart(id, option, emptyMessage) {
   const c = getChart(id);
-  if (c) { c.clear(); c.setOption(option); }
+  if (!c) return;
+  if (isEmptyChartOption(option)) {
+    const msg = emptyMessage || (option && option.emptyMessage) || '暂无数据';
+    c.clear();
+    c.setOption(emptyChartOption(msg), true);
+    chartEmptyState[id] = true;
+    return;
+  }
+  c.clear();
+  c.setOption(option, true);
+  chartEmptyState[id] = false;
+}
+
+function showEmptyChart(id, message) {
+  updateChart(id, { __empty: true, emptyMessage: message || '暂无数据' }, message || '暂无数据');
+}
+
+/** Default empty placeholders for tabs that often load without plottable data. */
+const TAB_EMPTY_CHARTS = {
+  overview: [
+    ['chartIcTop', '暂无数据'],
+    ['chartIcDist', '暂无数据'],
+  ],
+  backtest: [
+    ['chartBtNav', '暂无回测结果'],
+  ],
+  ga: [
+    ['chart-ga-fitness', '暂无 GA 结果'],
+    ['chart-ga-weights', '暂无 GA 结果'],
+    ['chart-ga-oos', '暂无 GA 结果'],
+  ],
+  wf: [
+    ['chart-wf-equity2', '暂无 Walk-Forward 结果'],
+    ['chart-wf-periods', '暂无 Walk-Forward 结果'],
+    ['chart-wf-heatmap', '暂无 Walk-Forward 结果'],
+    ['chart-wf-window-cmp', '暂无 Walk-Forward 结果'],
+  ],
+  unified: [
+    ['chartUbtNav', '暂无统一回测结果'],
+    ['chartUbtExcess', '暂无统一回测结果'],
+  ],
+  ic: [
+    ['chart-ic-top', '暂无 IC 数据'],
+    ['chart-ic-dist', '暂无 IC 数据'],
+    ['chart-ic-test-result', '暂无检验结果'],
+  ],
+  daily: [
+    ['chart-daily-history', '暂无信号历史'],
+    ['chart-daily-nav', '暂无数据'],
+    ['chart-daily-score', '暂无数据'],
+    ['chart-daily-pnl', '暂无数据'],
+    ['chart-daily-score-dist', '暂无数据'],
+  ],
+};
+
+function ensureTabEmptyCharts(tabName) {
+  const list = TAB_EMPTY_CHARTS[tabName];
+  if (!list) return;
+  for (const [id, msg] of list) {
+    if (!document.getElementById(id)) continue;
+    if (chartEmptyState[id] === false) continue;
+    showEmptyChart(id, msg);
+  }
 }
 
 // ponytail: Ctrl+wheel 缩放图表，普通滚轮正常滚动页面
@@ -117,14 +469,21 @@ window.addEventListener('resize', () => {
 // tab 切换后 resize + 懒加载
 const _tabLoaded = {};
 const _tabLoaders = {
+  overview: () => { ensureTabEmptyCharts('overview'); loadOverview(); },
   factors: () => { loadCombineFactors(); },
   policy: () => { loadFactorCoverage(); loadPolicyBatch(); loadLlmScores(); loadCorrelation(); loadPolicyRadar(); },
-  ga: () => { loadGaResult(); loadGaFactors(); },
-  wf: () => { loadWfResult(); },
+  backtest: () => { ensureTabEmptyCharts('backtest'); loadBacktestFactors(); },
+  ga: () => { ensureTabEmptyCharts('ga'); loadGaResult(); loadGaFactors(); },
+  wf: () => { ensureTabEmptyCharts('wf'); loadWfResult(); },
   portfolio: () => { loadPortfolioValidation(); },
-  unified: () => { document.getElementById('ubt-status').textContent = '配置参数后点击"运行回测"'; },
+  unified: () => {
+    ensureTabEmptyCharts('unified');
+    const st = document.getElementById('ubt-status');
+    if (st) st.textContent = '配置参数后点击"运行回测"';
+  },
+  ic: () => { ensureTabEmptyCharts('ic'); loadIcResult(); loadIcTestFactors(); loadIcTestResults(); },
   dual: () => {},
-  daily: () => { loadDailyResult(); },
+  daily: () => { ensureTabEmptyCharts('daily'); loadDailyResult(); },
   fetch: () => { loadDailyFetchPage(); },
   rolling: () => { loadRollingResult(); },
   engine: () => { loadEngineFundList(); },
@@ -174,7 +533,11 @@ async function loadOverview() {
       fetchJson(API + '/api/ic?source=all'),
       fetchJson(API + '/api/walkforward'),
     ]);
-    if (!factors || !ic || !wf) return;
+    if (!factors || !ic || !wf) {
+      showEmptyChart('chartIcTop', '暂无数据');
+      showEmptyChart('chartIcDist', '暂无数据');
+      return;
+    }
 
     const fCount = factors.n_factors || Object.keys(factors.factors || {}).length;
     const results = wf.results || [];
@@ -202,6 +565,8 @@ async function loadOverview() {
         series: [{ type: 'bar', data: sorted.map(s => ({ value: +s.ic.toFixed(4), itemStyle: { color: s.ic >= 0 ? '#3fb950' : '#f85149' } })) }],
         grid: { bottom: 100, left: 60, right: 20, top: 20 },
       });
+    } else {
+      showEmptyChart('chartIcTop', '暂无数据');
     }
 
     // IC 分布
@@ -218,9 +583,13 @@ async function loadOverview() {
         series: [{ type: 'bar', data: binKeys.map(b => bins[b]), itemStyle: { color: '#58a6ff' } }],
         grid: { left: 60, right: 20, top: 20 },
       });
+    } else {
+      showEmptyChart('chartIcDist', '暂无数据');
     }
   } catch (e) {
     console.error('loadOverview:', e);
+    showEmptyChart('chartIcTop', '暂无数据');
+    showEmptyChart('chartIcDist', '暂无数据');
   }
 }
 
@@ -510,8 +879,9 @@ async function runBacktest() {
   if (!fund) { alert('请输入基金代码'); return; }
   const status = document.getElementById('bt-status');
   const btn = document.getElementById('btRunBtn');
+  const cred = document.getElementById('btCred');
   status.textContent = '回测中...';
-  btn.disabled = true;
+  if (btn && btn.dataset.gateLocked !== '1') btn.disabled = true;
   const body = {
     fund_code: fund,
     start: document.getElementById('bt-start').value,
@@ -525,21 +895,31 @@ async function runBacktest() {
     if (sel.factors.length) { body.factors = sel.factors; body.weights = sel.weights; }
   }
   try {
-    const r = await fetch(API + '/api/backtest/run', {
+    const res = await apiRequest(API + '/api/backtest/run', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    const d = await r.json();
+    if (res.blocked || isBlockedPayload(res.data)) {
+      status.textContent = formatBlockedMessage(res.data, 'backtest_run');
+      if (cred) renderCredibilityBanner(cred, res.data || {}, { allowRaw: true });
+      return;
+    }
+    if (!res.ok) {
+      status.textContent = '错误: ' + (res.data?.error || ('HTTP ' + res.status));
+      return;
+    }
+    const d = res.data || {};
     if (d.error) { status.textContent = '错误: ' + d.error; return; }
     if (!d.dates || !d.dates.length) { status.textContent = '无数据（基金无NAV或日期范围无交集）'; return; }
     status.textContent = `完成 (${d.dates.length}天)`;
+    if (cred) renderCredibilityBanner(cred, d, { allowRaw: true });
     drawBacktestKpi(d);
     drawBacktestNav(d);
     drawBacktestTrades(d.trades || []);
   } catch (e) {
     status.textContent = '请求失败: ' + e.message;
   } finally {
-    btn.disabled = false;
+    restoreScopedButton('btRunBtn');
   }
 }
 
@@ -586,11 +966,11 @@ function drawBacktestTrades(trades) {
   tbody.innerHTML = trades.map(t => {
     const isBuy = t.action === 'buy';
     return `<tr>
-      <td>${t.date}</td>
-      <td class="${isBuy ? 'pos' : 'neg'}">${t.action}</td>
+      <td>${htmlEscape(t.date)}</td>
+      <td class="${isBuy ? 'pos' : 'neg'}">${htmlEscape(t.action)}</td>
       <td>${fmt(t.amount, 0)}</td>
       <td>${fmt(t.nav, 4)}</td>
-      <td style="font-size:11px;color:var(--text2)">${t.reason || ''}</td>
+      <td style="font-size:11px;color:var(--text2)">${htmlEscape(t.reason || '')}</td>
     </tr>`;
   }).join('');
 }
@@ -1565,6 +1945,7 @@ function gpTopCountChange(n) {
   const topExpr = all.slice(0, parseInt(n));
   drawGpExprPanel(topExpr);
   drawGpFactorTable(topExpr);
+  applyCapabilityLocks();
 }
 
 // Batch IC test — all expressions sequentially
@@ -1590,12 +1971,12 @@ async function gpBatchTest() {
 }
 
 function drawGaFitness() {
-  if (!gaData.bestFit.length) return;
+  if (!gaData.bestFit.length) { showEmptyChart('chart-ga-fitness', '暂无 GA 结果'); return; }
   const series = [
-    { name: 'Fitness', type: 'line', data: gaData.bestFit.map(v => +(v || 0).toFixed(4)), lineStyle: { color: '#58a6ff', width: 2 }, symbol: 'none', smooth: 0.1 },
+    { name: 'Fitness', type: 'line', data: gaData.bestFit.map(v => { const n = numOrNull(v); return n == null ? null : +n.toFixed(4); }), connectNulls: false, lineStyle: { color: '#58a6ff', width: 2 }, symbol: 'none', smooth: 0.1 },
   ];
   if (gaData.avgFit.length) {
-    series.push({ name: '平均', type: 'line', data: gaData.avgFit.map(v => +(v || 0).toFixed(4)), lineStyle: { color: '#8b949e', width: 1 }, symbol: 'none', smooth: 0.1 });
+    series.push({ name: '平均', type: 'line', data: gaData.avgFit.map(v => { const n = numOrNull(v); return n == null ? null : +n.toFixed(4); }), connectNulls: false, lineStyle: { color: '#8b949e', width: 1 }, symbol: 'none', smooth: 0.1 });
   }
   const xLabel = gaData.gens.length && typeof gaData.gens[0] === 'number' ? gaData.gens.map(g => `G${g}`) : gaData.gens;
   updateChart('chart-ga-fitness', {
@@ -1611,7 +1992,7 @@ function drawGaFitness() {
 }
 
 function drawGaOos() {
-  if (!gaData.windows.length) return;
+  if (!gaData.windows.length) { showEmptyChart('chart-ga-oos', '暂无 GA 结果'); return; }
   updateChart('chart-ga-oos', {
     title: { text: 'Walk-Forward OOS IC', textStyle: { color: '#8b949e', fontSize: 12 }, left: 40, top: 0 },
     tooltip: { trigger: 'axis' },
@@ -1619,8 +2000,8 @@ function drawGaOos() {
     xAxis: { type: 'category', data: gaData.windows, axisLabel: { color: '#8b949e' } },
     yAxis: { type: 'value', name: 'IC', axisLabel: { color: '#8b949e' } },
     series: [
-      { name: '窗口IC', type: 'bar', data: gaData.oosIc.map(v => +(v || 0).toFixed(4)), itemStyle: { color: (p) => p.value >= 0 ? '#3fb950' : '#f85149' }, barMaxWidth: 20 },
-      { name: '累计IC', type: 'line', data: gaData.cumIc.map(v => +(v || 0).toFixed(4)), lineStyle: { color: '#58a6ff', width: 2 }, symbol: 'none', smooth: 0.1 },
+      { name: '窗口IC', type: 'bar', data: gaData.oosIc.map(v => { const n = numOrNull(v); return n == null ? null : +n.toFixed(4); }), itemStyle: { color: (p) => (p.value == null ? '#30363d' : (p.value >= 0 ? '#3fb950' : '#f85149')) }, barMaxWidth: 20 },
+      { name: '累计IC', type: 'line', data: gaData.cumIc.map(v => { const n = numOrNull(v); return n == null ? null : +n.toFixed(4); }), connectNulls: false, lineStyle: { color: '#58a6ff', width: 2 }, symbol: 'none', smooth: 0.1 },
     ],
     dataZoom: [DZ_INSIDE],
     grid: { left: 60, right: 20, top: 50, bottom: 30 },
@@ -1699,8 +2080,8 @@ function drawGpComplexityScatter() {
 }
 
 function drawGaWeights(weights) {
-  const entries = Object.entries(weights).sort((a, b) => b[1] - a[1]);
-  if (!entries.length) return;
+  const entries = Object.entries(weights || {}).sort((a, b) => b[1] - a[1]);
+  if (!entries.length) { showEmptyChart('chart-ga-weights', '暂无 GA 结果'); return; }
   updateChart('chart-ga-weights', {
     title: { text: '因子权重', textStyle: { color: '#8b949e', fontSize: 12 }, left: 40, top: 0 },
     tooltip: { trigger: 'axis', formatter: ps => ps.map(p => `${p.name}: ${p.value}%`).join('<br/>') },
@@ -1860,7 +2241,7 @@ function drawGpFactorTable(expressions) {
   if (!thead || !tbody) return;
   thead.innerHTML = '<th>表达式</th><th>OOS IC</th><th>Train Fitness</th><th>复杂度</th>';
   tbody.innerHTML = (expressions || []).map(e => {
-    const ic = e.avg_oos_ic || 0;
+    const ic = numOrNull(e.avg_oos_ic);
     return `<tr><td style="font-size:12px;max-width:400px;overflow:hidden;text-overflow:ellipsis" title="${e.expression}">${renderExpr(e.expression)}</td>` +
       `<td class="${ic >= 0 ? 'pos' : 'neg'}">${fmt(ic)}</td><td>${fmt(e.avg_train_fitness, 3)}</td><td>${e.complexity || '-'}</td></tr>`;
   }).join('');
@@ -1886,23 +2267,32 @@ async function gpRegister(idx) {
   if (regBtn) { regBtn.disabled = true; regBtn.textContent = '注册中...'; }
 
   try {
-    const r = await fetch(API + '/api/gp_register', {
+    const oos = numOrNull(expr.avg_oos_ic);
+    const res = await apiRequest(API + '/api/gp_register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ expression: expr.expression, name, direction, oos_ic: expr.avg_oos_ic || 0 }),
+      body: JSON.stringify({ expression: expr.expression, name, direction, oos_ic: oos }),
     });
-    const d = await r.json();
+    if (res.blocked || isBlockedPayload(res.data)) {
+      const msg = formatBlockedMessage(res.data, 'gp_register');
+      alert(msg);
+      if (statusEl) statusEl.textContent = 'Gate 阻止';
+      if (regBtn && regBtn.dataset.gateLocked !== '1') { regBtn.disabled = false; regBtn.textContent = '注册为因子'; }
+      applyCapabilityLocks();
+      return;
+    }
+    const d = res.data || {};
     if (d.ok) {
-      const icStr = d.ic_mean !== undefined ? ` IC=${d.ic_mean.toFixed(4)} (${d.n_months}月)` : '';
+      const icStr = d.ic_mean !== undefined && numOrNull(d.ic_mean) != null ? ` IC=${Number(d.ic_mean).toFixed(4)} (${d.n_months}月)` : '';
       if (statusEl) statusEl.innerHTML = `<span style="color:var(--green)">&#x2713; 已注册</span>`;
       alert(`因子 "${name}" 已注册并缓存！${icStr}\n${d.n_funds}基金 × ${d.n_dates}月截面`);
     } else {
-      alert('注册失败: ' + (d.error || 'unknown'));
-      if (regBtn) { regBtn.disabled = false; regBtn.textContent = '注册为因子'; }
+      alert('注册失败: ' + (d.error || d.reason || ('HTTP ' + res.status)));
+      if (regBtn && regBtn.dataset.gateLocked !== '1') { regBtn.disabled = false; regBtn.textContent = '注册为因子'; }
     }
   } catch (e) {
     alert('注册失败: ' + e);
-    if (regBtn) { regBtn.disabled = false; regBtn.textContent = '注册为因子'; }
+    if (regBtn && regBtn.dataset.gateLocked !== '1') { regBtn.disabled = false; regBtn.textContent = '注册为因子'; }
   }
 }
 
@@ -1911,10 +2301,17 @@ async function loadGaResult() {
     // 优先用流式收到的结果（避免旧磁盘文件覆盖）
     const isGpMode = (document.getElementById('ga-arg-mode')?.value || 'weight') === 'gp';
     const ga = window._lastGaResult || await fetchJson(API + '/api/ga_result' + (isGpMode ? '?mode=gp' : ''));
+    const cred = document.getElementById('gaCred');
+    if (cred && ga) renderCredibilityBanner(cred, ga.result || ga, { allowRaw: true });
     const [ic] = await Promise.all([
       fetchJson(API + '/api/ic?source=all'),
     ]);
-    if (!ga || !ga.result) return;
+    if (!ga || !ga.result) {
+      showEmptyChart('chart-ga-fitness', '暂无 GA 结果');
+      showEmptyChart('chart-ga-weights', '暂无 GA 结果');
+      showEmptyChart('chart-ga-oos', '暂无 GA 结果');
+      return;
+    }
     const r = ga.result;
     const icMap = ic?.results || {};
     const isGp = ga.mode === 'gp';
@@ -1945,7 +2342,7 @@ async function loadGaResult() {
       gaData.oosIc.push(w.oos_ic);
       cum.push(w.oos_ic);
       gaData.cumIc.push(cum.reduce((a, b) => a + b, 0) / cum.length);
-      gaData.bestFit.push(w.fitness || 0);
+      gaData.bestFit.push(numOrNull(w.fitness));
       gaData.gens.push(i + 1);
       gaData.windowDetails.push({ test_start: w.test_start, test_end: w.test_end, oos_ic: w.oos_ic, fitness: w.fitness });
       if (w.top3_expressions) gaData.top3PerWindow.push(w.top3_expressions);
@@ -2126,6 +2523,13 @@ function getSelectedGaFactors() {
 }
 
 function gaRun() {
+  const _scope = (document.getElementById('ga-arg-mode')?.value === 'gp') ? 'gp_evolve' : 'factor_mine';
+  if (_gateCapabilitiesFailed || (scopeDecision(_scope) && scopeDecision(_scope).allowed !== true)) {
+    appendLog('factor_mine', formatBlockedMessage(scopeDecision(_scope) || { reason: 'capability_unavailable' }, _scope));
+    setStatus('factor_mine', 'blocked');
+    applyCapabilityLocks();
+    return;
+  }
   const logEl = document.getElementById('log-factor_mine');
   if (logEl) { logEl.innerHTML = ''; logEl.style.display = 'none'; }
   updateProgress('factor_mine', 0);
@@ -2144,7 +2548,7 @@ function gaRun() {
   const funds = document.getElementById('ga-arg-funds')?.value;
   const mode = document.getElementById('ga-arg-mode')?.value || 'weight';
   const selectedFactors = getSelectedGaFactors();
-  if (funds && parseInt(funds) < 30) { appendLog('factor_mine', '错误: 基金数最少30（IC计算需要）'); if (gaBtn) gaBtn.disabled = false; setStatus('factor_mine', 'idle'); return; }
+  if (funds && parseInt(funds) < 30) { appendLog('factor_mine', '错误: 基金数最少30（IC计算需要）'); if (gaBtn) restoreScopedButton('gaRunBtn'); setStatus('factor_mine', 'idle'); return; }
   if (topn) args.push('--top-n', topn);
   if (gen) args.push('--gen', gen);
   if (funds) args.push('--max-funds', funds);
@@ -2167,6 +2571,41 @@ function gaRun() {
 
 function handleWsMsg(msg) {
   if (!msg) return;
+  // blocked must be handled before empty task_id early-return
+  if (msg.type === 'blocked' || msg.status === 'blocked') {
+    const scope = msg.scope || msg.task_name || window._pendingTaskName || window._uiTaskName || '';
+    const uiName = taskUiName(scope) || scope || 'task';
+    const line = formatBlockedMessage(msg, scope);
+    setStatus(uiName, 'blocked');
+    if (uiName === 'factor_mine' || scope === 'gp_evolve' || scope === 'factor_mine') {
+      setStatus('factor_mine', 'blocked');
+    }
+    if (scope === 'walkforward' || uiName === 'walkforward' || uiName === 'wf') {
+      setStatus('walkforward', 'blocked');
+      updateProgress('wf', 0);
+    }
+    if (uiName === 'factor_mine' || scope === 'gp_evolve' || scope === 'factor_mine') {
+      updateProgress('factor_mine', 0);
+    }
+    appendLog(uiName, line);
+    // clear pending/mapping state — no permanent running
+    window._pendingTaskName = null;
+    window._uiTaskName = null;
+    if (ws) {
+      ws._pendingMsg = null;
+      ws._pendingMsgs = [];
+    }
+    // restore page buttons subject to capability lock
+    restoreScopedButton('gaRunBtn');
+    restoreScopedButton('wfRunBtn');
+    restoreScopedButton('btRunBtn');
+    restoreScopedButton('ubtRunBtn');
+    restoreScopedButton('dualRunBtn');
+    restoreScopedButton('btnCompareRun');
+    restoreScopedButton('dailyRunBtn');
+    applyCapabilityLocks();
+    return;
+  }
   const tid = msg.task_id;
   if (!tid) return;
   const taskName = msg.task_name || window._taskNameMap?.[tid] || '';
@@ -2214,8 +2653,8 @@ function handleWsMsg(msg) {
 
   if (msg.type === 'ga_gen') {
     gaData.gens.push(msg.gen);
-    gaData.bestFit.push(msg.best_fitness || 0);
-    gaData.avgFit.push(msg.avg_fitness || 0);
+    gaData.bestFit.push(numOrNull(msg.best_fitness));
+    gaData.avgFit.push(numOrNull(msg.avg_fitness));
     if (msg.top_weights) gaData.weightHistory.push({ gen: msg.gen, ...msg.top_weights });
     drawGaFitness();
     return;
@@ -2223,8 +2662,8 @@ function handleWsMsg(msg) {
 
   if (msg.type === 'ga_window') {
     gaData.windows.push(`W${msg.window}`);
-    gaData.oosIc.push(msg.oos_ic || 0);
-    gaData.bestFit.push(msg.fitness || 0);
+    gaData.oosIc.push(numOrNull(msg.oos_ic));
+    gaData.bestFit.push(numOrNull(msg.fitness));
     gaData.gens.push(msg.window);
     gaData.windowDetails = gaData.windowDetails || [];
     const wDetail = { test_start: msg.test_start, test_end: msg.test_end, oos_ic: msg.oos_ic, fitness: msg.fitness };
@@ -2233,7 +2672,7 @@ function handleWsMsg(msg) {
     if (msg.top3_expressions) gaData.top3PerWindow.push(msg.top3_expressions);
     if (msg.top_weights) {
       gaData.weightHistory.push({ gen: `W${msg.window}`, ...msg.top_weights });
-      gaData.cumIc.push(msg.cumulative_ic || 0);
+      gaData.cumIc.push(numOrNull(msg.cumulative_ic));
     }
 
     const isGpMode = !!msg.best_expression;
@@ -2249,7 +2688,7 @@ function handleWsMsg(msg) {
     const pct = msg.total_windows ? Math.round(25 + msg.window / msg.total_windows * 75) : 25;
     updateProgress(activeTask, pct);
     if (msg.best_expression) {
-      appendLog(activeTask, `W${msg.window}: OOS_IC=${(msg.oos_ic || 0).toFixed(4)}  ${msg.best_expression}`);
+      appendLog(activeTask, `W${msg.window}: OOS_IC=${numOrNull(msg.oos_ic) == null ? 'N/A' : numOrNull(msg.oos_ic).toFixed(4)}  ${msg.best_expression || ''}`);
     }
     return;
   }
@@ -2305,7 +2744,7 @@ function handleWsMsg(msg) {
     if (taskName === 'walkforward') {
       loadWalkforwardResult();
       const wfBtn = document.getElementById('wfRunBtn');
-      if (wfBtn) wfBtn.disabled = false;
+      if (wfBtn) restoreScopedButton('wfRunBtn');
     } else if (taskName === 'factor_mine' || taskName === 'gp_evolve') {
       loadGaResult();
       const gaBtn = document.getElementById('gaRunBtn');
@@ -2404,12 +2843,33 @@ function drawWfEquityLive() {
 
 function setStatus(taskName, status) {
   const badge = document.getElementById('st-' + taskName);
-  if (!badge) return;
-  badge.className = 'status-badge status-' + status;
-  const labels = { pending: '空闲', running: '运行中', done: '完成', error: '失败' };
-  badge.textContent = labels[status] || status;
-  const btn = badge.closest('.task-card')?.querySelector('.btn-run');
-  if (btn) btn.disabled = (status === 'running');
+  const labels = { pending: '空闲', running: '运行中', done: '完成', error: '失败', blocked: '已阻止', idle: '空闲' };
+  if (badge) {
+    badge.className = 'status-badge status-' + status;
+    badge.textContent = labels[status] || status;
+    badge.setAttribute('data-status', status);
+    badge.title = labels[status] || status;
+  }
+  const pageBtn = {
+    factor_mine: 'gaRunBtn',
+    gp_evolve: 'gaRunBtn',
+    walkforward: 'wfRunBtn',
+    wf: 'wfRunBtn',
+    ic_full: 'icRunBtn',
+    ic_rolling: 'rollingRunBtn',
+    daily_signal: 'dailyRunBtn',
+    daily_fetch: 'dailyFetchRunBtn',
+    factor_eval: 'evalRunBtn',
+    ic_test: 'icTestRunBtn',
+  }[taskName];
+  if (pageBtn) {
+    const b = document.getElementById(pageBtn);
+    if (b && b.dataset.gateLocked !== '1') b.disabled = (status === 'running');
+  }
+  if (badge) {
+    const btn = badge.closest('.task-card')?.querySelector('.btn-run');
+    if (btn && btn.dataset.gateLocked !== '1') btn.disabled = (status === 'running');
+  }
 }
 
 function updateProgress(taskName, pct) {
@@ -2458,6 +2918,8 @@ async function runTask(taskName) {
 async function loadWalkforwardResult() {
   const data = await fetchJson(API + '/api/walkforward');
   if (!data) return;
+  const cred = document.getElementById('wfCred');
+  if (cred) renderCredibilityBanner(cred, data, { allowRaw: true });
   const results = data.results || [];
   if (!results.length) return;
 
@@ -2668,9 +3130,15 @@ function drawWfWindowComparison(cumulative, benchmarkCum) {
 async function loadWfResult() {
   try {
     const data = await fetchJson(API + '/api/walkforward');
-    if (!data) return;
+    if (!data) {
+      ensureTabEmptyCharts('wf');
+      return;
+    }
     const results = data.results || [];
-    if (!results.length) return;
+    if (!results.length) {
+      ensureTabEmptyCharts('wf');
+      return;
+    }
 
     wfPageData.results = results;
     wfPageData.cumulative = data.cumulative || {};
@@ -2690,6 +3158,12 @@ async function loadWfResult() {
 }
 
 function wfRun() {
+  if (_gateCapabilitiesFailed || (scopeDecision('walkforward') && scopeDecision('walkforward').allowed !== true)) {
+    appendLog('wf', formatBlockedMessage(scopeDecision('walkforward') || { reason: 'capability_unavailable' }, 'walkforward'));
+    setStatus('walkforward', 'blocked');
+    applyCapabilityLocks();
+    return;
+  }
   initWs();
   const logEl = document.getElementById('log-wf');
   if (logEl) { logEl.innerHTML = ''; logEl.style.display = 'none'; }
@@ -2732,13 +3206,18 @@ async function loadDailyResult() {
     drawDailySimpleSignal(simpleSignal);
     drawTfrDailyObservation(tfrObservation, tfrHistory);
     drawAShareMarketState(aShareState, gpResearch);
-    if (!data) return;
+    if (!data) {
+      ensureTabEmptyCharts('daily');
+      return;
+    }
     const items = data.items || [];
     drawDailyKpi(items);
     drawDailySignalTable(items);
     drawDailyHistory(items);
+    if (!items.length) ensureTabEmptyCharts('daily');
   } catch (e) {
     console.error('loadDailyResult:', e);
+    ensureTabEmptyCharts('daily');
   }
 }
 
@@ -2974,7 +3453,7 @@ function drawDailyHistory(items) {
     else byDate[d].pause++;
   });
   const dates = Object.keys(byDate).sort();
-  if (!dates.length) return;
+  if (!dates.length) { showEmptyChart('chart-daily-history', '暂无信号历史'); return; }
   updateChart('chart-daily-history', {
     tooltip: { trigger: 'axis' },
     legend: { data: ['买入', '暂停'], textStyle: { color: '#8b949e' } },
@@ -3441,7 +3920,8 @@ function drawIcTable(data) {
 }
 
 function drawIcTop(data) {
-  const top = [...data].sort((a, b) => Math.abs(b.ic) - Math.abs(a.ic)).slice(0, 20);
+  const top = [...(data || [])].sort((a, b) => Math.abs(b.ic) - Math.abs(a.ic)).slice(0, 20);
+  if (!top.length) { showEmptyChart('chart-ic-top', '暂无 IC 数据'); return; }
   updateChart('chart-ic-top', {
     tooltip: { trigger: 'axis', formatter: p => `${p[0].name}<br/>IC: ${p[0].value}` },
     xAxis: { type: 'category', data: top.map(r => r.name.length > 20 ? r.name.slice(0, 18) + '..' : r.name), axisLabel: { rotate: 45, fontSize: 10, color: '#8b949e' } },
@@ -3453,8 +3933,8 @@ function drawIcTop(data) {
 }
 
 function drawIcDist(data) {
-  const ics = data.map(r => r.ic).filter(v => v !== 0);
-  if (!ics.length) return;
+  const ics = (data || []).map(r => r.ic).filter(v => v !== 0);
+  if (!ics.length) { showEmptyChart('chart-ic-dist', '暂无 IC 数据'); return; }
   const bins = {};
   ics.forEach(v => { const b = Math.round(v * 100) / 100; bins[b] = (bins[b] || 0) + 1; });
   const binKeys = Object.keys(bins).map(Number).sort((a, b) => a - b);
@@ -3480,13 +3960,19 @@ async function loadIcResult() {
       direction: v.direction || 1,
       source: v.source || '-',
     }));
-    if (!icPageData.length) return;
+    if (!icPageData.length) {
+      showEmptyChart('chart-ic-top', '暂无 IC 数据');
+      showEmptyChart('chart-ic-dist', '暂无 IC 数据');
+      return;
+    }
     drawIcKpi(icPageData);
     drawIcTable(icPageData);
     drawIcTop(icPageData);
     drawIcDist(icPageData);
   } catch (e) {
     console.error('loadIcResult:', e);
+    showEmptyChart('chart-ic-top', '暂无 IC 数据');
+    showEmptyChart('chart-ic-dist', '暂无 IC 数据');
   }
 }
 
@@ -3639,10 +4125,15 @@ async function loadIcTestResults() {
       fetchJson(API + '/api/ic?source=all'),
     ]);
     const icResults = icData?.results || {};
-    if (d && d.ok && d.results) {
+    if (d && d.ok && d.results && Object.keys(d.results).length) {
       renderIcTestResults(d.results, icResults);
+    } else {
+      showEmptyChart('chart-ic-test-result', '暂无检验结果');
     }
-  } catch (e) { console.error('loadIcTestResults:', e); }
+  } catch (e) {
+    console.error('loadIcTestResults:', e);
+    showEmptyChart('chart-ic-test-result', '暂无检验结果');
+  }
 }
 
 function renderIcTestResults(results, icAllResults) {
@@ -3680,6 +4171,7 @@ function renderIcTestResults(results, icAllResults) {
 }
 
 function drawIcTestResultChart(entries) {
+  if (!entries || !entries.length) { showEmptyChart('chart-ic-test-result', '暂无检验结果'); return; }
   const pass = entries.filter(([, r]) => r.verdict === 'pass').length;
   const fail = entries.length - pass;
   updateChart('chart-ic-test-result', {
@@ -4032,26 +4524,41 @@ async function runCompare() {
   const fund = document.getElementById('cmp-fund').value.trim();
   if (!fund) { alert('请输入基金代码'); return; }
   const status = document.getElementById('cmp-status');
+  const btn = document.getElementById('btnCompareRun');
+  const cred = document.getElementById('cmpCred');
   status.textContent = '回测中...';
+  if (btn && btn.dataset.gateLocked !== '1') btn.disabled = true;
   const body = {
     fund_code: fund,
     start: document.getElementById('cmp-start').value,
     end: document.getElementById('cmp-end').value,
   };
   try {
-    const r = await fetch(API + '/api/backtest/compare', {
+    const res = await apiRequest(API + '/api/backtest/compare', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    const d = await r.json();
+    if (res.blocked || isBlockedPayload(res.data)) {
+      status.textContent = formatBlockedMessage(res.data, 'backtest_compare');
+      if (cred) renderCredibilityBanner(cred, res.data || {}, { allowRaw: true });
+      return;
+    }
+    if (!res.ok) {
+      status.textContent = '错误: ' + (res.data?.error || ('HTTP ' + res.status));
+      return;
+    }
+    const d = res.data || {};
     if (d.error) { status.textContent = '错误: ' + d.error; return; }
     status.textContent = '完成';
+    if (cred) renderCredibilityBanner(cred, d, { allowRaw: true });
     drawCompareKpi(d.strategy_a, d.strategy_b);
     drawCompareNav(d);
     drawCompareTrades('cmpTradesA', d.strategy_a.trades || []);
     drawCompareTrades('cmpTradesB', d.strategy_b.trades || []);
   } catch (e) {
     status.textContent = '请求失败: ' + e.message;
+  } finally {
+    restoreScopedButton('btnCompareRun');
   }
 }
 
@@ -4099,7 +4606,7 @@ function drawCompareTrades(tableId, trades) {
   const tbody = document.querySelector('#' + tableId + ' tbody');
   if (!tbody) return;
   tbody.innerHTML = trades.map(t =>
-    `<tr><td>${t.date}</td><td>${t.action}</td><td>${fmt(t.amount, 0)}</td><td style="font-size:11px;color:var(--text2)">${t.reason || ''}</td></tr>`
+    `<tr><td>${htmlEscape(t.date)}</td><td>${htmlEscape(t.action)}</td><td>${fmt(t.amount, 0)}</td><td style="font-size:11px;color:var(--text2)">${htmlEscape(t.reason || '')}</td></tr>`
   ).join('');
 }
 
@@ -4693,8 +5200,9 @@ function renderCombineResult(d) {
 async function runUnifiedBt() {
   const status = document.getElementById('ubt-status');
   const btn = document.getElementById('ubtRunBtn');
+  const cred = document.getElementById('ubtCred');
   status.textContent = '回测中...';
-  btn.disabled = true;
+  if (btn && btn.dataset.gateLocked !== '1') btn.disabled = true;
   const body = {
     mode: document.getElementById('ubt-mode').value,
     start: document.getElementById('ubt-start').value,
@@ -4704,10 +5212,23 @@ async function runUnifiedBt() {
     min_confidence: parseFloat(document.getElementById('ubt-conf').value) || 0,
   };
   try {
-    const d = await fetchJson2(API + '/api/backtest/unified', body);
-    if (!d || !d.ok) { status.textContent = '错误: ' + (d && d.error || '请求失败'); return; }
+    const res = await apiRequest(API + '/api/backtest/unified', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (res.blocked || isBlockedPayload(res.data)) {
+      status.textContent = formatBlockedMessage(res.data, 'backtest_unified');
+      if (cred) renderCredibilityBanner(cred, res.data || {}, { allowRaw: true });
+      return;
+    }
+    const d = res.data;
+    if (!res.ok || !d || !d.ok) {
+      status.textContent = '错误: ' + ((d && d.error) || ('HTTP ' + res.status));
+      return;
+    }
     if (!d.months || !d.months.length) { status.textContent = '无结果（日期范围无数据）'; return; }
-    status.textContent = `完成 (${d.summary.n_months}月)`;
+    status.textContent = '完成 (' + d.summary.n_months + '月)';
+    if (cred) renderCredibilityBanner(cred, d, { allowRaw: true });
     drawUnifiedKpi(d.summary);
     drawUnifiedNav(d.months);
     drawUnifiedExcess(d.months);
@@ -4715,9 +5236,10 @@ async function runUnifiedBt() {
   } catch (e) {
     status.textContent = '请求失败: ' + e.message;
   } finally {
-    btn.disabled = false;
+    restoreScopedButton('ubtRunBtn');
   }
 }
+
 
 function drawUnifiedKpi(s) {
   document.getElementById('ubtKpi').innerHTML = [
@@ -4777,10 +5299,10 @@ function renderUnifiedFundTable(months) {
   for (const m of months) {
     for (const f of m.funds || []) {
       rows.push(`<tr>
-        <td>${m.month}</td>
-        <td>${f.code}</td>
-        <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${f.name}</td>
-        <td>${f.sector || ''}</td>
+        <td>${htmlEscape(m.month)}</td>
+        <td>${htmlEscape(f.code)}</td>
+        <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${htmlEscape(f.name)}</td>
+        <td>${htmlEscape(f.sector || '')}</td>
         <td>${fmt(f.quality_score, 3)}</td>
         <td>${(f.position_pct * 100).toFixed(0)}%</td>
         <td class="${f.forward_return >= 0 ? 'pos' : 'neg'}">${f.forward_return >= 0 ? '+' : ''}${f.forward_return.toFixed(2)}%</td>
@@ -4796,8 +5318,9 @@ function renderUnifiedFundTable(months) {
 async function runDualBt() {
   const status = document.getElementById('dual-status');
   const btn = document.getElementById('dualRunBtn');
+  const cred = document.getElementById('dualCred');
   status.textContent = '回测中...';
-  btn.disabled = true;
+  if (btn && btn.dataset.gateLocked !== '1') btn.disabled = true;
   const body = {
     start: document.getElementById('dual-start').value,
     end: document.getElementById('dual-end').value,
@@ -4816,17 +5339,29 @@ async function runDualBt() {
     },
   };
   try {
-    const d = await fetchJson2(API + '/api/backtest/dual', body);
-    if (!d || !d.ok) { status.textContent = '错误: ' + (d && d.error || '请求失败'); return; }
+    const res = await apiRequest(API + '/api/backtest/dual', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (res.blocked || isBlockedPayload(res.data)) {
+      status.textContent = formatBlockedMessage(res.data, 'backtest_dual');
+      if (cred) renderCredibilityBanner(cred, res.data || {}, { allowRaw: true });
+      return;
+    }
+    const d = res.data;
+    if (!res.ok || !d || !d.ok) {
+      status.textContent = '错误: ' + ((d && d.error) || ('HTTP ' + res.status));
+      return;
+    }
     const n = d.blend.n_months;
-    status.textContent = `完成 (${n}月)`;
+    status.textContent = '完成 (' + n + '月)';
+    if (cred) renderCredibilityBanner(cred, d, { allowRaw: true });
     drawDualBlendKpi(d.blend);
     drawDualSideKpi(d.domestic.summary, d.qdii.summary);
     drawDualSideNav(d.domestic.months, d.qdii.months);
     drawDualBlendNav(d.blend);
     drawDualMonthly(d.domestic.months, d.qdii.months, d.blend.months, d.config.domestic_weight, d.config.qdii_weight);
     renderDualFundTable(d.domestic.months, d.qdii.months);
-    // 更新权重显示
     const dw = Math.round(d.config.domestic_weight * 100);
     const qw = Math.round(d.config.qdii_weight * 100);
     document.getElementById('dualDomPct').textContent = dw;
@@ -4834,9 +5369,10 @@ async function runDualBt() {
   } catch (e) {
     status.textContent = '请求失败: ' + e.message;
   } finally {
-    btn.disabled = false;
+    restoreScopedButton('dualRunBtn');
   }
 }
+
 
 function drawDualBlendKpi(b) {
   document.getElementById('dualBlendKpi').innerHTML = [
@@ -4940,6 +5476,9 @@ function renderDualFundTable(domMonths, qdiiMonths) {
 
 // ── 启动 ────────────────────────────────────────────────────────────────────
 
+ensureTabEmptyCharts('overview');
+ensureTabEmptyCharts('backtest');
+ensureTabEmptyCharts('ic');
 loadOverview();
 loadBacktestFactors();
 loadFactors();
@@ -4948,6 +5487,7 @@ loadIcResult();
 loadIcTestFactors();
 loadCacheStatus();
 initWs();
+loadCapabilities();
 // 其余 tab 首次打开时懒加载（见 _tabLoaders）
 
 // ponytail: onclick="runCompare()" already in HTML, removed duplicate addEventListener

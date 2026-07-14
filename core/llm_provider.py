@@ -5,10 +5,13 @@
     response = chat("你是量化分析师", "当前美债收益率4.5%...")
 
 环境变量覆盖（优先级最高）：
-    LLM_PROVIDER=openai|anthropic|ollama
+    LLM_PROVIDER=openai|anthropic|ollama|deepseek
     LLM_MODEL=模型名
     LLM_BASE_URL=接口地址
-    LLM_API_KEY=密钥
+    LLM_API_KEY=密钥（默认 provider）
+    OPENAI_API_KEY=密钥（显式 openai provider）
+    ANTHROPIC_API_KEY=密钥（显式 anthropic provider）
+    DEEPSEEK_API_KEY=密钥（显式 deepseek provider）
 
 注意：api_key 不硬编码在代码中，必须通过环境变量 LLM_API_KEY 传入。
 """
@@ -18,6 +21,16 @@ from __future__ import annotations
 import logging
 import os
 from abc import ABC, abstractmethod
+from pathlib import Path
+
+# 加载 .env 文件（项目根目录）
+try:
+    from dotenv import load_dotenv
+    _env = Path(__file__).resolve().parent.parent / ".env"
+    if _env.exists():
+        load_dotenv(_env, override=False)
+except ImportError:
+    pass
 
 log = logging.getLogger(__name__)
 
@@ -30,11 +43,13 @@ _PROVIDERS: dict[str, dict[str, str]] = {
     "openai": {
         "base_url": "https://token-plan-cn.xiaomimimo.com/v1",
         "api_key": "",  # 必须通过 LLM_API_KEY 环境变量传入
+        "api_key_env": "OPENAI_API_KEY",
         "model": "mimo-v2.5-pro",
     },
     "anthropic": {
         "base_url": "",
         "api_key": "",  # 必须通过 LLM_API_KEY 环境变量传入
+        "api_key_env": "ANTHROPIC_API_KEY",
         "model": "claude-sonnet-4-20250514",
     },
     "ollama": {
@@ -42,29 +57,53 @@ _PROVIDERS: dict[str, dict[str, str]] = {
         "api_key": "ollama",
         "model": "gemma4:e2b-it-qat",
     },
+    "deepseek": {
+        "base_url": "https://api.deepseek.com",
+        "api_key": "",
+        "api_key_env": "DEEPSEEK_API_KEY",
+        "model": "deepseek-v4-pro",
+    },
 }
 
 # 当前使用 — 环境变量覆盖
 PROVIDER: str = os.environ.get("LLM_PROVIDER", "openai")
+if PROVIDER not in _PROVIDERS:
+    raise ValueError(f"不支持的 LLM_PROVIDER: {PROVIDER}")
 MODEL: str = os.environ.get("LLM_MODEL", _PROVIDERS[PROVIDER]["model"])
 
 
 def _get(key: str, provider: str | None = None) -> str:
-    """从环境变量或默认配置取值。"""
-    env_map = {
-        "base_url": "LLM_BASE_URL",
-        "api_key": "LLM_API_KEY",
-        "model": "LLM_MODEL",
-    }
-    env_key = env_map.get(key, "")
-    if env_key:
-        val = os.environ.get(env_key)
-        if val:
-            return val
-    fallback = _PROVIDERS.get(provider or PROVIDER, {}).get(key, "")
-    if key == "api_key" and not fallback and (provider or PROVIDER) != "ollama":
-        log.warning("未设置 LLM_API_KEY 环境变量，%s 调用可能失败", provider or PROVIDER)
+    """从 provider 专属环境变量或默认 provider 环境变量取值。"""
+    target = provider or PROVIDER
+    config = _PROVIDERS.get(target, {})
+    provider_env = config.get(f"{key}_env", "")
+    if provider_env:
+        value = os.environ.get(provider_env)
+        if value:
+            return value
+
+    if target == PROVIDER:
+        generic_env = {
+            "base_url": "LLM_BASE_URL",
+            "api_key": "LLM_API_KEY",
+            "model": "LLM_MODEL",
+        }.get(key, "")
+        if generic_env:
+            value = os.environ.get(generic_env)
+            if value:
+                return value
+
+    fallback = config.get(key, "")
+    if key == "api_key" and not fallback and target != "ollama":
+        key_env = config.get("api_key_env", "LLM_API_KEY")
+        generic_fallback = " 或 LLM_API_KEY" if target == PROVIDER and key_env != "LLM_API_KEY" else ""
+        log.warning("未设置 %s%s，%s 调用可能失败", key_env, generic_fallback, target)
     return fallback
+
+
+def get_model(name: str | None = None) -> str:
+    """返回指定 provider 的模型名，显式 provider 不继承全局模型。"""
+    return _get("model", name)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -121,11 +160,15 @@ def get_provider(name: str | None = None) -> LLMProvider:
     provider_name = name or PROVIDER
     api_key = _get("api_key", provider_name)
     base_url = _get("base_url", provider_name) or None
+    key_env = _PROVIDERS.get(provider_name, {}).get("api_key_env", "LLM_API_KEY")
+    generic_fallback = " 或 LLM_API_KEY" if provider_name == PROVIDER and key_env != "LLM_API_KEY" else ""
     if provider_name == "anthropic":
         if not api_key:
-            raise RuntimeError("缺少 LLM_API_KEY 环境变量（anthropic provider 必须）")
+            raise RuntimeError(f"缺少 {key_env}{generic_fallback} 环境变量")
         return AnthropicProvider(api_key=api_key, base_url=base_url)
-    if provider_name in ("openai", "ollama"):
+    if provider_name in ("openai", "ollama", "deepseek"):
+        if provider_name != "ollama" and not api_key:
+            raise RuntimeError(f"缺少 {key_env}{generic_fallback} 环境变量")
         return OpenAIProvider(api_key=api_key or "ollama", base_url=base_url)
     raise ValueError(f"不支持的 provider: {provider_name}，可选: {list(_PROVIDERS.keys())}")
 
@@ -133,4 +176,4 @@ def get_provider(name: str | None = None) -> LLMProvider:
 def chat(system: str, user: str, model: str | None = None, temperature: float = 0.3, top_p: float = 1.0, top_k: int | None = None) -> str:
     """快捷调用：自动使用文件顶部配置的 provider 和 model。"""
     provider = get_provider()
-    return provider.chat(system=system, user=user, model=model or MODEL, temperature=temperature, top_p=top_p, top_k=top_k)
+    return provider.chat(system=system, user=user, model=model or get_model(), temperature=temperature, top_p=top_p, top_k=top_k)

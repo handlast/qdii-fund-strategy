@@ -37,6 +37,7 @@ sys.path.insert(0, str(_ROOT))
 
 from core.config import DATA_DIR
 from core.factor_utils import FACTOR_DIRECTION, NAV_DIR, compute_nav_factors
+from core.ic_engine import build_nav_factor_panels as _build_nav_panels
 from scripts.custom_factors import CUSTOM_FACTORS, compute_custom_factors
 
 log = logging.getLogger("ic_all")
@@ -119,6 +120,39 @@ IC_FUNCS = {
     "statsmodels_ols": ic_statsmodels_ols,
     "sklearn_mi": ic_sklearn_mi,
 }
+
+
+def _try_cache_panels(
+    nav_data: dict, monthly_dates: list,
+) -> tuple[dict, dict] | None:
+    """尝试从 factor_cache 读取面板，命中返回 (panels, direction_map)，否则 None。"""
+    try:
+        from core.factor_cache import get_cache
+        from core.factor_utils import ALL_FACTOR_DIRECTION
+        pc = get_cache()
+        if pc._data is None or len(pc._factors) == 0:
+            return None
+        if pc.is_stale():
+            return None
+        pc_funds = set(str(f) for f in pc._funds)
+        pc_dates = set(str(d) for d in pc._dates)
+        if not all(c in pc_funds for c in nav_data):
+            return None
+        date_strs = {str(dt) for dt in monthly_dates}
+        if not date_strs.issubset(pc_dates):
+            return None
+        all_panels = pc.get_all()
+        wanted_dates = {str(dt) for dt in monthly_dates}
+        panels: dict = {}
+        for fname, date_dict in all_panels.items():
+            filtered = {dt: vals for dt, vals in date_dict.items() if dt in wanted_dates}
+            if filtered:
+                panels[fname] = filtered
+        direction_map = {k: v for k, v in ALL_FACTOR_DIRECTION.items() if k in panels}
+        log.info("factor_cache HIT: %d 因子, %d 基金, %d 月", len(panels), len(nav_data), len(monthly_dates))
+        return panels, direction_map
+    except Exception:
+        return None
 
 
 # ── 数据加载 ──────────────────────────────────────────────────────────────────
@@ -250,26 +284,6 @@ def load_sector_density_panels(
                 if val is not None and isinstance(val, (int, float)):
                     fname = f"sector.{field_name}"
                     panels.setdefault(fname, {}).setdefault(dt, {})[sector] = float(val)
-    return panels
-
-
-def build_nav_factor_panels(
-    nav_data: dict[str, pd.DataFrame],
-    monthly_dates: list[pd.Timestamp],
-) -> dict[str, dict[pd.Timestamp, dict[str, float]]]:
-    """计算NAV因子面板。"""
-    nav_factor_names = list(FACTOR_DIRECTION.keys())
-    panels: dict[str, dict[pd.Timestamp, dict[str, float]]] = {f: {} for f in nav_factor_names}
-    for dt in monthly_dates:
-        for code, df in nav_data.items():
-            sub = df[df["date"] <= dt]
-            if len(sub) < 60:
-                continue
-            nav_arr = sub["nav"].values.astype(float)
-            factors = compute_nav_factors(nav_arr)
-            for fname, val in factors.items():
-                if fname in panels:
-                    panels[fname].setdefault(dt, {})[code] = val
     return panels
 
 
@@ -530,14 +544,9 @@ def main() -> None:
 
     all_results: list[dict] = []
 
-    # ── 2. tsfresh (392) ──
-    log.info("加载tsfresh因子...")
-    tsf_df = load_tsfresh_cross_section()
-    if not tsf_df.empty:
-        log.info("  tsfresh: %d 因子, %d 基金", len(tsf_df.columns), len(tsf_df))
-        tsf_results = compute_tsfresh_ic(tsf_df, nav_wide_all, forward_returns_all, args.max_months)
-        all_results.extend(tsf_results)
-        log.info("  tsfresh IC完成: %d 因子", len(tsf_results))
+    # ── 2. tsfresh ──
+    # tsfresh_features.csv 是全历史静态截面，没有 as-of 快照，不能用于历史IC。
+    log.info("跳过 tsfresh 历史IC：缺少按月 as-of 特征快照")
 
     # ── 3. static (7) ──
     log.info("加载静态因子...")
@@ -554,6 +563,7 @@ def main() -> None:
             log.warning("  %s 目录不存在，跳过", source)
             continue
         panels = load_json_factor_panels(source, path, nav_wide)
+        print(f"{source}: 计算 {len(panels)} 因子...", flush=True)
         for fname, fpanels in panels.items():
             r = compute_panel_ic(fpanels, nav_wide, args.forward)
             if r:
@@ -570,27 +580,23 @@ def main() -> None:
         all_results.extend(sector_results)
         log.info("  sector IC完成: %d 因子", len(sector_results))
 
-    # ── 6. NAV因子 (30) ──
-    log.info("计算NAV因子...")
-    nav_panels = build_nav_factor_panels(nav_data, monthly_dates)
-    for fname, fpanels in nav_panels.items():
+    # ── 6+7. NAV + Custom + Composite 因子 ──
+    cached = _try_cache_panels(nav_data, monthly_dates)
+    if cached:
+        nav_panels, nav_dir = cached
+        log.info("NAV因子从缓存加载: %d 因子", len(nav_panels))
+    else:
+        log.info("计算NAV+Custom+Composite因子...")
+        nav_panels, nav_dir = _build_nav_panels(nav_data, monthly_dates)
+    n_nav = len(nav_panels)
+    for i, (fname, fpanels) in enumerate(nav_panels.items(), 1):
+        print(f"IC {i}/{n_nav} {fname}", flush=True)
         r = compute_panel_ic(fpanels, nav_wide, args.forward)
         if r:
             r["factor"] = fname
-            r["source"] = "nav"
+            r["source"] = "nav" if fname in FACTOR_DIRECTION else "custom"
             all_results.append(r)
-    log.info("  NAV: %d 因子", len(nav_panels))
-
-    # ── 7. Custom因子 (8) ──
-    log.info("计算Custom因子...")
-    custom_panels = build_custom_factor_panels(nav_data, monthly_dates)
-    for fname, fpanels in custom_panels.items():
-        r = compute_panel_ic(fpanels, nav_wide, args.forward)
-        if r:
-            r["factor"] = fname
-            r["source"] = "custom"
-            all_results.append(r)
-    log.info("  Custom: %d 因子", len(custom_panels))
+    log.info("  NAV+Custom+Composite: %d 因子", len(nav_panels))
 
     # ── 8. 输出 ──
     all_results.sort(key=lambda x: abs(x.get("alphalens_ic", x.get("scipy_spearman", 0))), reverse=True)

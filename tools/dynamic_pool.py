@@ -13,7 +13,12 @@
 
 from __future__ import annotations
 
+import logging
+
+log = logging.getLogger(__name__)
+
 import json
+from typing import TypedDict
 import sys
 from pathlib import Path
 
@@ -25,9 +30,19 @@ sys.path.insert(0, str(_ROOT))
 from core.config import DATA_DIR
 
 UNIVERSE_FILE = DATA_DIR / "historical" / "funds_universe.csv"
+
+
+class SectorEarningsStats(TypedDict):
+    """板块业绩统计。"""
+    avg_score: float           # 平均LLM评分
+    stock_count: int           # 股票数
+    positive_count: int        # 利好数
+    negative_count: int        # 利空数
+    items: list[dict]          # 明细
 HOLDING_CACHE = DATA_DIR / "reports" / "fund_holdings.csv"
 DAILY_FACTOR_DIR = DATA_DIR / "factor" / "daily"
 DYNAMIC_POOL_CACHE = DAILY_FACTOR_DIR / "dynamic_pool.json"
+SECTOR_CACHE_FILE = DATA_DIR / "stock_sector_map.json"
 
 # Legacy alias
 POLICY_DIR = DAILY_FACTOR_DIR
@@ -44,6 +59,21 @@ FUND_SECTOR_KEYWORDS: dict[str, tuple[str, ...]] = {
     "医药": ("医药", "医疗", "创新药", "疫苗", "生物", "健康"),
     "金融": ("银行", "保险", "券商", "地产", "房地产"),
     "军工": ("军工", "国防", "航天", "航空"),
+}
+
+# 股票名称关键词（扩展覆盖）
+STOCK_NAME_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "新能源": ("锂", "电池", "光伏", "风电", "储能", "新能源", "充电", "电动", "太阳能", "硅"),
+    "科技": ("科技", "软件", "芯片", "半导体", "信息", "数据", "智能", "电子", "通信", "光电", "传媒", "文化", "影视", "游戏", "文投"),
+    "消费": ("食品", "饮料", "白酒", "乳业", "调味", "餐饮", "零售", "商贸", "百货", "家电", "纺织", "服饰", "家居", "造纸", "三毛", "厨邦", "中炬"),
+    "医药": ("医药", "药业", "医疗", "生物", "疫苗", "健康", "制药", "诊断"),
+    "金融": ("银行", "证券", "保险", "信托", "期货", "租赁"),
+    "基建": ("建筑", "建设", "水泥", "钢铁", "建材", "装饰", "园林", "水利", "公路", "铁路", "重庆钢铁"),
+    "军工": ("军工", "航天", "航空", "兵器", "船舶", "电科"),
+    "周期": ("煤炭", "有色", "稀土", "铜", "铝", "锌", "黄金", "矿业", "化工", "石化", "石油", "燃气"),
+    "物流": ("快递", "物流", "速递", "航运", "港口", "仓储", "运输", "圆通", "中通", "韵达", "顺丰"),
+    "农业": ("农业", "畜牧", "养殖", "饲料", "种业", "渔业", "禽", "猪", "鸡", "益生", "牧原", "温氏"),
+    "电力": ("电力", "能源", "发电", "供电", "热电", "水电", "火电", "核电", "韶能", "华能", "国电"),
 }
 
 # 持仓中的行业标志性股票 → 行业（从基金名+持仓反推，覆盖77只A股）
@@ -85,6 +115,107 @@ STOCK_SECTOR_MAP: dict[str, str] = {
 }
 
 
+def _load_sector_cache() -> dict[str, str]:
+    """加载本地行业缓存。"""
+    if SECTOR_CACHE_FILE.exists():
+        try:
+            return json.loads(SECTOR_CACHE_FILE.read_text(encoding="utf-8"))
+        except Exception as e:
+            log.debug("行业缓存读取失败: %s", e)
+    return {}
+
+
+def _save_sector_cache(cache: dict[str, str]) -> None:
+    """保存行业缓存。"""
+    try:
+        SECTOR_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        SECTOR_CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as e:
+        log.debug("行业缓存写入失败: %s", e)
+
+
+def _fetch_sector_from_baostock(code: str) -> str | None:
+    """从 baostock 获取股票行业分类。"""
+    try:
+        from tools.data_baostock import get_stock_basic
+        df = get_stock_basic(code)
+        if df is not None and not df.empty:
+            industry = str(df.iloc[0].get("industry", ""))
+            if industry and industry != "nan":
+                # 映射到主题行业
+                return _map_industry_to_sector(industry)
+    except Exception as e:
+        log.debug("baostock 行业获取失败 %s: %s", code, e)
+    return None
+
+
+def _map_industry_to_sector(industry: str) -> str | None:
+    """将证监会/申万行业名映射到主题行业。"""
+    mapping = {
+        "科技": ("电子", "计算机", "通信", "传媒", "信息技术"),
+        "新能源": ("电力设备", "新能源", "汽车"),
+        "医药": ("医药生物", "医疗器械", "医疗服务"),
+        "消费": ("食品饮料", "商贸零售", "家用电器", "纺织服饰", "轻工制造"),
+        "金融": ("银行", "非银金融", "房地产"),
+        "基建": ("建筑材料", "建筑装饰", "钢铁", "交通运输"),
+        "军工": ("国防军工"),
+        "周期": ("有色金属", "煤炭", "石油石化", "基础化工"),
+    }
+    for sector, keywords in mapping.items():
+        if any(k in industry for k in keywords):
+            return sector
+    return None
+
+
+def stock_sector_lookup(
+    code: str,
+    name: str,
+    cache: dict[str, str] | None = None,
+    use_api: bool = False,
+) -> str | None:
+    """混合查询股票行业：缓存 → API → 关键词。
+
+    Args:
+        code: 6位股票代码
+        name: 股票名称
+        cache: 外部传入的缓存字典（避免重复读文件）
+        use_api: 是否尝试调用 baostock API（慢，需网络）
+
+    Returns:
+        行业名或 None
+    """
+    code = str(code).zfill(6)
+
+    # 1. 本地缓存
+    if cache is None:
+        cache = _load_sector_cache()
+    sector = cache.get(code)
+    if sector:
+        return sector
+
+    # 2. 硬编码映射
+    sector = STOCK_SECTOR_MAP.get(code)
+    if sector:
+        cache[code] = sector
+        return sector
+
+    # 3. API（可选，慢）
+    if use_api:
+        sector = _fetch_sector_from_baostock(code)
+        if sector:
+            cache[code] = sector
+            _save_sector_cache(cache)
+            return sector
+
+    # 4. 关键词 fallback
+    for sector, keywords in STOCK_NAME_KEYWORDS.items():
+        if any(k in name for k in keywords):
+            cache[code] = sector
+            return sector
+
+    return None
+
+
 def build_stock_sector_map(holdings: pd.DataFrame, universe: pd.DataFrame) -> dict[str, str]:
     """从基金名→持仓反推股票行业，扩展 STOCK_SECTOR_MAP。
 
@@ -97,7 +228,8 @@ def build_stock_sector_map(holdings: pd.DataFrame, universe: pd.DataFrame) -> di
     for _, row in holdings.iterrows():
         fc = str(row["fund_code"]).zfill(6)
         sc = str(row["stock_code"]).zfill(6)
-        sector = fund_sectors.get(fc)
+        sector_tuple = fund_sectors.get(fc)
+        sector = sector_tuple[0] if sector_tuple else None
         # 只处理A股（6位数字，0/3/6开头），排除港股（5位）和美股
         if sector and len(sc) == 6 and sc.isdigit() and sc[0] in ("0", "3", "6"):
             stock_votes.setdefault(sc, {})
@@ -128,7 +260,10 @@ def classify_fund_by_holdings(
     holdings: pd.DataFrame,
     sector_map: dict[str, str] | None = None,
 ) -> str | None:
-    """从持仓股票推断基金行业。取持仓中出现最多的行业。"""
+    """从持仓股票推断基金行业。取持仓中出现最多的行业。
+
+    注意: 持仓数据滞后1-2个月，权重低于名称匹配。
+    """
     if sector_map is None:
         sector_map = STOCK_SECTOR_MAP
 
@@ -152,16 +287,155 @@ def classify_all_funds(
     universe: pd.DataFrame,
     holdings: pd.DataFrame | None = None,
     sector_map: dict[str, str] | None = None,
-) -> dict[str, str | None]:
-    """对所有基金做行业分类。优先用名称，fallback用持仓。"""
+) -> dict[str, tuple[str | None, str]]:
+    """对所有基金做行业分类。优先用名称，fallback用持仓。
+
+    Returns:
+        {基金代码: (行业, 置信度)}，置信度: "name"=高, "holdings"=低, "none"=无
+    """
     result = {}
     for _, row in universe.iterrows():
         code = str(row["code"]).zfill(6)
         name = str(row["name"])
         sector = classify_fund_sector(name)
-        if sector is None and holdings is not None:
+        if sector is not None:
+            result[code] = (sector, "name")
+        elif holdings is not None:
             sector = classify_fund_by_holdings(code, holdings, sector_map)
-        result[code] = sector
+            result[code] = (sector, "holdings" if sector else "none")
+        else:
+            result[code] = (None, "none")
+    return result
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# 1.5 业绩板块因子
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def build_sector_earnings(
+    target_date: str | None = None,
+    lookback_days: int = 30,
+    use_api: bool = False,
+) -> dict[str, SectorEarningsStats]:
+    """从基本面LLM评分聚合板块因子（滚动窗口）。
+
+    Args:
+        target_date: YYYY-MM-DD，默认今天，窗口终点
+        lookback_days: 向前看多少天（默认30）
+        use_api: 是否尝试调用 baostock API（慢）
+
+    Returns:
+        {板块: SectorEarningsStats}
+    """
+    if target_date is None:
+        from datetime import date
+        target_date = date.today().isoformat()
+
+    from datetime import datetime, timedelta
+    end_dt = datetime.strptime(target_date, "%Y-%m-%d")
+
+    llm_dir = DATA_DIR / "factor" / "daily" / "fundamental_llm"
+    if not llm_dir.exists():
+        return {}
+
+    # 收集窗口内所有日期的 items
+    all_items: list[dict] = []
+    days_loaded = 0
+    for i in range(lookback_days):
+        dt = end_dt - timedelta(days=i)
+        llm_path = llm_dir / f"{dt.strftime('%Y-%m-%d')}.json"
+        if not llm_path.exists():
+            continue
+        try:
+            data = json.loads(llm_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        items = data.get("items", [])
+        if items:
+            all_items.extend(items)
+            days_loaded += 1
+
+    if not all_items:
+        log.info("无基本面LLM数据 (%s ~ %s)", (end_dt - timedelta(days=lookback_days-1)).strftime('%Y-%m-%d'), target_date)
+        return {}
+
+    log.info("板块业绩: 加载%d天, %d条记录", days_loaded, len(all_items))
+
+    # 加载行业缓存（一次性读取）
+    sector_cache = _load_sector_cache()
+
+    # 按板块聚合
+    sector_stats: dict[str, dict] = {}
+    for it in all_items:
+        code = str(it.get("stock_code", "")).zfill(6)
+        name = it.get("stock_name", "")
+        sector = stock_sector_lookup(code, name, cache=sector_cache, use_api=use_api)
+        if not sector:
+            continue
+
+        score = it.get("llm_score", 0)
+        if sector not in sector_stats:
+            sector_stats[sector] = {
+                "avg_score": 0.0, "stock_count": 0,
+                "positive_count": 0, "negative_count": 0, "items": [],
+            }
+        stats = sector_stats[sector]
+        stats["stock_count"] += 1
+        stats["avg_score"] += score
+        if score > 0:
+            stats["positive_count"] += 1
+        elif score < 0:
+            stats["negative_count"] += 1
+        stats["items"].append({
+            "stock_code": code,
+            "stock_name": it.get("stock_name", ""),
+            "source": it.get("source", ""),
+            "llm_score": score,
+            "llm_reason": it.get("llm_reason", ""),
+        })
+
+    # 计算平均分
+    for sector, stats in sector_stats.items():
+        if stats["stock_count"] > 0:
+            stats["avg_score"] = round(stats["avg_score"] / stats["stock_count"], 2)
+
+    return sector_stats
+
+
+def filter_sectors_by_earnings(
+    sectors: list[str],
+    sector_earnings: dict[str, SectorEarningsStats],
+    block_threshold: float = -1.0,
+    min_reports: int = 5,
+) -> list[str]:
+    """根据板块业绩过滤掉利空板块。
+
+    Args:
+        sectors: 当前活跃行业列表。
+        sector_earnings: build_sector_earnings() 输出。
+        block_threshold: avg_score 低于此值的板块被排除。
+        min_reports: 最低报告数，不足则不过滤（避免小样本误杀）。
+
+    Returns:
+        过滤后的行业列表（保持顺序）。
+    """
+    blocked: list[str] = []
+    result: list[str] = []
+    for s in sectors:
+        stats = sector_earnings.get(s)
+        if not stats:
+            result.append(s)
+            continue
+        if stats["stock_count"] < min_reports:
+            result.append(s)
+            continue
+        if stats["avg_score"] < block_threshold:
+            blocked.append(f"{s}({stats['avg_score']})")
+        else:
+            result.append(s)
+    if blocked:
+        log.info("板块业绩过滤: 排除 %s", ", ".join(blocked))
     return result
 
 
@@ -194,7 +468,8 @@ def fetch_main_force_flow(stock_codes: list[str]) -> dict[str, dict]:
                 if idx < col_count:
                     rec[f"net_inflow_{label}"] = _safe_float(latest.iloc[idx])
             result[code] = rec
-        except Exception:
+        except Exception as e:
+            log.debug("主力资金获取失败 %s: %s", code, e)
             failed += 1
         if (i + 1) % 20 == 0:
             print(f"  主力资金进度: {i+1}/{len(stock_codes)}, 成功: {len(result)}, 失败: {failed}")
@@ -332,7 +607,8 @@ def get_active_sectors_from_policy(policy_json_path: Path | None = None) -> list
 
     try:
         data = json.loads(policy_json_path.read_text(encoding="utf-8"))
-    except Exception:
+    except Exception as e:
+        log.debug("政策信号加载失败: %s", e)
         return []
 
     active_sectors: set[str] = set()
@@ -449,8 +725,9 @@ def build_dynamic_policy_pool(
 
     if active_sectors:
         # 有政策信号 → 先从本地universe匹配A股基金
+        # fund_sectors[code] = (sector, confidence)，取sector匹配
         candidates = [
-            code for code, sector in fund_sectors.items()
+            code for code, (sector, conf) in fund_sectors.items()
             if sector in active_sectors and code in a_share_funds
         ]
         # 本地没有 → 从全市场搜索
@@ -520,7 +797,8 @@ def load_dynamic_pool(path: Path | None = None) -> list[str] | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return data.get("codes")
-    except Exception:
+    except Exception as e:
+        log.debug("动态池缓存读取失败: %s", e)
         return None
 
 

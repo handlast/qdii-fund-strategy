@@ -142,15 +142,14 @@ def add_market_indicators(nav_df: pd.DataFrame, market_df: pd.DataFrame | None =
         if col not in df.columns:
             df[col] = np.nan
     us10y = df["us10y_yield"] if "us10y_yield" in df.columns else pd.Series(np.nan, index=df.index)
-    pe_for_yield = first_available_series(df, ["sp500_forward_pe", "sp500_pe", "sp500_cape"])
+    pe_for_yield = first_available_series(df, ["sp500_pe", "sp500_cape"])
     df["earnings_yield_gap"] = 100 / pe_for_yield - us10y
     pe_score = adaptive_valuation_score(df["sp500_pe"], 15, 30)
-    forward_pe_score = adaptive_valuation_score(df["sp500_forward_pe"], 14, 25)
     cape_score = adaptive_valuation_score(df["sp500_cape"], 20, 38)
     rate_score = scale_clip(us10y, 2.0, 5.5, invert=True)
     gap_score = scale_clip(df["earnings_yield_gap"], -1.0, 3.0)
     df["valuation_rate_score"] = weighted_score(
-        [(pe_score, 0.25), (forward_pe_score, 0.25), (cape_score, 0.20), (rate_score, 0.15), (gap_score, 0.15)],
+        [(pe_score, 0.35), (cape_score, 0.30), (rate_score, 0.20), (gap_score, 0.15)],
         df.index,
     )
 
@@ -219,8 +218,6 @@ def add_market_indicators(nav_df: pd.DataFrame, market_df: pd.DataFrame | None =
         df["equal_weight_ratio"] = np.nan
         df["equal_weight_ratio_spread"] = np.nan
         df["equal_weight_ratio_momentum_60d"] = np.nan
-    width_spread_score = scale_clip(df["equal_weight_ratio_spread"], -0.05, 0.05)
-    width_momentum_score = scale_clip(df["equal_weight_ratio_momentum_60d"], -0.05, 0.05)
     for col in ("sp500_above_50dma_pct", "sp500_above_200dma_pct", "sp500_advance_decline_line", "sp500_new_highs_new_lows"):
         if col not in df.columns:
             df[col] = np.nan
@@ -236,8 +233,8 @@ def add_market_indicators(nav_df: pd.DataFrame, market_df: pd.DataFrame | None =
     ad_momentum_score = scale_clip(df["sp500_ad_line_momentum_60d"], -0.08, 0.08)
     nhnl_score = scale_clip(df["sp500_nhnl_zscore_60d"], -1.5, 1.5)
     df["market_width_score"] = weighted_score(
-        [(width_spread_score, 0.25), (width_momentum_score, 0.15), (above_50_score, 0.15),
-         (above_200_score, 0.20), (ad_line_score, 0.10), (ad_momentum_score, 0.05), (nhnl_score, 0.10)],
+        [(above_50_score, 0.25), (above_200_score, 0.35), (ad_line_score, 0.15),
+         (ad_momentum_score, 0.10), (nhnl_score, 0.15)],
         df.index,
     )
 

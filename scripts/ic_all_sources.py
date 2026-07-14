@@ -17,20 +17,23 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.stats import spearmanr, kendalltau, pearsonr
 
 warnings.filterwarnings("ignore")
 
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
+from core.ic_engine import IC_METHODS, compute_panel_ic
+
 from core.config import DATA_DIR
 from core.factor_utils import (
     FACTOR_DIRECTION,
     NAV_DIR,
     compute_nav_factors,
+    load_nav_data as _load_nav_data,
     load_universe,
 )
+from core.metrics import NavBasisError, resolve_nav_basis
 from scripts.custom_factors import CUSTOM_FACTORS, compute_custom_factors
 
 # ── 路径 ─────────────────────────────────────────────────────────────────────
@@ -53,139 +56,58 @@ NAV_FACTOR_DIRECTION: dict[str, int] = FACTOR_DIRECTION
 CUSTOM_FACTOR_DIRECTION: dict[str, int] = {name: _dir for name, (_func, _dir) in CUSTOM_FACTORS.items()}
 
 log = logging.getLogger("ic_all")
-
-
-# ── 五库IC函数 ───────────────────────────────────────────────────────────────
-
-
-def ic_scipy_spearman(vals: np.ndarray, rets: np.ndarray) -> float:
-    """scipy: Spearman rank IC。"""
-    ic, _ = spearmanr(vals, rets)
-    return ic if not np.isnan(ic) else 0.0
-
-
-def ic_scipy_kendall(vals: np.ndarray, rets: np.ndarray) -> float:
-    """scipy: Kendall tau IC。"""
-    ic, _ = kendalltau(vals, rets)
-    return ic if not np.isnan(ic) else 0.0
-
-
-def ic_scipy_pearson(vals: np.ndarray, rets: np.ndarray) -> float:
-    """scipy: Pearson IC。"""
-    ic, _ = pearsonr(vals, rets)
-    return ic if not np.isnan(ic) else 0.0
-
-
-def ic_statsmodels_ols(vals: np.ndarray, rets: np.ndarray) -> float:
-    """statsmodels: OLS回归斜率作为IC（标准化后）。"""
-    from statsmodels.regression.linear_model import OLS
-    from statsmodels.tools import add_constant
-    x = add_constant(vals)
-    try:
-        model = OLS(rets, x).fit()
-        # 标准化斜率 = beta * std(x) / std(y)
-        beta = model.params[1]
-        std_x = np.std(vals, ddof=1)
-        std_y = np.std(rets, ddof=1)
-        if std_y < 1e-10 or std_x < 1e-10:
-            return 0.0
-        return float(beta * std_x / std_y)
-    except Exception:
-        return 0.0
-
-
-def ic_sklearn_mutual_info(vals: np.ndarray, rets: np.ndarray) -> float:
-    """sklearn: 互信息IC（非线性关系检测）。"""
-    from sklearn.feature_selection import mutual_info_regression
-    try:
-        mi = mutual_info_regression(vals.reshape(-1, 1), rets, random_state=42)
-        # 归一化到 [-1, 1] 范围（用sign保持方向）
-        mi_val = float(mi[0])
-        sign = np.sign(ic_scipy_spearman(vals, rets))
-        return sign * min(mi_val, 1.0)
-    except Exception:
-        return 0.0
-
-
-def ic_panel_spearman(
-    factor_panels: dict[pd.Timestamp, dict[str, float]],
-    nav_wide: pd.DataFrame,
-    direction: int,
-    forward_days: int = 20,
-    min_obs: int = 30,
-) -> float:
-    """面板Spearman IC：跨截面汇总计算因子IC。
-
-    逻辑：对每个截面日，计算因子值与前瞻收益的Spearman相关系数，
-    然后取所有截面的均值。
-
-    Args:
-        factor_panels: {日期: {基金代码: 因子值}} 截面数据。
-        nav_wide: NAV宽表（index=日期, columns=基金代码）。
-        direction: 因子方向（1或-1）。
-        forward_days: 前瞻天数。
-        min_obs: 最少观测数（总行数）。
-
-    Returns:
-        IC均值，或0.0（数据不足）。
-    """
-    from scipy.stats import spearmanr
-
-    all_vals: list[float] = []
-    all_rets: list[float] = []
-
-    for dt in sorted(factor_panels.keys()):
-        fv = factor_panels[dt]
-        if dt in nav_wide.index:
-            dt_idx = nav_wide.index.get_loc(dt)
-        else:
-            pos = nav_wide.index.searchsorted(dt)
-            if pos >= len(nav_wide):
-                continue
-            dt_idx = pos
-        if dt_idx + forward_days >= len(nav_wide):
-            continue
-        fwd = nav_wide.iloc[dt_idx + forward_days]
-        cur = nav_wide.iloc[dt_idx]
-        for code in fv:
-            if code == "_m":
-                continue
-            if code in nav_wide.columns and pd.notna(fwd.get(code)) and pd.notna(cur.get(code)) and cur[code] > 0:
-                all_vals.append(fv[code] * direction)
-                all_rets.append(fwd[code] / cur[code] - 1)
-
-    if len(all_vals) < min_obs:
-        return 0.0
-
-    vals = np.array(all_vals)
-    rets = np.array(all_rets)
-    if np.std(vals) < 1e-10 or np.std(rets) < 1e-10:
-        return 0.0
-
-    ic, _ = spearmanr(vals, rets)
-    return float(ic) if not np.isnan(ic) else 0.0
-
-
-def ic_vectorbt(vals: np.ndarray, rets: np.ndarray) -> float:
-    """vectorbt: Rank IC（vectorbt的rank_correlation）。"""
-    try:
-        from vectorbt.returns.accessors import ReturnsAccessor
-        # vectorbt没有直接的IC函数，用pandas rank + corr
-        v = pd.Series(vals)
-        r = pd.Series(rets)
-        return float(v.rank().corr(r.rank()))
-    except Exception:
-        return 0.0
-
-
-IC_LIBS: dict[str, callable] = {
-    "scipy_spearman": ic_scipy_spearman,
-    "scipy_kendall": ic_scipy_kendall,
-    "scipy_pearson": ic_scipy_pearson,
-    "statsmodels_ols": ic_statsmodels_ols,
-    "sklearn_mi": ic_sklearn_mutual_info,
-    "vectorbt_rank": ic_vectorbt,
+_GATE_SNAPSHOT = {
+    "gate_status": "BACKTEST_CREDIBILITY_BLOCKED",
+    "gate_unlock": False,
+    "production_allowed": False,
 }
+
+
+def _finite_float(value: object) -> float | None:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if np.isfinite(parsed) else None
+
+
+def _format_ic(value: object) -> str:
+    parsed = _finite_float(value)
+    return f"{parsed:+.4f}" if parsed is not None else "N/A"
+
+
+def _resolve_research_nav(df: pd.DataFrame, code: str):
+    attrs = df.attrs if isinstance(df.attrs, dict) else {}
+    selected = dict(attrs.get("return_nav_selection") or {})
+    declared = str(selected.get("return_basis") or "")
+    declared = {
+        "adjusted_nav": "adjusted_nav_research_candidate",
+        "acc_nav": "acc_nav_research_only",
+        "unit_nav_unadjusted": "unit_nav_unadjusted_research_only",
+        "unit_nav_unadjusted_research_only": "unit_nav_unadjusted_research_only",
+    }.get(declared, declared)
+    if not declared:
+        raise NavBasisError(f"{code}: missing explicit return_nav_selection metadata")
+    source_metadata = dict(attrs.get("source_metadata") or {})
+    if not source_metadata.get("source_id") or not source_metadata.get("source_version"):
+        raise NavBasisError(f"{code}: missing NAV source identity/version metadata")
+    source_metadata["return_basis"] = declared
+    gate_snapshot = attrs.get("gate_snapshot")
+    if not isinstance(gate_snapshot, dict):
+        raise NavBasisError(f"{code}: missing NAV Gate snapshot metadata")
+    return resolve_nav_basis(
+        df,
+        purpose="return_metric",
+        mode="research_only",
+        source_metadata=source_metadata,
+        gate_snapshot=dict(gate_snapshot),
+        code=code,
+    )
+
+
+# ── IC方法（委托 core.ic_engine）──────────────────────────────────────────────
+
+# IC_METHODS 已从 core.ic_engine 导入
 
 
 # ── NAV因子计算（复用 core.factor_utils）──────────────────────────────────────
@@ -228,13 +150,7 @@ def load_json_factors(source: str, path: Path) -> tuple[pd.DataFrame, int, int]:
 
 
 def load_nav_data(min_len: int = 60) -> dict[str, pd.DataFrame]:
-    data = {}
-    for f in NAV_DIR.glob("*.csv"):
-        code = f.stem
-        df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
-        if len(df) >= min_len:
-            data[code] = df
-    return data
+    return _load_nav_data(min_len=min_len)
 
 
 # ── IC计算核心 ───────────────────────────────────────────────────────────────
@@ -274,12 +190,107 @@ def compute_cross_section_ic_multi(
         return None
 
     results = {}
-    for lib_name, ic_func in IC_LIBS.items():
+    for lib_name, ic_func in IC_METHODS.items():
         try:
             results[lib_name] = ic_func(vals, rets)
         except Exception:
-            results[lib_name] = 0.0
+            results[lib_name] = np.nan
     return results
+
+
+def _build_result(
+    name: str,
+    direction: int,
+    source: str,
+    lib_ics: dict[str, list[float]],
+    n_total: int | None = None,
+    invalid_reason_counts: dict[str, int] | None = None,
+) -> dict | None:
+    """从各库IC序列构建统一结果dict。"""
+    valid_libs = {
+        lib: [value for value in ics if np.isfinite(value)]
+        for lib, ics in lib_ics.items()
+    }
+    valid_libs = {lib: ics for lib, ics in valid_libs.items() if len(ics) >= 3}
+    if not valid_libs:
+        return None
+
+    result: dict = {"factor": name, "direction": "+" if direction > 0 else "-", "source": source}
+    for lib_name, ics in valid_libs.items():
+        arr = np.array(ics)
+        ic_std = float(np.std(arr, ddof=1)) if len(arr) > 1 else None
+        icir = None if ic_std in (None, 0) else float(arr.mean() / ic_std)
+        result[f"{lib_name}_ic"] = float(arr.mean())
+        result[f"{lib_name}_ic_std"] = ic_std
+        result[f"{lib_name}_icir"] = icir
+        result[f"{lib_name}_icir_status"] = (
+            "zero_variance_undefined" if ic_std == 0
+            else "defined" if icir is not None
+            else "undefined"
+        )
+        result[f"{lib_name}_pos_pct"] = float((arr > 0).mean())
+    result["n_periods"] = min(len(ics) for ics in valid_libs.values())
+    result["n_total"] = int(n_total if n_total is not None else result["n_periods"])
+    result["n_valid"] = result["n_periods"]
+    result["n_invalid"] = result["n_total"] - result["n_valid"]
+    result["invalid_reason_counts"] = dict(invalid_reason_counts or {})
+    result["metric_kind"] = "cross_section"
+    return result
+
+
+def _build_time_series_result(
+    name: str,
+    direction: int,
+    source: str,
+    factor_values: np.ndarray,
+    return_values: np.ndarray,
+) -> dict | None:
+    """构建市场级时间序列相关结果；不伪造截面ICIR/正比例。"""
+    if len(factor_values) < 5:
+        return None
+    if np.std(factor_values) < 1e-10 or np.std(return_values) < 1e-10:
+        return None
+
+    result: dict = {
+        "factor": name,
+        "direction": "+" if direction > 0 else "-",
+        "source": source,
+        "metric_kind": "time_series",
+        "n_periods": len(factor_values),
+    }
+    for lib_name, ic_func in IC_METHODS.items():
+        try:
+            value = float(ic_func(factor_values, return_values)) * direction
+        except Exception:
+            continue
+        if np.isfinite(value):
+            result[f"{lib_name}_ic"] = value
+    return result if len(result) > 5 else None
+
+
+def _detect_source(name: str) -> str:
+    if name.startswith("tsf_") or name.startswith("value__"):
+        return "tsfresh"
+    if "." in name:
+        return name.split(".")[0]
+    return "nav"
+
+
+def _align_market_factor_with_forward_returns(
+    factor_df: pd.DataFrame,
+    daily_returns: pd.Series,
+) -> pd.DataFrame:
+    """Align month-end factor values at t with compounded returns from t+1."""
+    if factor_df.empty or daily_returns.empty:
+        return pd.DataFrame(columns=["factor", "forward_return"])
+    monthly_factor = factor_df.iloc[:, 0].sort_index().resample("ME").last()
+    monthly_forward_return = (
+        (1.0 + daily_returns.sort_index()).resample("ME").prod().sub(1.0).shift(-1)
+    )
+    return pd.concat(
+        [monthly_factor.rename("factor"), monthly_forward_return.rename("forward_return")],
+        axis=1,
+    ).dropna()
 
 
 def run_factor_ic_multi(
@@ -289,29 +300,42 @@ def run_factor_ic_multi(
     nav_wide: pd.DataFrame,
     forward_days: int = 20,
 ) -> dict | None:
-    """因子IC分析，用5个库分别算。"""
-    lib_ics: dict[str, list[float]] = {lib: [] for lib in IC_LIBS}
+    """因子IC分析，用统一 core.ic_engine 的日期感知实现。"""
+    from core.ic_engine import compute_panel_ic_multi
 
-    for dt in sorted(panels.keys()):
-        ic_dict = compute_cross_section_ic_multi(panels[dt], nav_wide, dt, forward_days)
-        if ic_dict is None:
-            continue
-        for lib_name, ic_val in ic_dict.items():
-            lib_ics[lib_name].append(ic_val * direction)
-
-    # 至少需要3个截面（月频数据+前瞻天数会损失尾部月份）
-    valid_libs = {lib: ics for lib, ics in lib_ics.items() if len(ics) >= 3}
-    if not valid_libs:
+    stats = compute_panel_ic_multi(
+        panels,
+        nav_wide,
+        direction,
+        forward_days,
+        min_periods=3,
+        return_series=True,
+    )
+    valid = {method: entry for method, entry in stats.items() if entry and entry.get("n_valid", 0) > 0}
+    if not valid:
         return None
-
-    result: dict = {"factor": name, "direction": "+" if direction > 0 else "-"}
-    for lib_name, ics in valid_libs.items():
-        arr = np.array(ics)
-        result[f"{lib_name}_ic"] = float(arr.mean())
-        result[f"{lib_name}_icir"] = float(arr.mean() / arr.std()) if arr.std() > 1e-10 else 0
-        result[f"{lib_name}_pos_pct"] = float((arr > 0).mean())
-    result["n_periods"] = min(len(ics) for ics in valid_libs.values())
-    result["source"] = name.split(".")[0] if "." in name else "nav"
+    result: dict[str, object] = {
+        "factor": name,
+        "direction": "+" if direction > 0 else "-",
+        "source": _detect_source(name),
+        "metric_kind": "cross_section",
+        "n_total": max(int(entry.get("n_total", 0)) for entry in valid.values()),
+        "n_valid": min(int(entry.get("n_valid", 0)) for entry in valid.values()),
+    }
+    result["n_invalid"] = int(result["n_total"]) - int(result["n_valid"])
+    result["invalid_reason_counts"] = {
+        method: entry.get("invalid_reason_counts", {}) for method, entry in valid.items()
+    }
+    for method, entry in valid.items():
+        result[f"{method}_ic"] = entry.get("mean_ic")
+        result[f"{method}_ic_std"] = entry.get("ic_std")
+        result[f"{method}_icir"] = entry.get("icir")
+        result[f"{method}_icir_status"] = entry.get("icir_status")
+        result[f"{method}_pos_pct"] = entry.get("positive_pct")
+        result["n_periods"] = entry.get("n_valid")
+        if method == "spearman":
+            result["chronology"] = entry.get("chronology", [])
+            result["ic_observations"] = entry.get("ic_observations", [])
     return result
 
 
@@ -323,7 +347,7 @@ def main() -> None:
     parser.add_argument("--min-nav", type=int, default=252, help="最少NAV天数")
     parser.add_argument("--forward", type=int, default=20, help="前瞻天数")
     parser.add_argument("--min-funds", type=int, default=30, help="最少基金数")
-    parser.add_argument("--max-months", type=int, default=12, help="最多月截面数（从最近算起）")
+    parser.add_argument("--max-months", type=int, default=18, help="最多月截面数（从最近算起）")
     parser.add_argument("--max-funds", type=int, default=200, help="最多基金数（按历史长度排序取前N）")
     args = parser.parse_args()
 
@@ -341,8 +365,31 @@ def main() -> None:
         log.error("基金数不足 (%d < %d)，退出", len(nav_data), args.min_funds)
         return
 
-    frames = {c: df.set_index("date")["nav"] for c, df in nav_data.items()}
-    nav_wide = pd.DataFrame(frames).sort_index().ffill()
+    resolved_nav: dict[str, pd.Series] = {}
+    basis_by_code: dict[str, str] = {}
+    nav_resolution_by_code: dict[str, dict[str, object]] = {}
+    nav_exclusions: dict[str, str] = {}
+    for code, df in nav_data.items():
+        try:
+            resolution = _resolve_research_nav(df, code)
+        except (NavBasisError, ValueError, TypeError) as exc:
+            nav_exclusions[code] = str(exc)
+            continue
+        resolved_nav[code] = resolution.series
+        basis_by_code[code] = str(resolution.metadata["return_basis"])
+        nav_resolution_by_code[code] = resolution.to_metadata()
+    if len(set(basis_by_code.values())) > 1:
+        log.error("拒绝混合 NAV basis 的 IC 汇总: %s", sorted(set(basis_by_code.values())))
+        return
+    nav_data = {code: nav_data[code] for code in resolved_nav}
+    if len(nav_data) < args.min_funds:
+        log.error("NAV resolver 后基金数不足 (%d < %d)，退出", len(nav_data), args.min_funds)
+        return
+    nav_wide = pd.DataFrame(resolved_nav).sort_index()
+    nav_wide.attrs["nav_basis_by_code"] = basis_by_code
+    nav_wide.attrs["nav_resolution_by_code"] = nav_resolution_by_code
+    nav_wide.attrs["nav_exclusion_reasons"] = nav_exclusions
+    nav_wide.attrs["gate_snapshot"] = dict(_GATE_SNAPSHOT)
 
     dates = nav_wide.index
     monthly = dates.to_period("M").unique()
@@ -361,6 +408,11 @@ def main() -> None:
     # ── 2. 加载JSON因子 ──
     all_panels: dict[str, dict[pd.Timestamp, dict[str, float]]] = {}
     direction_map: dict[str, int] = {}
+    try:
+        from core.factor_registry import get_registry
+        registry = get_registry()
+    except Exception:
+        registry = {}
 
     market_factor_dfs: dict[str, pd.DataFrame] = {}  # 市场级因子单独存
     for source, path in FACTOR_SOURCES.items():
@@ -374,8 +426,12 @@ def main() -> None:
         # 市场级因子：用时间序列IC（因子值 vs 截面平均收益）
         for col in df.columns:
             market_factor_dfs[col] = df[[col]].dropna()
-            direction_map[col] = 1
+            fdef = registry.get(col)
+            direction_map[col] = int(fdef.direction) if fdef is not None else 1
         log.info("  %s: %d 个因子, %d 天, 跳过 %d", source, len(df.columns), loaded, skipped)
+
+    # tsfresh_features.csv 是全历史静态截面，缺少 as-of 快照，禁止回填历史月份。
+    log.info("跳过 tsfresh 历史面板：缺少按月 as-of 特征快照")
 
     # ── 3. 计算NAV因子 + Custom因子面板（每月重算）──
     log.info("计算NAV因子 (21个) + Custom因子 (8个)...")
@@ -387,18 +443,21 @@ def main() -> None:
     skip_count = 0
     for di, dt in enumerate(monthly_dates):
         for code, df in nav_data.items():
-            mask = df["date"] <= dt
-            if mask.sum() < 60:
+            series = resolved_nav[code]
+            visible = series[series.index <= dt]
+            if len(visible) < 60:
                 skip_count += 1
                 continue
-            as_of = int(mask.sum()) - 1
-            nav_arr = df["nav"].values[:as_of + 1].astype(float)
+            nav_arr = visible.to_numpy(dtype=float)
             factors = compute_nav_factors(nav_arr)
             for fname, val in factors.items():
                 if fname in nav_panels:
                     nav_panels[fname].setdefault(dt, {})[code] = val
             try:
-                sub_df = df[mask].copy()
+                sub_df = df[pd.to_datetime(df["date"]).dt.normalize() <= dt].copy()
+                sub_df["date"] = pd.to_datetime(sub_df["date"]).dt.normalize()
+                sub_df["nav"] = sub_df["date"].map(series)
+                sub_df = sub_df.dropna(subset=["nav"])
                 cfactors = compute_custom_factors(sub_df, dt)
                 for fname, val in cfactors.items():
                     if fname in custom_panels:
@@ -424,136 +483,160 @@ def main() -> None:
 
     # ── 5b. 市场级因子时间序列IC ──
     log.info("计算市场级因子时间序列IC (%d 个)...", len(market_factor_dfs))
-    # 计算市场平均日收益
-    daily_avg_ret = nav_wide.pct_change().mean(axis=1).dropna()
+    daily_returns = pd.DataFrame(
+        {code: series.pct_change(fill_method=None) for code, series in resolved_nav.items()}
+    )
+    daily_avg_ret = daily_returns.mean(axis=1, skipna=True).dropna()
     for fname, fdf in market_factor_dfs.items():
-        # 对齐日期
-        common = fdf.index.intersection(daily_avg_ret.index)
-        if len(common) < 30:
+        aligned = _align_market_factor_with_forward_returns(fdf, daily_avg_ret)
+        if len(aligned) < 5:
             continue
-        factor_vals = fdf.loc[common].iloc[:, 0].values
-        ret_vals = daily_avg_ret.loc[common].values
-        # 用每月最后一个值
-        common_df = pd.DataFrame({"factor": factor_vals, "ret": ret_vals}, index=common)
-        monthly_factor = common_df["factor"].resample("ME").last().dropna()
-        monthly_ret = common_df["ret"].resample("ME").sum().dropna()
-        common_months = monthly_factor.index.intersection(monthly_ret.index)
-        if len(common_months) < 5:
-            continue
-        fv = monthly_factor.loc[common_months].values
-        rv = monthly_ret.loc[common_months].values
+        fv = aligned["factor"].to_numpy()
+        rv = aligned["forward_return"].to_numpy()
         if np.std(fv) < 1e-10 or np.std(rv) < 1e-10:
             continue
-        r: dict = {
-            "factor": fname, "direction": "+", "source": fname.split(".")[0],
-            "n_periods": len(common_months),
-        }
-        for lib_name, ic_func in IC_LIBS.items():
-            try:
-                r[f"{lib_name}_ic"] = ic_func(fv, rv)
-            except Exception:
-                r[f"{lib_name}_ic"] = 0.0
-        # 面板IC（市场级因子无截面数据，跳过）
-        r["panel_ic"] = 0.0
-        results.append(r)
+        result = _build_time_series_result(
+            fname, direction_map.get(fname, 1), fname.split(".")[0], fv, rv,
+        )
+        if result:
+            results.append(result)
 
     # ── 5c. 面板Spearman IC（逐因子，跨截面汇总）──
     log.info("计算面板Spearman IC...")
     for r in results:
+        if r.get("metric_kind") == "time_series":
+            continue
         fname = r["factor"]
         panels = all_panels.get(fname, {})
         direction = direction_map.get(fname, 1)
-        r["panel_ic"] = ic_panel_spearman(panels, nav_wide, direction, args.forward)
+        panel_result = compute_panel_ic(panels, nav_wide, direction, args.forward)
+        if panel_result:
+            panel_ic = _finite_float(panel_result.get("mean_ic"))
+            if panel_ic is not None:
+                r["panel_ic"] = panel_ic
+            r["panel_ic_metadata"] = {
+                key: panel_result.get(key)
+                for key in (
+                    "n_total", "n_valid", "n_invalid", "invalid_reason_counts",
+                    "ic_std", "icir", "icir_status", "chronology",
+                )
+            }
 
-    results.sort(key=lambda x: x.get("scipy_spearman_ic", 0), reverse=True)
+    results.sort(
+        key=lambda x: (
+            _finite_float(x.get("spearman_ic")) is not None,
+            _finite_float(x.get("spearman_ic")) or 0.0,
+        ),
+        reverse=True,
+    )
+
+    def _all_ics(r: dict) -> list[float]:
+        values = []
+        for lib in IC_METHODS:
+            value = _finite_float(r.get(f"{lib}_ic"))
+            if value is not None:
+                values.append(value)
+        return values
+
+    def _spread(r: dict) -> float | None:
+        ics = _all_ics(r)
+        return max(ics) - min(ics) if len(ics) >= 2 else None
+
+    def _sigma(r: dict) -> float | None:
+        ics = _all_ics(r)
+        return float(np.std(ics)) if len(ics) >= 2 else None
 
     # ── 6. 输出 ──
-    lib_names = list(IC_LIBS.keys()) + ["panel"]
+    lib_names = list(IC_METHODS.keys())
     print(f"\n{'='*140}")
-    print(f"  五源因子 × 五库IC对比 -- forward {args.forward}d -- {len(results)} factors")
+    print(f"  五源因子 × 五库IC -- fwd={args.forward}d -- {len(results)} factors -- {len(monthly_dates)} months")
     print(f"{'='*140}")
 
-    # 表头
-    header = f"  {'Factor':<30s} {'Src':>6s} "
+    header = f"  {'Factor':<50s} {'Src':>8s} "
     for lib in lib_names:
-        short = lib.split("_")[-1][:6]
-        header += f"{short:>7s} "
-    header += f"{'spread':>7s} {'σ_libs':>7s} {'N':>4s}"
+        header += f"{lib:>8s} "
+    header += f"{'spread':>8s} {'ICIR':>7s} {'>0':>5s} {'N':>4s}"
     print(f"\n{header}")
     print(f"  {'-'*140}")
 
-    for r in results:
-        line = f"  {r['factor']:<30s} {r.get('source','?'):>6s} "
+    for r in results[:30]:
+        icir = _format_ic(r.get("spearman_icir"))
+        pos_value = _finite_float(r.get("spearman_pos_pct"))
+        pos = f"{pos_value:.0%}" if pos_value is not None else "N/A"
+        line = f"  {r['factor']:<50s} {r.get('source','?'):>8s} "
         for lib in lib_names:
-            ic_key = f"{lib}_ic"
-            if ic_key in r:
-                line += f"{r[ic_key]:>+7.4f} "
-            else:
-                line += f"{'N/A':>7s} "
-        # 计算spread（包含panel IC）
-        all_ics = [r[f"{lib}_ic"] for lib in lib_names if f"{lib}_ic" in r]
-        spread = max(all_ics) - min(all_ics) if len(all_ics) >= 2 else 0
-        sigma = float(np.std(all_ics)) if len(all_ics) >= 2 else 0
-        line += f"{spread:>7.4f} {sigma:>7.4f} {r.get('n_periods', 0):>4d}"
+            line += f"{_format_ic(r.get(f'{lib}_ic')):>8s} "
+        if r.get("metric_kind") == "time_series":
+            line += f"{_format_ic(_spread(r)):>8s} {'N/A':>7s} {'N/A':>5s} {r.get('n_periods', 0):>4d}"
+        else:
+            line += f"{_format_ic(_spread(r)):>8s} {icir:>7s} {pos:>5s} {r.get('n_periods', 0):>4d}"
         print(line)
 
     # 按来源汇总
     print(f"\n{'='*140}")
     print(f"  按来源汇总 (Spearman IC)")
     print(f"{'='*140}")
-    by_source: dict[str, list[float]] = defaultdict(list)
+    by_source: dict[str, list[dict]] = defaultdict(list)
     for r in results:
-        by_source[r.get("source", "?")].append(r.get("scipy_spearman_ic", 0))
+        by_source[r.get("source", "?")].append(r)
 
-    print(f"\n  {'来源':<12s} {'因子数':>6s} {'均IC':>8s} {'中位IC':>8s} {'|IC|>0.02':>10s} {'|IC|>0.03':>10s}")
-    print(f"  {'-'*60}")
-    for src in ["policy", "heat", "momentum", "market", "nav"]:
-        ics = by_source.get(src, [])
-        if not ics:
+    print(f"\n  {'来源':<12s} {'因子数':>6s} {'均IC':>8s} {'中位IC':>8s} {'|IC|>0.02':>10s} {'|IC|>0.03':>10s} {'均ICIR':>8s}")
+    print(f"  {'-'*70}")
+    for src in ["policy", "heat", "momentum", "market", "nav", "tsfresh"]:
+        items = by_source.get(src, [])
+        if not items:
             continue
-        arr = np.array(ics)
-        print(f"  {src:<12s} {len(arr):>6d} {arr.mean():>+8.4f} {np.median(arr):>+8.4f} "
-              f"{np.sum(np.abs(arr) > 0.02):>10d} {np.sum(np.abs(arr) > 0.03):>10d}")
+        ics = np.array([value for r in items if (value := _finite_float(r.get("spearman_ic"))) is not None])
+        icirs = np.array([value for r in items if (value := _finite_float(r.get("spearman_icir"))) is not None])
+        if len(ics) == 0:
+            continue
+        icir_text = f"{icirs.mean():>+8.2f}" if len(icirs) else f"{'N/A':>8s}"
+        print(f"  {src:<12s} {len(ics):>6d} {ics.mean():>+8.4f} {np.median(ics):>+8.4f} "
+              f"{np.sum(np.abs(ics) > 0.02):>10d} {np.sum(np.abs(ics) > 0.03):>10d} {icir_text}")
 
-    # 库间差异最大的因子（一致性最差）
-    def _get_all_ics(r: dict) -> list[float]:
-        return [r[f"{lib}_ic"] for lib in lib_names if f"{lib}_ic" in r]
-
+    # 库间一致性最高 (|IC|>0.02)
     print(f"\n{'='*140}")
-    print(f"  库间差异最大的因子 (一致性最差)")
+    print(f"  库间一致性最高 (σ_libs最小, |IC|>0.02)")
     print(f"{'='*140}")
-    by_spread = sorted(results, key=lambda x: max(_get_all_ics(x)) - min(_get_all_ics(x)) if len(_get_all_ics(x)) >= 2 else 0, reverse=True)[:10]
-    for r in by_spread:
-        all_ics = _get_all_ics(r)
-        spread = max(all_ics) - min(all_ics) if len(all_ics) >= 2 else 0
-        sigma = float(np.std(all_ics)) if len(all_ics) >= 2 else 0
-        print(f"  {r['factor']:<30s} spread={spread:.4f} σ={sigma:.4f}")
+    consistent = [
+        r for r in results
+        if (value := _finite_float(r.get("spearman_ic"))) is not None and abs(value) > 0.02
+    ]
+    consistent.sort(key=lambda r: _sigma(r) if _sigma(r) is not None else float("inf"))
+    for r in consistent[:10]:
+        print(f"  {r['factor']:<50s} IC={_format_ic(r.get('spearman_ic'))} "
+              f"ICIR={_format_ic(r.get('spearman_icir'))} "
+              f"spread={_format_ic(_spread(r))} σ={_format_ic(_sigma(r))}")
+
+    # 库间差异最大 (一致性最差)
+    print(f"\n{'='*140}")
+    print(f"  库间差异最大 (一致性最差)")
+    print(f"{'='*140}")
+    by_spread_sorted = sorted(
+        results,
+        key=lambda r: _spread(r) if _spread(r) is not None else float("-inf"),
+        reverse=True,
+    )[:10]
+    for r in by_spread_sorted:
+        print(f"  {r['factor']:<50s} spread={_format_ic(_spread(r))} σ={_format_ic(_sigma(r))}")
         for lib in lib_names:
-            ic_key = f"{lib}_ic"
-            if ic_key in r:
-                print(f"    {lib:<20s} IC={r[ic_key]:+.4f}")
+            val = _finite_float(r.get(f"{lib}_ic"))
+            if val is not None:
+                print(f"    {lib:<12s} IC={val:+.4f}")
         print()
 
-    # 库间一致性最高的因子
-    print(f"{'='*140}")
-    print(f"  库间一致性最高的因子 (σ_libs 最小, |IC|>0.02)")
-    print(f"{'='*140}")
-    consistent = [r for r in results if abs(r.get("scipy_spearman_ic", 0)) > 0.02]
-    consistent.sort(key=lambda x: float(np.std(_get_all_ics(x))) if len(_get_all_ics(x)) >= 2 else 999)
-    for r in consistent[:10]:
-        all_ics = _get_all_ics(r)
-        spread = max(all_ics) - min(all_ics) if len(all_ics) >= 2 else 0
-        sigma = float(np.std(all_ics)) if len(all_ics) >= 2 else 0
-        print(f"  {r['factor']:<30s} IC={r.get('scipy_spearman_ic', 0):+.4f} spread={spread:.4f} σ={sigma:.4f}")
-
     # Top 10
-    print(f"\n{'='*140}")
+    print(f"{'='*140}")
     print(f"  Top 10 因子 (Spearman IC)")
     print(f"{'='*140}")
     for i, r in enumerate(results[:10], 1):
-        print(f"  {i:>2d}. {r['factor']:<30s} IC={r.get('scipy_spearman_ic', 0):+.4f} "
-              f"ICIR={r.get('scipy_spearman_icir', 0):+.2f} >0={r.get('scipy_spearman_pos_pct', 0):.0%} "
-              f"spread={r.get('ic_spread', 0):.4f}")
+        ic = _format_ic(r.get("spearman_ic"))
+        icir = _format_ic(r.get("spearman_icir"))
+        pos_value = _finite_float(r.get("spearman_pos_pct"))
+        pos = f"{pos_value:.0%}" if pos_value is not None else "N/A"
+        n = r.get("n_periods", 0)
+        warn = " [!N<20]" if n < 20 else ""
+        print(f"  {i:>2d}. {r['factor']:<50s} IC={ic} ICIR={icir} >0={pos} N={n}{warn}")
 
     # ── 7. 保存 ──
     IC_OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -564,6 +647,12 @@ def main() -> None:
         "forward_days": args.forward,
         "min_nav": args.min_nav,
         "funds_tested": len(nav_data),
+        "nav_basis_by_code": basis_by_code,
+        "nav_resolution_by_code": nav_resolution_by_code,
+        "nav_exclusion_reasons": nav_exclusions,
+        "gate_snapshot": dict(_GATE_SNAPSHOT),
+        "research_only": True,
+        "production_allowed": False,
         "factors_tested": len(results),
         "libs_used": lib_names,
         "results": {r["factor"]: {k: v for k, v in r.items() if k != "factor"} for r in results},

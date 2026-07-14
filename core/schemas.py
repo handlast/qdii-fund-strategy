@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Literal, TypedDict
 
@@ -21,6 +22,164 @@ class SignalExtract(TypedDict):
     bearish_count: int
     sectors: list[str]
     stock_codes: list[str]
+
+
+# 申万一级行业（policy/extraction/news 的 LLM 字段共用）。主题关键词的
+# REQUIRED_SECTORS 仍用于 signal_keywords.json，不能代替这份产品枚举。
+STANDARD_SECTORS = (
+    "农林牧渔", "基础化工", "钢铁", "有色金属", "电子", "汽车", "家用电器",
+    "食品饮料", "纺织服饰", "轻工制造", "医药生物", "公用事业", "交通运输",
+    "房地产", "商贸零售", "社会服务", "银行", "非银金融", "综合",
+    "建筑材料", "建筑装饰", "电力设备", "机械设备", "国防军工", "计算机",
+    "传媒", "通信", "煤炭", "石油石化", "环保", "美容护理",
+)
+
+POLICY_DIRECTIONS = frozenset({"positive", "negative", "neutral"})
+SECTOR_IMPACT_LABELS = frozenset({"利好", "利空", "中性"})
+POLICY_DIMENSION_KEYS = ("fund_scale", "landing_speed", "duration", "certainty", "surprise")
+
+
+def normalize_llm_bool(value: object) -> bool:
+    """将 LLM 布尔字段安全归一化；容器和数字等 malformed 值一律为 False。"""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"true", "1", "yes"}
+    return False
+
+
+def normalize_finite_float(
+    value: object,
+    *,
+    default: float = 0.0,
+    lower: float | None = None,
+    upper: float | None = None,
+) -> float:
+    """返回有限数，并在提供范围时限制到合法区间。"""
+    try:
+        parsed_default = float(default)
+    except (TypeError, ValueError, OverflowError):
+        parsed_default = 0.0
+    if not math.isfinite(parsed_default):
+        parsed_default = 0.0
+    if isinstance(value, bool):
+        result = parsed_default
+    else:
+        try:
+            result = float(value)
+        except (TypeError, ValueError, OverflowError):
+            result = parsed_default
+        if not math.isfinite(result):
+            result = parsed_default
+    if lower is not None:
+        result = max(result, lower)
+    if upper is not None:
+        result = min(result, upper)
+    return float(result)
+
+
+def normalize_policy_score(value: object) -> float:
+    """归一化 policy score；保留既有 [-10, 10] 合法范围。"""
+    return normalize_finite_float(value, default=0.0, lower=-10.0, upper=10.0)
+
+
+def normalize_policy_direction(value: object) -> str:
+    if isinstance(value, str):
+        direction = value.strip().lower()
+        if direction in POLICY_DIRECTIONS:
+            return direction
+    return "neutral"
+
+
+def normalize_sector_list(value: object) -> list[str]:
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, list):
+        values = value
+    else:
+        return []
+    return [item.strip() for item in values if isinstance(item, str) and item.strip() in STANDARD_SECTORS]
+
+
+def normalize_policy_dimensions(value: object) -> dict[str, dict[str, object]]:
+    result: dict[str, dict[str, object]] = {}
+    source = value if isinstance(value, dict) else {}
+    for key in POLICY_DIMENSION_KEYS:
+        detail = source.get(key)
+        if not isinstance(detail, dict):
+            result[key] = {"value": 5.0, "reason": "默认值"}
+            continue
+        result[key] = {
+            "value": normalize_finite_float(detail.get("value", 5), default=5, lower=0, upper=10),
+            "reason": str(detail.get("reason", ""))[:50],
+        }
+    return result
+
+
+def normalize_policy_sector_details(value: object) -> dict[str, dict[str, object]]:
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, dict[str, object]] = {}
+    for sector, detail in value.items():
+        if not isinstance(sector, str) or sector not in STANDARD_SECTORS or not isinstance(detail, dict):
+            continue
+        result[sector] = {
+            "impact": normalize_finite_float(detail.get("impact", 0.5), default=0.5, lower=0, upper=1),
+            "mechanism": str(detail.get("mechanism", ""))[:60],
+        }
+    return result
+
+
+def normalize_policy_impacts(value: object) -> list[dict[str, object]]:
+    if not isinstance(value, list):
+        return []
+    result: list[dict[str, object]] = []
+    for detail in value:
+        if not isinstance(detail, dict):
+            continue
+        sector = detail.get("sector")
+        if not isinstance(sector, str) or sector not in STANDARD_SECTORS:
+            continue
+        score = int(normalize_finite_float(detail.get("score", 0), default=0, lower=-3, upper=3))
+        result.append({"sector": sector, "score": score})
+    return result
+
+
+def normalize_confidence(value: object) -> float:
+    return normalize_finite_float(value, default=0.0, lower=0.0, upper=1.0)
+
+
+def normalize_sentiment(value: object) -> str:
+    return value if isinstance(value, str) and value in {"看多", "看空", "中性"} else "中性"
+
+
+def normalize_risk_flags(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item.strip() for item in value if isinstance(item, str) and item.strip()]
+
+
+def normalize_sector_impact(value: object) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {
+        sector: impact
+        for sector, impact in value.items()
+        if isinstance(sector, str)
+        and sector in STANDARD_SECTORS
+        and isinstance(impact, str)
+        and impact in SECTOR_IMPACT_LABELS
+    }
+
+
+def normalize_numeric_sector_impacts(value: object) -> dict[str, float]:
+    if not isinstance(value, dict):
+        return {}
+    return {
+        sector: normalize_finite_float(impact, default=0.0, lower=0.0, upper=1.0)
+        for sector, impact in value.items()
+        if isinstance(sector, str) and sector in STANDARD_SECTORS
+    }
 
 
 class ReportItem(TypedDict):
@@ -57,6 +216,9 @@ class NewsItem(TypedDict, total=False):
     direction: Literal["positive", "negative"]
     duration_weight: float
     speed_weight: float
+    # 五维评分表（LLM输出）
+    dimensions: dict[str, dict[str, object]] | None
+    sector_details: dict[str, dict[str, object]]
 
 
 class DailyAggregate(TypedDict):
@@ -66,7 +228,31 @@ class DailyAggregate(TypedDict):
     policy_real_count: int
     policy_fake_count: int
     policy_report_count: int
+    policy_scored_count: int  # 有五维评分的真政策数（排除研报聚合）
     active_sectors: str
+    # 五维评分均值（0-10，仅confirmed_real条目）
+    policy_fund_scale: float
+    policy_landing_speed: float
+    policy_duration: float
+    policy_certainty: float
+    policy_surprise: float
+    # 五维滚动因子（7天窗口，由 compute_rolling_policy_factors 补充）
+    policy_fund_scale_7d_max: float
+    policy_fund_scale_7d_ema: float
+    policy_landing_speed_7d_max: float
+    policy_landing_speed_7d_ema: float
+    policy_duration_7d_max: float
+    policy_duration_7d_ema: float
+    policy_certainty_7d_max: float
+    policy_certainty_7d_ema: float
+    policy_surprise_7d_max: float
+    policy_surprise_7d_ema: float
+    # 五维滚动z-score（60天窗口，消除LLM校准漂移）
+    policy_fund_scale_zscore: float
+    policy_landing_speed_zscore: float
+    policy_duration_zscore: float
+    policy_certainty_zscore: float
+    policy_surprise_zscore: float
 
 
 class ReportRawItem(TypedDict):

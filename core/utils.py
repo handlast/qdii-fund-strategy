@@ -69,8 +69,8 @@ def cached_df(
         if age_hours < ttl_hours:
             try:
                 return pd.read_csv(cache_file)
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[cache] {name} 缓存读取失败: {exc}")
 
     _throttle()
     try:
@@ -84,8 +84,8 @@ def cached_df(
         if cache_file.exists():
             try:
                 return pd.read_csv(cache_file)
-            except Exception:
-                pass
+            except Exception as exc2:
+                print(f"[cache] {name} 降级缓存也失败: {exc2}")
         return None
 
 

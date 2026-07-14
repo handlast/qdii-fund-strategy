@@ -35,12 +35,29 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
 from core.config import DATA_DIR, FUNDS
-from core.schemas import SignalExtract
+from core.schemas import (
+    STANDARD_SECTORS,
+    SignalExtract,
+    normalize_confidence,
+    normalize_risk_flags,
+    normalize_sentiment,
+    normalize_sector_impact,
+    normalize_sector_list,
+)
 
 NEWS_DIR = DATA_DIR / "news"
 DAILY_DIR = NEWS_DIR / "daily"
 WEEKLY_DIR = NEWS_DIR / "weekly"
 MONTHLY_DIR = NEWS_DIR / "monthly"
+LLM_FACTORS_DIR = NEWS_DIR / "llm_factors"  # LLM分析因子（结构化，供周/月度提取）
+
+
+def _resolve_report_provider(provider_name: str | None) -> str:
+    if provider_name:
+        return provider_name
+    from core.llm_provider import PROVIDER
+
+    return PROVIDER
 
 # 按信号类型分目录
 RAW_NEWS_DIR = DATA_DIR / "news" / "raw"  # 政策信号: CCTV + CLS政策筛选
@@ -136,7 +153,7 @@ def fetch_daily_cctv(target_date: date | None = None) -> list[dict[str, object]]
         for _, row in df.iterrows():
             title = str(row.get("title", ""))
             content = str(row.get("content", ""))[:300]
-            sig = _extract_signals(title)
+            sig = _extract_signals(title + " " + content)
             items.append({
                 "source": "央视新闻",
                 "date": target_date.isoformat(),
@@ -176,7 +193,7 @@ def fetch_daily_cx() -> list[dict[str, object]]:
 
 
 def fetch_daily_baidu() -> list[dict[str, object]]:
-    """拉取百度经济日历。"""
+    """拉取百度经济日历。importance加权情绪分。"""
     import akshare as ak
     try:
         df = ak.news_economic_baidu()
@@ -185,6 +202,9 @@ def fetch_daily_baidu() -> list[dict[str, object]]:
             event = str(row.iloc[3]) if len(row) > 3 else ""
             importance = int(row.iloc[7]) if len(row) > 7 and pd.notna(row.iloc[7]) else 0
             sig = _extract_signals(event)
+            # importance加权：高重要性事件情绪分×2
+            if importance >= 3:
+                sig["sentiment"] = sig["sentiment"] * 2
             items.append({
                 "source": "百度经济",
                 "title": event[:100],
@@ -403,6 +423,77 @@ def fetch_daily_yjyg(target_date: date | None = None) -> list[dict[str, object]]
         return []
 
 
+def _extract_notice_signals(title: str, notice_type: str) -> dict[str, object]:
+    """公告专用信号提取：规则+上下文感知。"""
+    import re
+
+    text = f"{title} {notice_type}"
+
+    # ── 1. 过滤中性公告类型 ──────────────────────────────────────────
+    NEUTRAL_TYPES = {
+        "调研活动", "保荐/核查意见", "募集资金使用情况报告", "法律意见书",
+        "审计报告", "辅导工作总结报告", "创业板IPO审计报告申报稿",
+        "科创板发行上市审计报告", "回复问询函公告", "管理办法/制度",
+        "询价转让核查报告/意见", "会计师事务所问询函回复公告",
+    }
+    if notice_type in NEUTRAL_TYPES:
+        return {
+            "sentiment": 0,
+            "bullish_count": 0,
+            "bearish_count": 0,
+            "sectors": [],
+            "stock_codes": [],
+            "filtered": True,
+        }
+
+    # ── 2. 公告类型加分 ──────────────────────────────────────────────
+    type_score = 0
+    if notice_type in ("分配方案实施", "分配方案调整"):
+        type_score = 1
+    elif notice_type == "回购报告书":
+        type_score = 1
+    elif notice_type == "获得补贴（资助）":
+        type_score = 1
+
+    # ── 3. 负向模式修正（上下文感知）────────────────────────────────
+    # "减持终止" / "减持计划终止" → 利好
+    # "增持终止" / "增持计划终止" → 利空
+    bullish_patterns = [
+        r"减持.*终止", r"减持计划.*终止", r"终止.*减持",
+        r"分红", r"派息", r"送股", r"转增", r"增持(?!.*终止)", r"回购",
+        r"中标", r"合同", r"业绩预增", r"扭亏", r"盈利", r"净利润增长",
+        r"获批", r"补贴", r"战略合作", r"突破", r"创新高", r"产能扩张",
+    ]
+    bearish_patterns = [
+        r"增持.*终止", r"增持计划.*终止", r"终止.*增持",
+        r"(?<!终止.*)(减持(?!.*终止))", r"诉讼", r"仲裁", r"处罚", r"退市",
+        r"ST", r"\*ST", r"业绩预减", r"首亏", r"亏损", r"违规", r"立案",
+        r"调查", r"担保", r"质押", r"冻结", r"债务", r"逾期", r"减值",
+        r"商誉减值", r"资产减值", r"计提",
+    ]
+
+    bullish = sum(1 for p in bullish_patterns if re.search(p, text))
+    bearish = sum(1 for p in bearish_patterns if re.search(p, text))
+    sentiment = bullish - bearish + type_score
+
+    # ── 4. 板块匹配 ──────────────────────────────────────────────────
+    sectors: list[str] = []
+    for sector, keywords in SECTOR_KEYWORDS.items():
+        if any(k in text for k in keywords):
+            sectors.append(sector)
+
+    codes = list(set(re.findall(r'[036]\d{5}', text)))
+
+    return {
+        "sentiment": sentiment,
+        "bullish_count": bullish,
+        "bearish_count": bearish,
+        "sectors": sectors,
+        "stock_codes": codes,
+        "filtered": False,
+    }
+
+
 def fetch_daily_notices(target_date: date | None = None) -> list[dict[str, object]]:
     """拉取今日公司公告（stock_notice_report），筛选财报/业绩相关。"""
     import akshare as ak
@@ -415,7 +506,8 @@ def fetch_daily_notices(target_date: date | None = None) -> list[dict[str, objec
 
         # 只保留财报/业绩/财务相关公告
         fin_keywords = ("年报", "季报", "半年报", "业绩", "财务", "盈利", "亏损",
-                        "分红", "派息", "送股", "转增", "利润分配", "审计报告")
+                        "分红", "派息", "送股", "转增", "利润分配", "审计报告",
+                        "增持", "回购", "减持", "诉讼", "处罚", "担保", "质押")
         title_col = "公告标题"
         type_col = "公告类型"
         mask = df[title_col].str.contains("|".join(fin_keywords), na=False) | \
@@ -432,7 +524,7 @@ def fetch_daily_notices(target_date: date | None = None) -> list[dict[str, objec
             name = str(row.get("名称", ""))
             url = str(row.get("网址", ""))
 
-            sig = _extract_signals(title)
+            sig = _extract_notice_signals(title, notice_type)
             items.append({
                 "source": "公司公告",
                 "stock_code": code,
@@ -491,8 +583,8 @@ def _get_fund_holdings_codes() -> list[str]:
                 c = str(raw).strip()
                 if len(c) == 6 and c[0] in "036" and c not in codes:
                     codes.append(c)
-        except Exception:
-            pass
+        except Exception as e:
+            log.debug("基金%s重仓股拉取失败: %s", fund_code, e)
 
     # 3. 社保重仓兜底
     if len(codes) < 10:
@@ -505,8 +597,8 @@ def _get_fund_holdings_codes() -> list[str]:
                     c = str(raw).strip()
                     if len(c) == 6 and c[0] in "036" and c not in codes:
                         codes.append(c)
-        except Exception:
-            pass
+        except Exception as e:
+            log.debug("社保持仓拉取失败: %s", e)
     return codes[:30]
 
 
@@ -638,8 +730,8 @@ def _tag_processing(items: list[dict[str, object]], pipeline: str, steps: list[s
     """给每条item打上处理链路标签。"""
     now = datetime.now().isoformat()
     for it in items:
-        log = it.setdefault("processing_log", [])
-        log.append({
+        proc_log = it.setdefault("processing_log", [])
+        proc_log.append({
             "pipeline": pipeline,
             "steps": steps,
             "at": now,
@@ -817,14 +909,14 @@ def _item_to_text(item: dict) -> str:
     return " | ".join(parts)
 
 
-def llm_extract_item(item: dict, provider_name: str = "ollama") -> dict[str, object]:
+def llm_extract_item(item: dict, provider_name: str | None = None) -> dict[str, object]:
     """单条研报/财报的LLM结构化分析。返回分析字典。"""
-    from core.llm_provider import get_provider, _PROVIDERS
+    from core.llm_provider import get_provider
 
     text = _item_to_text(item)
 
     system = "你是A股量化分析师。根据输入信息，输出JSON格式分析。只输出JSON，不要解释。"
-    sectors = "、".join(SECTOR_KEYWORDS.keys())
+    sectors = "、".join(STANDARD_SECTORS)
     user = f"""分析以下条目，输出JSON。
 sector_impact的key必须从[{sectors}]中选，value是利好/利空/中性。
 如果条目中有明确板块关键词则直接用；如果没有，根据公司名/业务/行业推断，只填你有把握的。完全无法判断则sector_impact为{{}}。
@@ -834,9 +926,9 @@ sector_impact的key必须从[{sectors}]中选，value是利好/利空/中性。
 条目: {text}"""
 
     try:
+        from core.llm_provider import get_model
         provider = get_provider(provider_name)
-        model = _PROVIDERS.get(provider_name, {}).get("model", "")
-        resp = provider.chat(system=system, user=user, model=model, temperature=0.05, top_p=0.1)
+        resp = provider.chat(system=system, user=user, model=get_model(provider_name), temperature=0.05, top_p=0.1)
 
         # 提取JSON（支持markdown代码块和嵌套{}）
         import re
@@ -847,16 +939,22 @@ sector_impact的key必须从[{sectors}]中选，value是利好/利空/中性。
             m = re.search(r'(\{.*\})', resp, re.DOTALL)
         if m:
             result = json.loads(m.group(1))
-            sector_impact = dict(result.get("sector_impact", {}))
+            if not isinstance(result, dict):
+                raise ValueError("LLM result must be an object")
+            sector_impact = normalize_sector_impact(result.get("sector_impact", {}))
             # LLM没给板块时，用规则匹配的sectors兜底
-            if not sector_impact and item.get("sectors"):
-                direction = "利好" if item.get("sentiment", 0) > 0 else ("利空" if item.get("sentiment", 0) < 0 else "中性")
-                sector_impact = {s: direction for s in item["sectors"]}
+            fallback_sectors = normalize_sector_list(item.get("sectors", []))
+            if not sector_impact and fallback_sectors:
+                sentiment_value = item.get("sentiment", 0)
+                direction = "利好" if isinstance(sentiment_value, (int, float)) and sentiment_value > 0 else (
+                    "利空" if isinstance(sentiment_value, (int, float)) and sentiment_value < 0 else "中性"
+                )
+                sector_impact = {s: direction for s in fallback_sectors}
             return {
-                "sentiment": str(result.get("sentiment", "中性")),
-                "confidence": min(max(float(result.get("confidence", 0.5)), 0), 1),
+                "sentiment": normalize_sentiment(result.get("sentiment")),
+                "confidence": normalize_confidence(result.get("confidence", result.get("score", 0.5))),
                 "key_points": str(result.get("key_points", ""))[:100],
-                "risk_flags": list(result.get("risk_flags", [])),
+                "risk_flags": normalize_risk_flags(result.get("risk_flags", [])),
                 "sector_impact": sector_impact,
             }
     except Exception as e:
@@ -901,6 +999,79 @@ def _select_top_items(items: list[dict[str, object]], top_n: int = 20) -> list[d
             result.append(it)
 
     return result[:top_n]
+
+
+def _save_llm_factors(dt: str, top_items: list[dict[str, object]]) -> None:
+    """将LLM分析结果保存为结构化因子文件，供周/月度提取。"""
+    LLM_FACTORS_DIR.mkdir(parents=True, exist_ok=True)
+
+    sector_impact: dict[str, list[str]] = {}
+    risk_flags: list[str] = []
+    llm_items: list[dict[str, object]] = []
+
+    for it in top_items:
+        a = it.get("llm_analysis", {})
+        if not isinstance(a, dict) or not a:
+            continue
+        name = it.get("stock_name", "") or it.get("title", "")[:40]
+        source = it.get("source", "")
+        sentiment = normalize_sentiment(a.get("sentiment"))
+        confidence = normalize_confidence(a.get("confidence", a.get("score", 0)))
+        key_points = str(a.get("key_points", ""))[:100]
+        risks = normalize_risk_flags(a.get("risk_flags", []))
+        sectors = normalize_sector_impact(a.get("sector_impact", {}))
+
+        risk_flags.extend(risks)
+        for sector, impact in sectors.items():
+            sector_impact.setdefault(sector, []).append(impact)
+
+        llm_items.append({
+            "name": name,
+            "source": source,
+            "sentiment": sentiment,
+            "confidence": confidence,
+            "key_points": key_points,
+            "risk_flags": risks,
+            "sector_impact": sectors,
+        })
+
+    # 板块汇总
+    sector_score: dict[str, float] = {}
+    for sector, impacts in sector_impact.items():
+        bull = sum(1 for i in impacts if "利好" in i)
+        bear = sum(1 for i in impacts if "利空" in i)
+        sector_score[sector] = round((bull - bear) / max(len(impacts), 1), 3)
+
+    # 情绪汇总
+    sentiments = {"看多": 0, "看空": 0, "中性": 0}
+    for it in llm_items:
+        s = it["sentiment"]
+        sentiments[s] = sentiments.get(s, 0) + 1
+
+    result = {
+        "date": dt,
+        "item_count": len(llm_items),
+        "sentiment_distribution": sentiments,
+        "sector_score": dict(sorted(sector_score.items(), key=lambda x: -x[1])),
+        "sector_detail": {k: v for k, v in sector_impact.items()},
+        "risk_flags": list(dict.fromkeys(risk_flags)),
+        "items": llm_items,
+    }
+
+    out_path = LLM_FACTORS_DIR / f"{dt}.json"
+    out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+
+
+def _load_daily_llm_factors(dt: str) -> dict[str, object] | None:
+    """加载某天的LLM因子文件。"""
+    p = LLM_FACTORS_DIR / f"{dt}.json"
+    if not p.exists():
+        return None
+    try:
+        return json.loads(p.read_text("utf-8"))
+    except Exception as e:
+        log.debug("LLM因子文件加载失败 %s: %s", dt, e)
+        return None
 
 
 def run_daily_with_llm(stock_codes: list[str] | None = None, top_n: int = 20) -> None:
@@ -955,7 +1126,7 @@ def run_daily_with_llm(stock_codes: list[str] | None = None, top_n: int = 20) ->
     llm_count = 0
     now = datetime.now().isoformat()
     for i, item in enumerate(top_items):
-        analysis = llm_extract_item(item, provider_name="ollama")
+        analysis = llm_extract_item(item)
         item["llm_analysis"] = analysis
         proc_log = item.setdefault("processing_log", [])
         proc_log.append({"pipeline": "news_fetch.daily-llm", "steps": ["llm_extract_item"], "at": now})
@@ -982,6 +1153,11 @@ def run_daily_with_llm(stock_codes: list[str] | None = None, top_n: int = 20) ->
             result[k] = v
     result["item_count"] = len(all_items)
     out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # 保存LLM因子（供周/月度提取）
+    if top_items:
+        _save_llm_factors(today, top_items)
+        log.info("  LLM因子 -> %s", LLM_FACTORS_DIR / f"{today}.json")
 
     # 打印摘要
     log.info("\n  [OK] %d 条, LLM分析 %d 条 -> %s", len(all_items), llm_count, out_path)
@@ -1018,6 +1194,16 @@ def _load_week_data(week_date: date | None = None) -> list[dict[str, object]]:
     return results
 
 
+def _parse_daily_dict_field(val: object) -> dict[str, int]:
+    """解析日度JSON中的字典字段，兼容dict和pipe-separated str两种格式。"""
+    if isinstance(val, dict):
+        return val
+    if isinstance(val, str) and val:
+        # pipe-separated: "通信|电子|计算机" → 无分数，返回计数
+        return {s: 1 for s in val.split("|") if s}
+    return {}
+
+
 def _compress_week(days_data: list[dict[str, object]]) -> str:
     """将7天数据压缩成500字以内的文本摘要。"""
     if not days_data:
@@ -1029,22 +1215,23 @@ def _compress_week(days_data: list[dict[str, object]]) -> str:
     # 汇总板块
     sector_totals: dict[str, int] = {}
     for d in days_data:
-        for s, v in d.get("top_sectors", {}).items():
+        for s, v in _parse_daily_dict_field(d.get("top_sectors")).items():
             sector_totals[s] = sector_totals.get(s, 0) + v
     top_sectors = sorted(sector_totals.items(), key=lambda x: -x[1])[:3]
 
     # 汇总热股
     stock_totals: dict[str, int] = {}
     for d in days_data:
-        for s, v in d.get("top_stocks", {}).items():
+        for s, v in _parse_daily_dict_field(d.get("top_stocks")).items():
             stock_totals[s] = stock_totals.get(s, 0) + v
     top_stocks = sorted(stock_totals.items(), key=lambda x: -x[1])[:5]
 
     # 研报评级
     rating_totals: dict[str, int] = {}
     for d in days_data:
-        for r, v in d.get("report_ratings", {}).items():
-            rating_totals[r] = rating_totals.get(r, 0) + v
+        for r, v in _parse_daily_dict_field(d.get("report_ratings")).items():
+            if r:
+                rating_totals[r] = rating_totals.get(r, 0) + v
 
     bull = sum(d.get("bullish_total", 0) for d in days_data)
     bear = sum(d.get("bearish_total", 0) for d in days_data)
@@ -1138,14 +1325,87 @@ def _compress_llm_analysis(days_data: list[dict[str, object]]) -> str:
     return "\n".join(result_parts)
 
 
+def _extract_weekly_factors(days_data: list[dict[str, object]]) -> dict[str, object]:
+    """从7天日度数据中提取周度因子，用于因子挖掘。"""
+    # 板块情绪因子
+    sector_sentiment: dict[str, int] = {}
+    sector_count: dict[str, int] = {}
+    for d in days_data:
+        for sector, score in _parse_daily_dict_field(d.get("top_sectors")).items():
+            sector_sentiment[sector] = sector_sentiment.get(sector, 0) + score
+            sector_count[sector] = sector_count.get(sector, 0) + 1
+
+    # LLM因子（从llm_factors/文件加载）
+    llm_sector_score: dict[str, list[float]] = {}
+    llm_risk_flags: list[str] = []
+    llm_sentiments: dict[str, int] = {"看多": 0, "看空": 0, "中性": 0}
+    llm_item_count = 0
+    for d in days_data:
+        dt = d.get("date", "")
+        if not dt:
+            continue
+        lf = _load_daily_llm_factors(dt)
+        if not lf:
+            continue
+        llm_item_count += lf.get("item_count", 0)
+        for sector, score in lf.get("sector_score", {}).items():
+            llm_sector_score.setdefault(sector, []).append(score)
+        llm_risk_flags.extend(lf.get("risk_flags", []))
+        for label, cnt in lf.get("sentiment_distribution", {}).items():
+            llm_sentiments[label] = llm_sentiments.get(label, 0) + cnt
+
+    sector_llm_score: dict[str, float] = {}
+    for sector, scores in llm_sector_score.items():
+        sector_llm_score[sector] = round(sum(scores) / len(scores), 3)
+
+    # 整体情绪因子
+    total_bullish = sum(d.get("bullish_total", 0) for d in days_data)
+    total_bearish = sum(d.get("bearish_total", 0) for d in days_data)
+    total_sentiment = sum(d.get("total_sentiment", 0) for d in days_data)
+    item_count = sum(d.get("item_count", 0) for d in days_data)
+
+    # 研报评级分布（daily JSON存为 rating_买入, rating_增持 等独立key）
+    rating_totals: dict[str, int] = {}
+    for d in days_data:
+        for k, v in d.items():
+            if k.startswith("rating_") and isinstance(v, (int, float)):
+                label = k.removeprefix("rating_")
+                if label:
+                    rating_totals[label] = rating_totals.get(label, 0) + int(v)
+
+    # 信号类型分布
+    signal_dist: dict[str, int] = {}
+    for d in days_data:
+        for k, v in d.items():
+            if k.startswith("signal_") and isinstance(v, (int, float)):
+                signal_dist[k] = signal_dist.get(k, 0) + int(v)
+
+    return {
+        "sector_sentiment": dict(sorted(sector_sentiment.items(), key=lambda x: -x[1])),
+        "sector_count": sector_count,
+        "sector_llm_score": dict(sorted(sector_llm_score.items(), key=lambda x: -x[1])),
+        "llm_sentiment_distribution": llm_sentiments,
+        "llm_item_count": llm_item_count,
+        "llm_risk_flags": list(dict.fromkeys(llm_risk_flags)),
+        "total_sentiment": total_sentiment,
+        "total_bullish": total_bullish,
+        "total_bearish": total_bearish,
+        "bull_bear_ratio": round(total_bullish / max(total_bearish, 1), 2),
+        "item_count": item_count,
+        "rating_distribution": rating_totals,
+        "signal_distribution": signal_dist,
+    }
+
+
 def generate_weekly_report(
     week_date: date | None = None,
-    provider_name: str = "openai",
+    provider_name: str | None = None,
 ) -> None:
-    """周报：读7天daily JSON的LLM分析 → 大模型生成周报。"""
+    """周报：读7天daily → 提取因子 + deepseek生成周报。"""
     WEEKLY_DIR.mkdir(parents=True, exist_ok=True)
     if week_date is None:
         week_date = date.today()
+    provider_name = _resolve_report_provider(provider_name)
 
     monday = week_date - timedelta(days=week_date.weekday())
     week_id = f"{monday.isocalendar().year}-W{monday.isocalendar().week:02d}"
@@ -1158,19 +1418,17 @@ def generate_weekly_report(
         log.warning("本周无日数据")
         return
 
-    # 检查是否有LLM分析数据
+    # 提取周度因子
+    factors = _extract_weekly_factors(days_data)
+    log.info(f"  因子: {factors['item_count']}条, 情绪{factors['total_sentiment']:+d}, 多空比{factors['bull_bear_ratio']}")
+
+    # 压缩LLM分析（如有）
     has_llm = any(
         it.get("llm_analysis")
         for d in days_data
         for it in d.get("items", [])
     )
-    if not has_llm:
-        log.warning("本周无LLM分析数据，请先跑 daily-llm")
-        return
-
-    # 压缩LLM分析
-    analysis_text = _compress_llm_analysis(days_data)
-    log.info(f"  分析数据: {len(analysis_text)} 字")
+    analysis_text = _compress_llm_analysis(days_data) if has_llm else "本周无LLM分析数据"
 
     # 规则汇总
     rule_summary = _compress_week(days_data)
@@ -1187,48 +1445,29 @@ def generate_weekly_report(
 
 请撰写本周投资周报，500字以内。重点突出：板块强弱、风险信号、值得关注的标的。"""
 
-    log.info(f"  调用 {provider_name} 生成周报 (temp=0.3, top_p=0.9)...")
+    log.info(f"  调用 {provider_name} 生成周报...")
     try:
-        from core.llm_provider import _PROVIDERS
+        from core.llm_provider import get_model
         provider = get_provider(provider_name)
-        model = _PROVIDERS.get(provider_name, {}).get("model", "")
-        report = provider.chat(system=system, user=user, model=model, temperature=0.3, top_p=0.9)
+        report = provider.chat(system=system, user=user, model=get_model(provider_name), temperature=0.3, top_p=0.9)
     except Exception as e:
         log.error("周报生成失败: %s", e)
-        return
-
-    # 板块汇总
-    sector_summary: dict[str, str] = {}
-    for d in days_data:
-        for it in d.get("items", []):
-            a = it.get("llm_analysis", {})
-            for sector, impact in a.get("sector_impact", {}).items():
-                sector_summary.setdefault(sector, impact)
-
-    # 风险汇总
-    all_risks: list[str] = []
-    for d in days_data:
-        for it in d.get("items", []):
-            a = it.get("llm_analysis", {})
-            all_risks.extend(a.get("risk_flags", []))
-    unique_risks = list(dict.fromkeys(all_risks))[:10]
+        report = "周报生成失败"
 
     result = {
         "week_id": week_id,
         "date_range": f"{monday.isoformat()} ~ {(monday + timedelta(days=6)).isoformat()}",
         "days_with_data": len(days_data),
         "report": report,
-        "sector_summary": sector_summary,
-        "risk_alerts": unique_risks,
+        **factors,
         "generated_at": datetime.now().isoformat(),
         "model": provider_name,
     }
     out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
 
     log.info(f"\n  [OK] 周报 -> {out_path}")
-    log.info(f"  板块: {sector_summary}")
-    if unique_risks:
-        log.info(f"  风险: {', '.join(unique_risks[:5])}")
+    log.info(f"  板块情绪: {list(factors['sector_sentiment'].items())[:5]}")
+    log.info(f"  LLM板块: {list(factors['sector_llm_score'].items())[:5]}")
     log.info(f"\n{'='*60}")
     log.info(report)
     log.info(f"{'='*60}")
@@ -1256,7 +1495,7 @@ def _load_month_data(year: int, month: int) -> list[dict[str, object]]:
 
 
 def run_monthly(year: int | None = None, month: int | None = None) -> None:
-    """月汇总：读4周 → 合成方向 → 存JSON。不调LLM。"""
+    """月汇总：读4周 → 提取因子 → 存JSON。不调LLM。"""
     MONTHLY_DIR.mkdir(parents=True, exist_ok=True)
     today = date.today()
     if year is None:
@@ -1274,19 +1513,174 @@ def run_monthly(year: int | None = None, month: int | None = None) -> None:
         log.warning("本月无周数据")
         return
 
+    # 提取月度因子
+    factors = _extract_monthly_factors(weeks)
+
     # 合并所有周的摘要
     all_summaries = [w.get("summary", "") for w in weeks if w.get("summary")]
     combined = "\n---\n".join(all_summaries)
 
     result = {
         "month_id": month_id,
-        "weeks_count": len(weeks),
+        **factors,
         "combined_summary": combined,
     }
 
     out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     log.info(f"  [OK] {len(weeks)} 周数据 -> {out_path}")
-    log.info(f"  摘要长度: {len(combined)} 字")
+    log.info(f"  情绪{factors['total_sentiment']:+d}, 板块{list(factors['sector_sentiment'].items())[:3]}")
+
+
+def _extract_monthly_factors(weeks: list[dict[str, object]]) -> dict[str, object]:
+    """从4周周报数据中提取月度因子。"""
+    # 板块情绪：跨周聚合
+    sector_sentiment: dict[str, int] = {}
+    sector_llm: dict[str, list[float]] = {}
+    for w in weeks:
+        for sector, score in w.get("sector_sentiment", {}).items():
+            sector_sentiment[sector] = sector_sentiment.get(sector, 0) + score
+        for sector, score in w.get("sector_llm_score", {}).items():
+            sector_llm.setdefault(sector, []).append(score)
+
+    # 月度LLM板块均值
+    sector_llm_monthly: dict[str, float] = {}
+    for sector, scores in sector_llm.items():
+        sector_llm_monthly[sector] = round(sum(scores) / len(scores), 3)
+
+    # 整体情绪
+    total_sentiment = sum(w.get("total_sentiment", 0) for w in weeks)
+    total_bullish = sum(w.get("total_bullish", 0) for w in weeks)
+    total_bearish = sum(w.get("total_bearish", 0) for w in weeks)
+    item_count = sum(w.get("item_count", 0) for w in weeks)
+
+    # 风险汇总
+    all_risks: list[str] = []
+    for w in weeks:
+        all_risks.extend(w.get("llm_risk_flags", []))
+
+    # LLM情绪汇总
+    llm_sentiments: dict[str, int] = {"看多": 0, "看空": 0, "中性": 0}
+    for w in weeks:
+        for label, cnt in w.get("llm_sentiment_distribution", {}).items():
+            llm_sentiments[label] = llm_sentiments.get(label, 0) + cnt
+
+    # 研报评级
+    rating_totals: dict[str, int] = {}
+    for w in weeks:
+        for r, v in w.get("rating_distribution", {}).items():
+            rating_totals[r] = rating_totals.get(r, 0) + v
+
+    # 板块趋势：第4周 vs 第1周
+    sector_trend: dict[str, str] = {}
+    if len(weeks) >= 2:
+        first_sectors = weeks[0].get("sector_sentiment", {})
+        last_sectors = weeks[-1].get("sector_sentiment", {})
+        all_sector_keys = set(first_sectors) | set(last_sectors)
+        for s in all_sector_keys:
+            v1 = first_sectors.get(s, 0)
+            v4 = last_sectors.get(s, 0)
+            if v4 > v1 * 1.2:
+                sector_trend[s] = "升温"
+            elif v4 < v1 * 0.8:
+                sector_trend[s] = "降温"
+            else:
+                sector_trend[s] = "平稳"
+
+    return {
+        "sector_sentiment": dict(sorted(sector_sentiment.items(), key=lambda x: -x[1])),
+        "sector_llm_score": dict(sorted(sector_llm_monthly.items(), key=lambda x: -x[1])),
+        "sector_trend": sector_trend,
+        "llm_sentiment_distribution": llm_sentiments,
+        "total_sentiment": total_sentiment,
+        "total_bullish": total_bullish,
+        "total_bearish": total_bearish,
+        "bull_bear_ratio": round(total_bullish / max(total_bearish, 1), 2),
+        "item_count": item_count,
+        "rating_distribution": rating_totals,
+        "risk_flags": list(dict.fromkeys(all_risks))[:15],
+        "weeks_count": len(weeks),
+    }
+
+
+def generate_monthly_report(
+    year: int | None = None,
+    month: int | None = None,
+    provider_name: str | None = None,
+) -> None:
+    """月报：读4周 → 提取因子 + deepseek生成月度报告。"""
+    MONTHLY_DIR.mkdir(parents=True, exist_ok=True)
+    today = date.today()
+    if year is None:
+        year = today.year
+    if month is None:
+        month = today.month
+    provider_name = _resolve_report_provider(provider_name)
+
+    month_id = f"{year}-{month:02d}"
+    out_path = MONTHLY_DIR / f"{month_id}_report.json"
+
+    log.info(f"[monthly-report] 生成 {month_id} 月报...")
+
+    weeks = _load_month_data(year, month)
+    if not weeks:
+        log.warning("本月无周数据")
+        return
+
+    # 提取月度因子
+    factors = _extract_monthly_factors(weeks)
+    log.info(f"  因子: {factors['item_count']}条, 情绪{factors['total_sentiment']:+d}, 多空比{factors['bull_bear_ratio']}")
+
+    # 合并所有周的摘要
+    all_summaries = [w.get("summary", "") for w in weeks if w.get("summary")]
+    combined = "\n---\n".join(all_summaries)
+
+    # 检查是否有周报LLM分析
+    weekly_reports: list[str] = []
+    for path in sorted(WEEKLY_DIR.glob(f"{year}-W*_report.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if data.get("report"):
+                weekly_reports.append(data["report"])
+        except Exception as e:
+            log.debug("读取周报%s失败: %s", path.name, e)
+
+    # 构建prompt
+    from core.llm_provider import get_provider
+
+    system = "你是A股基金投资月报撰写者。根据本月数据，撰写专业的月度投资报告。输出格式：1.月度总览 2.板块轮动分析 3.政策环境评估 4.风险与机遇 5.下月展望。"
+    user = f"""本月规则汇总（{len(weeks)}周）:
+{combined}
+
+本月周报详情:
+{chr(10).join(weekly_reports[:4]) if weekly_reports else "无周报数据"}
+
+请撰写本月投资月报，800字以内。重点突出：月度板块强弱变化、政策信号汇总、中长期趋势判断。"""
+
+    log.info(f"  调用 {provider_name} 生成月报...")
+    try:
+        from core.llm_provider import get_model
+        provider = get_provider(provider_name)
+        report = provider.chat(system=system, user=user, model=get_model(provider_name), temperature=0.3, top_p=0.9)
+    except Exception as e:
+        log.error("月报生成失败: %s", e)
+        report = "月报生成失败"
+
+    result = {
+        "month_id": month_id,
+        "weeks_count": len(weeks),
+        "report": report,
+        **factors,
+        "generated_at": datetime.now().isoformat(),
+        "model": provider_name,
+    }
+    out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    log.info(f"\n  [OK] 月报 -> {out_path}")
+    log.info(f"  板块情绪: {list(factors['sector_sentiment'].items())[:5]}")
+    log.info(f"  板块趋势: {list(factors.get('sector_trend', {}).items())[:5]}")
+    log.info(f"\n{'='*60}")
+    log.info(report)
+    log.info(f"{'='*60}")
 
 
 # ── 入口 ──────────────────────────────────────────────────────────────────────
@@ -1294,7 +1688,7 @@ def run_monthly(year: int | None = None, month: int | None = None) -> None:
 
 def main() -> None:
     if len(sys.argv) < 2:
-        log.info("用法: python tools/news_fetch.py daily|daily-llm|weekly|weekly-report|monthly")
+        log.info("用法: python tools/news_fetch.py daily|daily-llm|weekly|weekly-report|monthly|monthly-report")
         sys.exit(1)
 
     mode = sys.argv[1].lower()
@@ -1311,6 +1705,8 @@ def main() -> None:
         generate_weekly_report()
     elif mode == "monthly":
         run_monthly()
+    elif mode == "monthly-report":
+        generate_monthly_report()
     else:
         log.info(f"未知模式: {mode}")
         sys.exit(1)

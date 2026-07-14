@@ -31,7 +31,18 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
 from core.config import DATA_DIR
-from core.schemas import DailyAggregate, NewsItem
+from core.schemas import (
+    DailyAggregate,
+    NewsItem,
+    STANDARD_SECTORS,
+    normalize_llm_bool,
+    normalize_numeric_sector_impacts,
+    normalize_policy_direction,
+    normalize_policy_dimensions,
+    normalize_policy_score,
+    normalize_policy_sector_details,
+    normalize_sector_list,
+)
 
 NEWS_DIR = DATA_DIR / "news"
 DAILY_DIR = NEWS_DIR / "daily"
@@ -46,16 +57,6 @@ MONTHLY_POLICY_FILE = MONTHLY_FACTOR_DIR / "policy_factors_monthly.csv"
 POLICY_DIR = DAILY_FACTOR_DIR
 SIGNAL_POLICY_DIR = RAW_NEWS_DIR
 WEEKLY_POLICY_DIR = WEEKLY_FACTOR_DIR
-
-# 申万一级行业（31个）
-STANDARD_SECTORS = (
-    "农林牧渔", "基础化工", "钢铁", "有色金属", "电子", "汽车", "家用电器",
-    "食品饮料", "纺织服饰", "轻工制造", "医药生物", "公用事业", "交通运输",
-    "房地产", "商贸零售", "社会服务", "银行", "非银金融", "综合",
-    "建筑材料", "建筑装饰", "电力设备", "机械设备", "国防军工", "计算机",
-    "传媒", "通信", "煤炭", "石油石化", "环保", "美容护理",
-)
-
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 宏观上下文
@@ -101,8 +102,8 @@ def fetch_macro_context() -> str:
         if result is not None:
             yoy, period = result
             parts.append(f"财政收入同比{yoy:+.1f}%({period})")
-    except Exception:
-        pass
+    except Exception as e:
+        log.debug("财政收入拉取失败: %s", e)
 
     try:
         df = ak.macro_china_lpr()
@@ -120,8 +121,8 @@ def fetch_macro_context() -> str:
                 cur = float(cur_val) if pd.notna(cur_val) and np.isfinite(float(cur_val)) else None
                 if cur is not None:
                     parts.append(f"LPR {cur:.2f}%")
-    except Exception:
-        pass
+    except Exception as e:
+        log.debug("LPR拉取失败: %s", e)
 
     try:
         df = ak.macro_china_new_financial_credit()
@@ -129,8 +130,8 @@ def fetch_macro_context() -> str:
         if result is not None:
             yoy, period = result
             parts.append(f"信贷同比{yoy:+.1f}%({period})")
-    except Exception:
-        pass
+    except Exception as e:
+        log.debug("信贷拉取失败: %s", e)
 
     try:
         df = ak.macro_china_money_supply()
@@ -138,8 +139,8 @@ def fetch_macro_context() -> str:
         if result is not None:
             yoy, period = result
             parts.append(f"M2同比{yoy:+.1f}%({period})")
-    except Exception:
-        pass
+    except Exception as e:
+        log.debug("M2拉取失败: %s", e)
 
     return "，".join(parts) if parts else "无宏观数据"
 
@@ -231,71 +232,82 @@ def fetch_report_policy_signals(target_date: date | None = None) -> list[dict]:
 # ══════════════════════════════════════════════════════════════════════════════
 
 _BATCH_SIZE = 15  # 每批最多条目数（防输出截断）
+_CONCURRENT_WORKERS = 6  # ponytail: 双provider轮询，每个~3并发
 
-_SYSTEM_PROMPT = """你是A股政策分析师。判断每条新闻是否为真政策信号。
+_SYSTEM_PROMPT = """你是A股政策分析师。对每条新闻做结构化多维评分，输出可直接用于因子回测的评分表。
+
+## 真伪判断
 
 真政策（is_real=true）= 满足以下任一：
-1. 政府资金落地：财政补贴拨款、超长期特别国债、专项资金、转移支付、农业保险赔付
+1. 政府资金落地：财政补贴拨款、超长期特别国债、专项资金、转移支付
 2. 税收优惠：增值税减免、所得税优惠、留抵退税
 3. 政府融资：专项债/国债/地方债/主权债券发行
-4. 国资操作：汇金增持、社保基金、央企重组、国资入场
-5. 正式文件：国务院/部委审议通过、印发、部署、通知
-6. 央行操作：降准、降息、MLF、逆回购、结构性货币政策
-7. 政策效果报道：明确提到政府已出台的政策正在落地执行（如"多地优化公积金政策""消费补贴效果显现"），score减半
-8. 地方政策：省级以上政府出台的具体措施（如"某省发布XX实施方案"）
+4. 国资操作：汇金增持、社保基金、央企重组
+5. 正式文件：国务院/部委审议通过、印发、部署
+6. 央行操作：降准、降息、MLF、逆回购
+7. 政策效果报道：已出台政策正在落地执行（score减半）
+8. 地方政策：省级以上政府具体措施
 
-假政策（is_real=false）：
-- 纯情绪词/市场预测/分析师观点/传闻/"有望""或将"
-- 外国政策（美联储/日本央行/欧洲央行等），A股投资者不直接关心
-- 党建宣传、人事选举、文化活动
-- 纯经济数据统计（不涉及新政策）
+假政策（is_real=false）：纯情绪/预测/传闻/外国政策/党建人事/纯数据统计
 
-政策措辞定性规则（关键！直接影响score和方向判断）：
-- "鼓励""引导""支持"：必须查有无配套补贴/专项资金/税收减免。有资金落地→正常评分；无资金→观望信号，score≤2，reason标注"无实质资金"
-- "重点培育""大力发展""战略性新兴产业"：看有无低息贷款/产业基金/专项扶持。有→可以慢慢布局，score 5-7；无→仅方向性表态，score≤3
-- "规范""提质升级""专项整治""有序清理""淘汰落后产能"：利空信号，is_real仍可为true但score必须标注direction="negative"，该行业应及时退场
-- "扩大内需""促进消费"：看具体措施。有消费券/补贴→score高；仅方向性→score低
+## 措辞定性
+- "鼓励引导支持"：有资金→正常；无资金→score≤2
+- "重点培育大力发展"：有低息贷款→5-7；无→≤3
+- "规范整治清理"：is_real=true但direction="negative"
+- "扩大内需促进消费"：有具体措施→高分；仅方向→低分
 
-输出纯JSON数组，不要任何解释文字。"""
+## 五维评分（每条真政策必填，0-10分）
+1. fund_scale（资金规模）：涉及的资金体量。10=万亿级，7=千亿级，4=百亿级，1=无实质资金
+2. landing_speed（落地速度）：从政策出台到资金到位。10=已到账/降准已实施，7=1-3月内落地，4=需地方配套半年+，1=纯方向无时间表
+3. duration（持续性）：政策效果持续时间。10=永久制度变革，7=1-3年规划，4=年度性安排，1=一次性事件
+4. certainty（确定性）：受益主体和传导路径的明确程度。10=直接指定用途/行业，7=明确领域但需分配，4=方向性指引，1=口号
+5. surprise（预期差）：市场是否已充分定价。10=完全超预期，7=部分预期但有增量，4=符合预期，1=已被充分交易
+
+## 行业影响
+对每个受影响行业给出：
+- impact: 0.0-1.0（1.0=直接受益，0.7=间接受益，0.3=边缘）
+- mechanism: 一句话传导逻辑
+
+## 输出格式
+纯JSON数组，不要解释文字。"""
 
 _USER_TEMPLATE = """宏观环境: {macro}
 
 逐条分析，输出JSON数组，每条字段:
 - index: 序号
 - is_real: true/false
-- score: 0-10(10=真金白银落地, 7=正式文件/操作, 5=政策效果报道/地方政策, 0=纯口号)
-- direction: "positive"/"negative"/"neutral"（规范/清理/整治→negative）
-- sectors: 受影响行业数组(从{sectors}中选，可多选，无则[])
-- reason: 一句话理由（必须标注有无实质资金）
+- score: 0-10综合分
+- direction: "positive"/"negative"/"neutral"
+- sectors: 受影响行业数组(从{sectors}中选)
+- reason: 一句话理由
+- dimensions: {{
+    "fund_scale": {{"value": 0-10, "reason": "短理由"}},
+    "landing_speed": {{"value": 0-10, "reason": "短理由"}},
+    "duration": {{"value": 0-10, "reason": "短理由"}},
+    "certainty": {{"value": 0-10, "reason": "短理由"}},
+    "surprise": {{"value": 0-10, "reason": "短理由"}}
+  }}  — 仅is_real=true时填写，否则为null
+- sector_details: {{"行业": {{"impact": 0.0-1.0, "mechanism": "传导逻辑"}}}}  — 仅is_real=true时填写
 
 行业归属规则:
-- 房地产/住建/公积金/保障房→房地产, 建筑装饰, 建筑材料
-- 银行/保险/券商/基金→银行, 非银金融
-- 政府融资/主权债/国债/专项债发行→银行, 非银金融（债券承销、流动性受益）
-- 钢铁/有色/煤炭/化工/建材/航运→钢铁, 有色金属, 煤炭, 基础化工, 建筑材料, 交通运输
-- 半导体/芯片/AI/软件/互联网→电子, 计算机, 通信, 传媒
-- 光伏/锂电/储能/风电→电力设备
+- 房地产/住建/公积金→房地产, 建筑装饰, 建筑材料
+- 银行/保险/券商→银行, 非银金融
+- 政府融资/国债/专项债→银行, 非银金融
+- 钢铁/有色/煤炭/化工→钢铁, 有色金属, 煤炭, 基础化工
+- 半导体/AI/软件→电子, 计算机, 通信
+- 光伏/锂电/储能→电力设备
 - 汽车/新能源车→汽车
-- 家电/消费电子→家用电器
-- 白酒/食品/零售→食品饮料, 商贸零售
 - 医药/生物/创新药→医药生物
-- 军工/航天/导弹→国防军工
-- 涉及多个行业时必须全部列出，不要只选一个
+- 军工/航天→国防军工
 
-评分标准:
-- 10分: 中央财政直接拨款/超长期特别国债/降准降息（新增流动性）
-- 8-9分: 新增专项债额度/新增国债发行/央企增持（新增资金入场）
-- 6-7分: 再融资/展期/借新还旧（存量资金操作，非新增刺激）；国务院文件/部委政策（有配套资金）
-- 5分: 政策效果报道/地方政策/公积金优化（已有政策扩散）
-- 2-4分: "鼓励引导"类（有资金）/ "重点培育"类（有低息贷款）
-- 1分: 仅方向性表态，无资金落地
+评分参考:
+- 10分: 中央财政直接拨款/降准降息（新增流动性）
+- 8-9分: 新增专项债/央企增持（新增资金）
+- 6-7分: 再融资/展期（存量操作）；国务院文件（有配套资金）
+- 5分: 政策效果报道/地方政策
+- 2-4分: 有资金的鼓励引导类
+- 1分: 纯方向表态
 - 0分: 喊口号/外国/无关
-- 负分: 规范/整治/清理类（利空）
-
-政府融资细分（重要！）:
-- 主权债券发行/借新还旧/债务展期 → 6-7分（再融资，非新增刺激）
-- 新增专项债额度/新增国债规模 → 8-9分（新增资金）
-- 降准/降息/MLF投放 → 10分（直接释放流动性）
 
 新闻:
 {items}"""
@@ -306,9 +318,8 @@ def llm_analyze_policy_batch(items: list[dict], macro_context: str = "") -> list
 
     输入: 原始条目列表 [{"source", "title", "content"}, ...]
     输出: 每条增加 classification, adjusted_score, sectors, classify_reason
+    使用 core.llm_provider 的当前统一 provider/key/model 配置。
     """
-    from core.llm_provider import chat as llm_chat
-
     if not items:
         return []
 
@@ -338,12 +349,9 @@ def llm_analyze_policy_batch(items: list[dict], macro_context: str = "") -> list
         )
 
         try:
-            resp = llm_chat(
+            resp = _llm_call_with_retry(
                 system=_SYSTEM_PROMPT,
                 user=user,
-                temperature=0.05,
-                top_p=0.1,
-                top_k=1,
             )
             llm_calls += 1
 
@@ -352,22 +360,30 @@ def llm_analyze_policy_batch(items: list[dict], macro_context: str = "") -> list
 
             for i, it in enumerate(batch):
                 result = parsed[i] if i < len(parsed) else {}
-                is_real = result.get("is_real", False)
-                score = float(result.get("score", 0))
-                direction = result.get("direction", "positive")
-                sectors = result.get("sectors", [])
-                reason = result.get("reason", "")
-
-                # 确保sectors是列表且只含标准行业
-                if isinstance(sectors, str):
-                    sectors = [sectors]
-                sectors = [s for s in sectors if s in STANDARD_SECTORS]
+                if not isinstance(result, dict):
+                    result = {}
+                is_real = normalize_llm_bool(result.get("is_real", False))
+                score = normalize_policy_score(result.get("score", 0))
+                direction = normalize_policy_direction(result.get("direction", "neutral"))
+                sectors = normalize_sector_list(result.get("sectors", []))
+                reason = str(result.get("reason", ""))[:200]
 
                 it["classification"] = "confirmed_real" if is_real else "confirmed_fake"
-                it["adjusted_score"] = min(max(score, -10), 10)
+                it["adjusted_score"] = score
                 it["direction"] = direction
                 it["sectors"] = sectors
                 it["classify_reason"] = reason
+
+                # 五维评分表
+                dims = result.get("dimensions")
+                if is_real:
+                    it["dimensions"] = normalize_policy_dimensions(dims)
+                else:
+                    it["dimensions"] = None
+
+                # 行业影响详情
+                sd = result.get("sector_details")
+                it["sector_details"] = normalize_policy_sector_details(sd) if is_real else {}
 
                 all_results.append(it)
 
@@ -379,6 +395,8 @@ def llm_analyze_policy_batch(items: list[dict], macro_context: str = "") -> list
                 it["adjusted_score"] = 0
                 it["sectors"] = []
                 it["classify_reason"] = f"LLM失败: {e}"
+                it["dimensions"] = None
+                it["sector_details"] = {}
                 all_results.append(it)
 
     return all_results
@@ -394,9 +412,9 @@ def llm_analyze_with_votes(items: list[dict], macro_context: str = "") -> list[d
     if not items:
         return []
 
-    # 收集每次投票: {title: [(classification, score, direction, reason), ...]}
+    # 收集每次投票: {title: [(classification, score, direction, reason, dimensions, sector_details), ...]}
     from copy import deepcopy
-    votes: dict[str, list[tuple[str, float, str, str]]] = {it["title"]: [] for it in items}
+    votes: dict[str, list[tuple[str, float, str, str, dict | None, dict]]] = {it["title"]: [] for it in items}
 
     for round_i in range(_VOTE_COUNT):
         batch = deepcopy(items)
@@ -408,7 +426,9 @@ def llm_analyze_with_votes(items: list[dict], macro_context: str = "") -> list[d
             score = it.get("adjusted_score", 0)
             direction = it.get("direction", "neutral")
             reason = it.get("classify_reason", "")
-            votes[title].append((cls, score, direction, reason))
+            dims = it.get("dimensions")
+            sector_det = it.get("sector_details", {})
+            votes[title].append((cls, score, direction, reason, dims, sector_det))
 
     # 多数票
     for it in items:
@@ -417,14 +437,16 @@ def llm_analyze_with_votes(items: list[dict], macro_context: str = "") -> list[d
 
         # 分类多数票
         cls_counts: dict[str, int] = {}
-        for cls, _, _, _ in round_votes:
+        for cls, _, _, _, _, _ in round_votes:
             cls_counts[cls] = cls_counts.get(cls, 0) + 1
         majority_cls = max(cls_counts, key=cls_counts.get)
 
         # 对于多数票是real的，取中位数分数
-        real_scores = [s for c, s, _, _ in round_votes if c == "confirmed_real"]
-        real_directions = [d for c, _, d, _ in round_votes if c == "confirmed_real"]
-        real_reasons = [r for c, _, _, r in round_votes if c == "confirmed_real"]
+        real_scores = [s for c, s, _, _, _, _ in round_votes if c == "confirmed_real"]
+        real_directions = [d for c, _, d, _, _, _ in round_votes if c == "confirmed_real"]
+        real_reasons = [r for c, _, _, r, _, _ in round_votes if c == "confirmed_real"]
+        real_dims = [dims for c, _, _, _, dims, _ in round_votes if c == "confirmed_real" and dims]
+        real_sector_det = [sd for c, _, _, _, _, sd in round_votes if c == "confirmed_real" and sd]
 
         if majority_cls == "confirmed_real" and real_scores:
             median_score = sorted(real_scores)[len(real_scores) // 2]
@@ -437,16 +459,21 @@ def llm_analyze_with_votes(items: list[dict], macro_context: str = "") -> list[d
             it["adjusted_score"] = median_score
             it["direction"] = majority_dir
             it["classify_reason"] = real_reasons[0] if real_reasons else ""
+            # 五维评分：取第一轮的（多轮应该一致）
+            it["dimensions"] = real_dims[0] if real_dims else None
+            it["sector_details"] = real_sector_det[0] if real_sector_det else {}
         else:
             it["classification"] = majority_cls
             it["adjusted_score"] = 0
             it["direction"] = "neutral"
             it["classify_reason"] = f"多数票({_VOTE_COUNT}轮): {cls_counts}"
+            it["dimensions"] = None
+            it["sector_details"] = {}
 
         # 投票详情
         it["_vote_detail"] = {
             "rounds": _VOTE_COUNT,
-            "votes": [(c, s, d) for c, s, d, _ in round_votes],
+            "votes": [(c, s, d) for c, s, d, _, _, _ in round_votes],
             "majority": majority_cls,
         }
 
@@ -457,15 +484,17 @@ def llm_analyze_with_votes(items: list[dict], macro_context: str = "") -> list[d
 
 # ── 交叉验证：对抗性挑战真政策 ─────────────────────────────────────────────────
 
-_CROSSVAL_SYSTEM = """你是严格的政策审计员。有人把以下新闻判定为"真政策"，你的任务是**尝试推翻**每条判断。
+_CROSSVAL_SYSTEM = """你是政策审计员。有人把以下新闻判定为"真政策"，你的任务是**尝试推翻**每条判断。
 
 对每条，问自己：
 1. 这是新政策宣布，还是旧闻重提/效果描述？
 2. 有具体财政/行政措施，还是只有方向性表述？
 3. 来源是官方文件，还是媒体解读/分析师观点？
 
-如果你能推翻，verdict="reject"，reason说明理由。
-如果你推翻不了，verdict="keep"，reason说明为何无法推翻。
+**重要规则：**
+- 如果内容包含具体数字（金额、百分比、数量）、具体政策措施名称、具体时间表，verdict="keep"
+- 国务院常务会议、国务院办公厅发文、央行/财政部/发改委等部委政策，verdict="keep"
+- 仅当内容完全是方向性表述、无任何具体措施时，verdict="reject"
 
 输出纯JSON数组，不要解释文字。"""
 
@@ -480,8 +509,6 @@ _CROSSVAL_USER = """逐条挑战，输出JSON数组，每条字段:
 
 def llm_cross_validate(items: list[dict]) -> list[dict]:
     """交叉验证：对真政策进行对抗性挑战，减少误判。"""
-    from core.llm_provider import chat as llm_chat
-
     real_items = [it for it in items if it.get("classification") == "confirmed_real"]
     if not real_items:
         return items
@@ -491,15 +518,13 @@ def llm_cross_validate(items: list[dict]) -> list[dict]:
         title = it.get("title", "")
         score = it.get("adjusted_score", 0)
         reason = it.get("classify_reason", "")
-        items_text += f"{i+1}. [score={score}] {title}\n   原判断理由: {reason}\n\n"
+        content = it.get("content", "")[:200]
+        items_text += f"{i+1}. [score={score}] {title}\n   内容摘要: {content}\n   原判断理由: {reason}\n\n"
 
     try:
-        resp = llm_chat(
+        resp = _llm_call_with_retry(
             system=_CROSSVAL_SYSTEM,
             user=_CROSSVAL_USER.format(items=items_text.strip()),
-            temperature=0.05,
-            top_p=0.1,
-            top_k=1,
         )
         parsed = _parse_llm_response(resp, len(real_items))
 
@@ -552,8 +577,6 @@ _SECTOR_IMPACT_USER = """逐条分析，输出JSON数组，每条字段:
 
 def llm_analyze_sector_impact(items: list[dict]) -> list[dict]:
     """第2次LLM调用：分析真政策对各行业的影响深度。"""
-    from core.llm_provider import chat as llm_chat
-
     real_items = [it for it in items if it.get("classification") == "confirmed_real"]
     if not real_items:
         return items
@@ -573,12 +596,9 @@ def llm_analyze_sector_impact(items: list[dict]) -> list[dict]:
             items_text += f"{idx}. [score={score}] {title}\n   影响行业: {sectors}\n\n"
 
         try:
-            resp = llm_chat(
+            resp = _llm_call_with_retry(
                 system=_SECTOR_IMPACT_SYSTEM,
                 user=_SECTOR_IMPACT_USER.format(items=items_text.strip()),
-                temperature=0.05,
-                top_p=0.1,
-                top_k=1,
             )
             parsed = _parse_llm_response(resp, len(batch))
             all_impacts.extend(parsed)
@@ -589,11 +609,8 @@ def llm_analyze_sector_impact(items: list[dict]) -> list[dict]:
     # 写回items
     for i, it in enumerate(real_items):
         if i < len(all_impacts):
-            impacts = all_impacts[i].get("impacts", {})
-            if isinstance(impacts, dict):
-                it["sector_impacts"] = {k: min(max(float(v), 0), 1) for k, v in impacts.items() if k in STANDARD_SECTORS}
-            else:
-                it["sector_impacts"] = {}
+            impacts = all_impacts[i].get("impacts", {}) if isinstance(all_impacts[i], dict) else {}
+            it["sector_impacts"] = normalize_numeric_sector_impacts(impacts)
         else:
             it["sector_impacts"] = {}
 
@@ -627,8 +644,6 @@ _DURATION_USER = """逐条分析，输出JSON数组，每条字段:
 
 def llm_analyze_duration(items: list[dict]) -> list[dict]:
     """第3次LLM调用：分析政策持续性和落地速度。"""
-    from core.llm_provider import chat as llm_chat
-
     real_items = [it for it in items if it.get("classification") == "confirmed_real"]
     if not real_items:
         return items
@@ -646,12 +661,9 @@ def llm_analyze_duration(items: list[dict]) -> list[dict]:
             items_text += f"{idx}. [score={score}] {title}\n\n"
 
         try:
-            resp = llm_chat(
+            resp = _llm_call_with_retry(
                 system=_DURATION_SYSTEM,
                 user=_DURATION_USER.format(items=items_text.strip()),
-                temperature=0.05,
-                top_p=0.1,
-                top_k=1,
             )
             parsed = _parse_llm_response(resp, len(batch))
             all_durations.extend(parsed)
@@ -719,6 +731,369 @@ def _parse_llm_response(resp: str, expected_count: int) -> list[dict]:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+# LLM评分：业绩报表 / 业绩预告 / 公司公告
+# ══════════════════════════════════════════════════════════════════════════════
+
+_YJBB_SYSTEM = """你是A股业绩分析师。对每条业绩报表评 -3 ~ +3 分。
+
+标准：+3(利润>50%/扭亏) +2(利润30-50%) +1(利润10-30%) 0(利润0-10%) -1(利润-10~0%) -2(利润-50~-10%) -3(利润<-50%/亏损扩大)
+
+只输出JSON数组，不要任何解释。每条: {"stock_code":"代码","llm_score":分数,"llm_reason":"理由(5字内)"}"""
+
+_YJBB_USER = """{items}"""
+
+
+def llm_score_yjbb(items: list[dict]) -> list[dict]:
+    """LLM评分业绩报表。输入source=业绩报表的items（需含stock_code）。"""
+    if not items:
+        return items
+
+    # 准备所有batch
+    batches: list[tuple[str, list[dict]]] = []
+    for batch_start in range(0, len(items), _BATCH_SIZE):
+        batch = items[batch_start:batch_start + _BATCH_SIZE]
+        lines: list[str] = []
+        for it in batch:
+            code = it.get("stock_code", "")
+            name = it.get("stock_name", "")
+            profit = it.get("profit_yoy", 0) or 0
+            rev = it.get("revenue_yoy", 0) or 0
+            lines.append(f"{code} {name}: 利润同比{profit:.0f}% 营收同比{rev:.0f}%")
+        user_prompt = _YJBB_USER.format(items="\n".join(lines))
+        batches.append((user_prompt, batch))
+
+    # 并发处理
+    _process_batch_concurrent(batches, _YJBB_SYSTEM)
+
+    # 失败的batch填0
+    for it in items:
+        if "llm_score" not in it:
+            it["llm_score"] = 0
+            it["llm_reason"] = "未评分"
+
+    return items
+
+
+_YJYG_SYSTEM = """你是A股业绩分析师。对每条业绩预告评 -3 ~ +3 分。
+
+标准：+3(扭亏/利润>100%) +2(利润50-100%) +1(利润10-50%或预增无数值) 0(续盈/不确定) -1(利润-10~0%) -2(利润-50~-10%) -3(首亏/亏损扩大)
+
+只输出JSON数组，不要任何解释。每条: {"stock_code":"代码","llm_score":分数,"llm_reason":"理由(5字内)"}"""
+
+_YJYG_USER = """{items}"""
+
+
+def _clamp_score(score: int) -> int:
+    """边界检验：将LLM分数限制在[-3, +3]范围内。"""
+    return max(-3, min(3, score))
+
+
+def _llm_call_with_retry(system: str, user: str, max_retries: int = 3) -> str:
+    """带重试的 LLM 调用，使用项目统一 provider/key/model resolver。
+
+    Args:
+        system: 系统提示词
+        user: 用户输入
+        max_retries: 最大重试次数
+    Returns:
+        LLM响应文本
+
+    Raises:
+        RuntimeError: 双模型均失败时抛出
+    """
+    import time
+    from core.llm_provider import chat as llm_chat
+
+    if not system or not user:
+        raise ValueError("system和user不能为空")
+
+    last_error = None
+    for attempt in range(max_retries):
+        try:
+            content = llm_chat(system=system, user=user, temperature=0.0, top_p=0.0)
+            if not content:
+                raise ValueError("LLM返回空内容")
+            return content
+        except Exception as e:
+            last_error = e
+            log.warning("统一 provider 调用失败（第%d次）: %s", attempt + 1, e)
+            if attempt + 1 < max_retries:
+                time.sleep(2)
+
+    raise RuntimeError(f"统一 provider 调用失败: {last_error}")
+
+
+def _process_batch_concurrent(batches: list[tuple[str, list[dict]]], system: str) -> None:
+    """并发处理多个batch。
+
+    Args:
+        batches: [(user_prompt, items), ...] 待处理的batch列表
+        system: 系统提示词
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    if not batches:
+        return
+
+    def call_one(args: tuple[str, list[dict]]) -> tuple[list[dict], str]:
+        user_prompt, batch_items = args
+        resp: str = _llm_call_with_retry(system, user_prompt)
+        return batch_items, resp
+
+    with ThreadPoolExecutor(max_workers=_CONCURRENT_WORKERS) as ex:
+        futures = {ex.submit(call_one, b): i for i, b in enumerate(batches)}
+        for future in as_completed(futures):
+            try:
+                batch_items: list[dict]
+                resp: str
+                batch_items, resp = future.result()
+                parsed: list[dict] = _parse_llm_response(resp, len(batch_items))
+                code_map: dict[str, list[dict]] = {}
+                for it in batch_items:
+                    code_map.setdefault(it.get("stock_code", ""), []).append(it)
+                for r in parsed:
+                    code: str = r.get("stock_code", "")
+                    if code in code_map:
+                        for it in code_map[code]:
+                            it["llm_score"] = _clamp_score(int(r.get("llm_score", 0)))
+                            it["llm_reason"] = str(r.get("llm_reason", ""))[:10]
+            except Exception as e:
+                log.warning("并发LLM评分失败: %s", e)
+                # 失败的batch填0
+                for it in batch_items:
+                    it.setdefault("llm_score", 0)
+                    it.setdefault("llm_reason", "LLM失败")
+
+
+def llm_score_yjyg(items: list[dict]) -> list[dict]:
+    """LLM评分业绩预告。输入source=业绩预告的items（需含stock_code）。"""
+    if not items:
+        return items
+
+    # 准备所有batch
+    batches: list[tuple[str, list[dict]]] = []
+    for batch_start in range(0, len(items), _BATCH_SIZE):
+        batch = items[batch_start:batch_start + _BATCH_SIZE]
+        lines: list[str] = []
+        for it in batch:
+            code = it.get("stock_code", "")
+            name = it.get("stock_name", "")
+            change = it.get("change_pct", 0) or 0
+            pred = it.get("pred_type", "")
+            reason = (it.get("reason", "") or "")[:60]
+            if change != 0:
+                lines.append(f"{code} {name}: {pred} 变动{change:.0f}% {reason}")
+            else:
+                lines.append(f"{code} {name}: {pred} {reason}")
+        user_prompt = _YJYG_USER.format(items="\n".join(lines))
+        batches.append((user_prompt, batch))
+
+    # 并发处理
+    _process_batch_concurrent(batches, _YJYG_SYSTEM)
+
+    # 失败的batch填0
+    for it in items:
+        if "llm_score" not in it:
+            it["llm_score"] = 0
+            it["llm_reason"] = "未评分"
+
+    return items
+
+
+_NOTICE_SYSTEM = """你是A股公告分析师。判断以下公司公告的利好利空程度。
+
+判断标准：
+- 利好(llm_score=+1~+3): 分红送股、增持回购、中标合同、业绩预增、股权激励
+- 中性(llm_score=0): 人事变动、股东大会、例行公告、发行上市审计报告
+- 利空(llm_score=-1~-3): 减持、诉讼、处罚、退市风险、业绩预减、担保逾期
+
+输出纯JSON数组，不要解释文字。每条: {"stock_code":"代码","llm_score":分数,"llm_reason":"理由(5字内)"}"""
+
+_NOTICE_USER = """逐条分析，输出JSON数组，每条字段:
+- stock_code: 股票代码
+- llm_score: -3~+3
+- llm_reason: 一句话理由
+
+公司公告:
+{items}"""
+
+
+def llm_score_notices(items: list[dict]) -> list[dict]:
+    """LLM评分公司公告。输入source=公司公告的items（需含stock_code）。"""
+    if not items:
+        return items
+
+    # 准备所有batch
+    batches: list[tuple[str, list[dict]]] = []
+    for batch_start in range(0, len(items), _BATCH_SIZE):
+        batch = items[batch_start:batch_start + _BATCH_SIZE]
+        lines: list[str] = []
+        for i, it in enumerate(batch):
+            idx = batch_start + i + 1
+            name = it.get("stock_name", "")
+            title = (it.get("title", "") or "")[:80]
+            notice_type = it.get("notice_type", "")
+            code = it.get("stock_code", "")
+            lines.append(f"{idx}. {code} {name} [{notice_type}] {title}")
+        user_prompt = _NOTICE_USER.format(items="\n".join(lines))
+        batches.append((user_prompt, batch))
+
+    # 并发处理
+    _process_batch_concurrent(batches, _NOTICE_SYSTEM)
+
+    # 失败的batch填0
+    for it in items:
+        if "llm_score" not in it:
+            it["llm_score"] = 0
+            it["llm_reason"] = "未评分"
+
+    return items
+
+
+def run_fundamental_llm(
+    target_date: date | None = None,
+    force: bool = False,
+    skip_notices: bool = False,
+) -> None:
+    """对业绩报表/预告/公告跑LLM评分，独立存储到factor/daily/fundamental_llm/。
+
+    数据源优先级: raw/signal/yjbb + raw/signal/yjyg + raw/signal/notices。
+    同 stock_code 去重后再送 LLM，结果回填所有条目。
+
+    Args:
+        target_date: 评分日期，默认今天。
+        force: True 则跳过已有评分的日期。
+    """
+    if target_date is None:
+        target_date = date.today()
+    ds = target_date.isoformat()
+
+    # 跳过已有评分
+    out_dir = DATA_DIR / "factor" / "daily" / "fundamental_llm"
+    out_path = out_dir / f"{ds}.json"
+    if out_path.exists() and not force:
+        log.info("  已有评分，跳过: %s", out_path.name)
+        return
+
+    # 从 raw/signal 读取
+    items: list[dict] = []
+    yjbb_count = 0
+    yjyg_count = 0
+    notices_count = 0
+
+    yjbb_path = DATA_DIR / "raw" / "signal" / "yjbb" / f"{ds}.json"
+    if yjbb_path.exists():
+        try:
+            raw = json.loads(yjbb_path.read_text(encoding="utf-8"))
+            for it in (raw if isinstance(raw, list) else raw.get("items", [])):
+                it.setdefault("source", "业绩报表")
+                it.setdefault("stock_code", "")
+                items.append(it)
+            yjbb_count = len(raw if isinstance(raw, list) else raw.get("items", []))
+        except Exception as e:
+            log.warning("读取yjbb失败: %s", e)
+
+    yjyg_path = DATA_DIR / "raw" / "signal" / "yjyg" / f"{ds}.json"
+    if yjyg_path.exists():
+        try:
+            raw = json.loads(yjyg_path.read_text(encoding="utf-8"))
+            for it in (raw if isinstance(raw, list) else raw.get("items", [])):
+                it.setdefault("source", "业绩预告")
+                it.setdefault("stock_code", "")
+                items.append(it)
+            yjyg_count = len(raw if isinstance(raw, list) else raw.get("items", []))
+        except Exception as e:
+            log.warning("读取yjyg失败: %s", e)
+
+    notices_path = DATA_DIR / "raw" / "signal" / "notices" / f"{ds}.json"
+    if not skip_notices and notices_path.exists():
+        try:
+            raw = json.loads(notices_path.read_text(encoding="utf-8"))
+            for it in (raw if isinstance(raw, list) else raw.get("items", [])):
+                it.setdefault("source", "公司公告")
+                it.setdefault("stock_code", "")
+                items.append(it)
+            notices_count = len(raw if isinstance(raw, list) else raw.get("items", []))
+        except Exception as e:
+            log.warning("读取notices失败: %s", e)
+
+    if not items:
+        log.info("  无基本面数据: %s", ds)
+        return
+
+    import copy
+    scored_items = copy.deepcopy(items)
+
+    yjbb = [it for it in scored_items if it.get("source") == "业绩报表"]
+    yjyg = [it for it in scored_items if it.get("source") == "业绩预告"]
+    notices = [it for it in scored_items if it.get("source") == "公司公告"]
+
+    llm_total = 0
+    if yjbb:
+        log.info("  [LLM] 业绩报表 %d 条...", len(yjbb))
+        llm_score_yjbb(yjbb)
+        llm_total += max(1, (len(yjbb) + _BATCH_SIZE - 1) // _BATCH_SIZE)
+    if yjyg:
+        log.info("  [LLM] 业绩预告 %d 条...", len(yjyg))
+        llm_score_yjyg(yjyg)
+        llm_total += max(1, (len(yjyg) + _BATCH_SIZE - 1) // _BATCH_SIZE)
+    if notices:
+        # 过滤中性公告类型，减少LLM调用
+        NEUTRAL_TYPES = {
+            "调研活动", "保荐/核查意见", "募集资金使用情况报告", "法律意见书",
+            "审计报告", "辅导工作总结报告", "创业板IPO审计报告申报稿",
+            "科创板发行上市审计报告", "回复问询函公告", "管理办法/制度",
+            "询价转让核查报告/意见", "会计师事务所问询函回复公告",
+        }
+        notices_to_score = [it for it in notices if it.get("notice_type", "") not in NEUTRAL_TYPES]
+        notices_filtered = len(notices) - len(notices_to_score)
+        if notices_filtered > 0:
+            log.info("  [过滤] 跳过中性公告 %d 条", notices_filtered)
+            for it in notices:
+                if it.get("notice_type", "") in NEUTRAL_TYPES:
+                    it["llm_score"] = 0
+                    it["llm_reason"] = "中性公告"
+        if notices_to_score:
+            log.info("  [LLM] 公司公告 %d 条...", len(notices_to_score))
+            llm_score_notices(notices_to_score)
+            llm_total += max(1, (len(notices_to_score) + _BATCH_SIZE - 1) // _BATCH_SIZE)
+
+    # 独立存储：保留特征 + 评分
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    _YJBB_KEYS = ("stock_code", "stock_name", "source", "eps", "revenue_yoy", "profit_yoy", "roe")
+    _YJYG_KEYS = ("stock_code", "stock_name", "source", "change_pct", "pred_type", "reason")
+    _NOTICE_KEYS = ("stock_code", "stock_name", "source", "notice_type", "title", "bullish_count", "bearish_count", "sectors")
+    _KEY_MAP = {"业绩报表": _YJBB_KEYS, "业绩预告": _YJYG_KEYS, "公司公告": _NOTICE_KEYS}
+
+    slim_items = []
+    for it in scored_items:
+        src = it.get("source", "")
+        keys = _KEY_MAP.get(src, ("stock_code", "stock_name", "source"))
+        row = {k: it.get(k) for k in keys}
+        row["llm_score"] = it.get("llm_score", 0)
+        row["llm_reason"] = it.get("llm_reason", "")
+        slim_items.append(row)
+
+    out = {
+        "date": ds,
+        "scored_at": datetime.now().isoformat(),
+        "item_count": len(slim_items),
+        "yjbb_count": yjbb_count,
+        "yjyg_count": yjyg_count,
+        "notices_count": notices_count,
+        "llm_calls": llm_total,
+        "items": slim_items,
+    }
+    try:
+        out_path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+        log.info("  [OK] 基本面LLM评分 %d 条 (LLM %d 次) -> %s",
+                 len(slim_items), llm_total, out_path.relative_to(DATA_DIR))
+    except Exception as e:
+        log.error("写入基本面LLM评分失败: %s", e)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
 # 聚合 & 月度因子
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -730,6 +1105,8 @@ def aggregate_daily(items: list[NewsItem]) -> DailyAggregate:
             policy_total_score=0.0, policy_composite_score=0.0,
             policy_real_count=0, policy_fake_count=0,
             policy_report_count=0, active_sectors="",
+            policy_fund_scale=0.0, policy_landing_speed=0.0,
+            policy_duration=0.0, policy_certainty=0.0, policy_surprise=0.0,
         )
     real = [it for it in items if it.get("classification") == "confirmed_real"]
     fake = [it for it in items if it.get("classification") == "confirmed_fake"]
@@ -746,13 +1123,45 @@ def aggregate_daily(items: list[NewsItem]) -> DailyAggregate:
         return 1.0
 
     total_score = sum(_dir_mult(it) * it.get("adjusted_score", 0) for it in real)
-    # 综合分 = 每条真政策的 score × direction × duration_weight × speed_weight 之和
+    # 综合分 = score × direction × 五维均值(0-1)
+    # 五维: fund_scale, landing_speed, duration, certainty, surprise
+    _DIM_KEYS = ("fund_scale", "landing_speed", "duration", "certainty", "surprise")
+
+    def _dim_factor(it: NewsItem) -> float:
+        dims = it.get("dimensions")
+        if not isinstance(dims, dict):
+            return 0.7  # 兜底（旧格式或研报聚合）
+        vals = []
+        for k in _DIM_KEYS:
+            d = dims.get(k)
+            if isinstance(d, dict):
+                vals.append(float(d.get("value", 5)) / 10.0)
+        return sum(vals) / len(vals) if vals else 0.7
+
     composite = sum(
-        _dir_mult(it) * it.get("adjusted_score", 0)
-        * it.get("duration_weight", 0.7)
-        * it.get("speed_weight", 0.7)
+        _dir_mult(it) * it.get("adjusted_score", 0) * _dim_factor(it)
         for it in real
     )
+
+    # 五维均值（仅真政策，0-10分）
+    dim_sums: dict[str, float] = {k: 0.0 for k in _DIM_KEYS}
+    dim_counts: dict[str, int] = {k: 0 for k in _DIM_KEYS}
+    for it in real:
+        dims = it.get("dimensions")
+        if not isinstance(dims, dict):
+            continue
+        for k in _DIM_KEYS:
+            d = dims.get(k)
+            if isinstance(d, dict):
+                dim_sums[k] += float(d.get("value", 5))
+                dim_counts[k] += 1
+    dim_avgs = {
+        f"policy_{k}": round(dim_sums[k] / dim_counts[k], 2) if dim_counts[k] > 0 else 0.0
+        for k in _DIM_KEYS
+    }
+
+    # 有五维评分的真政策数（排除研报聚合）
+    scored_count = sum(1 for it in real if isinstance(it.get("dimensions"), dict))
 
     return DailyAggregate(
         policy_total_score=round(total_score, 2),
@@ -760,8 +1169,102 @@ def aggregate_daily(items: list[NewsItem]) -> DailyAggregate:
         policy_real_count=len(real),
         policy_fake_count=len(fake),
         policy_report_count=len(report_items),
+        policy_scored_count=scored_count,
         active_sectors="|".join(sorted(sectors)),
+        **dim_avgs,
     )
+
+
+# ── 滚动因子：稀疏信号→连续信号 ────────────────────────────────────────────────
+
+_DIM_KEYS = ("fund_scale", "landing_speed", "duration", "certainty", "surprise")
+
+
+def compute_rolling_policy_factors(
+    factor_dir: Path | None = None,
+    window: int = 7,
+    ema_halflife: int = 4,
+    zscore_window: int = 60,
+) -> int:
+    """给已有因子文件补滚动因子（7d max + 7d EMA + 滚动z-score）。
+
+    数学依据：政策冲击非瞬时，影响随时间衰减。
+    - 7d max: 近期峰值强度（事件窗口研究标准做法）
+    - 7d EMA: 指数衰减信号（halflife=4天，约7天半衰）
+    - z-score: 滚动60天标准化，消除LLM校准漂移，只保留相对排序
+
+    Args:
+        factor_dir: factor/daily/ 目录路径
+        window: 滚动窗口天数
+        ema_halflife: EMA半衰期（天）
+        zscore_window: z-score滚动窗口天数
+
+    Returns:
+        更新的文件数
+    """
+    if factor_dir is None:
+        factor_dir = POLICY_DIR
+    factor_dir.mkdir(parents=True, exist_ok=True)
+
+    files = sorted(f for f in factor_dir.glob("*.json") if f.stem[0:4].isdigit())
+    if len(files) < 2:
+        return 0
+
+    # 读取所有日期的原始五维值
+    raw: dict[str, dict[str, float]] = {}  # date -> {dim: value}
+    file_data: dict[str, dict] = {}
+    for f in files:
+        d = json.loads(f.read_text("utf-8"))
+        dt = d.get("date", f.stem)
+        file_data[dt] = d
+        raw[dt] = {}
+        for k in _DIM_KEYS:
+            raw[dt][k] = float(d.get(f"policy_{k}", 0.0))
+
+    # 构建 DataFrame，按日期排序
+    import pandas as pd
+    df = pd.DataFrame(raw).T.sort_index()
+    df.index = pd.to_datetime(df.index)
+
+    # 7d rolling max
+    roll_max = df.rolling(window=window, min_periods=1).max()
+    # 7d EMA (halflife → alpha = 1 - exp(-ln2/halflife))
+    ema = df.ewm(halflife=ema_halflife, min_periods=1).mean()
+    # 滚动z-score: (x - rolling_mean) / rolling_std
+    roll_mean = df.rolling(window=zscore_window, min_periods=10).mean()
+    roll_std = df.rolling(window=zscore_window, min_periods=10).std()
+    zscore = (df - roll_mean) / roll_std.replace(0, 1.0)
+    zscore = zscore.clip(-3, 3)  # 截断极端值
+
+    # 写回
+    updated = 0
+    for dt_str, data in file_data.items():
+        dt = pd.Timestamp(dt_str)
+        if dt not in roll_max.index:
+            continue
+        changed = False
+        for k in _DIM_KEYS:
+            max_val = round(float(roll_max.loc[dt, k]), 2)
+            ema_val = round(float(ema.loc[dt, k]), 2)
+            z_val = round(float(zscore.loc[dt, k]), 4)
+            max_key = f"policy_{k}_7d_max"
+            ema_key = f"policy_{k}_7d_ema"
+            z_key = f"policy_{k}_zscore"
+            if data.get(max_key) != max_val:
+                data[max_key] = max_val
+                changed = True
+            if data.get(ema_key) != ema_val:
+                data[ema_key] = ema_val
+                changed = True
+            if data.get(z_key) != z_val:
+                data[z_key] = z_val
+                changed = True
+        if changed:
+            out = Path(factor_dir) / f"{dt_str}.json"
+            out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            updated += 1
+
+    return updated
 
 
 def build_monthly_policy_factors() -> pd.DataFrame:
@@ -776,7 +1279,8 @@ def build_monthly_policy_factors() -> pd.DataFrame:
     for fpath in policy_files:
         try:
             data = json.loads(fpath.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as e:
+            log.debug("读取%s失败: %s", fpath.name, e)
             continue
         try:
             dt = date.fromisoformat(data.get("date", fpath.stem))
@@ -834,8 +1338,8 @@ def build_weekly_policy_factors() -> pd.DataFrame:
             try:
                 data = json.loads(policy_path.read_text("utf-8"))
                 agg = data  # 平铺格式，date在第一位
-            except Exception:
-                pass
+            except Exception as e:
+                log.debug("读取政策因子%s失败: %s", policy_path.name, e)
 
         if agg:
             daily_scores.append((
@@ -853,8 +1357,8 @@ def build_weekly_policy_factors() -> pd.DataFrame:
                 score_sum = sum(it.get("score", 0) for it in items if it.get("score", 0) > 0)
                 real = len([it for it in items if it.get("score", 0) >= 5])
                 daily_scores.append((dt_str, score_sum, score_sum, real, ""))
-            except Exception:
-                pass
+            except Exception as e:
+                log.debug("读取信号%s失败: %s", signal_path.name, e)
 
     daily_scores.sort(key=lambda x: x[0])
     dates = [d[0] for d in daily_scores]
@@ -868,8 +1372,8 @@ def build_weekly_policy_factors() -> pd.DataFrame:
                 cached = json.loads(out_path.read_text("utf-8"))
                 rows.append(cached)
                 continue
-            except Exception:
-                pass
+            except Exception as e:
+                log.debug("读取缓存%s失败: %s", out_path.name, e)
 
         # 7天窗口
         start_7 = max(0, i - 6)
@@ -937,7 +1441,8 @@ def build_monthly_from_weekly() -> pd.DataFrame:
         try:
             data = json.loads(f.read_text("utf-8"))
             rows.append(data)
-        except Exception:
+        except Exception as e:
+            log.debug("读取%s失败: %s", f.name, e)
             continue
 
     if not rows:
@@ -1042,7 +1547,7 @@ def build_fund_policy_factor(
 
     支持两种模式:
     1. 从月度因子CSV读取（只有policy_total_score，无行业深度）
-    2. 从每日policy JSON读取（有sector_impacts/duration/speed，计算综合因子）
+    2. 从每日policy JSON读取（有dimensions/sector_details，计算综合因子）
 
     输出: month, fund_code, policy_factor, policy_sector_match, policy_total_score
     """
@@ -1067,7 +1572,7 @@ def build_fund_policy_factor(
         for code in universe["code6"]:
             fund_sector_cache[code] = _compute_fund_sector_weights(code, holdings)
 
-    # 4. 从每日policy JSON聚合月度数据（保留sector_impacts等详细信息）
+    # 4. 从每日policy JSON聚合月度数据（保留dimensions/sector_details等详细信息）
     policy_files = sorted(f for f in POLICY_DIR.glob("*.json") if f.stem[0:4].isdigit())
     if not policy_files:
         log.info("  [WARN] 无policy JSON")
@@ -1077,7 +1582,8 @@ def build_fund_policy_factor(
     for fpath in policy_files:
         try:
             data = json.loads(fpath.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as e:
+            log.debug("读取%s失败: %s", fpath.name, e)
             continue
         try:
             dt = date.fromisoformat(data.get("date", fpath.stem))
@@ -1101,15 +1607,22 @@ def build_fund_policy_factor(
 
         for it in real_items:
             score = it.get("adjusted_score", 0)
-            dur_w = it.get("duration_weight", 0.7)
-            spd_w = it.get("speed_weight", 0.7)
             total_score += score
-            total_composite += score * dur_w * spd_w
+            # 用五维均值替代旧的 duration_weight × speed_weight
+            dims = it.get("dimensions")
+            if isinstance(dims, dict):
+                dim_vals = [float(d.get("value", 5)) / 10.0 for d in dims.values() if isinstance(d, dict)]
+                dim_factor = sum(dim_vals) / len(dim_vals) if dim_vals else 0.7
+            else:
+                dim_factor = 0.7
+            total_composite += score * dim_factor
             active_sectors.update(it.get("sectors", []))
 
-            # 聚合行业影响深度
-            for sector, impact in it.get("sector_impacts", {}).items():
-                sector_impact_agg[sector] = max(sector_impact_agg.get(sector, 0), float(impact))
+            # 聚合行业影响深度（新格式: sector_details）
+            for sector, detail in it.get("sector_details", {}).items():
+                if isinstance(detail, dict):
+                    impact = float(detail.get("impact", 0))
+                    sector_impact_agg[sector] = max(sector_impact_agg.get(sector, 0), impact)
 
         # 对每只基金计算匹配度
         for _, urow in universe.iterrows():
@@ -1120,7 +1633,7 @@ def build_fund_policy_factor(
             # 基础匹配：持仓在活跃行业中的权重
             base_match = sum(sw.get(s, 0) for s in active_sectors) if active_sectors else 0.0
 
-            # 深度匹配：用sector_impacts加权（如果有）
+            # 深度匹配：用sector_details加权（如果有）
             if sector_impact_agg:
                 deep_match = sum(sw.get(s, 0) * sector_impact_agg.get(s, 0) for s in sw)
             else:
@@ -1168,8 +1681,16 @@ def run_daily_policy() -> None:
 
     # 1. 从news/raw读取已拉取的数据（不再重复拉取）
     log.info("  读取news/raw...")
-    items: list[dict] = fetch_policy_items(today)
-    report_items = fetch_report_policy_signals(today)
+    try:
+        items: list[dict] = fetch_policy_items(today)
+    except Exception as e:
+        log.error("读取news/raw失败: %s", e)
+        items = []
+    try:
+        report_items = fetch_report_policy_signals(today)
+    except Exception as e:
+        log.error("读取研报聚合信号失败: %s", e)
+        report_items = []
     items.extend(report_items)
     log.info(f"    政策新闻{len(items) - len(report_items)}条, 研报{len(report_items)}条")
 
@@ -1179,41 +1700,41 @@ def run_daily_policy() -> None:
 
     # 2. 宏观上下文
     log.info("  拉取宏观数据...")
-    macro = fetch_macro_context()
+    try:
+        macro = fetch_macro_context()
+    except Exception as e:
+        log.warning("宏观数据拉取失败，使用空上下文: %s", e)
+        macro = "无宏观数据"
     log.info(f"    {macro}")
 
     # 3. LLM第1次：真伪+力度（研报聚合已有classification，跳过）
     news_items = [it for it in items if it.get("source") != "研报聚合"]
     log.info(f"  [LLM-1+X] 多数票分析 {len(news_items)} 条 ({_VOTE_COUNT}轮)...")
-    analyzed = llm_analyze_with_votes(news_items, macro)
+    try:
+        analyzed = llm_analyze_with_votes(news_items, macro)
+    except Exception as e:
+        log.error("LLM多数票分析失败，标记全部为fake: %s", e)
+        for it in news_items:
+            it["classification"] = "confirmed_fake"
+            it["adjusted_score"] = 0
+            it["classify_reason"] = f"LLM失败: {e}"
+        analyzed = news_items
     llm_calls = max(1, (len(news_items) + _BATCH_SIZE - 1) // _BATCH_SIZE) * _VOTE_COUNT * 2
     real_count = sum(1 for it in analyzed if it.get("classification") == "confirmed_real")
 
-    # 3b. LLM第2次：行业影响深度（只对真政策）
-    if real_count > 0:
-        log.info(f"  [LLM-2] 行业影响深度 ({real_count}条真政策)...")
-        analyzed = llm_analyze_sector_impact(analyzed)
-        llm_calls += max(1, (real_count + _BATCH_SIZE - 1) // _BATCH_SIZE)
-
-    # 3c. LLM第3次：持续性+落地速度（只对真政策）
-    if real_count > 0:
-        log.info(f"  [LLM-3] 持续性+落地速度 ({real_count}条真政策)...")
-        analyzed = llm_analyze_duration(analyzed)
-        llm_calls += max(1, (real_count + _BATCH_SIZE - 1) // _BATCH_SIZE)
-
-    # 3d. 标记处理链路
+    # 3b. 标记处理链路
     now = datetime.now().isoformat()
     for it in analyzed:
-        log = it.setdefault("processing_log", [])
+        proc_log = it.setdefault("processing_log", [])
         steps = ["fetch_policy_items"]
         if it.get("classification") == "confirmed_real":
-            steps += ["llm_analyze_policy_batch", "llm_cross_validate", "llm_analyze_sector_impact", "llm_analyze_duration"]
+            steps += ["llm_analyze_policy_batch", "llm_cross_validate"]
         else:
             steps += ["llm_analyze_policy_batch"]
-        log.append({"pipeline": "policy_mine.daily", "steps": steps, "at": now})
+        proc_log.append({"pipeline": "policy_mine.daily", "steps": steps, "at": now})
     for it in report_items:
-        log = it.setdefault("processing_log", [])
-        log.append({"pipeline": "policy_mine.daily", "steps": ["fetch_report_policy_signals"], "at": now})
+        proc_log = it.setdefault("processing_log", [])
+        proc_log.append({"pipeline": "policy_mine.daily", "steps": ["fetch_report_policy_signals"], "at": now})
 
     # 4. 合并（研报聚合 + LLM分析结果）
     all_items = analyzed + report_items
@@ -1225,33 +1746,61 @@ def run_daily_policy() -> None:
     result["item_count"] = len(all_items)
     result["llm_calls"] = llm_calls
     result["macro_context"] = macro
-    # 保存 confirmed_real items（含 sectors/score），供 pipeline.py 提取信号
+    # 保持历史合约：factor/daily 的 items 只包含 confirmed_real，避免回测置信度被 fake item 稀释。
     real_items = [it for it in all_items if it.get("classification") == "confirmed_real"]
     result["items"] = [
         {
             "title": it.get("title", ""),
-            "sectors": it.get("sectors", []),
+            "source": it.get("source", ""),
+            "classification": it.get("classification", "unknown"),
             "adjusted_score": it.get("adjusted_score", 0),
             "direction": it.get("direction", "positive"),
-            "duration_weight": it.get("duration_weight", 0.7),
-            "speed_weight": it.get("speed_weight", 0.7),
-            "source": it.get("source", ""),
+            "sectors": it.get("sectors", []),
+            "dimensions": it.get("dimensions"),
+            "sector_details": it.get("sector_details", {}),
+            "classify_reason": it.get("classify_reason", ""),
         }
         for it in real_items
     ]
-    out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as e:
+        log.error("写入factor/daily失败 %s: %s", out_path, e)
 
-    # 6. 详细信号写入 news/raw/（供 policy_report.py 读取）
+    # 6. 详细信号写入 news/raw/（供 policy_report.py 读取，保留原始格式）
     raw_out = DATA_DIR / "news" / "raw" / f"{today.isoformat()}.json"
     raw_out.parent.mkdir(parents=True, exist_ok=True)
-    raw_result: dict[str, object] = {"date": today.isoformat(), "items": all_items}
-    raw_out.write_text(json.dumps(raw_result, ensure_ascii=False, indent=2), encoding="utf-8")
+    raw_result: dict[str, object] = {
+        "date": today.isoformat(),
+        "category": "政策信号",
+        "item_count": len(all_items),
+        "items": all_items,
+    }
+    try:
+        raw_out.write_text(json.dumps(raw_result, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as e:
+        log.error("写入news/raw失败 %s: %s", raw_out, e)
+
+    # 7. 基本面LLM评分（业绩报表/预告/公告）
+    log.info("  基本面LLM评分...")
+    try:
+        run_fundamental_llm(today)
+    except Exception as e:
+        log.error("基本面LLM评分失败: %s", e)
 
     # 打印统计
     stats: dict[str, int] = {}
     for it in all_items:
         c = it.get("classification", "unknown")
         stats[c] = stats.get(c, 0) + 1
+
+    # 7b. 补滚动因子（7d max + EMA）
+    try:
+        n_roll = compute_rolling_policy_factors()
+        if n_roll > 0:
+            log.info("  滚动因子已更新 %d 个文件", n_roll)
+    except Exception as e:
+        log.warning("滚动因子计算失败: %s", e)
 
     log.info("[OK] %d 条 -> %s", len(all_items), out_path)
     log.info("  分类: %s", ", ".join(f"{k}={v}" for k, v in stats.items()))
@@ -1265,12 +1814,12 @@ def run_daily_policy() -> None:
         direction = it.get("direction", "positive")
         sectors = ",".join(it.get("sectors", []))
         if it.get("classification") == "confirmed_real":
-            dur = it.get("duration", "?")
-            spd = it.get("speed", "?")
-            impacts = it.get("sector_impacts", {})
-            imp_str = ",".join(f"{k}={v:.1f}" for k, v in impacts.items()) if impacts else ""
+            dims = it.get("dimensions") or {}
+            dim_short = " ".join(f"{k[:3]}={v.get('value', '?')}" for k, v in dims.items() if isinstance(v, dict)) if dims else ""
+            sd = it.get("sector_details", {})
+            sd_str = ",".join(f"{k}={v.get('impact',0):.1f}" for k, v in sd.items() if isinstance(v, dict)) if sd else ""
             dir_tag = " ⚠利空" if direction == "negative" else ""
-            log.info(f"    [{tag}] {label[:40]:<40s} score={score:>4.1f} [{sectors:<8s}] dur={dur} spd={spd} impact={imp_str}{dir_tag}")
+            log.info(f"    [{tag}] {label[:45]:<45s} score={score:>4.1f} [{sectors:<8s}] {dim_short} | {sd_str}{dir_tag}")
         else:
             log.info(f"    [{tag}] {label[:50]}")
 
@@ -1281,9 +1830,15 @@ def main() -> None:
     parser.add_argument("--monthly", action="store_true", help="生成月度政策因子(4周均值)")
     parser.add_argument("--weekly", action="store_true", help="生成周度政策因子(7d/14d滚动)")
     parser.add_argument("--fund-factor", action="store_true", help="生成per-fund政策敏感度因子")
+    parser.add_argument("--fundamental", action="store_true", help="只跑基本面LLM评分(业绩报表/预告/公告)")
+    parser.add_argument("--date", type=str, help="指定日期 YYYY-MM-DD (配合--fundamental)")
     args = parser.parse_args()
 
-    if args.fund_factor:
+    if args.fundamental:
+        dt = date.fromisoformat(args.date) if args.date else date.today()
+        log.info(f"[fundamental] {dt} 基本面LLM评分")
+        run_fundamental_llm(dt)
+    elif args.fund_factor:
         build_monthly_from_weekly()
         df = build_fund_policy_factor()
         if not df.empty:

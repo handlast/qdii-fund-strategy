@@ -331,6 +331,74 @@ def test_frozen_universe_missing_nav_adds_policy_detail(tmp_path: Path) -> None:
     assert summary["status"] == credibility.STATUS_BLOCKED
 
 
+def test_frozen_universe_missing_nav_cannot_be_silently_excluded_without_policy(
+    tmp_path: Path,
+) -> None:
+    paths = _paths(tmp_path)
+    _write_universe(
+        paths["universe"],
+        [{"code": "000204", "name": "Missing QDII Without Policy", "type": "qdii"}],
+    )
+
+    summary = credibility.build_credibility_summary(
+        manifest_path=paths["manifest"],
+        nav_dir=paths["nav_dir"],
+        funds_universe_path=paths["universe"],
+        fund_names_path=paths["names"],
+        allowlist_policy_path=paths["policy"],
+    )
+
+    assert summary["total_codes"] == 1
+    assert summary["universe_codes"] == 1
+    assert summary["missing_nav_file_count"] == 1
+    assert summary["qdii_universe_missing_nav_codes"] == ["000204"]
+    assert "qdii_universe_missing_nav" in summary["blockers"]
+    assert summary["status"] == credibility.STATUS_BLOCKED
+    assert summary["factor_mining_allowed"] is False
+    assert summary["optimization_allowed"] is False
+    assert summary["shadow_allowed"] is False
+    assert summary["production_allowed"] is False
+
+
+def test_in_universe_unit_only_manual_qdii_without_allowlist_cannot_promote(
+    tmp_path: Path,
+) -> None:
+    paths = _paths(tmp_path)
+    _write_nav(
+        paths["nav_dir"] / "000043.csv",
+        [
+            {"date": "2026-01-01", "nav": "1.00"},
+            {"date": "2026-01-02", "nav": "1.01"},
+        ],
+    )
+    _write_universe(
+        paths["universe"],
+        [{"code": "000043", "name": "Manual Identity QDII Fixture", "type": "qdii"}],
+    )
+
+    summary = credibility.build_credibility_summary(
+        manifest_path=paths["manifest"],
+        nav_dir=paths["nav_dir"],
+        funds_universe_path=paths["universe"],
+        fund_names_path=paths["names"],
+        allowlist_policy_path=paths["policy"],
+    )
+
+    assert summary["universe_codes"] == 1
+    assert summary["unit_only_degraded_count"] == 1
+    assert summary["unit_only_in_universe"] == 1
+    assert summary["adjusted_nav_complete_count"] == 0
+    assert summary["acc_nav_complete_count"] == 0
+    assert summary["production_allowed_count"] == 0
+    assert "unit_only_degraded_nav" in summary["blockers"]
+    assert "missing_adjusted_nav_source" in summary["blockers"]
+    assert summary["status"] == credibility.STATUS_BLOCKED
+    assert summary["factor_mining_allowed"] is False
+    assert summary["optimization_allowed"] is False
+    assert summary["shadow_allowed"] is False
+    assert summary["production_allowed"] is False
+
+
 def test_production_allowed_true_directly_blocks() -> None:
     coverage_rows = [
         {
@@ -379,6 +447,53 @@ def test_research_only_adjusted_candidate_is_not_production_pass(tmp_path: Path)
     assert summary["production_allowed_count"] == 0
     assert summary["status"] == credibility.STATUS_RESEARCH_ONLY
     assert summary["status"] != "PRODUCTION_PASS"
+
+
+def test_credibility_summary_is_deterministic_for_same_fixture(tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+    _write_nav(
+        paths["nav_dir"] / "000301.csv",
+        [
+            {"date": "2026-01-01", "unit_nav": "1.00", "acc_nav": "1.00"},
+            {"date": "2026-01-02", "unit_nav": "0.99", "acc_nav": "1.02"},
+        ],
+    )
+    _write_nav(
+        paths["nav_dir"] / "000302.csv",
+        [{"date": "2026-01-01", "nav": "1.00"}],
+    )
+    _write_universe(
+        paths["universe"],
+        [
+            {"code": "000302", "name": "Unit Only QDII", "type": "qdii"},
+            {"code": "000303", "name": "Missing QDII", "type": "qdii"},
+        ],
+    )
+
+    first = credibility.build_credibility_summary(
+        manifest_path=paths["manifest"],
+        nav_dir=paths["nav_dir"],
+        funds_universe_path=paths["universe"],
+        fund_names_path=paths["names"],
+        allowlist_policy_path=paths["policy"],
+    )
+    second = credibility.build_credibility_summary(
+        manifest_path=paths["manifest"],
+        nav_dir=paths["nav_dir"],
+        funds_universe_path=paths["universe"],
+        fund_names_path=paths["names"],
+        allowlist_policy_path=paths["policy"],
+    )
+
+    assert first == second
+    assert first["status"] == credibility.STATUS_BLOCKED
+    assert first["acc_nav_complete_count"] == 1
+    assert first["unit_only_in_universe"] == 1
+    assert first["qdii_universe_missing_nav_codes"] == ["000303"]
+    assert first["factor_mining_allowed"] is False
+    assert first["optimization_allowed"] is False
+    assert first["shadow_allowed"] is False
+    assert first["production_allowed"] is False
 
 
 def test_cli_json_and_table_stdout_only(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

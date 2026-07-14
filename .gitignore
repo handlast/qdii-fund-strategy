@@ -7,6 +7,7 @@ data/positions/
 
 # Local libraries
 _libs/
+.env
 
 # Python
 __pycache__/

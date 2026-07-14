@@ -24,10 +24,11 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.stats import spearmanr
 
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
+
+from core.ic_engine import compute_ic
 
 DATA_DIR = _ROOT / "data" / "historical"
 NAV_DIR = DATA_DIR / "nav"
@@ -330,8 +331,8 @@ def test_factor_ic(
             _func, direction = CUSTOM_FACTORS[fname]
             vals = [direction * pc["raw"][c].get(fname, 0) for c in codes_common]
             rets = [pc["fwd"][c] for c in codes_common]
-            ic, _ = spearmanr(vals, rets)
-            if np.isnan(ic):
+            ic = compute_ic(vals, rets)
+            if not np.isfinite(ic):
                 continue
             all_ics.append(ic)
             ics_by_r[pc["regime"]].append(ic)

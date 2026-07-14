@@ -30,6 +30,8 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -50,17 +52,17 @@ REGIMES = [REGIME_ALL, REGIME_BULL, REGIME_BEAR, REGIME_NEUTRAL]
 
 def _ic_spearman(vals: np.ndarray, rets: np.ndarray) -> float:
     ic, _ = spearmanr(vals, rets)
-    return float(ic) if not np.isnan(ic) else 0.0
+    return float(ic)
 
 
 def _ic_kendall(vals: np.ndarray, rets: np.ndarray) -> float:
     ic, _ = kendalltau(vals, rets)
-    return float(ic) if not np.isnan(ic) else 0.0
+    return float(ic)
 
 
 def _ic_pearson(vals: np.ndarray, rets: np.ndarray) -> float:
     ic, _ = pearsonr(vals, rets)
-    return float(ic) if not np.isnan(ic) else 0.0
+    return float(ic)
 
 
 def _ic_ols(vals: np.ndarray, rets: np.ndarray) -> float:
@@ -75,10 +77,10 @@ def _ic_ols(vals: np.ndarray, rets: np.ndarray) -> float:
         std_x = np.std(vals, ddof=1)
         std_y = np.std(rets, ddof=1)
         if std_y < 1e-10 or std_x < 1e-10:
-            return 0.0
+            return np.nan
         return float(beta * std_x / std_y)
     except Exception:
-        return 0.0
+        return np.nan
 
 
 def _ic_mutual_info(vals: np.ndarray, rets: np.ndarray) -> float:
@@ -90,7 +92,7 @@ def _ic_mutual_info(vals: np.ndarray, rets: np.ndarray) -> float:
         sign = np.sign(_ic_spearman(vals, rets))
         return float(sign * min(mi[0], 1.0))
     except Exception:
-        return 0.0
+        return np.nan
 
 
 IC_METHODS: dict[str, callable] = {
@@ -109,6 +111,7 @@ def compute_ic(
     vals: list[float] | np.ndarray,
     rets: list[float] | np.ndarray,
     method: str = "spearman",
+    min_obs: int = 5,
 ) -> float:
     """计算两个等长数组的IC值。
 
@@ -118,22 +121,26 @@ def compute_ic(
         method: IC方法名（spearman/kendall/pearson/ols/mi）。
 
     Returns:
-        IC值，或0.0（数据不足）。
+        IC值；数据不足、常量输入或计算失败时返回NaN。
     """
     v = np.asarray(vals, dtype=float)
     r = np.asarray(rets, dtype=float)
     mask = np.isfinite(v) & np.isfinite(r)
     v, r = v[mask], r[mask]
-    if len(v) < 5:
-        return 0.0
+    if len(v) < min_obs:
+        return np.nan
     if np.std(v) < 1e-10 or np.std(r) < 1e-10:
-        return 0.0
+        return np.nan
 
     fn = IC_METHODS.get(method)
     if fn is None:
         log.warning("未知IC方法: %s, 回退spearman", method)
         fn = _ic_spearman
-    return fn(v, r)
+    try:
+        result = float(fn(v, r))
+    except Exception:
+        return np.nan
+    return result if np.isfinite(result) else np.nan
 
 
 # ── IC有效性自检 ─────────────────────────────────────────────────────────────
@@ -155,11 +162,157 @@ def _ic_validity_warning(mean_ic: float, ic_std: float, n_periods: int) -> str:
     if n_periods < 20 and abs(mean_ic) < 0.03:
         return f"样本偏少(n={n_periods}), IC可能不稳定"
     # t检验：H0: IC=0
-    if ic_std > 1e-10 and n_periods > 1:
+    if ic_std != 0 and n_periods > 1:
         t_stat = abs(mean_ic) / (ic_std / np.sqrt(n_periods))
         if t_stat < 1.96:
             return f"IC不显著(t={t_stat:.2f}<1.96, p>0.05)"
     return ""
+
+
+def _summarise_ic_aggregate(
+    values: Sequence[float] | np.ndarray,
+) -> tuple[float | None, float | None, float | None, str]:
+    """Summarise a finite IC series using sample standard deviation."""
+    arr = np.asarray(values, dtype=float)
+    n_values = len(arr)
+    mean_ic = float(np.mean(arr)) if n_values else None
+    if n_values < 2:
+        return mean_ic, None, None, "undefined"
+
+    ic_std = float(np.std(arr, ddof=1))
+    if ic_std == 0:
+        return mean_ic, ic_std, None, "zero_variance_undefined"
+    return mean_ic, ic_std, float(mean_ic / ic_std), "defined"
+
+
+def _normalise_nav_wide(nav_wide: pd.DataFrame) -> pd.DataFrame:
+    if not isinstance(nav_wide, pd.DataFrame):
+        raise TypeError("nav_wide must be a pandas DataFrame")
+    if nav_wide.empty:
+        return nav_wide.copy()
+    out = nav_wide.copy()
+    basis_map = out.attrs.get("nav_basis_by_code")
+    if isinstance(basis_map, Mapping):
+        distinct_basis = {str(value) for value in basis_map.values() if value not in (None, "")}
+        if len(distinct_basis) > 1:
+            from core.metrics import NavBasisError
+            raise NavBasisError(
+                f"IC aggregate cannot combine mixed NAV bases: {sorted(distinct_basis)}"
+            )
+    parsed = pd.to_datetime(out.index, errors="coerce")
+    if parsed.isna().any():
+        raise ValueError("nav_wide index contains an unparseable date")
+    index = pd.DatetimeIndex(parsed).normalize()
+    if index.has_duplicates:
+        raise ValueError("nav_wide index contains duplicate dates")
+    out.index = index
+    return out.sort_index()
+
+
+def _nav_forward_pair(
+    nav_wide: pd.DataFrame,
+    code: str,
+    evaluation_date: pd.Timestamp,
+    horizon: int,
+) -> tuple[float, float, pd.Timestamp, pd.Timestamp, str | None]:
+    """Build one fund's date-aware forward pair without filling missing NAV."""
+    if code not in nav_wide.columns:
+        return np.nan, np.nan, pd.NaT, pd.NaT, "missing_code"
+    if horizon < 1:
+        return np.nan, np.nan, pd.NaT, pd.NaT, "invalid_horizon"
+
+    series = pd.to_numeric(nav_wide[code], errors="coerce")
+    before = series[series.index <= pd.Timestamp(evaluation_date)].dropna()
+    if before.empty:
+        return np.nan, np.nan, pd.NaT, pd.NaT, "missing_return_start"
+    start_date = before.index[-1]
+    start_value = float(before.iloc[-1])
+    if not np.isfinite(start_value) or start_value <= 0:
+        return np.nan, np.nan, start_date, pd.NaT, "invalid_return_start"
+
+    future = series[series.index > pd.Timestamp(evaluation_date)].dropna()
+    if len(future) < horizon:
+        return np.nan, np.nan, start_date, pd.NaT, "insufficient_forward_coverage"
+    future = future.iloc[:horizon]
+    values = future.to_numpy(dtype=float)
+    if not np.isfinite(values).all() or (values <= 0).any():
+        bad = (~np.isfinite(values)) | (values <= 0)
+        return np.nan, np.nan, start_date, future.index[int(np.flatnonzero(bad)[0])], "invalid_forward_nav"
+    end_date = future.index[-1]
+    return start_value, float(future.iloc[-1]), start_date, end_date, None
+
+
+def _cross_section_observation(
+    factor_values: Mapping[str, float],
+    nav_wide: pd.DataFrame,
+    dt: pd.Timestamp,
+    forward_days: int,
+    min_obs: int = 30,
+    train_end: pd.Timestamp | None = None,
+) -> tuple[np.ndarray, np.ndarray, list[str], dict[str, Any]]:
+    """Return one dated cross-section and its explicit invalid reasons."""
+    reasons: Counter[str] = Counter()
+    pairs: dict[str, dict[str, str]] = {}
+    vals: list[float] = []
+    rets: list[float] = []
+    codes: list[str] = []
+    for code, value in factor_values.items():
+        try:
+            factor_value = float(value)
+        except (TypeError, ValueError):
+            reasons["nonfinite_factor"] += 1
+            continue
+        if not np.isfinite(factor_value):
+            reasons["nonfinite_factor"] += 1
+            continue
+        start, end, start_date, end_date, reason = _nav_forward_pair(
+            nav_wide, str(code), pd.Timestamp(dt), int(forward_days)
+        )
+        if reason:
+            reasons[reason] += 1
+            continue
+        if train_end is not None and end_date > train_end:
+            reasons["return_end_after_train_end"] += 1
+            continue
+        ret = end / start - 1.0
+        if not np.isfinite(ret):
+            reasons["nonfinite_forward_return"] += 1
+            continue
+        code_str = str(code)
+        vals.append(factor_value)
+        rets.append(ret)
+        codes.append(code_str)
+        pairs[code_str] = {
+            "return_start_date": start_date.strftime("%Y-%m-%d"),
+            "return_end_date": end_date.strftime("%Y-%m-%d"),
+        }
+
+    if len(vals) < min_obs:
+        reasons["insufficient_cross_section"] += 1
+    elif np.std(vals) < 1e-10:
+        reasons["constant_factor"] += 1
+    elif np.std(rets) < 1e-10:
+        reasons["constant_forward_return"] += 1
+
+    metadata: dict[str, Any] = {
+        "evaluation_date": pd.Timestamp(dt).strftime("%Y-%m-%d"),
+        "feature_as_of_date": pd.Timestamp(dt).strftime("%Y-%m-%d"),
+        "feature_available_date": pd.Timestamp(dt).strftime("%Y-%m-%d"),
+        "return_start_date": min(
+            (pair["return_start_date"] for pair in pairs.values()), default=None
+        ),
+        "return_end_date": max(
+            (pair["return_end_date"] for pair in pairs.values()), default=None
+        ),
+        "return_start_date_by_code": {code: pair["return_start_date"] for code, pair in pairs.items()},
+        "return_end_date_by_code": {code: pair["return_end_date"] for code, pair in pairs.items()},
+        "horizon": int(forward_days),
+        "horizon_unit": "effective_nav_observations",
+        "metric_kind": "cross_section",
+        "n_observations": len(vals),
+        "invalid_reason_counts": dict(reasons),
+    }
+    return np.asarray(vals, dtype=float), np.asarray(rets, dtype=float), codes, metadata
 
 
 # ── 截面IC（面板数据） ────────────────────────────────────────────────────────
@@ -177,36 +330,21 @@ def _compute_single_cross_section_ic(
 
     用日期查找替代行偏移，避免日期缺口导致前瞻天数不准。
     """
-    # 当日NAV
-    if pd.Timestamp(dt) not in nav_wide.index:
+    vals, rets, _, metadata = _cross_section_observation(
+        factor_values,
+        _normalise_nav_wide(nav_wide),
+        pd.Timestamp(dt),
+        forward_days,
+        min_obs=min_obs,
+    )
+    fatal_reasons = {
+        "insufficient_cross_section",
+        "constant_factor",
+        "constant_forward_return",
+    }
+    if fatal_reasons.intersection(metadata["invalid_reason_counts"]) or len(vals) < min_obs:
         return None
-    cur = nav_wide.loc[dt]
-
-    # 前瞻NAV：找dt之后第forward_days个交易日
-    future_dates = nav_wide.index[nav_wide.index > dt]
-    if len(future_dates) < forward_days:
-        return None
-    fwd_dt = future_dates[forward_days - 1]
-    fwd = nav_wide.loc[fwd_dt]
-
-    common = [
-        c for c in factor_values
-        if c in nav_wide.columns
-        and pd.notna(fwd.get(c)) and pd.notna(cur.get(c))
-        and cur[c] > 0 and pd.notna(factor_values[c])
-    ]
-    if len(common) < min_obs:
-        return None
-
-    vals = np.array([factor_values[c] for c in common])
-    rets = np.array([fwd[c] / cur[c] - 1 for c in common])
-
-    # 市场级因子检测：截面无方差 → 不适合截面IC，应用compute_ts_ic
-    if np.std(vals) < 1e-10:
-        log.debug("截面因子值无方差(dt=%s, n=%d), 跳过(市场级因子应用compute_ts_ic)", dt, len(common))
-        return None
-
-    return compute_ic(vals, rets, method)
+    return compute_ic(vals, rets, method, min_obs=min_obs)
 
 
 def compute_panel_ic(
@@ -216,6 +354,14 @@ def compute_panel_ic(
     forward_days: int = 20,
     method: str = "spearman",
     min_periods: int = 12,
+    min_obs: int = 3,
+    train_end: object | None = None,
+    basis_metadata: Mapping[str, object] | None = None,
+    registry_snapshot: Mapping[str, object] | None = None,
+    feature_metadata: Mapping[object, Mapping[str, object]] | None = None,
+    signal_date: object | None = None,
+    decision_date: object | None = None,
+    execution_date: object | None = None,
 ) -> dict | None:
     """截面IC分析（面板数据，多日期多基金）。
 
@@ -230,42 +376,153 @@ def compute_panel_ic(
     Returns:
         IC汇总统计 dict，或 None（数据不足）。
     """
-    ics = []
-    for dt in sorted(factor_panels.keys()):
-        ic = _compute_single_cross_section_ic(
-            factor_panels[dt], nav_wide, dt, forward_days, method=method
+    nav_frame = _normalise_nav_wide(nav_wide)
+    effective_basis_metadata = dict(basis_metadata or {})
+    if not effective_basis_metadata:
+        effective_basis_metadata = {
+            "nav_basis_by_code": dict(nav_frame.attrs.get("nav_basis_by_code") or {}),
+            "gate_snapshot": dict(nav_frame.attrs.get("gate_snapshot") or {}),
+        }
+    train_end_ts = pd.Timestamp(train_end).normalize() if train_end is not None else None
+    decision_ts = (
+        pd.Timestamp(decision_date).normalize()
+        if decision_date is not None
+        else None
+    )
+    if decision_date is not None and pd.isna(decision_ts):
+        raise ValueError("decision_date is not a valid date")
+    ics: list[float] = []
+    invalid_reasons: Counter[str] = Counter()
+    observations: list[dict[str, object]] = []
+    chronology: list[dict[str, object]] = []
+
+    for raw_dt in sorted(factor_panels.keys()):
+        dt = pd.Timestamp(raw_dt).normalize()
+        feature_info = dict(
+            (feature_metadata or {}).get(raw_dt)
+            or (feature_metadata or {}).get(dt)
+            or {}
         )
-        if ic is not None:
-            ics.append(ic * direction)
+        feature_as_of_raw = feature_info.get("feature_as_of_date", dt)
+        feature_available_raw = feature_info.get("feature_available_date", dt)
+        feature_as_of_ts = pd.to_datetime(feature_as_of_raw, errors="coerce")
+        feature_available_ts = pd.to_datetime(feature_available_raw, errors="coerce")
+        chronology_reasons: Counter[str] = Counter()
+        if pd.isna(feature_as_of_ts):
+            chronology_reasons["invalid_feature_as_of_date"] += 1
+        elif pd.Timestamp(feature_as_of_ts).normalize() > dt:
+            chronology_reasons["feature_as_of_after_evaluation"] += 1
+        if pd.isna(feature_available_ts):
+            chronology_reasons["invalid_feature_available_date"] += 1
+        else:
+            available_ts = pd.Timestamp(feature_available_ts).normalize()
+            availability_cutoff = decision_ts if decision_ts is not None else dt
+            if available_ts > availability_cutoff:
+                chronology_reasons["feature_available_after_decision"] += 1
+        vals, rets, _, pair_metadata = _cross_section_observation(
+            factor_panels[raw_dt],
+            nav_frame,
+            dt,
+            forward_days,
+            min_obs=min_obs,
+            train_end=train_end_ts,
+        )
+        period_reasons = Counter(pair_metadata.get("invalid_reason_counts", {}))
+        ic: float | None = None
+        fatal_reasons = {
+            "insufficient_cross_section",
+            "constant_factor",
+            "constant_forward_return",
+        }
+        period_reasons.update(chronology_reasons)
+        if (
+            not fatal_reasons.intersection(period_reasons)
+            and not chronology_reasons
+            and len(vals) >= min_obs
+        ):
+            ic_value = compute_ic(vals, rets, method, min_obs=min_obs)
+            if np.isfinite(ic_value):
+                ic = float(ic_value) * direction
+            else:
+                period_reasons["invalid_ic"] += 1
+        invalid_reasons.update(period_reasons)
+        if ic is None:
+            if not period_reasons:
+                invalid_reasons["invalid_observation"] += 1
+        else:
+            ics.append(ic)
 
-    if len(ics) < min_periods:
-        return None
+        feature_as_of = (
+            pd.Timestamp(feature_as_of_ts).strftime("%Y-%m-%d")
+            if not pd.isna(feature_as_of_ts)
+            else None
+        )
+        feature_available = (
+            pd.Timestamp(feature_available_ts).strftime("%Y-%m-%d")
+            if not pd.isna(feature_available_ts)
+            else None
+        )
+        pair_metadata.update(
+            {
+                "feature_as_of_date": feature_as_of,
+                "feature_available_date": feature_available,
+                "train_end": train_end_ts.strftime("%Y-%m-%d") if train_end_ts is not None else None,
+                "signal_date": str(signal_date)[:10] if signal_date is not None else None,
+                "decision_date": str(decision_date)[:10] if decision_date is not None else None,
+                "execution_date": str(execution_date)[:10] if execution_date is not None else None,
+                "ic": ic,
+                "invalid_reason_counts": dict(period_reasons),
+                "basis_metadata": dict(effective_basis_metadata),
+                "registry_snapshot": dict(registry_snapshot or {}),
+            }
+        )
+        observations.append(
+            {
+                "evaluation_date": dt.strftime("%Y-%m-%d"),
+                "ic": ic,
+                "invalid_reason_counts": dict(period_reasons),
+            }
+        )
+        chronology.append(pair_metadata)
 
-    arr = np.array(ics)
-    mean_ic = float(arr.mean())
-    ic_std = float(arr.std()) if len(arr) > 1 else 1.0
-    icir = mean_ic / ic_std if ic_std > 1e-10 else 0.0
+    n_total = len(factor_panels)
+    n_valid = len(ics)
+    n_invalid = n_total - n_valid
+    arr = np.asarray(ics, dtype=float)
+    mean_ic, ic_std, icir, icir_status = _summarise_ic_aggregate(arr)
 
     grade = (
-        "A" if mean_ic > 0.04 and (arr > 0).mean() > 0.6 else
-        "B" if mean_ic > 0.03 else
-        "C" if mean_ic > 0.02 else
-        "D" if mean_ic > 0.01 else "F"
+        "A" if mean_ic is not None and mean_ic > 0.04 and (arr > 0).mean() > 0.6 else
+        "B" if mean_ic is not None and mean_ic > 0.03 else
+        "C" if mean_ic is not None and mean_ic > 0.02 else
+        "D" if mean_ic is not None and mean_ic > 0.01 else "F"
     )
 
     # 有效性标记
-    warning = _ic_validity_warning(mean_ic, ic_std, len(ics))
+    warning = _ic_validity_warning(mean_ic, ic_std, n_valid) if mean_ic is not None and ic_std is not None else ""
 
     result = {
         "direction": "+" if direction > 0 else "-",
-        "mean_ic": round(mean_ic, 6),
-        "ic_std": round(ic_std, 6),
-        "icir": round(icir, 4),
-        "positive_pct": round(float((arr > 0).mean()), 4),
-        "n_periods": len(ics),
-        "max_ic": round(float(np.max(arr)), 6),
-        "min_ic": round(float(np.min(arr)), 6),
+        "mean_ic": round(mean_ic, 6) if mean_ic is not None else None,
+        "ic_std": round(ic_std, 6) if ic_std is not None else None,
+        "icir": round(icir, 4) if icir is not None else None,
+        "icir_status": icir_status,
+        "positive_pct": round(float((arr > 0).mean()), 4) if n_valid else None,
+        "n_periods": n_valid,
+        "n_total": n_total,
+        "n_valid": n_valid,
+        "n_invalid": n_invalid,
+        "invalid_reason_counts": dict(invalid_reasons),
+        "max_ic": round(float(np.max(arr)), 6) if n_valid else None,
+        "min_ic": round(float(np.min(arr)), 6) if n_valid else None,
         "grade": grade,
+        "valid": n_valid >= min_periods,
+        "status": "ok" if n_valid >= min_periods else "insufficient_valid_observations",
+        "ic_series": [round(float(x), 6) for x in ics],
+        "ic_observations": observations,
+        "chronology": chronology,
+        "basis_metadata": dict(effective_basis_metadata),
+        "registry_snapshot": dict(registry_snapshot or {}),
     }
     if warning:
         result["warning"] = warning
@@ -292,35 +549,77 @@ def compute_ts_ic(
     Returns:
         IC统计 dict，或 None（数据不足）。
     """
-    factor_ts = factor_ts.dropna()
-    common_ts = sorted(set(factor_ts.index) & set(nav_wide.index))
+    nav_frame = _normalise_nav_wide(nav_wide)
+    basis_metadata = {
+        "nav_basis_by_code": dict(nav_frame.attrs.get("nav_basis_by_code") or {}),
+        "gate_snapshot": dict(nav_frame.attrs.get("gate_snapshot") or {}),
+    }
+    factor_frame = pd.Series(factor_ts, copy=True)
+    factor_frame.index = pd.DatetimeIndex(pd.to_datetime(factor_frame.index, errors="coerce")).normalize()
+    if factor_frame.index.has_duplicates:
+        raise ValueError("factor_ts contains duplicate dates")
 
     market_rets: list[float] = []
     factor_vals: list[float] = []
-
-    for dt in common_ts:
-        if pd.Timestamp(dt) not in nav_wide.index:
+    invalid_reasons: Counter[str] = Counter()
+    chronology: list[dict[str, object]] = []
+    for dt, raw_value in factor_frame.sort_index().items():
+        try:
+            factor_value = float(raw_value)
+        except (TypeError, ValueError):
+            invalid_reasons["nonfinite_factor"] += 1
             continue
-        cur_navs = nav_wide.loc[dt]
-        future_dates = nav_wide.index[nav_wide.index > dt]
-        if len(future_dates) < forward_days:
+        if not np.isfinite(factor_value):
+            invalid_reasons["nonfinite_factor"] += 1
             continue
-        fwd_navs = nav_wide.loc[future_dates[forward_days - 1]]
-        returns = (fwd_navs / cur_navs - 1).dropna()
-        if len(returns) > 0:
-            market_rets.append(float(returns.mean()))
-            factor_vals.append(float(factor_ts.loc[dt]))
+        returns: list[float] = []
+        start_dates: dict[str, str] = {}
+        end_dates: dict[str, str] = {}
+        for code in nav_frame.columns:
+            start, end, start_date, end_date, reason = _nav_forward_pair(
+                nav_frame, str(code), pd.Timestamp(dt), int(forward_days)
+            )
+            if reason:
+                continue
+            returns.append(end / start - 1.0)
+            start_dates[str(code)] = start_date.strftime("%Y-%m-%d")
+            end_dates[str(code)] = end_date.strftime("%Y-%m-%d")
+        if not returns:
+            invalid_reasons["missing_market_return"] += 1
+            continue
+        market_rets.append(float(np.mean(returns)))
+        factor_vals.append(factor_value)
+        chronology.append(
+            {
+                "evaluation_date": pd.Timestamp(dt).strftime("%Y-%m-%d"),
+                "feature_as_of_date": pd.Timestamp(dt).strftime("%Y-%m-%d"),
+                "feature_available_date": pd.Timestamp(dt).strftime("%Y-%m-%d"),
+                "return_start_date_by_code": start_dates,
+                "return_end_date_by_code": end_dates,
+                "horizon": int(forward_days),
+                "horizon_unit": "effective_nav_observations",
+                "metric_kind": "time_series",
+            }
+        )
 
-    if len(market_rets) < 20:
+    n_total = len(factor_frame)
+    n_valid = len(market_rets)
+    if n_valid < 20:
         return None
-
     ic = compute_ic(factor_vals, market_rets, method)
+    if not np.isfinite(ic):
+        return None
     _, pval = spearmanr(factor_vals, market_rets)
-
     return {
-        "mean_ic": round(ic, 6),
+        "mean_ic": round(float(ic), 6),
         "p_value": round(float(pval) if not np.isnan(pval) else 1.0, 4),
-        "n_periods": len(market_rets),
+        "n_periods": n_valid,
+        "n_total": n_total,
+        "n_valid": n_valid,
+        "n_invalid": n_total - n_valid,
+        "invalid_reason_counts": dict(invalid_reasons),
+        "metric_kind": "time_series",
+        "chronology": chronology,
     }
 
 
@@ -376,7 +675,7 @@ def compute_panel_ic_by_regime(
         ic = _compute_single_cross_section_ic(
             factor_panels[dt], nav_wide, dt, forward_days, method=method
         )
-        if ic is None:
+        if ic is None or not np.isfinite(ic):
             continue
         ic_val = ic * direction
         regime_ics[REGIME_ALL].append((dt, ic_val))
@@ -393,17 +692,20 @@ def compute_panel_ic_by_regime(
             continue
 
         arr = np.array([x[1] for x in dt_ics])
-        mean_ic = float(arr.mean())
-        ic_std = float(arr.std()) if len(arr) > 1 else 1.0
-        icir = mean_ic / ic_std if ic_std > 1e-10 else 0.0
+        mean_ic, ic_std, icir, icir_status = _summarise_ic_aggregate(arr)
 
-        warning = _ic_validity_warning(mean_ic, ic_std, len(dt_ics))
+        warning = (
+            _ic_validity_warning(mean_ic, ic_std, len(dt_ics))
+            if mean_ic is not None and ic_std is not None
+            else ""
+        )
         entry = {
-            "mean_ic": round(mean_ic, 6),
-            "icir": round(icir, 4),
+            "mean_ic": round(mean_ic, 6) if mean_ic is not None else None,
+            "icir": round(icir, 4) if icir is not None else None,
+            "icir_status": icir_status,
             "positive_pct": round(float((arr > 0).mean()), 4),
             "n_periods": len(dt_ics),
-            "ic_std": round(ic_std, 6),
+            "ic_std": round(ic_std, 6) if ic_std is not None else None,
         }
         if warning:
             entry["warning"] = warning
@@ -442,7 +744,7 @@ def compute_rolling_ic(
         ic = _compute_single_cross_section_ic(
             factor_panels[dt], nav_wide, dt, forward_days, method=method
         )
-        if ic is not None:
+        if ic is not None and np.isfinite(ic):
             dt_ics.append((dt, ic * direction))
 
     if len(dt_ics) < window:
@@ -452,11 +754,14 @@ def compute_rolling_ic(
     for i in range(window, len(dt_ics) + 1):
         window_ics = [x[1] for x in dt_ics[i - window:i]]
         arr = np.array(window_ics)
+        mean_ic, ic_std, icir, icir_status = _summarise_ic_aggregate(arr)
         rows.append({
             "date": dt_ics[i - 1][0],
             "ic": dt_ics[i - 1][1],
-            "rolling_mean_ic": round(float(arr.mean()), 6),
-            "rolling_icir": round(float(arr.mean() / arr.std()), 4) if arr.std() > 1e-10 else 0.0,
+            "rolling_mean_ic": round(mean_ic, 6) if mean_ic is not None else None,
+            "rolling_ic_std": round(ic_std, 6) if ic_std is not None else None,
+            "rolling_icir": round(icir, 4) if icir is not None else None,
+            "rolling_icir_status": icir_status,
             "positive_pct": round(float((arr > 0).mean()), 4),
         })
 
@@ -474,25 +779,19 @@ def compute_cross_section_ic_multi(
     min_obs: int = 30,
 ) -> dict[str, float] | None:
     """单截面，用全部5种方法分别算IC。"""
-    if pd.Timestamp(dt) not in nav_wide.index:
-        return None
-    cur = nav_wide.loc[dt]
-    future_dates = nav_wide.index[nav_wide.index > dt]
-    if len(future_dates) < forward_days:
-        return None
-    fwd_dt = future_dates[forward_days - 1]
-    fwd = nav_wide.loc[fwd_dt]
-    common = [c for c in factor_values
-              if c in nav_wide.columns
-              and pd.notna(fwd.get(c)) and pd.notna(cur.get(c))
-              and cur[c] > 0 and pd.notna(factor_values[c])]
-    if len(common) < min_obs:
-        return None
-
-    vals = np.array([factor_values[c] for c in common])
-    rets = np.array([fwd[c] / cur[c] - 1 for c in common])
-
-    if np.std(vals) < 1e-10 or np.std(rets) < 1e-10:
+    vals, rets, _, metadata = _cross_section_observation(
+        factor_values,
+        _normalise_nav_wide(nav_wide),
+        pd.Timestamp(dt),
+        forward_days,
+        min_obs=min_obs,
+    )
+    fatal_reasons = {
+        "insufficient_cross_section",
+        "constant_factor",
+        "constant_forward_return",
+    }
+    if fatal_reasons.intersection(metadata["invalid_reason_counts"]):
         return None
 
     results = {}
@@ -500,7 +799,7 @@ def compute_cross_section_ic_multi(
         try:
             results[lib_name] = ic_func(vals, rets)
         except Exception:
-            results[lib_name] = 0.0
+            results[lib_name] = np.nan
     return results
 
 
@@ -518,30 +817,89 @@ def compute_panel_ic_multi(
         {方法名: IC统计dict} 或 {方法名: None}
         当 return_series=True 时，每个 dict 额外含 "ic_series": [float, ...]
     """
+    nav_frame = _normalise_nav_wide(nav_wide)
+    basis_metadata = {
+        "nav_basis_by_code": dict(nav_frame.attrs.get("nav_basis_by_code") or {}),
+        "gate_snapshot": dict(nav_frame.attrs.get("gate_snapshot") or {}),
+    }
     method_ics: dict[str, list[float]] = {m: [] for m in IC_METHODS}
+    invalid_reasons: dict[str, Counter[str]] = {m: Counter() for m in IC_METHODS}
+    method_observations: dict[str, list[dict[str, object]]] = {m: [] for m in IC_METHODS}
+    method_chronology: dict[str, list[dict[str, object]]] = {m: [] for m in IC_METHODS}
+    n_total = len(factor_panels)
 
-    for dt in sorted(factor_panels.keys()):
-        ic_dict = compute_cross_section_ic_multi(
-            factor_panels[dt], nav_wide, dt, forward_days
+    for raw_dt in sorted(factor_panels.keys()):
+        vals, rets, _, metadata = _cross_section_observation(
+                factor_panels[raw_dt], nav_frame, pd.Timestamp(raw_dt), forward_days, min_obs=3
         )
-        if ic_dict is None:
-            continue
-        for method_name, ic_val in ic_dict.items():
-            method_ics[method_name].append(ic_val * direction)
+        period_reasons = Counter(metadata.get("invalid_reason_counts", {}))
+        fatal_reasons = {
+            "insufficient_cross_section",
+            "constant_factor",
+            "constant_forward_return",
+        }
+        for method_name in IC_METHODS:
+            invalid_reasons[method_name].update(period_reasons)
+            method_chronology[method_name].append(
+                {
+                    "evaluation_date": pd.Timestamp(raw_dt).strftime("%Y-%m-%d"),
+                    "feature_as_of_date": metadata.get("feature_as_of_date"),
+                    "feature_available_date": metadata.get("feature_available_date"),
+                    "return_start_date_by_code": metadata.get("return_start_date_by_code", {}),
+                    "return_end_date_by_code": metadata.get("return_end_date_by_code", {}),
+                    "horizon": metadata.get("horizon"),
+                    "horizon_unit": metadata.get("horizon_unit"),
+                    "metric_kind": "cross_section",
+                    "invalid_reason_counts": dict(period_reasons),
+                }
+            )
+            if fatal_reasons.intersection(period_reasons):
+                method_observations[method_name].append(
+                    {
+                        "evaluation_date": pd.Timestamp(raw_dt).strftime("%Y-%m-%d"),
+                        "ic": None,
+                        "invalid_reason_counts": dict(period_reasons),
+                    }
+                )
+                continue
+            value = compute_ic(vals, rets, method_name, min_obs=3)
+            if np.isfinite(value):
+                signed_value = float(value) * direction
+                method_ics[method_name].append(signed_value)
+                method_observations[method_name].append(
+                    {"evaluation_date": pd.Timestamp(raw_dt).strftime("%Y-%m-%d"), "ic": signed_value, "invalid_reason_counts": dict(period_reasons)}
+                )
+            else:
+                invalid_reasons[method_name]["invalid_ic"] += 1
+                method_observations[method_name].append(
+                    {
+                        "evaluation_date": pd.Timestamp(raw_dt).strftime("%Y-%m-%d"),
+                        "ic": None,
+                        "invalid_reason_counts": {**dict(period_reasons), "invalid_ic": 1},
+                    }
+                )
 
     results: dict[str, dict | None] = {}
     for method_name, ics in method_ics.items():
-        if len(ics) < min_periods:
-            results[method_name] = None
-            continue
-        arr = np.array(ics)
-        mean_ic = float(arr.mean())
-        ic_std = float(arr.std()) if len(arr) > 1 else 1.0
+        arr = np.asarray(ics, dtype=float)
+        n_valid = len(ics)
+        mean_ic, ic_std, icir, icir_status = _summarise_ic_aggregate(arr)
         entry: dict = {
-            "mean_ic": round(mean_ic, 6),
-            "icir": round(mean_ic / ic_std, 4) if ic_std > 1e-10 else 0.0,
-            "positive_pct": round(float((arr > 0).mean()), 4),
-            "n_periods": len(ics),
+            "mean_ic": round(mean_ic, 6) if mean_ic is not None else None,
+            "ic_std": round(ic_std, 6) if ic_std is not None else None,
+            "icir": round(icir, 4) if icir is not None else None,
+            "icir_status": icir_status,
+            "positive_pct": round(float((arr > 0).mean()), 4) if n_valid else None,
+            "n_periods": n_valid,
+            "n_total": n_total,
+            "n_valid": n_valid,
+            "n_invalid": n_total - n_valid,
+            "invalid_reason_counts": dict(invalid_reasons[method_name]),
+            "valid": n_valid >= min_periods,
+            "status": "ok" if n_valid >= min_periods else "insufficient_valid_observations",
+            "ic_observations": method_observations[method_name],
+            "basis_metadata": dict(basis_metadata),
+            "chronology": method_chronology[method_name],
         }
         if return_series:
             entry["ic_series"] = [round(float(x), 6) for x in ics]
@@ -554,8 +912,9 @@ def compute_panel_ic_multi(
 
 
 def compute_walkforward_from_series(
-    ic_series: list[float],
+    ic_series: Sequence[object],
     min_train: int = 24,
+    dates: Sequence[object] | None = None,
 ) -> dict:
     """Walk-forward IC：从预计算的IC序列做滚动窗口样本外验证。
 
@@ -575,46 +934,117 @@ def compute_walkforward_from_series(
         }
         数据不足时返回空dict。
     """
-    if len(ic_series) < min_train + 10:
-        return {}
+    if min_train < 1:
+        raise ValueError("min_train must be positive")
 
-    ics = [x for x in ic_series if np.isfinite(x)]
-    if len(ics) < min_train + 10:
-        return {}
+    observations: list[dict[str, object]] = []
+    strict_dates = dates is not None
+    all_observations_dated = True
+    if dates is not None and len(dates) != len(ic_series):
+        raise ValueError("dates and ic_series must have the same length")
+    for index, raw in enumerate(ic_series):
+        raw_date: object | None = dates[index] if dates is not None else None
+        raw_value: object = raw
+        invalid_reason = ""
+        if isinstance(raw, Mapping):
+            if dates is None:
+                all_observations_dated = all_observations_dated and (
+                    "evaluation_date" in raw or "date" in raw
+                )
+            raw_date = raw.get("evaluation_date", raw.get("date", raw_date))
+            raw_value = raw.get("ic", raw.get("value", raw.get("oos_ic")))
+            invalid_reason = str(raw.get("invalid_reason") or "")
+        elif isinstance(raw, (tuple, list)) and len(raw) >= 2:
+            raw_date = raw[0] if raw_date is None else raw_date
+            raw_value = raw[1]
+        if raw_date is None:
+            all_observations_dated = False
+            raw_date = pd.Timestamp("1970-01-01") + pd.Timedelta(days=index)
+        parsed_date = pd.to_datetime(raw_date, errors="coerce")
+        if pd.isna(parsed_date):
+            raise ValueError(f"IC observation {index} has an invalid date")
+        try:
+            value = float(raw_value)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            value = np.nan
+            invalid_reason = invalid_reason or "nonfinite_ic"
+        if not np.isfinite(value):
+            invalid_reason = invalid_reason or "nonfinite_ic"
+        observations.append(
+            {
+                "evaluation_date": pd.Timestamp(parsed_date).normalize(),
+                "ic": value if np.isfinite(value) else None,
+                "invalid_reason": invalid_reason or None,
+            }
+        )
 
-    oos_series: list[dict] = []
-    is_ics_all: list[float] = []
-    running: list[float] = ics[:min_train]
+    strict_dates = all_observations_dated
+    observations.sort(key=lambda row: row["evaluation_date"])
+    dates_index = [row["evaluation_date"] for row in observations]
+    if len(set(dates_index)) != len(dates_index):
+        raise ValueError("IC observations contain duplicate evaluation dates")
+    valid_observations = [row for row in observations if row["ic"] is not None]
+    invalid_reason_counts: Counter[str] = Counter(
+        str(row["invalid_reason"]) for row in observations if row["invalid_reason"]
+    )
 
-    for t in range(min_train, len(ics) - 1):
-        is_ic = float(np.mean(running))
-        oos_ic = ics[t + 1]
-        oos_series.append({
-            "oos_ic": round(oos_ic, 6),
-            "is_ic": round(is_ic, 6),
-        })
-        is_ics_all.append(is_ic)
-        running.append(ics[t])
+    oos_series: list[dict[str, object]] = []
+    for index, observation in enumerate(valid_observations):
+        prior = [row for row in valid_observations[:index] if row["evaluation_date"] < observation["evaluation_date"]]
+        if len(prior) < min_train:
+            continue
+        training = prior[-min_train:]
+        is_values = np.asarray([float(row["ic"]) for row in training], dtype=float)
+        oos_ic = float(observation["ic"])
+        is_ic = float(np.mean(is_values))
+        oos_series.append(
+            {
+                "evaluation_date": pd.Timestamp(observation["evaluation_date"]).strftime("%Y-%m-%d"),
+                "train_start": pd.Timestamp(training[0]["evaluation_date"]).strftime("%Y-%m-%d"),
+                "train_end": pd.Timestamp(training[-1]["evaluation_date"]).strftime("%Y-%m-%d"),
+                "oos_ic": round(oos_ic, 6),
+                "is_ic": round(is_ic, 6),
+            }
+        )
 
     if not oos_series:
-        return {}
+        return {
+            "valid": False,
+            "status": "insufficient_walkforward_windows",
+            "strict_oos": strict_dates,
+            "chronology_status": "dated" if strict_dates else "missing_dates",
+            "n_total": len(observations),
+            "n_valid": len(valid_observations),
+            "n_invalid": len(observations) - len(valid_observations),
+            "invalid_reason_counts": dict(invalid_reason_counts),
+            "n_windows": 0,
+            "oos_series": [],
+        }
 
-    oos_arr = np.array([x["oos_ic"] for x in oos_series])
-    is_arr = np.array(is_ics_all)
-
-    mean_oos = float(oos_arr.mean())
-    mean_is = float(is_arr.mean())
-    oos_std = float(oos_arr.std()) if len(oos_arr) > 1 else 1.0
-    is_std = float(is_arr.std()) if len(is_arr) > 1 else 1.0
-
-    decay = (mean_is - mean_oos) / max(abs(mean_is), 1e-8)
+    oos_arr = np.asarray([float(row["oos_ic"]) for row in oos_series], dtype=float)
+    is_arr = np.asarray([float(row["is_ic"]) for row in oos_series], dtype=float)
+    mean_is, is_std, is_icir, is_icir_status = _summarise_ic_aggregate(is_arr)
+    mean_oos, oos_std, oos_icir, oos_icir_status = _summarise_ic_aggregate(oos_arr)
+    decay = None if mean_is == 0 else (mean_is - mean_oos) / abs(mean_is)
 
     return {
+        "valid": True,
+        "status": "ok" if strict_dates else "legacy_sequence_not_strict_oos",
+        "strict_oos": strict_dates,
+        "chronology_status": "dated" if strict_dates else "missing_dates",
         "is_ic": round(mean_is, 6),
-        "is_icir": round(mean_is / max(is_std, 1e-8), 4),
+        "is_ic_std": round(is_std, 6) if is_std is not None else None,
+        "is_icir": round(is_icir, 4) if is_icir is not None else None,
+        "is_icir_status": is_icir_status,
         "oos_ic": round(mean_oos, 6),
-        "oos_icir": round(mean_oos / max(oos_std, 1e-8), 4),
-        "oos_decay": round(decay, 4),
+        "oos_ic_std": round(oos_std, 6) if oos_std is not None else None,
+        "oos_icir": round(oos_icir, 4) if oos_icir is not None else None,
+        "oos_icir_status": oos_icir_status,
+        "oos_decay": round(decay, 4) if decay is not None else None,
+        "n_total": len(observations),
+        "n_valid": len(valid_observations),
+        "n_invalid": len(observations) - len(valid_observations),
+        "invalid_reason_counts": dict(invalid_reason_counts),
         "n_windows": len(oos_series),
         "oos_series": oos_series,
     }
@@ -636,19 +1066,25 @@ def compute_panel_ic_walkforward(
     if len(sorted_dates) < min_train + 1:
         return {}
 
-    ic_list: list[float] = []
+    ic_list: list[dict[str, object]] = []
     for dt in sorted_dates:
         try:
-            ic_dict = compute_cross_section_ic_multi(
-                factor_panels[dt], nav_wide, dt, forward_days
+            vals, rets, _, metadata = _cross_section_observation(
+                factor_panels[dt], _normalise_nav_wide(nav_wide), pd.Timestamp(dt), forward_days, min_obs=30
             )
-            if ic_dict and method in ic_dict:
-                ic_list.append(float(ic_dict[method] * direction))
-            else:
-                ic_list.append(np.nan)
+            fatal_reasons = {"insufficient_cross_section", "constant_factor", "constant_forward_return"}
+            if fatal_reasons.intersection(metadata["invalid_reason_counts"]):
+                ic_list.append({"evaluation_date": pd.Timestamp(dt).strftime("%Y-%m-%d"), "ic": None, "invalid_reason": "|".join(metadata["invalid_reason_counts"])})
+                continue
+            value = compute_ic(vals, rets, method, min_obs=3)
+            ic_list.append({
+                "evaluation_date": pd.Timestamp(dt).strftime("%Y-%m-%d"),
+                "ic": float(value * direction) if np.isfinite(value) else None,
+                "invalid_reason": None if np.isfinite(value) else "invalid_ic",
+            })
         except Exception as e:
             log.debug("walk-forward截面IC失败 dt=%s: %s", dt, e)
-            ic_list.append(np.nan)
+            ic_list.append({"evaluation_date": pd.Timestamp(dt).strftime("%Y-%m-%d"), "ic": None, "invalid_reason": "exception"})
 
     return compute_walkforward_from_series(ic_list, min_train)
 
@@ -664,28 +1100,18 @@ def _cross_section_with_returns(
     min_obs: int = 30,
 ) -> tuple[np.ndarray, np.ndarray, list[str]] | None:
     """单截面因子值 + 前瞻收益率（内部共用）。"""
-    if pd.Timestamp(dt) not in nav_wide.index:
-        return None
-    cur = nav_wide.loc[dt]
-    future_dates = nav_wide.index[nav_wide.index > dt]
-    if len(future_dates) < forward_days:
-        return None
-    fwd_dt = future_dates[forward_days - 1]
-    fwd = nav_wide.loc[fwd_dt]
-
-    common = [
-        c for c in factor_values
-        if c in nav_wide.columns
-        and pd.notna(fwd.get(c)) and pd.notna(cur.get(c))
-        and cur[c] > 0 and pd.notna(factor_values[c])
-    ]
-    if len(common) < min_obs:
-        return None
-
-    vals = np.array([factor_values[c] for c in common])
-    rets = np.array([fwd[c] / cur[c] - 1 for c in common])
-
-    if np.std(vals) < 1e-10:
+    vals, rets, common, metadata = _cross_section_observation(
+        factor_values,
+        _normalise_nav_wide(nav_wide),
+        pd.Timestamp(dt),
+        forward_days,
+        min_obs=min_obs,
+    )
+    if {
+        "insufficient_cross_section",
+        "constant_factor",
+        "constant_forward_return",
+    }.intersection(metadata["invalid_reason_counts"]):
         return None
 
     return vals, rets, common
@@ -717,27 +1143,32 @@ def compute_panel_ic_multi_period(
 
     results: dict[int, dict | None] = {}
     for fwd in periods:
-        ics = []
+        ics: list[float] = []
+        invalid_reasons: Counter[str] = Counter()
         for dt in sorted(factor_panels.keys()):
-            out = _cross_section_with_returns(
-                factor_panels[dt], nav_wide, dt, fwd
+            vals, rets, _, metadata = _cross_section_observation(
+                factor_panels[dt], _normalise_nav_wide(nav_wide), pd.Timestamp(dt), fwd, min_obs=3
             )
-            if out is None:
+            period_reasons = Counter(metadata.get("invalid_reason_counts", {}))
+            invalid_reasons.update(period_reasons)
+            if {
+                "insufficient_cross_section",
+                "constant_factor",
+                "constant_forward_return",
+            }.intersection(period_reasons):
                 continue
-            vals, rets, _ = out
-            ic = compute_ic(vals, rets, method) * direction
-            ics.append(ic)
-
-        if len(ics) < min_periods:
-            results[fwd] = None
-            continue
+            ic = compute_ic(vals, rets, method, min_obs=3) * direction
+            if np.isfinite(ic):
+                ics.append(float(ic))
+            else:
+                invalid_reasons["invalid_ic"] += 1
 
         arr = np.array(ics)
-        mean_ic = float(arr.mean())
-        ic_std = float(arr.std()) if len(arr) > 1 else 1.0
+        mean_ic = float(arr.mean()) if len(arr) else np.nan
+        mean_ic, ic_std, icir, icir_status = _summarise_ic_aggregate(arr)
         pval = 1.0
         # 用t检验算p值
-        if ic_std > 1e-10 and len(arr) > 1:
+        if ic_std is not None and ic_std != 0 and len(arr) > 1:
             t_stat = abs(mean_ic) / (ic_std / np.sqrt(len(arr)))
             from scipy.stats import t as t_dist
             pval = 2 * (1 - t_dist.cdf(t_stat, df=len(arr) - 1))
@@ -746,11 +1177,18 @@ def compute_panel_ic_multi_period(
 
         results[fwd] = {
             "direction": "+" if direction > 0 else "-",
-            "mean_ic": round(mean_ic, 6),
-            "ic_std": round(ic_std, 6),
-            "icir": round(mean_ic / ic_std, 4) if ic_std > 1e-10 else 0.0,
-            "positive_pct": round(float((arr > 0).mean()), 4),
+            "mean_ic": round(mean_ic, 6) if mean_ic is not None else None,
+            "ic_std": round(ic_std, 6) if ic_std is not None else None,
+            "icir": round(icir, 4) if icir is not None else None,
+            "icir_status": icir_status,
+            "positive_pct": round(float((arr > 0).mean()), 4) if len(arr) else None,
             "n_periods": len(ics),
+            "n_total": len(factor_panels),
+            "n_valid": len(ics),
+            "n_invalid": len(factor_panels) - len(ics),
+            "invalid_reason_counts": dict(invalid_reasons),
+            "valid": len(ics) >= min_periods,
+            "status": "ok" if len(ics) >= min_periods else "insufficient_valid_observations",
             "p_value": round(float(pval), 4),
             "significant": "***" if pval < 0.001 else "**" if pval < 0.01 else "*" if pval < 0.05 else "",
         }
@@ -901,11 +1339,12 @@ def compute_group_ic(
 
             vals = np.array([factor_panels[dt][c] for c in common])
             rets = np.array([fwd[c] / cur[c] - 1 for c in common])
-            if np.std(vals) < 1e-10 or np.std(rets) < 1e-10:
+            if np.std(vals, ddof=1) == 0 or np.std(rets, ddof=1) == 0:
                 continue
 
             ic = compute_ic(vals, rets, method) * direction
-            group_ics[g].append(ic)
+            if np.isfinite(ic):
+                group_ics[g].append(ic)
 
     results: dict[str, dict | None] = {}
     for g in groups:
@@ -914,11 +1353,12 @@ def compute_group_ic(
             results[g] = None
             continue
         arr = np.array(ics)
-        mean_ic = float(arr.mean())
-        ic_std = float(arr.std()) if len(arr) > 1 else 1.0
+        mean_ic, ic_std, icir, icir_status = _summarise_ic_aggregate(arr)
         results[g] = {
-            "mean_ic": round(mean_ic, 6),
-            "icir": round(mean_ic / ic_std, 4) if ic_std > 1e-10 else 0.0,
+            "mean_ic": round(mean_ic, 6) if mean_ic is not None else None,
+            "ic_std": round(ic_std, 6) if ic_std is not None else None,
+            "icir": round(icir, 4) if icir is not None else None,
+            "icir_status": icir_status,
             "positive_pct": round(float((arr > 0).mean()), 4),
             "n_periods": len(ics),
         }
@@ -1016,6 +1456,7 @@ def build_nav_factor_panels(
         ALL_FACTOR_DIRECTION, compute_composite_factors, compute_nav_factors,
         _compute_nav_factors_vectorized, _hurst_dfa,
     )
+    from core.metrics import NavBasisError, ensure_homogeneous_nav_basis, resolve_nav_basis
     from scripts.custom_factors import compute_custom_factors
 
     nav_factor_names = list(compute_nav_factors(np.ones(300)).keys())
@@ -1033,25 +1474,51 @@ def build_nav_factor_panels(
     # ── 预计算 NAV 矩阵（一次性构建，避免每月每基金重复加载） ──
     fund_codes = sorted(nav_data.keys())
     code_to_idx = {c: i for i, c in enumerate(fund_codes)}
-    all_nav_dates = sorted(set().union(*(set(df["date"]) for df in nav_data.values())))
-    nav_wide = pd.DataFrame(
-        {c: df.set_index("date")["nav"] for c, df in nav_data.items()},
-        index=all_nav_dates,
-    ).sort_index().ffill()
+    resolutions = {}
+    for code, df in nav_data.items():
+        attrs = df.attrs if isinstance(df.attrs, dict) else {}
+        selected_meta = dict(attrs.get("return_nav_selection") or {})
+        declared_basis = str(selected_meta.get("return_basis") or "")
+        declared_basis = {
+            "adjusted_nav": "adjusted_nav_research_candidate",
+            "acc_nav": "acc_nav_research_only",
+            "unit_nav_unadjusted": "unit_nav_unadjusted_research_only",
+            "unit_nav_unadjusted_research_only": "unit_nav_unadjusted_research_only",
+        }.get(declared_basis, declared_basis)
+        if not declared_basis:
+            raise NavBasisError(f"{code}: missing explicit return_nav_selection metadata")
+        source_metadata = dict(attrs.get("source_metadata") or {})
+        if not source_metadata.get("source_id") or not source_metadata.get("source_version"):
+            raise NavBasisError(f"{code}: missing NAV source identity/version metadata")
+        source_metadata["return_basis"] = declared_basis
+        gate_snapshot = attrs.get("gate_snapshot")
+        if not isinstance(gate_snapshot, dict):
+            raise NavBasisError(f"{code}: missing NAV Gate snapshot metadata")
+        resolutions[code] = resolve_nav_basis(
+            df,
+            purpose="factor_research",
+            mode="research_only",
+            source_metadata=source_metadata,
+            gate_snapshot=gate_snapshot,
+            code=str(code),
+        )
+    ensure_homogeneous_nav_basis(resolutions, context="build_nav_factor_panels")
+    nav_wide = pd.DataFrame({code: resolution.series for code, resolution in resolutions.items()}).sort_index()
+    nav_wide.attrs["nav_basis_by_code"] = {
+        code: str(resolution.metadata["return_basis"]) for code, resolution in resolutions.items()
+    }
+    nav_wide.attrs["gate_snapshot"] = {
+        "gate_status": "BACKTEST_CREDIBILITY_BLOCKED",
+        "gate_unlock": False,
+        "production_allowed": False,
+    }
     nav_dates = nav_wide.index.values
     nav_matrix = nav_wide.values.astype(np.float64)  # (T, F)
     T, F = nav_matrix.shape
 
-    # ── Hurst 预计算（DFA O(n) 替代 R/S O(n²)，~80% 时间节省） ──
+    # ── Hurst 逐月计算（只使用截面日期以前的数据） ──
     cb = callback or (lambda m: None)
     cb(f"NAV 矩阵: {F} 基金, {T} 天, {len(monthly_dates)} 月截面")
-    cb(f"预计算 Hurst 指数 ({F} 基金)...")
-    hurst_cache = np.full(F, 0.5)
-    for i, code in enumerate(fund_codes):
-        full_arr = nav_data[code]["nav"].values.astype(float)
-        if len(full_arr) >= min_nav:
-            dr_full = np.diff(full_arr) / np.clip(full_arr[:-1], 1e-10, None)
-            hurst_cache[i] = _hurst_dfa(dr_full)
 
     # ── 预计算 max/dd 矩阵（NaN-safe：NaN 行保持 NaN） ──
     nav_max_raw = np.maximum.accumulate(np.where(np.isnan(nav_matrix), -np.inf, nav_matrix), axis=0)
@@ -1069,6 +1536,15 @@ def build_nav_factor_panels(
 
         nav_arr = nav_matrix[:as_of + 1]      # (t, F)
         dd_arr = dd_matrix[:as_of + 1]        # (t, F)
+        eligible_funds = np.isfinite(nav_arr).sum(axis=0) >= min_nav
+
+        hurst_cache = np.full(F, 0.5)
+        for j in range(F):
+            series = nav_arr[:, j]
+            valid = series[np.isfinite(series)]
+            if len(valid) >= min_nav:
+                returns = np.diff(valid) / np.clip(valid[:-1], 1e-10, None)
+                hurst_cache[j] = _hurst_dfa(returns)
 
         # 向量化计算所有基金的30个因子
         v_factors = _compute_nav_factors_vectorized(nav_arr, dd_arr, hurst_cache)
@@ -1080,11 +1556,13 @@ def build_nav_factor_panels(
             panel_dt = all_panels[fname].setdefault(dt, {})
             for j, code in enumerate(fund_codes):
                 v = vals[j]
-                if np.isfinite(v):
+                if eligible_funds[j] and np.isfinite(v):
                     panel_dt[code] = float(v)
 
         # 二阶组合因子（逐基金，很快）
         for j, code in enumerate(fund_codes):
+            if not eligible_funds[j]:
+                continue
             fdict = {k: v[j] for k, v in v_factors.items()}
             composites = compute_composite_factors(fdict)
             for fname, val in composites.items():
@@ -1098,6 +1576,10 @@ def build_nav_factor_panels(
                 continue
             try:
                 sub_df = df[mask].copy()
+                resolved_series = resolutions[code].series
+                sub_df["date"] = pd.to_datetime(sub_df["date"]).dt.normalize()
+                sub_df["nav"] = sub_df["date"].map(resolved_series)
+                sub_df = sub_df.dropna(subset=["nav"])
                 cfactors = compute_custom_factors(sub_df, dt)
                 for fname, val in cfactors.items():
                     if fname in all_panels:

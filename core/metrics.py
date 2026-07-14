@@ -6,8 +6,8 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
-from typing import Literal, TypedDict
+from dataclasses import dataclass, field
+from typing import Any, Literal, Mapping, Sequence, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -28,6 +28,16 @@ RETURN_BASIS_NONE_RESEARCH = "no_usable_nav_research_only"
 RETURN_NAV_USAGES = frozenset({"return_metric", "drawdown", "momentum", "ic"})
 NAV_USAGES = RETURN_NAV_USAGES | {"execution_price"}
 NavUsage = Literal["execution_price", "return_metric", "drawdown", "momentum", "ic"]
+NAV_PURPOSES = frozenset(
+    {
+        "execution_price",
+        "return_metric",
+        "factor_research",
+        "signal_research",
+        "benchmark_return",
+    }
+)
+NAV_MODES = frozenset({"research_only", "credible_production"})
 
 
 # ── 数据结构 ─────────────────────────────────────────────────────────────────
@@ -72,6 +82,37 @@ class NavSelection:
             "warnings": list(self.warnings),
             "assumptions": list(self.assumptions),
         }
+
+
+class NavBasisError(ValueError):
+    """Raised when a NAV basis cannot be resolved without guessing."""
+
+
+@dataclass(frozen=True)
+class NavResolution(NavSelection):
+    """Strict NAV resolution with a complete, serializable contract record.
+
+    ``NavSelection`` remains the compatibility representation used by older
+    callers.  New callers should consume ``metadata`` and keep the returned
+    series separate for execution and return calculations.
+    """
+
+    metadata: dict[str, object] = field(default_factory=dict)
+
+    @property
+    def nav_basis_used(self) -> str:
+        return str(self.metadata.get("nav_basis_used") or "")
+
+    @property
+    def purpose(self) -> str:
+        return str(self.metadata.get("purpose") or self.usage)
+
+    @property
+    def mode(self) -> str:
+        return str(self.metadata.get("mode") or "")
+
+    def to_metadata(self) -> dict[str, object]:
+        return dict(self.metadata)
 
 
 # ── NAV 加载 ─────────────────────────────────────────────────────────────────
@@ -185,6 +226,11 @@ def validate_nav_dataframe(df: pd.DataFrame, context: str = "nav_dataframe") -> 
         )
     out["date"] = parsed_date.dt.normalize()
 
+    if not out["date"].is_monotonic_increasing:
+        raise ValueError(
+            f"NAV frame validation failed{label}: dates must be strictly increasing"
+        )
+
     duplicate_dates = out["date"].duplicated(keep=False)
     if duplicate_dates.any():
         dates = [d.strftime("%Y-%m-%d") for d in out.loc[duplicate_dates, "date"].drop_duplicates().head(5)]
@@ -219,6 +265,349 @@ def validate_nav_dataframe(df: pd.DataFrame, context: str = "nav_dataframe") -> 
     return out
 
 
+def _metadata_text(metadata: Mapping[str, object], *keys: str) -> str:
+    for key in keys:
+        value = metadata.get(key)
+        if value not in (None, ""):
+            return str(value).strip()
+    return ""
+
+
+def _basis_kind(label: str) -> str:
+    normalized = str(label or "").strip().lower()
+    if normalized in {
+        "adjusted_nav",
+        "adjusted_nav_research_candidate",
+    }:
+        return "adjusted"
+    if normalized in {"acc_nav", "acc_nav_research_only"}:
+        return "acc"
+    if normalized in {
+        "nav",
+        "unit_nav",
+        "unit_nav_unadjusted",
+        "unit_nav_unadjusted_research_only",
+        "execution_price_unit_nav",
+    }:
+        return "unit"
+    raise NavBasisError(f"unknown explicit NAV basis '{label}'")
+
+
+def _required_date_index(required_dates: object) -> pd.DatetimeIndex | None:
+    if required_dates is None:
+        return None
+    if isinstance(required_dates, (str, pd.Timestamp)):
+        values = [required_dates]
+    else:
+        try:
+            values = list(required_dates)  # type: ignore[arg-type]
+        except TypeError as exc:
+            raise NavBasisError("required_dates must be an iterable of dates") from exc
+    parsed = pd.to_datetime(values, errors="coerce")
+    if parsed.isna().any():
+        raise NavBasisError("required_dates contains an empty or unparseable date")
+    normalized = pd.DatetimeIndex(parsed).normalize()
+    if normalized.has_duplicates:
+        raise NavBasisError("required_dates contains duplicate dates")
+    return normalized
+
+
+def _gate_snapshot_values(gate_snapshot: Mapping[str, object]) -> tuple[str, bool]:
+    status = _metadata_text(gate_snapshot, "gate_status", "status", "credibility_status")
+    if not status or "gate_unlock" not in gate_snapshot:
+        raise NavBasisError("gate_snapshot must include gate_status/status and gate_unlock")
+    return status, bool(gate_snapshot.get("gate_unlock"))
+
+
+def _is_blocked_gate(status: str) -> bool:
+    normalized = status.strip().lower()
+    return normalized == "blocked" or "blocked" in normalized
+
+
+def resolve_nav_basis(
+    df: pd.DataFrame,
+    purpose: str,
+    mode: str,
+    source_metadata: Mapping[str, object] | None,
+    gate_snapshot: Mapping[str, object] | None,
+    required_dates: Sequence[object] | pd.Index | None = None,
+    code: str | None = None,
+) -> NavResolution:
+    """Resolve one NAV basis under an explicit purpose/mode contract.
+
+    The resolver never infers a return basis from a column merely because the
+    column exists.  Return-style callers must declare one of the research-only
+    labels or an approved production adjusted basis.  Missing metadata,
+    incomplete coverage, invalid values, and mixed-basis inputs fail closed.
+    """
+    if purpose not in NAV_PURPOSES:
+        raise NavBasisError(
+            f"unknown NAV purpose '{purpose}'; expected one of {sorted(NAV_PURPOSES)}"
+        )
+    if mode not in NAV_MODES:
+        raise NavBasisError(
+            f"unknown NAV mode '{mode}'; expected one of {sorted(NAV_MODES)}"
+        )
+    if not isinstance(source_metadata, Mapping):
+        raise NavBasisError("source_metadata is required; NAV source identity cannot be guessed")
+    if not isinstance(gate_snapshot, Mapping):
+        raise NavBasisError("gate_snapshot is required; Gate state cannot be guessed")
+
+    source_id = _metadata_text(source_metadata, "source_id", "source_identity", "provider")
+    source_version = _metadata_text(
+        source_metadata,
+        "source_version",
+        "source_version_or_publication_date",
+        "version",
+    )
+    if not source_id or not source_version:
+        raise NavBasisError("source_metadata must include source_id and source_version")
+    gate_status, gate_unlock = _gate_snapshot_values(gate_snapshot)
+    required_index = _required_date_index(required_dates)
+
+    clean = validate_nav_dataframe(df, context=f"resolve_nav_basis:{code or purpose}")
+    declared_label = _metadata_text(
+        source_metadata,
+        "return_basis",
+        "selected_basis",
+        "nav_basis_used",
+        "nav_basis",
+        "basis",
+    )
+    declared_label = {
+        "nav": "unit_nav_unadjusted_research_only",
+        "unit_nav": "unit_nav_unadjusted_research_only",
+        "unit_nav_unadjusted": "unit_nav_unadjusted_research_only",
+    }.get(declared_label, declared_label)
+    declared_kind: str | None = None
+    if declared_label:
+        declared_kind = _basis_kind(declared_label)
+
+    if purpose == "execution_price":
+        if declared_kind and declared_kind != "unit":
+            raise NavBasisError(
+                f"execution_price cannot use {declared_label}; only unit_nav or legacy nav is allowed"
+            )
+        basis_kind = "unit"
+    else:
+        if not declared_label:
+            raise NavBasisError(
+                f"{purpose} requires an explicit research/production NAV basis declaration"
+            )
+        if mode == "research_only" and declared_label not in {
+            "adjusted_nav_research_candidate",
+            "acc_nav_research_only",
+            "unit_nav_unadjusted_research_only",
+        }:
+            raise NavBasisError(
+                f"research_only requires an explicit research basis label; got {declared_label}"
+            )
+        basis_kind = declared_kind or _basis_kind(declared_label)
+
+    def _candidate_column(kind: str) -> str | None:
+        if kind == "adjusted":
+            return "adjusted_nav" if "adjusted_nav" in clean.columns else None
+        if kind == "acc":
+            return "acc_nav" if "acc_nav" in clean.columns else None
+        if "unit_nav" in clean.columns:
+            return "unit_nav"
+        return "nav" if "nav" in clean.columns else None
+
+    selected_column = _candidate_column(basis_kind)
+    fallback_from: str | None = None
+    fallback_reason: str | None = None
+    if selected_column is None:
+        allow_fallback = bool(source_metadata.get("allow_fallback", False))
+        fallback_label = _metadata_text(source_metadata, "fallback_basis")
+        fallback_reason = _metadata_text(source_metadata, "fallback_reason")
+        if not allow_fallback or not fallback_label or not fallback_reason:
+            raise NavBasisError(
+                f"declared NAV basis {declared_label or basis_kind} is unavailable; "
+                "implicit fallback is forbidden"
+            )
+        if mode != "research_only":
+            raise NavBasisError("credible_production cannot use a degraded NAV fallback")
+        fallback_kind = _basis_kind(fallback_label)
+        if fallback_kind == "adjusted":
+            raise NavBasisError("research fallback cannot promote an adjusted NAV candidate")
+        selected_column = _candidate_column(fallback_kind)
+        if selected_column is None:
+            raise NavBasisError(f"explicit fallback basis {fallback_label} is unavailable")
+        fallback_from = declared_label
+        basis_kind = fallback_kind
+        declared_label = fallback_label
+
+    if required_index is not None:
+        missing = required_index.difference(pd.DatetimeIndex(clean["date"]))
+        if len(missing):
+            sample = [d.strftime("%Y-%m-%d") for d in missing[:5]]
+            raise NavBasisError(
+                f"NAV coverage is incomplete for {code or '<unknown>'}; missing required dates {sample}"
+            )
+
+    series = clean.set_index("date")[selected_column].rename(selected_column)
+    if series.index.has_duplicates or not series.index.is_monotonic_increasing:
+        raise NavBasisError("resolved NAV series must have unique, strictly increasing dates")
+    values = series.to_numpy(dtype=float)
+    if not np.isfinite(values).all() or not (values > 0).all():
+        raise NavBasisError("resolved NAV series contains non-finite or non-positive values")
+
+    source_approved = bool(
+        source_metadata.get(
+            "source_approved",
+            source_metadata.get(
+                "approved",
+                gate_snapshot.get("source_approved", gate_snapshot.get("adjusted_nav_source_approved", False)),
+            ),
+        )
+    )
+    requested_production_allowed = bool(
+        source_metadata.get(
+            "production_allowed",
+            gate_snapshot.get("production_allowed", False),
+        )
+    )
+
+    if mode == "credible_production":
+        if purpose == "execution_price":
+            raise NavBasisError("execution_price is not a credible return basis")
+        if basis_kind != "adjusted":
+            raise NavBasisError("credible_production requires adjusted_nav")
+        if declared_label != "adjusted_nav":
+            raise NavBasisError(
+                "credible_production requires the explicit adjusted_nav basis label"
+            )
+        if not source_approved:
+            raise NavBasisError("credible_production requires source_approved=true")
+        if not requested_production_allowed:
+            raise NavBasisError("credible_production requires production_allowed=true")
+        if not gate_unlock or _is_blocked_gate(gate_status):
+            raise NavBasisError(
+                f"credible_production rejected by Gate: status={gate_status}, gate_unlock={gate_unlock}"
+            )
+        return_basis = "adjusted_nav"
+        research_only = False
+        production_allowed = True
+        degraded = False
+        degraded_reason = ""
+    elif purpose == "execution_price":
+        return_basis = "execution_price_unit_nav"
+        research_only = True
+        production_allowed = False
+        degraded = False
+        degraded_reason = ""
+    elif basis_kind == "adjusted":
+        return_basis = "adjusted_nav_research_candidate"
+        research_only = True
+        production_allowed = False
+        degraded = False
+        degraded_reason = ""
+    elif basis_kind == "acc":
+        return_basis = "acc_nav_research_only"
+        research_only = True
+        production_allowed = False
+        degraded = True
+        degraded_reason = "acc_nav_research_only_not_adjusted_nav"
+    else:
+        return_basis = "unit_nav_unadjusted_research_only"
+        research_only = True
+        production_allowed = False
+        degraded = True
+        degraded_reason = (
+            "legacy_nav_column_unit_nav_unadjusted"
+            if selected_column == "nav"
+            else "unit_nav_unadjusted_research_only"
+        )
+
+    nav_basis_used = "unit_nav" if selected_column == "nav" else selected_column
+    coverage_start = series.index[0].strftime("%Y-%m-%d")
+    coverage_end = series.index[-1].strftime("%Y-%m-%d")
+    metadata: dict[str, object] = {
+        "selected_column": selected_column,
+        "nav_basis_used": nav_basis_used,
+        "return_basis": return_basis,
+        "purpose": purpose,
+        "mode": mode,
+        "source_approved": source_approved,
+        "research_only": research_only,
+        "production_allowed": production_allowed,
+        "gate_status": gate_status,
+        "gate_unlock": gate_unlock,
+        "degraded": degraded,
+        "degraded_reason": degraded_reason,
+        "fallback_from": fallback_from,
+        "fallback_reason": fallback_reason,
+        "coverage_start": coverage_start,
+        "coverage_end": coverage_end,
+        "row_count": int(len(series)),
+        "source_id": source_id,
+        "source_version": source_version,
+        "code": code,
+    }
+    if required_index is not None:
+        metadata["required_dates_start"] = required_index[0].strftime("%Y-%m-%d") if len(required_index) else None
+        metadata["required_dates_end"] = required_index[-1].strftime("%Y-%m-%d") if len(required_index) else None
+
+    flags: list[str] = []
+    warnings: list[str] = []
+    assumptions: list[str] = []
+    if purpose == "execution_price":
+        flags.append("execution_price")
+        assumptions.append("execution_uses_unit_nav")
+    elif basis_kind == "acc":
+        assumptions.append("acc_nav_is_research_only_not_adjusted_nav")
+    elif basis_kind == "adjusted" and mode == "research_only":
+        flags.append("adjusted_nav_research_candidate")
+    else:
+        flags.append("unit_nav_unadjusted")
+        warnings.append("return_metric_uses_unit_nav_unadjusted_research_only")
+    if selected_column == "nav":
+        flags.append("legacy_nav_column")
+        assumptions.append("nav_column_is_unit_nav")
+    if fallback_from:
+        flags.append("explicit_fallback")
+    if purpose != "execution_price" and basis_kind == "unit":
+        assumptions.append("returns_may_be_distorted_by_dividends")
+
+    series.attrs["nav_resolution"] = dict(metadata)
+    series.attrs["return_basis"] = return_basis
+    series.attrs["dividend_adjusted"] = basis_kind in {"adjusted", "acc"}
+    return NavResolution(
+        series=series,
+        selected_column=selected_column,
+        nav_type="unit_nav" if selected_column == "nav" else selected_column,
+        return_basis=return_basis,
+        dividend_adjusted=basis_kind in {"adjusted", "acc"},
+        usage=purpose,
+        context=f"resolve_nav_basis:{code or purpose}",
+        flags=tuple(flags),
+        warnings=tuple(warnings),
+        assumptions=tuple(assumptions),
+        metadata=metadata,
+    )
+
+
+def ensure_homogeneous_nav_basis(
+    resolutions: Mapping[str, NavResolution] | Sequence[NavResolution],
+    context: str = "nav_aggregation",
+) -> dict[str, str]:
+    """Reject a mixed-basis aggregate and return the per-code basis map."""
+    if isinstance(resolutions, Mapping):
+        items = list(resolutions.items())
+    else:
+        items = [(str(index), resolution) for index, resolution in enumerate(resolutions)]
+    basis_map = {
+        str(code): str(resolution.metadata.get("return_basis") or resolution.return_basis)
+        for code, resolution in items
+    }
+    distinct = {basis for basis in basis_map.values() if basis}
+    if len(distinct) > 1:
+        raise NavBasisError(
+            f"{context} cannot combine mixed NAV bases: {sorted(distinct)}; split strata first"
+        )
+    return basis_map
+
+
 def select_nav_series(
     df: pd.DataFrame,
     usage: NavUsage | str = "return_metric",
@@ -236,11 +625,7 @@ def select_nav_series(
         raise ValueError(f"Unknown NAV usage '{usage_value}' ({context}); expected one of {allowed}")
 
     clean = validate_nav_dataframe(df, context=context)
-    if usage_value == "execution_price":
-        priority = EXECUTION_NAV_PRIORITY
-    else:
-        priority = RETURN_NAV_PRIORITY
-
+    priority = EXECUTION_NAV_PRIORITY if usage_value == "execution_price" else RETURN_NAV_PRIORITY
     selected_column = next((col for col in priority if col in clean.columns), None)
     if selected_column is None:
         available = [c for c in NAV_CANDIDATE_COLUMNS if c in clean.columns]
@@ -249,52 +634,70 @@ def select_nav_series(
             f"available={available}"
         )
 
-    nav_type = "unit_nav" if selected_column == "nav" else selected_column
-    flags: list[str] = []
-    warnings: list[str] = []
-    assumptions: list[str] = []
-
     if usage_value == "execution_price":
-        return_basis = "execution_price_unit_nav"
-        dividend_adjusted = False
-        flags.append("execution_price")
-        assumptions.append("execution_uses_unit_nav")
-        if selected_column == "nav":
-            flags.append("legacy_nav_column")
-            assumptions.append("nav_column_is_unit_nav")
+        declared_basis = "unit_nav_unadjusted_research_only"
+        purpose = "execution_price"
     elif selected_column == "adjusted_nav":
-        return_basis = "adjusted_nav"
-        dividend_adjusted = True
+        declared_basis = "adjusted_nav_research_candidate"
+        purpose = "return_metric"
     elif selected_column == "acc_nav":
-        return_basis = "acc_nav"
-        dividend_adjusted = True
-        assumptions.append("acc_nav_used_as_return_basis")
+        declared_basis = "acc_nav_research_only"
+        purpose = "return_metric"
     else:
-        return_basis = "unit_nav_unadjusted"
-        dividend_adjusted = False
-        flags.append("unit_nav_unadjusted")
-        warnings.append("return_metric_fell_back_to_unit_nav_unadjusted")
-        assumptions.append("returns_may_be_distorted_by_dividends")
-        if selected_column == "nav":
-            flags.append("legacy_nav_column")
-            assumptions.append("nav_column_is_unit_nav")
+        declared_basis = "unit_nav_unadjusted_research_only"
+        purpose = "return_metric"
 
-    series = clean.set_index("date")[selected_column].rename(selected_column)
+    attrs = df.attrs if isinstance(df.attrs, dict) else {}
+    source_metadata = dict(attrs.get("source_metadata") or {})
+    source_metadata.update(
+        {
+            "source_id": source_metadata.get("source_id") or f"compat:{context}",
+            "source_version": source_metadata.get("source_version") or "compatibility_wrapper",
+            "return_basis": declared_basis,
+        }
+    )
+    gate_snapshot = dict(attrs.get("gate_snapshot") or {})
+    gate_snapshot.setdefault("gate_status", "BACKTEST_CREDIBILITY_BLOCKED")
+    gate_snapshot.setdefault("gate_unlock", False)
+    resolution = resolve_nav_basis(
+        clean,
+        purpose=purpose,
+        mode="research_only",
+        source_metadata=source_metadata,
+        gate_snapshot=gate_snapshot,
+        code=str(attrs.get("code") or "") or None,
+    )
+
+    legacy_return_basis = {
+        "adjusted_nav_research_candidate": "adjusted_nav",
+        "acc_nav_research_only": "acc_nav",
+        "unit_nav_unadjusted_research_only": "unit_nav_unadjusted",
+        "execution_price_unit_nav": "execution_price_unit_nav",
+    }[resolution.return_basis]
     selection = NavSelection(
-        series=series,
-        selected_column=selected_column,
-        nav_type=nav_type,
-        return_basis=return_basis,
-        dividend_adjusted=dividend_adjusted,
+        series=resolution.series,
+        selected_column=resolution.selected_column,
+        nav_type=resolution.nav_type,
+        return_basis=legacy_return_basis,
+        dividend_adjusted=resolution.dividend_adjusted,
         usage=usage_value,
         context=context,
-        flags=tuple(flags),
-        warnings=tuple(warnings),
-        assumptions=tuple(assumptions),
+        flags=resolution.flags,
+        warnings=resolution.warnings,
+        assumptions=resolution.assumptions,
     )
-    series.attrs["nav_selection"] = selection.to_metadata()
-    series.attrs["return_basis"] = selection.return_basis
-    series.attrs["dividend_adjusted"] = selection.dividend_adjusted
+    resolution.series.attrs["nav_selection"] = selection.to_metadata()
+    resolution.series.attrs["nav_resolution"] = resolution.to_metadata()
+    if usage_value != "execution_price":
+        higher_columns = [col for col in RETURN_NAV_PRIORITY if col in clean.columns]
+        if higher_columns and selected_column != higher_columns[0]:
+            resolution.metadata["fallback_from"] = higher_columns[0]
+            resolution.metadata["fallback_reason"] = (
+                "compatibility_selector_explicitly_selected_lower_priority_research_basis"
+            )
+            resolution.series.attrs["nav_resolution"] = resolution.to_metadata()
+    resolution.series.attrs["return_basis"] = selection.return_basis
+    resolution.series.attrs["dividend_adjusted"] = selection.dividend_adjusted
     return selection
 
 
@@ -345,6 +748,15 @@ def load_nav_dataframe(code: str) -> pd.DataFrame | None:
         log.warning("加载 %s 失败: %s", code, e)
         return None
     df = validate_nav_dataframe(df, context=f"load_nav_dataframe:{f}")
+    df.attrs["code"] = str(code)
+    df.attrs["source_metadata"] = {
+        "source_id": f"local_historical_nav:{code}",
+        "source_version": f.name,
+    }
+    df.attrs["gate_snapshot"] = {
+        "gate_status": "BACKTEST_CREDIBILITY_BLOCKED",
+        "gate_unlock": False,
+    }
     if len(df) < 60:
         return None
     df.attrs["return_nav_selection"] = select_nav_series(

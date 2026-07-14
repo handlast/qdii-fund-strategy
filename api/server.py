@@ -37,11 +37,13 @@ log = logging.getLogger("api")
 
 from api.tasks import (
     TASK_REGISTRY,
+    TaskBlockedError,
     get_all_tasks,
     get_task,
     start_task,
     poll_messages,
 )
+from scripts.check_backtest_eligibility import evaluate_formal_gate
 from core.daily_fetch import (
     PROFILE_STEPS,
     STEP_REGISTRY,
@@ -1456,6 +1458,137 @@ def _error(msg: str, status: int = 404) -> JSONResponse:
     return JSONResponse({"error": msg}, status_code=status)
 
 
+def _research_gate_snapshot(value: Any = None) -> dict[str, object]:
+    """Return a Gate snapshot that can never unlock research API output."""
+    snapshot = dict(value) if isinstance(value, dict) else {}
+    snapshot["gate_status"] = "BACKTEST_CREDIBILITY_BLOCKED"
+    snapshot["gate_unlock"] = False
+    snapshot["production_allowed"] = False
+    return snapshot
+
+
+def _research_result_payload(payload: Any) -> Any:
+    """Keep stored factor results research-only without inventing NAV fields."""
+    if not isinstance(payload, dict):
+        return payload
+    return {
+        **payload,
+        "gate_snapshot": _research_gate_snapshot(payload.get("gate_snapshot")),
+        "research_only": True,
+        "production_allowed": False,
+    }
+
+
+def _formal_gate_blocked_response(scope: str, decision: dict[str, object]) -> JSONResponse:
+    """Stable response shared by synchronous HTTP Gate boundaries."""
+    return JSONResponse(
+        {
+            "status": "blocked",
+            "reason": str(decision.get("reason") or "formal_gate_blocked"),
+            "scope": scope,
+            "task_id": None,
+            "task_name": scope,
+            "eligibility_status": str(decision.get("status") or "blocked"),
+            "gate_status": str(decision.get("gate_status") or "BACKTEST_CREDIBILITY_BLOCKED"),
+            "adjusted_nav_source_approved": bool(decision.get("adjusted_nav_source_approved", False)),
+            "gate_unlock": bool(decision.get("gate_unlock", False)),
+            "blockers": list(decision.get("blockers") or []),
+        },
+        status_code=409,
+    )
+
+
+def _formal_gate_response(scope: str) -> JSONResponse | None:
+    decision = evaluate_formal_gate(scope)
+    if decision.get("allowed", False):
+        return None
+    return _formal_gate_blocked_response(scope, decision)
+
+
+GATE_CAPABILITY_SCOPES = (
+    "factor_mine",
+    "gp_evolve",
+    "walkforward",
+    "backtest_run",
+    "backtest_unified",
+    "backtest_dual",
+    "backtest_compare",
+    "gp_register",
+    "daily_signal",
+)
+
+
+def _capability_from_decision(decision: dict[str, object]) -> dict[str, object]:
+    """Normalize evaluate_formal_gate output for UI pre-hints only."""
+    permissions = decision.get("permissions") if isinstance(decision.get("permissions"), dict) else {}
+    production_allowed = permissions.get("production_allowed") is True
+    return {
+        "allowed": decision.get("allowed") is True,
+        "status": str(decision.get("status") or "blocked"),
+        "reason": str(decision.get("reason") or ""),
+        "blockers": list(decision.get("blockers") or []),
+        "gate_status": str(decision.get("gate_status") or "BACKTEST_CREDIBILITY_BLOCKED"),
+        "research_only": not production_allowed,
+        "production_allowed": production_allowed,
+        "adjusted_nav_source_approved": bool(decision.get("adjusted_nav_source_approved", False)),
+        "gate_unlock": bool(decision.get("gate_unlock", False)),
+    }
+
+
+def _fail_closed_capability() -> dict[str, object]:
+    return {
+        "allowed": False,
+        "status": "blocked",
+        "reason": "formal_gate_blocked",
+        "blockers": ["formal_gate_check_failed", "formal_gate_blocked"],
+        "gate_status": "BACKTEST_CREDIBILITY_BLOCKED",
+        "research_only": True,
+        "production_allowed": False,
+        "adjusted_nav_source_approved": False,
+        "gate_unlock": False,
+    }
+
+
+@app.get("/api/gate/capabilities")
+def api_gate_capabilities():
+    """Read-only formal Gate capability summary for UI pre-hints.
+
+    Does not create tasks, threads, subprocesses, or files. Existing POST/WS
+    Gate boundaries remain the final enforcement layer.
+    """
+    try:
+        capabilities: dict[str, object] = {}
+        for scope in GATE_CAPABILITY_SCOPES:
+            decision = evaluate_formal_gate(scope)
+            capabilities[scope] = _capability_from_decision(decision)
+        # Prefer a restricted-scope snapshot for global fields when present.
+        sample = capabilities.get("factor_mine") or next(iter(capabilities.values()))
+        if not isinstance(sample, dict):
+            sample = _fail_closed_capability()
+        return {
+            "ok": True,
+            "gate_status": sample.get("gate_status") or "BACKTEST_CREDIBILITY_BLOCKED",
+            "research_only": sample.get("research_only") is not False,
+            "adjusted_nav_source_approved": sample.get("adjusted_nav_source_approved") is True,
+            "production_allowed": sample.get("production_allowed") is True,
+            "gate_unlock": sample.get("gate_unlock") is True,
+            "blockers": list(sample.get("blockers") or []),
+            "capabilities": capabilities,
+        }
+    except Exception:
+        closed = _fail_closed_capability()
+        return {
+            "ok": True,
+            "gate_status": closed["gate_status"],
+            "research_only": True,
+            "adjusted_nav_source_approved": False,
+            "production_allowed": False,
+            "gate_unlock": False,
+            "blockers": list(closed["blockers"]),
+            "capabilities": {scope: dict(closed) for scope in GATE_CAPABILITY_SCOPES},
+        }
+
+
 # ponytail: simple regex guard, no full sanitiser library
 _SAFE_SEGMENT = re.compile(r'^[A-Za-z0-9_\-]+$')
 _SAFE_UNICODE = re.compile(r'^[^/\\\.]+$')  # 只排除路径遍历字符
@@ -1562,20 +1695,30 @@ def api_factor_sources():
     return {"total": len(reg), "sources": sources}
 
 
+def _cache_axes_match(index: dict, fund_codes: list[str], date_strs: list[str]) -> bool:
+    """A single factor may join a per-factor cache only when its axes match."""
+    if not index.get("factors"):
+        return True
+    return (
+        list(index.get("funds") or []) == list(fund_codes)
+        and list(index.get("dates") or []) == list(date_strs)
+    )
+
+
 @app.get("/api/ic")
 def api_ic(source: str = "all"):
-    """IC 结果。source=all 用全源文件，否则用 tsfresh。"""
+    """IC 结果。当前仅支持 source=all；旧 tsfresh 结果已停用。"""
+    if source != "all":
+        return _error("only source=all is supported; legacy tsfresh IC is disabled", 400)
+
     def load():
-        if source == "all":
-            ic_dir = DATA / "factor" / "ic"
-            if not ic_dir.exists():
-                return {}
-            files = sorted(ic_dir.glob("ic_all_sources_*.json"))
-            p = files[-1] if files else ic_dir / "ic_results.json"
-        else:
-            p = DATA / "factor" / "tsfresh" / "tsfresh_ic_all.json"
+        ic_dir = DATA / "factor" / "ic"
+        if not ic_dir.exists():
+            return {}
+        files = sorted(ic_dir.glob("ic_all_sources_*.json"))
+        p = files[-1] if files else ic_dir / "ic_results.json"
         return _read_json(p)
-    return _cached(f"ic_{source}", load)
+    return _research_result_payload(_cached(f"ic_{source}", load))
 
 
 @app.get("/api/nav/{code}")
@@ -1617,7 +1760,7 @@ def api_walkforward():
     p = DATA / "factor" / "walkforward" / "walkforward_results.json"
     if not p.parent.exists():
         return {}
-    return _cached("walkforward", lambda: _read_json(p))
+    return _research_result_payload(_cached("walkforward", lambda: _read_json(p)))
 
 
 @app.get("/api/ic_rolling")
@@ -1643,7 +1786,7 @@ def api_ic_rolling():
         main["windows_data"] = win.get("windows", {})
         return main
 
-    return _cached("ic_rolling", load)
+    return _research_result_payload(_cached("ic_rolling", load))
 
 
 @app.get("/api/ga_result")
@@ -1672,7 +1815,7 @@ def api_ga_result(mode: str = ""):
         nw = d.get("result", {}).get("n_windows", 0) or d.get("n_windows", 0)
         return (1 if nw > 0 else 0, p.stat().st_mtime)
     latest = max(pool, key=_score)
-    return _cached(f"ga_result_{mode}", lambda: _read_json(latest))
+    return _research_result_payload(_cached(f"ga_result_{mode}", lambda: _read_json(latest)))
 
 
 @app.post("/api/ga_save")
@@ -1682,6 +1825,9 @@ async def api_ga_save(body: dict):
     result = body.get("result")
     if not result or not isinstance(result, dict):
         return _error("result is required", 400)
+    blocked = _formal_gate_response("ga_save")
+    if blocked is not None:
+        return blocked
     ic_dir = DATA / "factor" / "ic"
     ic_dir.mkdir(parents=True, exist_ok=True)
     prefix = "gp_evolve" if mode == "gp" else "ga_combine"
@@ -1697,6 +1843,179 @@ async def api_ga_save(body: dict):
     _cache.pop("ga_result_gp", None)
     _cache.pop("ga_result_ga", None)
     return {"ok": True, "file": str(out_file)}
+
+
+def _resolve_factor_nav_inputs(
+    nav_data: dict[str, pd.DataFrame],
+    purpose: str = "factor_research",
+) -> tuple[dict[str, pd.DataFrame], dict[str, pd.Series], dict[str, str], dict[str, str]]:
+    """Resolve research NAV inputs from explicit metadata only."""
+    from core.metrics import NavBasisError, resolve_nav_basis
+
+    frames: dict[str, pd.DataFrame] = {}
+    series_by_code: dict[str, pd.Series] = {}
+    basis_by_code: dict[str, str] = {}
+    exclusions: dict[str, str] = {}
+    for raw_code, df in nav_data.items():
+        code = str(raw_code)
+        if not isinstance(df, pd.DataFrame):
+            exclusions[code] = "invalid_nav_frame"
+            continue
+        attrs = df.attrs if isinstance(df.attrs, dict) else {}
+        selected = dict(attrs.get("return_nav_selection") or {})
+        resolved = dict(attrs.get("nav_resolution") or {})
+
+        def _normalise_basis(value: Any) -> str:
+            return {
+                "adjusted_nav": "adjusted_nav_research_candidate",
+                "acc_nav": "acc_nav_research_only",
+                "nav": "unit_nav_unadjusted_research_only",
+                "unit_nav": "unit_nav_unadjusted_research_only",
+                "unit_nav_unadjusted": "unit_nav_unadjusted_research_only",
+                "unit_nav_unadjusted_research_only": "unit_nav_unadjusted_research_only",
+            }.get(str(value or ""), str(value or ""))
+
+        declared_values = [
+            _normalise_basis(selected.get("return_basis")),
+            _normalise_basis(resolved.get("return_basis")),
+        ]
+        declared_values = [value for value in declared_values if value]
+        if len(set(declared_values)) > 1:
+            exclusions[code] = "conflicting_nav_resolution_metadata"
+            continue
+        declared = declared_values[0] if declared_values else ""
+        if not declared:
+            exclusions[code] = "missing_nav_resolution_metadata"
+            continue
+        source_metadata = dict(attrs.get("source_metadata") or {})
+        for key in ("source_id", "source_version", "source_approved", "production_allowed"):
+            if key not in source_metadata and resolved.get(key) not in (None, ""):
+                source_metadata[key] = resolved[key]
+        source_basis = _normalise_basis(source_metadata.get("return_basis"))
+        if source_basis and source_basis != declared:
+            exclusions[code] = "conflicting_nav_source_basis_metadata"
+            continue
+        if not source_metadata.get("source_id") or not source_metadata.get("source_version"):
+            exclusions[code] = "missing_nav_source_identity_or_version"
+            continue
+        source_metadata["return_basis"] = declared
+        gate_snapshot = attrs.get("gate_snapshot")
+        if not isinstance(gate_snapshot, dict):
+            candidate_gate = {
+                key: resolved[key]
+                for key in ("gate_status", "gate_unlock", "production_allowed")
+                if key in resolved
+            }
+            gate_snapshot = candidate_gate if candidate_gate else None
+        if not isinstance(gate_snapshot, dict):
+            exclusions[code] = "missing_nav_gate_snapshot"
+            continue
+        try:
+            resolution = resolve_nav_basis(
+                df,
+                purpose=purpose,
+                mode="research_only",
+                source_metadata=source_metadata,
+                gate_snapshot=dict(gate_snapshot),
+                code=code,
+            )
+        except (NavBasisError, ValueError, TypeError) as exc:
+            exclusions[code] = str(exc)
+            continue
+        series = resolution.series
+        frame = df.copy()
+        frame["date"] = pd.to_datetime(frame["date"], errors="coerce").dt.normalize()
+        frame["nav"] = frame["date"].map(series)
+        frame = frame.dropna(subset=["nav"])
+        frame.attrs.update(attrs)
+        frame.attrs["nav_resolution"] = resolution.to_metadata()
+        frame.attrs["return_nav_selection"] = {
+            **selected,
+            "selected_column": resolution.selected_column,
+            "return_basis": str(resolution.metadata["return_basis"]),
+        }
+        frame.attrs["source_metadata"] = dict(source_metadata)
+        frame.attrs["gate_snapshot"] = dict(gate_snapshot)
+        frames[code] = frame
+        series_by_code[code] = series
+        basis_by_code[code] = str(resolution.metadata["return_basis"])
+    return frames, series_by_code, basis_by_code, exclusions
+
+
+def _factor_nav_wide(
+    nav_data: dict[str, pd.DataFrame],
+) -> tuple[pd.DataFrame, dict[str, str], dict[str, str]]:
+    resolved_frames, series_by_code, basis_by_code, exclusions = _resolve_factor_nav_inputs(nav_data)
+    if len(set(basis_by_code.values())) > 1:
+        from core.metrics import NavBasisError
+        raise NavBasisError(
+            f"factor NAV aggregate has mixed bases: {sorted(set(basis_by_code.values()))}"
+        )
+    gate_snapshots = [
+        dict(frame.attrs["gate_snapshot"])
+        for frame in resolved_frames.values()
+        if isinstance(frame.attrs.get("gate_snapshot"), dict)
+    ]
+    if gate_snapshots and any(snapshot != gate_snapshots[0] for snapshot in gate_snapshots[1:]):
+        from core.metrics import NavBasisError
+        raise NavBasisError("factor NAV aggregate has mixed Gate snapshots")
+    nav_wide = pd.DataFrame(series_by_code).sort_index()
+    nav_wide.attrs["nav_basis_by_code"] = basis_by_code
+    nav_wide.attrs["return_basis_by_code"] = basis_by_code
+    nav_wide.attrs["nav_exclusion_reasons"] = exclusions
+    nav_wide.attrs["nav_resolution_by_code"] = {
+        code: dict(frame.attrs["nav_resolution"])
+        for code, frame in resolved_frames.items()
+        if isinstance(frame.attrs.get("nav_resolution"), dict)
+    }
+    nav_wide.attrs["gate_snapshot"] = _research_gate_snapshot(
+        gate_snapshots[0] if gate_snapshots else None
+    )
+    return nav_wide, basis_by_code, exclusions
+
+
+def _nav_contract_metadata(
+    nav_wide: pd.DataFrame | None = None,
+    *,
+    basis_by_code: dict[str, str] | None = None,
+    exclusions: dict[str, str] | None = None,
+    gate_snapshot: dict[str, object] | None = None,
+) -> dict[str, object]:
+    attrs = nav_wide.attrs if isinstance(nav_wide, pd.DataFrame) else {}
+    basis = basis_by_code if basis_by_code is not None else attrs.get("nav_basis_by_code")
+    return_basis = attrs.get("return_basis_by_code") or basis
+    excluded = exclusions if exclusions is not None else attrs.get("nav_exclusion_reasons")
+    gate = gate_snapshot if gate_snapshot is not None else attrs.get("gate_snapshot")
+    payload: dict[str, object] = {
+        "nav_basis_by_code": dict(basis) if isinstance(basis, dict) else {},
+        "return_basis_by_code": dict(return_basis) if isinstance(return_basis, dict) else {},
+        "nav_exclusion_reasons": dict(excluded) if isinstance(excluded, dict) else {},
+        "gate_snapshot": _research_gate_snapshot(gate),
+        "research_only": True,
+        "production_allowed": False,
+    }
+    resolutions = attrs.get("nav_resolution_by_code")
+    if isinstance(resolutions, dict):
+        payload["nav_resolution_by_code"] = dict(resolutions)
+    return payload
+
+
+def _no_valid_factor_response(
+    method: str,
+    factor_names: list[str],
+    nav_wide: pd.DataFrame | None,
+) -> dict[str, object]:
+    return {
+        "ok": True,
+        "method": method,
+        "factors": factor_names,
+        "weights": {},
+        "status": "no_valid_factor",
+        "reason": "no_valid_factor",
+        "cash_policy": "hold_cash_no_valid_factor",
+        "cash_only": True,
+        **_nav_contract_metadata(nav_wide),
+    }
 
 
 def _compute_gp_factor_array(
@@ -1717,8 +2036,10 @@ def _compute_gp_factor_array(
     if len(nav_data) < 10:
         raise ValueError(f"insufficient funds: {len(nav_data)}")
 
-    frames = {c: df.set_index("date")["nav"] for c, df in nav_data.items()}
-    nav_wide = pd.DataFrame(frames).sort_index().ffill()
+    nav_data, _, basis_by_code, exclusions = _resolve_factor_nav_inputs(nav_data)
+    if len(nav_data) < 10:
+        raise ValueError(f"insufficient resolved funds: {len(nav_data)}")
+    nav_wide, basis_by_code, exclusions = _factor_nav_wide(nav_data)
     monthly_dates = build_monthly_dates(nav_wide, min_nav=252)
 
     fund_codes = sorted(nav_data.keys())
@@ -1780,9 +2101,10 @@ def _compute_gp_factor_array(
 async def api_gp_register(body: dict):
     """注册 GP 进化表达式为新因子：计算因子值→缓存→注册。"""
     import numpy as np
+    from core import factor_registry
     from core.factor_registry import save_gp_factor, reset_registry
     from core.gp_parser import extract_factor_names
-    from core.factor_cache import CACHE_DIR, INDEX_PATH
+    from core.factor_cache import CACHE_DIR, INDEX_PATH, reset_cache
 
     expression = body.get("expression", "").strip()
     name = body.get("name", "").strip()
@@ -1793,12 +2115,17 @@ async def api_gp_register(body: dict):
         return _error("name is required (max 64 chars)", 400)
     if not _safe_segment(name):
         return _error("name must be alphanumeric/underscore", 400)
+    blocked = _formal_gate_response("gp_register")
+    if blocked is not None:
+        return blocked
 
     try:
         direction = 1 if int(body.get("direction", 1)) >= 0 else -1
         oos_ic = float(body.get("oos_ic", 0))
     except (ValueError, TypeError):
         return _error("direction/oos_ic must be numeric", 400)
+    if not np.isfinite(oos_ic):
+        return _error("oos_ic must be finite", 400)
 
     try:
         factors = extract_factor_names(expression)
@@ -1816,40 +2143,95 @@ async def api_gp_register(body: dict):
     except Exception as e:
         return _error(f"factor computation failed: {e}", 500)
 
-    # 保存到缓存
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    safe_name = name
-    for ch in '<>:"/\\|?*':
-        safe_name = safe_name.replace(ch, '_')
-    np.save(CACHE_DIR / f"{safe_name}.npy", arr)
-
-    # 更新 index
+    # Validate every computed product before creating the cache directory or
+    # touching the index/registry.  Missing/invalid values are not a real zero.
+    if not isinstance(arr, np.ndarray) or arr.ndim != 2:
+        return _error("factor computation produced an invalid array", 400)
+    if arr.shape != (len(fund_codes), len(date_strs)):
+        return _error("factor computation axes do not match array shape", 400)
+    if arr.size == 0 or not np.isfinite(arr).any():
+        return _error("factor computation produced no finite values", 400)
+    # 先验证缓存轴，再写入任何因子文件。
     import json
     index: dict = {"funds": [], "dates": [], "factors": {}, "built_at": 0}
     if INDEX_PATH.exists():
         try:
             index = json.loads(INDEX_PATH.read_text("utf-8"))
-        except Exception:
-            pass
-    index["funds"] = fund_codes
-    index["dates"] = date_strs
-    index["factors"][name] = {"source": "gp", "direction": direction, "expression": expression}
-    index["built_at"] = time.time()
-    INDEX_PATH.write_text(json.dumps(index, ensure_ascii=False, indent=2), "utf-8")
+        except Exception as e:
+            return _error(f"invalid factor cache index: {e}", 409)
+        if not isinstance(index, dict) or not isinstance(index.get("factors"), dict):
+            return _error("invalid factor cache index", 409)
+    if not _cache_axes_match(index, fund_codes, date_strs):
+        return _error("factor cache axes differ; rebuild the cache before registering this GP factor", 409)
 
-    # 注册到因子注册表
-    save_gp_factor(name, expression, direction, oos_ic)
-    reset_registry()
+    valid_ics: list[float] = []
+    for value in ic_series:
+        try:
+            parsed_ic = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if np.isfinite(parsed_ic):
+            valid_ics.append(parsed_ic)
+    if not valid_ics:
+        return _error("factor computation produced no valid IC", 400)
+
+    safe_name = name
+    for ch in '<>:"/\\|?*':
+        safe_name = safe_name.replace(ch, '_')
+    npy_path = CACHE_DIR / f"{safe_name}.npy"
+    registry_path = factor_registry.DATA_DIR / "factor" / "gp" / "gp_factors.json"
+    snapshots: dict[Path, bytes | None] = {}
+    for artifact_path in (npy_path, INDEX_PATH, registry_path):
+        snapshots[artifact_path] = artifact_path.read_bytes() if artifact_path.exists() else None
+
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        np.save(npy_path, arr)
+
+        index["funds"] = fund_codes
+        index["dates"] = date_strs
+        index["factors"][name] = {"source": "gp", "direction": direction, "expression": expression}
+        index["built_at"] = time.time()
+        INDEX_PATH.write_text(json.dumps(index, ensure_ascii=False, indent=2), "utf-8")
+
+        # 注册到因子注册表后再刷新 in-memory registries.
+        save_gp_factor(name, expression, direction, oos_ic)
+        if not registry_path.exists():
+            raise OSError("GP factor registry was not written")
+        registry_data = json.loads(registry_path.read_text("utf-8"))
+        registered = any(
+            isinstance(item, dict)
+            and item.get("name") == name
+            and item.get("expression") == expression
+            for item in registry_data.get("factors", [])
+        )
+        if not registered:
+            raise OSError("GP factor registry entry was not written")
+        reset_cache()
+        reset_registry()
+    except Exception as e:
+        for artifact_path, original in snapshots.items():
+            try:
+                if original is None:
+                    artifact_path.unlink(missing_ok=True)
+                else:
+                    artifact_path.parent.mkdir(parents=True, exist_ok=True)
+                    artifact_path.write_bytes(original)
+            except OSError:
+                log.exception("failed to roll back GP artifact %s", artifact_path)
+        reset_cache()
+        reset_registry()
+        return _error(f"GP factor persistence failed: {e}", 500)
 
     # 计算IC统计
-    ic_mean = float(np.mean(ic_series)) if ic_series else 0.0
-    ic_std = float(np.std(ic_series)) if ic_series else 0.0
-    ic_p = sum(1 for x in ic_series if x > 0) / max(len(ic_series), 1) if ic_series else 0.0
+    ic_mean = float(np.mean(valid_ics))
+    ic_std = float(np.std(valid_ics))
+    ic_p = sum(1 for x in valid_ics if x > 0) / len(valid_ics)
 
     return {
         "ok": True, "name": name, "expression": expression, "factors": factors,
         "ic_mean": round(ic_mean, 6), "ic_std": round(ic_std, 6),
-        "ic_positive_pct": round(ic_p, 4), "n_months": len(ic_series),
+        "ic_positive_pct": round(ic_p, 4), "n_months": len(valid_ics),
         "n_funds": len(fund_codes), "n_dates": len(date_strs),
     }
 
@@ -1989,14 +2371,10 @@ async def api_gp_ic_test(body: dict):
         return _error(f"insufficient funds: {len(nav_data)}", 400)
 
     # 构建 NAV 宽表
-    all_nav: dict[str, dict] = {}
-    for code, df in nav_data.items():
-        for _, row in df.iterrows():
-            dt = row["date"]
-            if dt not in all_nav:
-                all_nav[dt] = {}
-            all_nav[dt][code] = row["nav"]
-    nav_wide = pd.DataFrame(all_nav).T.sort_index()
+    nav_data, _, basis_by_code, nav_exclusions = _resolve_factor_nav_inputs(nav_data)
+    if len(nav_data) < 10:
+        return _error(f"insufficient resolved funds: {len(nav_data)}", 400)
+    nav_wide, basis_by_code, nav_exclusions = _factor_nav_wide(nav_data)
 
     # 计算原始因子值（复用 optimize_weights 的逻辑）
     from scripts.optimize_weights import compute_nav_factors as _compute_factors
@@ -2282,8 +2660,7 @@ def api_factor_combine(body: dict):
     nav_data = load_nav_data(min_len=60, max_funds=max_funds)
     if len(nav_data) < 10:
         return _error(f"insufficient funds: {len(nav_data)}", 400)
-    frames = {c: df.set_index("date")["nav"] for c, df in nav_data.items()}
-    nav_wide = pd.DataFrame(frames).sort_index().ffill()
+    nav_wide, basis_by_code, nav_exclusions = _factor_nav_wide(nav_data)
 
     # 收集每个因子的截面均值序列 + IC
     monthly_dates = sorted(set().union(*(set(p.keys()) for p in all_panels.values())))
@@ -2298,7 +2675,10 @@ def api_factor_combine(body: dict):
             min_periods=3, return_series=True,
         )
         sp = res.get("spearman", {})
-        factor_ics[fname] = abs(sp.get("mean_ic", 0))
+        try:
+            factor_ics[fname] = abs(float(sp.get("mean_ic"))) if sp.get("mean_ic") is not None else 0.0
+        except (TypeError, ValueError):
+            factor_ics[fname] = 0.0
 
         for dt in monthly_dates:
             vals = panels.get(dt, {})
@@ -2311,7 +2691,7 @@ def api_factor_combine(body: dict):
     if method == "ic":
         total_ic = sum(factor_ics.get(f, 0) for f in valid_names)
         if total_ic < 1e-10:
-            weights = {f: 1.0 / len(valid_names) for f in valid_names}
+            return _no_valid_factor_response(method, valid_names, nav_wide)
         else:
             weights = {f: factor_ics.get(f, 0) / total_ic for f in valid_names}
     elif method == "cvxpy":
@@ -2326,11 +2706,14 @@ def api_factor_combine(body: dict):
             if prob.status in ("optimal", "optimal_inaccurate") and w.value is not None:
                 weights = {valid_names[i]: float(w.value[i]) for i in range(len(valid_names))}
             else:
-                weights = {f: 1.0 / len(valid_names) for f in valid_names}
+                weights = {}
         except Exception:
-            weights = {f: 1.0 / len(valid_names) for f in valid_names}
+            weights = {}
     else:
         weights = {f: 1.0 / len(valid_names) for f in valid_names}
+
+    if not weights:
+        return _no_valid_factor_response(method, valid_names, nav_wide)
 
     # 计算组合后的截面均值序列
     combined = []
@@ -2388,10 +2771,15 @@ def api_factor_combine(body: dict):
         if np.isfinite(ic):
             combo_ics.append(float(ic))
 
+    # No finite combination IC means no portfolio evidence; keep all cash.
+    if not combo_ics:
+        return _no_valid_factor_response(method, valid_names, nav_wide)
+
     # 汇总指标
-    arr = np.array(combo_ics) if combo_ics else np.array([0.0])
+    arr = np.array(combo_ics, dtype=float)
     mean_ic = float(arr.mean())
-    icir = float(arr.mean() / arr.std()) if arr.std() > 1e-10 else 0.0
+    ic_std = float(np.std(arr, ddof=1)) if len(arr) > 1 else None
+    icir = float(arr.mean() / ic_std) if ic_std not in (None, 0) else None
     pos_pct = float((arr > 0).sum() / len(arr)) if len(arr) > 0 else 0.0
 
     # 年化收益估算（从组合截面均值序列）
@@ -2418,12 +2806,23 @@ def api_factor_combine(body: dict):
         "factors": valid_names,
         "weights": {f: round(w, 4) for f, w in weights.items()},
         "mean_ic": round(mean_ic, 4),
-        "icir": round(icir, 4),
+        "ic_std": round(ic_std, 4) if ic_std is not None else None,
+        "icir": round(icir, 4) if icir is not None else None,
+        "icir_status": (
+            "zero_variance_undefined" if ic_std == 0
+            else "defined" if icir is not None
+            else "undefined"
+        ),
         "positive_pct": round(pos_pct, 4),
         "annual_return": round(float(ann_ret), 4),
         "max_drawdown": round(float(max_dd), 4),
         "n_periods": len(combo_ics),
         "combo_ic_series": [round(x, 4) for x in combo_ics],
+        "nav_basis_by_code": basis_by_code,
+        "nav_exclusion_reasons": nav_exclusions,
+        "gate_snapshot": nav_wide.attrs.get("gate_snapshot", {}),
+        "research_only": True,
+        "production_allowed": False,
     }
 
 
@@ -2486,7 +2885,7 @@ def api_factor_cache_build_progress():
 @app.get("/api/cache/status")
 def api_cache_status():
     """缓存健康检查 — 返回人类可读的缓存状态。"""
-    from core.factor_cache import get_cache, CACHE_PATH, META_PATH
+    from core.factor_cache import get_cache, CACHE_DIR, INDEX_PATH
     import time
 
     cache = get_cache()
@@ -2496,8 +2895,8 @@ def api_cache_status():
 
     # 诊断缓存未命中原因
     reasons = []
-    if not CACHE_PATH.exists():
-        reasons.append("缓存文件不存在，需要先构建")
+    if not INDEX_PATH.exists():
+        reasons.append("缓存索引不存在，需要先构建")
     elif not has_data:
         reasons.append("缓存文件存在但加载失败")
     elif stale:
@@ -2515,8 +2914,9 @@ def api_cache_status():
         "n_funds": len(cache._funds) if has_data else 0,
         "n_dates": len(cache._dates) if has_data else 0,
         "age_hours": round(age_hours, 1) if age_hours else None,
-        "cache_file": str(CACHE_PATH),
-        "cache_exists": CACHE_PATH.exists(),
+        "cache_file": str(INDEX_PATH),
+        "cache_dir": str(CACHE_DIR),
+        "cache_exists": INDEX_PATH.exists(),
     }
 
 
@@ -2669,8 +3069,10 @@ async def api_batch_ic_significance(body: dict):
         nav_data = load_nav_data(min_len=60, max_funds=max_funds)
         if len(nav_data) < 10:
             return _error(f"insufficient funds: {len(nav_data)}", 400)
-        frames = {c: df.set_index("date")["nav"] for c, df in nav_data.items()}
-        nav_wide = pd.DataFrame(frames).sort_index().ffill()
+        nav_data, _, _, _ = _resolve_factor_nav_inputs(nav_data)
+        if len(nav_data) < 10:
+            return _error(f"insufficient resolved funds: {len(nav_data)}", 400)
+        nav_wide, basis_by_code, nav_exclusions = _factor_nav_wide(nav_data)
         monthly_dates = build_monthly_dates(nav_wide, min_nav=252)
         all_panels_raw, direction_map = build_nav_factor_panels(nav_data, monthly_dates)
 
@@ -2686,8 +3088,10 @@ async def api_batch_ic_significance(body: dict):
     else:
         from core.factor_utils import load_nav_data as _load_nav
         nav_data2 = _load_nav(min_len=60, max_funds=max_funds)
-        frames = {c: df.set_index("date")["nav"] for c, df in nav_data2.items()}
-        nav_wide = pd.DataFrame(frames).sort_index().ffill()
+        nav_data2, _, _, _ = _resolve_factor_nav_inputs(nav_data2)
+        if len(nav_data2) < 10:
+            return _error(f"insufficient resolved funds: {len(nav_data2)}", 400)
+        nav_wide, basis_by_code, nav_exclusions = _factor_nav_wide(nav_data2)
 
     # 缓存格式: {factor: {date_str: {code: val}}}
     # compute_panel_ic_multi 需要: {factor: {Timestamp: {code: val}}}
@@ -2721,15 +3125,23 @@ async def api_batch_ic_significance(body: dict):
         factor_ics[fname] = entry["ic_series"]
         factor_stats[fname] = {
             "mean_ic": entry["mean_ic"],
+            "ic_std": entry.get("ic_std"),
             "icir": entry["icir"],
+            "icir_status": entry.get("icir_status"),
             "positive_pct": entry["positive_pct"],
             "n_periods": entry["n_periods"],
+            "n_total": entry.get("n_total"),
+            "n_valid": entry.get("n_valid"),
+            "n_invalid": entry.get("n_invalid"),
+            "invalid_reason_counts": entry.get("invalid_reason_counts", {}),
             "direction": direction,
         }
 
-        # walk-forward — 复用已有IC序列，不重算截面
-        wf = compute_walkforward_from_series(entry["ic_series"], min_train=24)
-        if wf:
+        # walk-forward — 复用带 evaluation_date 的 IC observations，不压缩日期
+        wf = compute_walkforward_from_series(
+            entry.get("ic_observations", entry["ic_series"]), min_train=24
+        )
+        if wf.get("valid") and wf.get("strict_oos"):
             factor_stats[fname].update({
                 "wf_ic": wf["oos_ic"],
                 "wf_icir": wf["oos_icir"],
@@ -2738,6 +3150,8 @@ async def api_batch_ic_significance(body: dict):
                 "wf_decay": wf["oos_decay"],
                 "wf_windows": wf["n_windows"],
             })
+        factor_stats[fname]["wf_status"] = wf.get("status")
+        factor_stats[fname]["wf_strict_oos"] = bool(wf.get("strict_oos", False))
 
     if not factor_ics:
         return _error("no valid IC series computed", 400)
@@ -2759,6 +3173,11 @@ async def api_batch_ic_significance(body: dict):
         "n_factors": len(results),
         "using_cache": using_cache,
         "cache_reason": cache_reason,
+        "nav_basis_by_code": basis_by_code,
+        "nav_exclusion_reasons": nav_exclusions,
+        "gate_snapshot": nav_wide.attrs.get("gate_snapshot", {}),
+        "research_only": True,
+        "production_allowed": False,
         "results": results,
     }
 
@@ -2897,16 +3316,26 @@ def _load_eval_data(max_funds: int = 0):
         nav_data = _load_nav(min_len=60, max_funds=max_funds)
         if len(nav_data) < 10:
             return None, None, None, False
-        frames = {c: df.set_index("date")["nav"] for c, df in nav_data.items()}
-        nav_wide = pd.DataFrame(frames).sort_index().ffill()
+        nav_data, _, _, _ = _resolve_factor_nav_inputs(nav_data)
+        if len(nav_data) < 10:
+            return None, None, None, False
+        nav_wide, basis_by_code, nav_exclusions = _factor_nav_wide(nav_data)
         monthly_dates = build_monthly_dates(nav_wide, min_nav=252)
         all_panels, direction_map = build_nav_factor_panels(nav_data, monthly_dates)
 
     nav_data2 = _load_nav(min_len=60, max_funds=max_funds)
-    frames = {c: df.set_index("date")["nav"] for c, df in nav_data2.items()}
-    nav_wide = pd.DataFrame(frames).sort_index().ffill()
+    nav_data2, _, _, _ = _resolve_factor_nav_inputs(nav_data2)
+    if len(nav_data2) < 10:
+        return None, None, None, False
+    nav_wide, basis_by_code, nav_exclusions = _factor_nav_wide(nav_data2)
+    nav_wide.attrs["nav_basis_by_code"] = basis_by_code
+    nav_wide.attrs["nav_exclusion_reasons"] = nav_exclusions
 
     return all_panels, nav_wide, direction_map, using_cache
+
+
+def _factor_eval_metadata(nav_wide: pd.DataFrame) -> dict[str, object]:
+    return _nav_contract_metadata(nav_wide)
 
 
 def _load_groupby():
@@ -2955,6 +3384,7 @@ def api_ic_multi_period(body: dict):
         "periods": periods,
         "n_factors": len(results),
         "using_cache": using_cache,
+        **_factor_eval_metadata(nav_wide),
         "results": results,
     }
 
@@ -2994,6 +3424,7 @@ def api_ic_quantile(body: dict):
         "quantiles": quantiles,
         "n_factors": len(results),
         "using_cache": using_cache,
+        **_factor_eval_metadata(nav_wide),
         "results": results,
     }
 
@@ -3036,6 +3467,7 @@ def api_ic_group(body: dict):
         "n_factors": len(results),
         "groups": sorted(groupby.dropna().unique().tolist()),
         "using_cache": using_cache,
+        **_factor_eval_metadata(nav_wide),
         "results": results,
     }
 
@@ -3080,6 +3512,7 @@ def api_ic_full_eval(body: dict):
         "n_factors": len(results),
         "groups": sorted(groupby.dropna().unique().tolist()) if groupby is not None else [],
         "using_cache": using_cache,
+        **_factor_eval_metadata(nav_wide),
         "results": results,
     }
 
@@ -4037,6 +4470,82 @@ def _build_policy_batch(days: int) -> dict:
     }
 
 
+def _nav_file_contract_metadata(path: Path, code: str) -> dict[str, Any]:
+    """Read persisted NAV contract metadata without classifying CSV columns."""
+    candidates = (
+        path.with_suffix(path.suffix + ".metadata.json"),
+        path.with_suffix(".metadata.json"),
+    )
+    payload: dict[str, Any] = {}
+    for metadata_path in candidates:
+        if not metadata_path.exists():
+            continue
+        try:
+            raw = _read_json(metadata_path)
+        except Exception:
+            raw = {}
+        if isinstance(raw, dict):
+            payload = raw
+            break
+
+    if not payload:
+        manifest_path = _ROOT / "docs" / "nav_historical_manifest.csv"
+        if manifest_path.exists() and path.resolve() == (_ROOT / "data" / "historical" / "nav" / f"{code}.csv").resolve():
+            try:
+                with open(manifest_path, encoding="utf-8", newline="") as handle:
+                    for row in csv.DictReader(handle):
+                        if str(row.get("code") or "").strip() == code:
+                            payload = dict(row)
+                            break
+            except (OSError, csv.Error):
+                payload = {}
+
+    resolution = dict(payload.get("nav_resolution") or {})
+    source = dict(payload.get("source_metadata") or {})
+    basis = (
+        payload.get("return_basis")
+        or source.get("return_basis")
+        or resolution.get("return_basis")
+        or payload.get("nav_basis_used")
+    )
+    if basis not in (None, ""):
+        source["return_basis"] = basis
+    source.setdefault("source_id", payload.get("source_id"))
+    source.setdefault("source_version", payload.get("source_version"))
+    if not source.get("source_id") and payload.get("path"):
+        source["source_id"] = f"nav_manifest:{payload['path']}"
+    if not source.get("source_version"):
+        source["source_version"] = payload.get("sha256") or payload.get("generated_from_commit")
+    gate = payload.get("gate_snapshot") or resolution.get("gate_snapshot")
+    return {
+        "return_nav_selection": {"return_basis": basis} if basis not in (None, "") else {},
+        "source_metadata": {key: value for key, value in source.items() if value not in (None, "")},
+        "gate_snapshot": dict(gate) if isinstance(gate, dict) else _research_gate_snapshot(),
+    }
+
+
+def _load_policy_nav_inputs(
+    nav_dir: Path,
+    fund_code: str,
+) -> tuple[dict[str, pd.DataFrame], dict[str, str]]:
+    paths = [nav_dir / f"{fund_code}.csv"] if fund_code else sorted(nav_dir.glob("*.csv"))
+    frames: dict[str, pd.DataFrame] = {}
+    exclusions: dict[str, str] = {}
+    for path in paths:
+        code = path.stem
+        if not path.exists():
+            exclusions[code] = "missing_nav_file"
+            continue
+        try:
+            frame = pd.read_csv(path)
+        except Exception as exc:
+            exclusions[code] = f"nav_read_error: {exc}"
+            continue
+        frame.attrs.update(_nav_file_contract_metadata(path, code))
+        frames[code] = frame
+    return frames, exclusions
+
+
 @app.get("/api/policy/nav_correlation")
 def api_policy_nav_correlation(
     fund_code: str = Query(default=""),
@@ -4068,37 +4577,48 @@ def api_policy_nav_correlation(
         d += timedelta(days=1)
 
     if not policy_series:
-        return {"policy": [], "nav": [], "correlation": None}
+        return {
+            "policy": [],
+            "nav": [],
+            "correlation": None,
+            **_nav_contract_metadata(None),
+        }
 
-    # NAV 序列
+    # NAV 序列必须由 core.metrics resolver 按显式合同选择。
     nav_dir = DATA / "historical" / "nav"
+    if fund_code and not nav_dir.exists():
+        return _error(f"NAV not found: {fund_code}")
+    if fund_code and not (nav_dir / f"{fund_code}.csv").exists():
+        return _error(f"NAV not found: {fund_code}")
+    nav_data, load_exclusions = _load_policy_nav_inputs(nav_dir, fund_code)
+    _, series_by_code, basis_by_code, resolve_exclusions = _resolve_factor_nav_inputs(
+        nav_data,
+        purpose="signal_research",
+    )
+    exclusions = {**load_exclusions, **resolve_exclusions}
+    gate_snapshots = [
+        dict(frame.attrs["gate_snapshot"])
+        for code, frame in nav_data.items()
+        if code in series_by_code and isinstance(frame.attrs.get("gate_snapshot"), dict)
+    ]
+    gate_snapshot = gate_snapshots[0] if gate_snapshots else None
+
+    nav_series: pd.Series | None = None
     if fund_code:
-        nav_file = nav_dir / f"{fund_code}.csv"
-        if not nav_file.exists():
-            return _error(f"NAV not found: {fund_code}")
-        nav_map: dict[str, float] = {}
-        with open(nav_file, encoding="utf-8") as f:
-            for row in csv.DictReader(f):
-                nav_map[row.get("date", "")] = float(row.get("nav", 0))
-    else:
-        # 全部基金等权均值 NAV
-        nav_map = {}
-        count_map: dict[str, int] = {}
-        if nav_dir.exists():
-            for fp in nav_dir.glob("*.csv"):
-                try:
-                    with open(fp, encoding="utf-8") as f:
-                        for row in csv.DictReader(f):
-                            dt = row.get("date", "")
-                            nv = float(row.get("nav", 0))
-                            if nv > 0:
-                                nav_map[dt] = nav_map.get(dt, 0) + nv
-                                count_map[dt] = count_map.get(dt, 0) + 1
-                except Exception:
-                    continue
-        for dt in nav_map:
-            c = count_map.get(dt, 1)
-            nav_map[dt] = round(nav_map[dt] / c, 6)
+        nav_series = series_by_code.get(fund_code)
+    elif len(set(basis_by_code.values())) > 1:
+        exclusions["aggregate"] = "mixed_nav_basis"
+    elif series_by_code:
+        nav_wide = pd.DataFrame(series_by_code).sort_index()
+        nav_series = nav_wide.mean(axis=1, skipna=True)
+
+    nav_map = {}
+    if nav_series is not None:
+        nav_map = {
+            pd.Timestamp(index).strftime("%Y-%m-%d"): float(value)
+            for index, value in nav_series.items()
+            if np.isfinite(float(value)) and float(value) > 0
+        }
 
     # 对齐日期
     aligned: list[dict] = []
@@ -4120,7 +4640,17 @@ def api_policy_nav_correlation(
         except Exception:
             pass
 
-    return {"fund_code": fund_code or "(均值)", "count": len(aligned), "data": aligned, "correlation": corr}
+    return {
+        "fund_code": fund_code or "(均值)",
+        "count": len(aligned),
+        "data": aligned,
+        "correlation": corr,
+        **_nav_contract_metadata(
+            basis_by_code=basis_by_code,
+            exclusions=exclusions,
+            gate_snapshot=gate_snapshot,
+        ),
+    }
 
 
 # ── 政策因子补全 ──────────────────────────────────────────────────────────────
@@ -4231,6 +4761,9 @@ def api_backtest_compare(body: dict):
     fund_code = body.get("fund_code", "")
     if not fund_code:
         return _error("fund_code is required", 400)
+    blocked = _formal_gate_response("backtest_compare")
+    if blocked is not None:
+        return blocked
 
     start = body.get("start", "2025-01-01")
     end = body.get("end", "2026-06-30")
@@ -4347,6 +4880,9 @@ def api_backtest_run(body: dict):
     fund_code = body.get("fund_code", "")
     if not fund_code:
         return _error("fund_code is required", 400)
+    blocked = _formal_gate_response("backtest_run")
+    if blocked is not None:
+        return blocked
 
     start = body.get("start", "2025-01-01")
     end = body.get("end", "2026-06-30")
@@ -4463,6 +4999,9 @@ def api_backtest_unified(body: dict):
     mode = body.get("mode", "pipeline")
     if mode not in ("pipeline", "selection", "policy_pool", "factor_ic"):
         return _error(f"invalid mode: {mode}", 400)
+    blocked = _formal_gate_response("backtest_unified")
+    if blocked is not None:
+        return blocked
 
     start = body.get("start", "2025-12-31")
     end = body.get("end", "2026-06-30")
@@ -4691,6 +5230,10 @@ def api_backtest_dual(body: dict):
         return _error("top_k must be > 0", 400)
     if cost_bps < 0:
         return _error("cost_bps must be >= 0", 400)
+
+    blocked = _formal_gate_response("backtest_dual")
+    if blocked is not None:
+        return blocked
 
     # 归一化权重
     total_w = dom_w + qdii_w
@@ -4986,8 +5529,12 @@ async def api_start_task(task_name: str, args: str = Query(default="")):
     """启动任务。args 逗号分隔传给脚本。"""
     if task_name not in TASK_REGISTRY:
         return _error(f"unknown task: {task_name}", 400)
-    extra = [a.strip() for a in args.split(",") if a.strip()] if args else []
-    tid = await start_task(task_name, extra)
+    arg_text = args if isinstance(args, str) else ""
+    extra = [a.strip() for a in arg_text.split(",") if a.strip()] if arg_text else []
+    try:
+        tid = await start_task(task_name, extra)
+    except TaskBlockedError as exc:
+        return _formal_gate_blocked_response(task_name, exc.decision)
     return {"task_id": tid, "task_name": task_name}
 
 
@@ -5030,7 +5577,23 @@ async def ws_task(websocket: WebSocket):
                 if task_name not in TASK_REGISTRY:
                     await websocket.send_json({"type": "error", "msg": f"unknown task: {task_name}"})
                     continue
-                tid = await start_task(task_name, extra if isinstance(extra, list) else [])
+                try:
+                    tid = await start_task(task_name, extra if isinstance(extra, list) else [])
+                except TaskBlockedError as exc:
+                    await websocket.send_json({
+                        "type": "blocked",
+                        "status": "blocked",
+                        "reason": str(exc.decision.get("reason") or "formal_gate_blocked"),
+                        "scope": task_name,
+                        "task_id": None,
+                        "task_name": task_name,
+                        "eligibility_status": str(exc.decision.get("status") or "blocked"),
+                        "gate_status": str(exc.decision.get("gate_status") or "BACKTEST_CREDIBILITY_BLOCKED"),
+                        "adjusted_nav_source_approved": bool(exc.decision.get("adjusted_nav_source_approved", False)),
+                        "gate_unlock": bool(exc.decision.get("gate_unlock", False)),
+                        "blockers": list(exc.decision.get("blockers") or []),
+                    })
+                    continue
                 watching.append(tid)
                 await websocket.send_json({"type": "started", "task_id": tid, "task_name": task_name})
 

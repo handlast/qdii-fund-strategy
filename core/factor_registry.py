@@ -443,7 +443,7 @@ def save_gp_factor(name: str, expression: str, direction: int = 1, oos_ic: float
 
 
 def build_registry(
-    include_tsfresh: bool = True,
+    include_tsfresh: bool = False,
     tsfresh_min_ic: float = 0.0,
 ) -> dict[str, FactorDef]:
     """构建完整因子注册表。

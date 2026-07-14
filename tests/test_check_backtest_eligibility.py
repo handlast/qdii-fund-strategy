@@ -167,9 +167,34 @@ def test_acc_nav_is_research_only_and_not_adjusted_nav(tmp_path: Path) -> None:
     )
 
     assert summary["nav_basis_summary"]["return_basis_counts"] == {"acc_nav_research_only": 1}
+    assert summary["status"] == eligibility.STATUS_RESEARCH_ELIGIBLE
+    assert summary["eligible_for_research_backtest"] is True
     assert summary["eligible_for_production_backtest"] is False
     assert "acc_nav_research_basis_only_not_adjusted_nav" in summary["warnings"]
     assert "acc_nav_impersonates_adjusted_nav" not in summary["blockers"]
+    assert "missing_adjusted_nav_source" in summary["credibility_blockers"]
+    assert summary["research_blockers"] == []
+    assert "no_new_data_or_results_artifacts_without_explicit_write_authorization" in summary[
+        "research_only_constraints"
+    ]
+
+
+def test_unrecognized_nav_basis_blocks_research_only_scope(tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+    _write_nav(
+        paths["nav_dir"] / "000003.csv",
+        [{"date": "2026-01-01", "unrecognized_value": "1.00"}],
+    )
+
+    summary = eligibility.build_eligibility_summary(
+        manifest_path=paths["manifest"],
+        nav_dir=paths["nav_dir"],
+        funds_universe_path=paths["universe"],
+        allowlist_policy_path=paths["policy"],
+    )
+
+    assert summary["eligible_for_research_backtest"] is False
+    assert "research_inputs_missing_explicit_labels" in summary["research_blockers"]
 
 
 def test_acc_nav_impersonating_adjusted_nav_blocks() -> None:
@@ -243,7 +268,8 @@ def test_unit_only_in_universe_blocks(tmp_path: Path) -> None:
 
     assert summary["unit_only_in_universe"] == 1
     assert "unit_only_in_universe_blocker" in summary["blockers"]
-    assert summary["eligible_for_research_backtest"] is False
+    assert summary["eligible_for_research_backtest"] is True
+    assert summary["research_blockers"] == []
 
 
 def test_missing_universe_nav_codes_block(tmp_path: Path) -> None:
@@ -368,6 +394,9 @@ def test_table_output_has_key_fields(
         "eligible_for_research_backtest",
         "eligible_for_production_backtest",
         "blockers",
+        "credibility_blockers",
+        "research_blockers",
+        "research_only_constraints",
     ):
         assert field in output
 
@@ -442,3 +471,90 @@ def test_manifest_unexplained_basis_blocks(tmp_path: Path) -> None:
     )
 
     assert "nav_basis_unexplained" in summary["blockers"]
+
+
+def test_blocked_output_explains_forbidden_gate_progression(tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+    _write_nav(
+        paths["nav_dir"] / "000401.csv",
+        [{"date": "2026-01-01", "nav": "1.00"}],
+    )
+    _write_manifest(
+        paths["manifest"],
+        [
+            _manifest_row(
+                "000401",
+                basis="unit_nav",
+                return_basis="unit_nav_unadjusted",
+            )
+        ],
+    )
+    _write_universe(
+        paths["universe"],
+        [
+            {"code": "000401", "name": "Unit Only QDII", "type": "qdii"},
+            {"code": "000402", "name": "Missing QDII", "type": "qdii"},
+        ],
+    )
+    _write_policy(
+        paths["policy"],
+        [
+            {
+                "code": "000402",
+                "fund_name": "Missing QDII",
+                "universe_status": "frozen_universe_missing_nav",
+                "status": "universe_missing_nav",
+                "approved_for_backfill_dry_run": "false",
+                "approved_for_production": "false",
+                "expected_nav_basis": "missing_nav_file",
+                "reason": "fixture",
+            }
+        ],
+    )
+
+    summary = eligibility.build_eligibility_summary(
+        manifest_path=paths["manifest"],
+        nav_dir=paths["nav_dir"],
+        funds_universe_path=paths["universe"],
+        allowlist_policy_path=paths["policy"],
+    )
+
+    assert summary["status"] == eligibility.STATUS_RESEARCH_ELIGIBLE
+    assert summary["eligible_for_research_backtest"] is True
+    assert summary["eligible_for_production_backtest"] is False
+    assert summary["gate_status"] == "BACKTEST_CREDIBILITY_BLOCKED"
+    assert summary["adjusted_nav_complete_count"] == 0
+    assert summary["unit_only_in_universe"] == 1
+    assert summary["missing_universe_nav_codes"] == ["000402"]
+    assert {
+        "gate_status_blocked",
+        "missing_adjusted_nav_source",
+        "no_approved_adjusted_nav_source_contract",
+        "unit_only_in_universe_blocker",
+        "missing_universe_nav_codes",
+    } <= set(summary["credibility_blockers"])
+    assert summary["research_blockers"] == []
+    assert "research_backtest_with_explicit_research_only_basis_and_scope" in summary["allowed_actions"]
+    assert "unit_only_split_audit_non_passing_for_current_inputs" in summary["warnings"]
+    assert summary["factor_mining_allowed"] is False
+    assert summary["optimization_allowed"] is False
+    assert summary["shadow_allowed"] is False
+    assert summary["production_allowed"] is False
+    assert {
+        "factor_mining",
+        "optimization",
+        "shadow_mode",
+        "production_backtest",
+        "production_trading",
+        "nav_backfill",
+        "network_fetch",
+        "treat_acc_nav_as_adjusted_nav",
+        "treat_unit_nav_as_production_return_basis",
+    } <= set(summary["forbidden_actions"])
+    assert {
+        "approved_adjusted_nav_source_contract",
+        "complete_positive_adjusted_nav_coverage",
+        "no_unit_only_in_universe_blocker",
+        "no_missing_universe_nav_codes",
+        "no_acc_nav_adjusted_impersonation",
+    } <= set(summary["evidence_requirements"])

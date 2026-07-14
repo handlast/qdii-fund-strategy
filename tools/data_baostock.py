@@ -40,8 +40,8 @@ def _login():
 def _logout(bs):
     try:
         bs.logout()
-    except Exception:
-        pass
+    except Exception as e:
+        log.debug("baostock logout失败: %s", e)
 
 
 def _query_to_df(rs) -> pd.DataFrame:
