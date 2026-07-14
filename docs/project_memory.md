@@ -6,55 +6,72 @@ This file records confirmed project decisions so future work does not reopen set
 
 ## Current Snapshot
 
-Snapshot time: `2026-07-14 20:43 +08:00`
+Snapshot time: `2026-07-14 23:05 +08:00`
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
-- Current mainline: `source_checkpoint_documented_local_pending_push_decision`.
-- Checkpoint status: `CHECKPOINT_DOCUMENTED_LOCAL`. Scheduler status: `accepted`.
-  Docs-only local recording of the accepted integration checkpoint is complete.
-  Push is **not** authorized; do not push; do not amend; do not update remote refs.
-- Accepted integration commit: `ccb5639de24a3d0a49fabf1ea7cb9fe63c64a697`.
-- Integration parent: `cf64eb3e71d414ec45e60ce85c48ca7537cc6682`.
-- Integration tree: `7b7b2757639d214f31ac0af9f66644babc45d4af`.
-- Integration commit title:
-  `feat: integrate research UI, formal gate, and factor analysis stack`.
-- Integration scope: `70` files, `20788` insertions, `1262` deletions.
-- This snapshot and `docs/memory_protocol.md` are included together as the
-  docs-only child commit of that integration commit. The docs commit's own hash
-  is intentionally **not** recorded inside this file (avoids self-reference);
-  read the precise docs commit hash from Git history (`git log` / `git rev-parse`).
-- After this docs-only commit, `master` is expected to be ahead of
-  `origin/master` by `7` commits. Index relative to the new docs HEAD should be
-  empty for these two files.
-- `docs/project_memory.md` and `docs/memory_protocol.md` are included in this
-  docs-only child commit (no longer left as unstaged/untracked memory work).
-- Verification retained from acceptance (still valid for the integration tree):
-  - full suite: `483 passed, 1 skipped, 11 warnings, 45 subtests passed`
-  - focused frontend contracts: `13 passed`
-  - `node --check api/static/app.js` passed
-  - Playwright visual acceptance at 1440/1024/390: `PASS` (no medium/high issues;
-    host-only evidence under `D:\tmp\browser_qa_20260714_rerun\`, not a repo
-    artifact). Low residual only: KaTeX external CDN font CORS/404 with display
-    fallback.
-- Formal Gate remains fail-closed (unchanged):
+- Current mainline: `legacy_ic_backtest_route_inventory_committed_local_pending_push`.
+- Parent / prior remote-synced tip remains
+  `6b4710c9b8218854be98f780fffa8c6d733d4421`
+  (`docs: record integration checkpoint and memory protocol`). That tip was
+  `master`/`origin/master` `0/0` before this local inventory commit.
+- This local commit records only the standalone IC/backtest legacy route
+  inventory pass (docs + route marking + focused tests). The commit hash is
+  intentionally **not** inlined here; read it from Git history after the commit
+  lands (`git log` / `git rev-parse HEAD`).
+- Files in this local commit (exactly four):
+  - `docs/legacy_ic_backtest_route_inventory.md`
+  - `api/server.py`
+  - `tests/test_legacy_ic_backtest_routes.py`
+  - `docs/project_memory.md`
+- Dispositions locked (no route deletion in this commit):
+  - retire-candidate: `POST /api/ic_test`, `GET /api/ga_ic_test`
+  - keep_secondary: `POST /api/ic/multi_period|quantile|group|full_eval`
+  - keep + gate-blocked: research backtest POSTs used by the frontend
+- Accepted integration commit unchanged:
+  `ccb5639de24a3d0a49fabf1ea7cb9fe63c64a697`
+  (tree `7b7b2757639d214f31ac0af9f66644babc45d4af`).
+- Formal Gate remains fail-closed (unchanged by this commit):
   - `gate_status=BACKTEST_CREDIBILITY_BLOCKED`
   - `factor_mining_allowed=false`
   - `optimization_allowed=false`
   - `shadow_allowed=false`
   - `production_allowed=false`
   - `gate_unlock=false`
-- No real backtest, factor mining, optimization, data pull, production write, or
-  push was authorized by documenting this checkpoint.
-- Next action only: separate **push decision**. Do not push unless separately
-  authorized.
-- This snapshot is authoritative for integration identity, documented-local
-  status, verification carry-forward, Gate, and next action. It deliberately
-  does **not** claim that the integration commit hash is the live docs HEAD
-  after the docs-only child is created. Older dated sections remain historical.
-- Memory maintenance rules are defined in `docs/memory_protocol.md`. Update
-  this snapshot whenever the mainline, blocker, authorization, formal state, or
-  verification result changes.
+- Push is **not** authorized. Do not push. Do not amend. Do not update remote
+  refs. After this local commit, `master` is expected to be ahead of
+  `origin/master` by `1`.
+- Next action only: wait for separate **push authorization**. Do not start
+  route delete/410 retirement, real backtests, factor mining, optimization,
+  shadow, or production work.
+- Pre-existing dirty scripts/tools/docs/data/results outside the four committed
+  files remain protected and out of scope.
+- Memory maintenance rules are defined in `docs/memory_protocol.md`.
+
+## 2026-07-14 Legacy IC/Backtest Route Inventory Local Commit Cutpoint
+
+- Status: `confirmed` for local inventory commit scope; push remains `pending`
+  (not authorized).
+- Mainline: `legacy_ic_backtest_route_inventory_committed_local_pending_push`.
+- Parent: `6b4710c9b8218854be98f780fffa8c6d733d4421`.
+- Scope (exactly four files listed in Current Snapshot). Commit hash not
+  inlined; obtain from Git history after commit.
+- Code: rename `POST /api/ic_test` handler to `api_ic_test_raw_series`; add
+  `_legacy_route_fields` / `_with_legacy_route_fields` metadata on retire-candidate
+  and keep_secondary dual IC routes. Routes are not deleted.
+- Docs: `docs/legacy_ic_backtest_route_inventory.md` inventory and dispositions.
+- Tests: `tests/test_legacy_ic_backtest_routes.py`.
+- Gate unchanged fail-closed. No source approval. No remote sync claim for this
+  commit.
+
+## 2026-07-14 Remote Sync Closure Cutpoint
+
+- Status: `superseded` as a description of the live worktree after the
+  inventory local commit. The prior remote fast-forward of
+  `de40542..6b4710c` to `origin/master` remains historically true for tip
+  `6b4710c`. Claims that a later single-file memory-closure child of `6b4710c`
+  was already committed and pushed are **not** true and must not be re-read as
+  current. Prefer Current Snapshot above.
 
 ## 2026-07-14 Memory Protocol Adoption Cutpoint
 

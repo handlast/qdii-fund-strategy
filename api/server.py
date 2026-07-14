@@ -1498,6 +1498,32 @@ def _formal_gate_blocked_response(scope: str, decision: dict[str, object]) -> JS
     )
 
 
+def _legacy_route_fields(
+    *,
+    route: str,
+    successor: str,
+    disposition: str,
+    reason: str,
+) -> dict[str, object]:
+    """Mark dual/orphan IC routes without changing business payloads."""
+    return {
+        "legacy_route": True,
+        "legacy_route_path": route,
+        "legacy_successor": successor,
+        "legacy_disposition": disposition,
+        "legacy_reason": reason,
+        "research_only": True,
+        "production_allowed": False,
+    }
+
+
+def _with_legacy_route_fields(payload: dict, **kwargs: object) -> dict:
+    """Merge legacy route metadata into a successful JSON dict payload."""
+    return {**payload, **_legacy_route_fields(**kwargs)}  # type: ignore[arg-type]
+
+
+
+
 def _formal_gate_response(scope: str) -> JSONResponse | None:
     decision = evaluate_formal_gate(scope)
     if decision.get("allowed", False):
@@ -2237,7 +2263,7 @@ async def api_gp_register(body: dict):
 
 
 @app.post("/api/ic_test")
-async def api_ic_test(body: dict):
+async def api_ic_test_raw_series(body: dict):
     """IC 显著性检验（Newey-West + BH-FDR）。
 
     body: {
@@ -2277,7 +2303,13 @@ async def api_ic_test(body: dict):
         log.exception("ic_test failed")
         return _error(f"IC test failed: {e}", 500)
 
-    return {"ok": True, "method": method, "alpha": alpha, "results": results}
+    return _with_legacy_route_fields(
+        {"ok": True, "method": method, "alpha": alpha, "results": results},
+        route="/api/ic_test",
+        successor="POST /api/ic/test + GET /api/ic/test_results",
+        disposition="retire_candidate",
+        reason="Frontend and task path use /api/ic/test; this raw-series helper is orphan dual path.",
+    )
 
 
 @app.get("/api/ga_ic_test")
@@ -2305,7 +2337,13 @@ def api_ga_ic_test(mode: str = "gp", alpha: float = 0.05, method: str = "newey_w
     top_expressions = result.get("top_expressions", [])
 
     if not top_expressions:
-        return {"ok": True, "results": {}, "message": "no top expressions available"}
+        return _with_legacy_route_fields(
+            {"ok": True, "results": {}, "message": "no top expressions available"},
+            route="/api/ga_ic_test",
+            successor="POST /api/gp_ic_test",
+            disposition="retire_candidate",
+            reason="No frontend consumer; GP live path uses /api/gp_ic_test.",
+        )
 
     # 从 top_expressions[].ics 提取 per-window IC series
     factor_ics: dict[str, list[float]] = {}
@@ -2316,7 +2354,13 @@ def api_ga_ic_test(mode: str = "gp", alpha: float = 0.05, method: str = "newey_w
             factor_ics[expr] = [float(x) for x in ics if x is not None]
 
     if not factor_ics:
-        return {"ok": True, "results": {}, "message": "no IC series found (need >=3 windows per expression)"}
+        return _with_legacy_route_fields(
+            {"ok": True, "results": {}, "message": "no IC series found (need >=3 windows per expression)"},
+            route="/api/ga_ic_test",
+            successor="POST /api/gp_ic_test",
+            disposition="retire_candidate",
+            reason="No frontend consumer; GP live path uses /api/gp_ic_test.",
+        )
 
     try:
         results = batch_test_factors(factor_ics, method=method, alpha=alpha)
@@ -2324,7 +2368,13 @@ def api_ga_ic_test(mode: str = "gp", alpha: float = 0.05, method: str = "newey_w
         log.exception("ga_ic_test failed")
         return _error(f"IC test failed: {e}", 500)
 
-    return {"ok": True, "method": method, "alpha": alpha, "results": results}
+    return _with_legacy_route_fields(
+        {"ok": True, "method": method, "alpha": alpha, "results": results},
+        route="/api/ga_ic_test",
+        successor="POST /api/gp_ic_test",
+        disposition="retire_candidate",
+        reason="No frontend consumer; GP live path uses /api/gp_ic_test.",
+    )
 
 
 @app.post("/api/gp_ic_test")
@@ -3379,14 +3429,20 @@ def api_ic_multi_period(body: dict):
         if r:
             results[fname] = r
 
-    return {
-        "ok": True,
-        "periods": periods,
-        "n_factors": len(results),
-        "using_cache": using_cache,
-        **_factor_eval_metadata(nav_wide),
-        "results": results,
-    }
+    return _with_legacy_route_fields(
+        {
+            "ok": True,
+            "periods": periods,
+            "n_factors": len(results),
+            "using_cache": using_cache,
+            **_factor_eval_metadata(nav_wide),
+            "results": results,
+        },
+        route="/api/ic/multi_period",
+        successor="WS factor_eval + GET /api/ic/eval_results",
+        disposition="keep_secondary",
+        reason="Frontend primary path is factor_eval task; REST remains debug dual.",
+    )
 
 
 @app.post("/api/ic/quantile")
@@ -3418,15 +3474,21 @@ def api_ic_quantile(body: dict):
         if r:
             results[fname] = r
 
-    return {
-        "ok": True,
-        "forward_days": forward_days,
-        "quantiles": quantiles,
-        "n_factors": len(results),
-        "using_cache": using_cache,
-        **_factor_eval_metadata(nav_wide),
-        "results": results,
-    }
+    return _with_legacy_route_fields(
+        {
+            "ok": True,
+            "forward_days": forward_days,
+            "quantiles": quantiles,
+            "n_factors": len(results),
+            "using_cache": using_cache,
+            **_factor_eval_metadata(nav_wide),
+            "results": results,
+        },
+        route="/api/ic/quantile",
+        successor="WS factor_eval + GET /api/ic/eval_results",
+        disposition="keep_secondary",
+        reason="Frontend primary path is factor_eval task; REST remains debug dual.",
+    )
 
 
 @app.post("/api/ic/group")
@@ -3461,15 +3523,21 @@ def api_ic_group(body: dict):
         if r:
             results[fname] = r
 
-    return {
-        "ok": True,
-        "forward_days": forward_days,
-        "n_factors": len(results),
-        "groups": sorted(groupby.dropna().unique().tolist()),
-        "using_cache": using_cache,
-        **_factor_eval_metadata(nav_wide),
-        "results": results,
-    }
+    return _with_legacy_route_fields(
+        {
+            "ok": True,
+            "forward_days": forward_days,
+            "n_factors": len(results),
+            "groups": sorted(groupby.dropna().unique().tolist()),
+            "using_cache": using_cache,
+            **_factor_eval_metadata(nav_wide),
+            "results": results,
+        },
+        route="/api/ic/group",
+        successor="WS factor_eval + GET /api/ic/eval_results",
+        disposition="keep_secondary",
+        reason="Frontend primary path is factor_eval task; REST remains debug dual.",
+    )
 
 
 @app.post("/api/ic/full_eval")
@@ -3505,16 +3573,22 @@ def api_ic_full_eval(body: dict):
         )
         results[fname] = r
 
-    return {
-        "ok": True,
-        "periods": periods,
-        "quantiles": quantiles,
-        "n_factors": len(results),
-        "groups": sorted(groupby.dropna().unique().tolist()) if groupby is not None else [],
-        "using_cache": using_cache,
-        **_factor_eval_metadata(nav_wide),
-        "results": results,
-    }
+    return _with_legacy_route_fields(
+        {
+            "ok": True,
+            "periods": periods,
+            "quantiles": quantiles,
+            "n_factors": len(results),
+            "groups": sorted(groupby.dropna().unique().tolist()) if groupby is not None else [],
+            "using_cache": using_cache,
+            **_factor_eval_metadata(nav_wide),
+            "results": results,
+        },
+        route="/api/ic/full_eval",
+        successor="WS factor_eval + GET /api/ic/eval_results",
+        disposition="keep_secondary",
+        reason="Frontend primary path is factor_eval task; REST remains debug dual.",
+    )
 
 
 @app.get("/api/ic/eval_results")
