@@ -1600,6 +1600,9 @@ GATE_CAPABILITY_SCOPES = (
     "backtest_dual",
     "backtest_compare",
     "gp_register",
+    "ga_save",
+    "factor_combine",
+    "policy_backfill",
     "daily_signal",
     "daily_pipeline",
     "daily_fetch",
@@ -2652,19 +2655,26 @@ def api_factor_combine(body: dict):
         "max_funds": 100                               // optional
     }
     """
-    from core.factor_cache import get_cache
-    from core.factor_utils import load_nav_data
-    from core.ic_engine import compute_panel_ic_multi
-    from scipy.stats import spearmanr
-
     factor_names = body.get("factor_names") or []
     method = body.get("method", "equal")
     if method not in ("equal", "ic", "cvxpy"):
         return _error(f"invalid method: {method}", 400)
-    max_funds = int(body.get("max_funds", 100))
+    try:
+        max_funds = int(body.get("max_funds", 100))
+    except (TypeError, ValueError):
+        return _error("max_funds must be numeric", 400)
 
     if len(factor_names) < 2:
         return _error("need >= 2 factors", 400)
+
+    blocked = _formal_gate_response("factor_combine")
+    if blocked is not None:
+        return blocked
+
+    from core.factor_cache import get_cache
+    from core.factor_utils import load_nav_data
+    from core.ic_engine import compute_panel_ic_multi
+    from scipy.stats import spearmanr
 
     cache = get_cache()
     cached = cache.get_all()
@@ -4784,6 +4794,10 @@ def api_policy_missing_dates():
 async def api_policy_backfill_today():
     """补全今日政策因子数据。调用 news_fetch + policy_mine。"""
     import asyncio
+
+    blocked = _formal_gate_response("policy_backfill")
+    if blocked is not None:
+        return blocked
 
     today = dt_date.today()
     daily_dir = DATA / "factor" / "daily"

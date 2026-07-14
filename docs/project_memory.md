@@ -10,37 +10,37 @@ Snapshot time: `2026-07-15 +08:00`
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
-- Current mainline: `task_system_formal_gate_scope_closure_complete`.
-- Parent baseline (pre-commit tip on origin/master):
-  `e5401694a07e1ea335ca766f213d1df915d70d3b`
-  (`fix(api): gate daily signal and pipeline tasks`).
+- Current mainline: `non_registry_quant_rest_gate_scope_inventory_complete`.
+- Last synced remote baseline:
+  `d9beddaa1b72d64bb3b592eee750d7848795c330`
+  (`fix(api): close formal gate gaps in task registry`).
 - Local commit message (this closure):
-  `fix(api): close formal gate gaps in task registry`.
+  `fix(api): gate non-registry factor operations`.
   Do not invent a commit hash in memory; report the real hash only after the
   local commit exists. Not pushed/deployed.
-- Scope of this closure: **`TASK_REGISTRY gate closure` only**.
-  Do **not** claim whole-API Gate closure.
-- All 12 `TASK_REGISTRY` names are in `FORMAL_GATE_SCOPES` for HTTP/task/WS
-  launch under current Gate (`BACKTEST_CREDIBILITY_BLOCKED`).
-- New registry scopes added relative to parent baseline:
-  `daily_fetch`, `ic_full`, `ic_rolling`, `alphalens`, `ic_test`, `factor_eval`,
-  `register` (prior: `daily_signal`, `daily_pipeline`, mining/backtest scopes).
-- `daily_fetch` disposition: **mixed** + **`keep_gate_blocked`** (conservative
-  temporary whole-task fail-closed; default profile nests
-  policy/report_mine/market_mine). Future pure-fetch profile/task split is
-  deferred — not implemented in this closure.
-- Wrappers: `POST /api/ic/test` and `POST /api/daily_fetch/start` return formal
-  409 when blocked (no Popen / task record / result write).
-- Doc: `docs/task_system_gate_scope_inventory.md`
-- Tests: `tests/test_task_system_gate_scope_inventory.py`
-- Non-registry residual High / Med (still open; next independent mainlines):
-  - `POST /api/gp_ic_test`
-  - `POST /api/batch_ic_significance`
-  - `POST /api/ic/full_eval`, `/api/ic/multi_period`, `/api/ic/quantile`, `/api/ic/group`
-  - `POST /api/factor/combine`
-  - `POST /api/factor_cache/build*` (build / build_missing)
-  - `ga_save` capability/FE pre-hint gap (API already fail-closed)
-- Direct CLI of scripts remains trusted-operator boundary (not HTTP Gate).
+- Scope of this closure: **non-registry quant REST gate inventory + minimal
+  fixes** only. Do **not** claim whole-API Gate closure.
+- Completed today (cumulative, confirmed):
+  - **TASK_REGISTRY 12/12** fail-closed under `FORMAL_GATE_SCOPES` (prior tip
+    `d9bedda`)
+  - `daily_signal` / `daily_pipeline` / `daily_fetch` controlled via registry Gate
+  - Non-registry **`factor_combine`** and **`policy_backfill`** added to
+    `FORMAL_GATE_SCOPES`; REST handlers call `_formal_gate_response` **before**
+    expensive compute / mine / write
+  - **`ga_save`** capability/FE pre-hint aligned; API Gate remains before disk
+    write; FE auto-save does not POST when capability blocked
+  - **`gp_register`** remains fail-closed; Gate before compute and all write/
+    registry updates
+  - **research_only_allowed** (no persistence): `gp_ic_test`,
+    `batch_ic_significance`, `ic/multi_period`, `ic/quantile`, `ic/group`,
+    `ic/full_eval` (`keep_secondary` duals retained; primary task path gated)
+  - **operational_only_allowed**: `factor_cache/build`, `build_missing`, `clear`
+    (reproducible panel cache only; no strategy select/register/publish)
+- Docs: `docs/non_registry_quant_rest_gate_inventory.md`
+- Tests: `tests/test_non_registry_quant_rest_gate.py`
+- Legacy IC residual retained from tip
+  `legacy_ic_backtest_dead_impl_removal_complete`: HTTP 410 tombstones retained;
+  retired implementations removed; not reopened this pass.
 - Formal Gate remains fail-closed (unchanged unlock state):
   - `gate_status=BACKTEST_CREDIBILITY_BLOCKED`
   - `factor_mining_allowed=false`
@@ -48,12 +48,27 @@ Snapshot time: `2026-07-15 +08:00`
   - `shadow_allowed=false`
   - `production_allowed=false`
   - `gate_unlock=false`
-- Explicit non-actions: no real task/subprocess in this closure; no Gate unlock;
-  no algorithm change; no results rewrite; no profile split; no push/deploy.
-- Next action only: wait for separate **push authorization**.
-  Do not push. Do not deploy. Do not unlock Gate.
+- Explicit non-actions: no real IC/combine/cache/mine/backtest; no algorithm
+  change; no results rewrite; no Gate unlock; no push/deploy claimed.
+- Next action only: wait for separate **push authorization**, then end today's
+  work. Do not push. Do not deploy. Do not unlock Gate.
+- Suggested next mainline (single, after push): none required for Gate closure
+  today; optional later: profile-split pure operational fetch if operators need
+  unscoped data refresh.
 - Pre-existing dirty files outside this change set remain out of scope.
 - Memory maintenance rules are defined in `docs/memory_protocol.md`.
+
+## 2026-07-15 Non-Registry Quant REST Gate Inventory Complete Cutpoint
+
+- Status: `confirmed` for non-registry inventory + minimal `factor_combine` /
+  `policy_backfill` gates + `ga_save` capability/FE alignment in a local commit;
+  **not** pushed/deployed; **not** whole-API Gate closure.
+- Mainline: `non_registry_quant_rest_gate_scope_inventory_complete`.
+- Parent baseline: `d9beddaa1b72d64bb3b592eee750d7848795c330`.
+- Gate order contract: for `ga_save` / `gp_register` / `factor_combine` /
+  `policy_backfill`, formal Gate runs before write/register/expensive compute;
+  blocked paths spy write/compute=0.
+- Next action only: wait for separate push authorization, then end today's work.
 
 ## 2026-07-15 Task System Formal Gate Scope Closure Complete Cutpoint
 

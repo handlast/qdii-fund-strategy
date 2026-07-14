@@ -38,6 +38,8 @@ FORMAL_GATE_SCOPES = frozenset({
     "walkforward",
     "ga_save",
     "gp_register",
+    "factor_combine",
+    "policy_backfill",
     "backtest_compare",
     "backtest_run",
     "backtest_unified",

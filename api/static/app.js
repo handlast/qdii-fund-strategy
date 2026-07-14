@@ -11,7 +11,8 @@ const htmlEscape = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp
 const GATE_SCOPES = [
   'factor_mine', 'gp_evolve', 'walkforward',
   'backtest_run', 'backtest_unified', 'backtest_dual', 'backtest_compare',
-  'gp_register', 'daily_signal', 'daily_pipeline', 'daily_fetch',
+  'gp_register', 'ga_save', 'factor_combine', 'policy_backfill',
+  'daily_signal', 'daily_pipeline', 'daily_fetch',
   'ic_full', 'ic_rolling', 'alphalens', 'ic_test', 'factor_eval', 'register',
 ];
 const SCOPE_BUTTONS = [
@@ -2703,7 +2704,14 @@ function handleWsMsg(msg) {
     window._lastGaResult = msg;
     const isGp = msg.mode === 'gp';
     // 持久化到磁盘（防进程被kill丢失结果）
-    fetch(API + '/api/ga_save', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ mode: msg.mode || '', params: msg.params || {}, result: msg.result || {} }) }).catch(() => {});
+    {
+      const saveDec = scopeDecision('ga_save');
+      if (saveDec && saveDec.allowed === false) {
+        appendLog(window._uiTaskName || window._pendingTaskName || 'factor_mine', formatBlockedMessage({ ...saveDec, scope: 'ga_save' }, 'ga_save'));
+      } else {
+        fetch(API + '/api/ga_save', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ mode: msg.mode || '', params: msg.params || {}, result: msg.result || {} }) }).catch(() => {});
+      }
+    }
     const result = msg.result || {};
     if (isGp) {
       // GP模式：top_expressions 替代 selected_factors

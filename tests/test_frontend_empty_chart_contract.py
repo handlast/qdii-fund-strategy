@@ -75,6 +75,8 @@ def test_formal_gate_scopes_not_expanded_in_frontend() -> None:
         "walkforward",
         "ga_save",
         "gp_register",
+        "factor_combine",
+        "policy_backfill",
         "backtest_compare",
         "backtest_run",
         "backtest_unified",

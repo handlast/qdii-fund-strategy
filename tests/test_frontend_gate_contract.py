@@ -51,7 +51,7 @@ def test_capability_failure_fail_closed_for_write_scopes() -> None:
     # write scopes mapped
     for scope in [
         "factor_mine", "gp_evolve", "walkforward", "backtest_run",
-        "backtest_unified", "backtest_dual", "backtest_compare", "gp_register",
+        "backtest_unified", "backtest_dual", "backtest_compare", "gp_register", "ga_save", "factor_combine", "policy_backfill",
         "daily_signal", "daily_pipeline", "daily_fetch",
         "ic_full", "ic_rolling", "alphalens", "ic_test", "factor_eval", "register",
     ]:
