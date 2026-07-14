@@ -805,6 +805,7 @@ def test_gate_capabilities_endpoint_returns_required_scopes_and_fields(monkeypat
         restricted = {
             "factor_mine", "gp_evolve", "walkforward", "backtest_run",
             "backtest_unified", "backtest_dual", "backtest_compare", "gp_register",
+            "daily_signal", "daily_pipeline",
         }
         if scope in restricted:
             return {
@@ -846,7 +847,8 @@ def test_gate_capabilities_endpoint_returns_required_scopes_and_fields(monkeypat
     assert "fixture_blocker" in payload["blockers"] or "formal_gate_blocked" in payload["blockers"]
     required = {
         "factor_mine", "gp_evolve", "walkforward", "backtest_run",
-        "backtest_unified", "backtest_dual", "backtest_compare", "gp_register", "daily_signal",
+        "backtest_unified", "backtest_dual", "backtest_compare", "gp_register",
+        "daily_signal", "daily_pipeline",
     }
     assert required.issubset(set(payload["capabilities"]))
     blocked = payload["capabilities"]["factor_mine"]
@@ -857,8 +859,8 @@ def test_gate_capabilities_endpoint_returns_required_scopes_and_fields(monkeypat
     assert blocked["research_only"] is True
     assert blocked["production_allowed"] is False
     assert blocked["gate_unlock"] is False
-    # daily_signal uses actual checker decision (not restricted -> allowed)
-    assert payload["capabilities"]["daily_signal"]["allowed"] is True
+    # daily_signal is restricted (mixed signal+backtest) and blocked under Gate
+    assert payload["capabilities"]["daily_signal"]["allowed"] is False
 
 
 def test_gate_capabilities_fail_closed_on_checker_exception(monkeypatch) -> None:

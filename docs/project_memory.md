@@ -10,56 +10,71 @@ Snapshot time: `2026-07-15 +08:00`
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
-- Current mainline: `legacy_standalone_backtest_route_inventory_complete`.
-- Parent baseline before this inventory:
-  `7f4ec360ee11f9c0924c4a6af6802c9936996e2a`
-  (`refactor(api): remove retired IC route implementations`).
-- Legacy IC residual: `POST /api/ic_test` and `GET /api/ga_ic_test` remain HTTP
-  410 tombstones; unbound retired implementations removed at prior tip.
-- Standalone backtest inventory complete (docs + focused contracts only):
-  - Document: `docs/standalone_backtest_route_inventory.md`
-  - Tests: `tests/test_standalone_backtest_routes.py`
-  - Four launch POSTs: `/api/backtest/run`, `/unified`, `/dual`, `/compare`
-    → `active_primary` + `keep_gate_blocked`
-  - Result/status-only: `GET /api/daily_backtest/{code}`, Gate capabilities,
-    task status GETs
-  - Fail-closed audit (scoped): **no confirmed Gate bypass** for those four
-    launch POSTs and currently restricted task/WS scopes traced in the
-    inventory; **not** a claim that the entire task system has no scope gaps
-  - Next-round: scope-boundary review of task `daily_signal` (not in
-    `FORMAL_GATE_SCOPES`; can write `daily_backtest` CSV; not classified as
-    bypass/safe this pass; behavior unchanged)
-  - `eligible_for_research_backtest=true` is **not** credibility unlock
-- Files in this inventory change set (exactly three):
-  - `docs/standalone_backtest_route_inventory.md`
-  - `tests/test_standalone_backtest_routes.py`
-  - `docs/project_memory.md`
-- Formal Gate remains fail-closed (unchanged):
+- Current mainline: `daily_signal_scope_boundary_gate_closure_complete`.
+- Parent baseline:
+  `3bfad668edbfb243bafdcbc26678f5e224a3efc5`
+  (`chore(api): inventory standalone backtest routes`).
+- Local commit message (this closure): `fix(api): gate daily signal and pipeline tasks`.
+  Do not invent a commit hash in memory; use the real hash only after the local commit exists.
+- `daily_signal` / `daily_pipeline` Gate closure (local commit; not pushed/deployed):
+  - Classification: **`mixed_signal_and_backtest`** for both
+  - Evidence: `strategies/daily_strategy.py` always runs historical `run_backtest`,
+    writes `*_daily_backtest.csv` with path P&L metrics, and also emits latest
+    operational buy-amount/suggestion outputs; `GET /api/daily_backtest/{code}` + FE
+    charts consume the CSV as backtest history
+  - Minimal fix: `"daily_signal"` and `"daily_pipeline"` in `FORMAL_GATE_SCOPES`;
+    REST `/api/task/start/{name}`, WS `/ws/task`, and
+    `POST /api/daily_fetch/start` (`run_signal=true` → `daily_pipeline`) fail-closed
+    before subprocess under current Gate (HTTP 409 / WS blocked; no Popen; no task
+    record; no file write)
+  - `daily_fetch` with `run_signal=false` remains operational-only and unscoped
+  - Direct CLI of `strategies/daily_strategy.py` and `scripts/daily_pipeline.py`
+    remains trusted-operator boundary (not HTTP Gate bypass); behavior unchanged
+  - Doc: `docs/daily_signal_scope_boundary_review.md`
+  - Tests: `tests/test_daily_signal_scope_boundary.py`
+- Four `/api/backtest/*` launch POSTs remain fail-closed (prior inventory).
+- Legacy IC: 410 tombstones retained; retired implementations removed at tip
+  `7f4ec360ee11f9c0924c4a6af6802c9936996e2a` (`legacy_ic_backtest_dead_impl_removal_complete`).
+- Formal Gate remains fail-closed (unchanged unlock state):
   - `gate_status=BACKTEST_CREDIBILITY_BLOCKED`
   - `factor_mining_allowed=false`
   - `optimization_allowed=false`
   - `shadow_allowed=false`
   - `production_allowed=false`
   - `gate_unlock=false`
-- Explicit non-actions: no real backtest/mining/optimization; no Gate unlock;
-  no delete/410 of backtest routes; no change to IC 410 tombstones; no
-  `daily_signal` behavior change.
-- Push is **not** authorized. Do not push. Do not deploy. Do not unlock Gate.
+- Explicit non-actions: no real daily_signal run; no real backtest/mining/
+  optimization; no results rewrite; no Gate unlock; no strategy algorithm change;
+  no push; no deploy; no CLI trust-boundary change.
 - Next action only: wait for separate **push authorization**.
-- Pre-existing dirty scripts/tools/docs/data/results outside this change set
-  remain protected and out of scope.
+  Do not push. Do not deploy. Do not unlock Gate.
+- Pre-existing dirty files outside this change set remain out of scope.
 - Memory maintenance rules are defined in `docs/memory_protocol.md`.
+
+## 2026-07-15 daily_signal Scope-Boundary Gate Closure Complete Cutpoint
+
+- Status: `confirmed` for classification + minimal FORMAL_GATE_SCOPES closure in a
+  local commit; **not** pushed/deployed.
+- Mainline: `daily_signal_scope_boundary_gate_closure_complete`.
+- Parent baseline: `3bfad668edbfb243bafdcbc26678f5e224a3efc5`.
+- Classification: `mixed_signal_and_backtest` for `daily_signal` and homologous
+  alias `daily_pipeline` (nested `strategies/daily_strategy.py`).
+- Bypass gap closed for HTTP REST/WS task names `daily_signal` and
+  `daily_pipeline`, plus `POST /api/daily_fetch/start` with `run_signal=true`.
+- Direct CLI of scripts remains trusted-operator boundary (not HTTP Gate bypass);
+  bare `daily_fetch` stays operational-only and unscoped.
+- Next action only: wait for separate push authorization.
 
 ## 2026-07-15 Standalone Backtest Route Inventory Complete Cutpoint
 
-- Status: `confirmed` for inventory + scoped fail-closed audit + focused
-  contracts. Push/deploy remain unauthorized.
-- Mainline: `legacy_standalone_backtest_route_inventory_complete`.
+- Status: `historical` for inventory tip
+  `3bfad668edbfb243bafdcbc26678f5e224a3efc5`; live mainline is the
+  daily_signal scope-boundary gate closure complete cutpoint above.
+- Mainline at that tip: `legacy_standalone_backtest_route_inventory_complete`.
 - Parent: `7f4ec360ee11f9c0924c4a6af6802c9936996e2a`.
 - Bypass verdict limited to four `/api/backtest/*` launch POSTs and restricted
   task/WS scopes traced in inventory — not whole-task-system clearance.
-- Next-round residual: `daily_signal` scope-boundary review (unscoped; can write
-  daily_backtest CSV; not assessed as safe; no behavior change).
+- Next-round residual at that tip: `daily_signal` scope-boundary review (closed
+  in the cutpoint above).
 
 ## 2026-07-15 Legacy Route Dead Impl Removal Complete Cutpoint
 

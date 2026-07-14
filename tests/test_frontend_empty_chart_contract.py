@@ -67,7 +67,7 @@ def test_early_return_paths_seed_empty_charts() -> None:
 
 
 def test_formal_gate_scopes_not_expanded_in_frontend() -> None:
-    # Frontend must keep core scopes locked mapping; daily_signal may remain allowed.
+    # Frontend must keep core scopes locked mapping; daily_signal is restricted.
     assert "FORMAL_GATE_SCOPES = frozenset" in ELIG
     for scope in [
         "factor_mine",
@@ -79,6 +79,8 @@ def test_formal_gate_scopes_not_expanded_in_frontend() -> None:
         "backtest_run",
         "backtest_unified",
         "backtest_dual",
+        "daily_signal",
+        "daily_pipeline",
     ]:
         assert f'"{scope}"' in ELIG or f"'{scope}'" in ELIG
     # Must not lock IC/rolling/eval purely from credibility block in SCOPE_BUTTONS

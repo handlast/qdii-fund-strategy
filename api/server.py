@@ -1601,6 +1601,7 @@ GATE_CAPABILITY_SCOPES = (
     "backtest_compare",
     "gp_register",
     "daily_signal",
+    "daily_pipeline",
 )
 
 
@@ -3672,7 +3673,11 @@ async def api_daily_fetch_start(body: dict[str, Any]):
         return _error(str(exc), 400)
 
     task_name = "daily_pipeline" if body.get("run_signal") else "daily_fetch"
-    task_id = await start_task(task_name, args + signal_args)
+    try:
+        task_id = await start_task(task_name, args + signal_args)
+    except TaskBlockedError as exc:
+        # run_signal=true maps to daily_pipeline (mixed signal+backtest via daily_strategy).
+        return _formal_gate_blocked_response(task_name, exc.decision)
     return {
         "ok": True,
         "task_id": task_id,

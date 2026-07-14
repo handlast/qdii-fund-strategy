@@ -11,7 +11,7 @@ const htmlEscape = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp
 const GATE_SCOPES = [
   'factor_mine', 'gp_evolve', 'walkforward',
   'backtest_run', 'backtest_unified', 'backtest_dual', 'backtest_compare',
-  'gp_register', 'daily_signal',
+  'gp_register', 'daily_signal', 'daily_pipeline',
 ];
 const SCOPE_BUTTONS = [
   { id: 'gaRunBtn', scopeFrom: () => (document.getElementById('ga-arg-mode')?.value === 'gp' ? 'gp_evolve' : 'factor_mine') },
