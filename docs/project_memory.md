@@ -10,29 +10,29 @@ Snapshot time: `2026-07-15 +08:00`
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
-- Current mainline: `legacy_ic_backtest_dead_impl_removal_complete`.
-- Parent baseline before this removal:
-  `1d204685ed7c912aef1f5ff29b4f66c12947484b`
-  (`feat(api): retire legacy IC test routes`).
-- Code-level retirement for the two legacy IC routes:
-  - **410 tombstones retained** on `POST /api/ic_test` and `GET /api/ga_ic_test`
-    with stable JSON (`error`, `legacy_route`, `legacy_successor`,
-    `legacy_disposition=retired_gone`) and `legacy_route_call` logging.
-  - **Retired implementations removed**:
-    `_retired_impl_api_ic_test_raw_series`, `_retired_impl_api_ga_ic_test`
-    after zero-caller reference audit.
-  - No exclusive dead helpers/imports beyond those two functions; shared
-    symbols (`_error`, `_read_json`, `DATA`, `log`, other `batch_test_factors`
-    call sites) retained.
-  - Owner-attested retirement complete **at code level** for these two routes.
-- Successors unchanged:
-  - `/api/ic_test` → `POST /api/ic/test + GET /api/ic/test_results`
-  - `/api/ga_ic_test` → `POST /api/gp_ic_test`
-- Files in this change set (exactly five):
-  - `api/server.py`
-  - `tests/test_legacy_ic_backtest_routes.py`
-  - `docs/legacy_ic_backtest_route_inventory.md`
-  - `docs/legacy_ic_backtest_route_retirement_readiness.md`
+- Current mainline: `legacy_standalone_backtest_route_inventory_complete`.
+- Parent baseline before this inventory:
+  `7f4ec360ee11f9c0924c4a6af6802c9936996e2a`
+  (`refactor(api): remove retired IC route implementations`).
+- Legacy IC residual: `POST /api/ic_test` and `GET /api/ga_ic_test` remain HTTP
+  410 tombstones; unbound retired implementations removed at prior tip.
+- Standalone backtest inventory complete (docs + focused contracts only):
+  - Document: `docs/standalone_backtest_route_inventory.md`
+  - Tests: `tests/test_standalone_backtest_routes.py`
+  - Four launch POSTs: `/api/backtest/run`, `/unified`, `/dual`, `/compare`
+    → `active_primary` + `keep_gate_blocked`
+  - Result/status-only: `GET /api/daily_backtest/{code}`, Gate capabilities,
+    task status GETs
+  - Fail-closed audit (scoped): **no confirmed Gate bypass** for those four
+    launch POSTs and currently restricted task/WS scopes traced in the
+    inventory; **not** a claim that the entire task system has no scope gaps
+  - Next-round: scope-boundary review of task `daily_signal` (not in
+    `FORMAL_GATE_SCOPES`; can write `daily_backtest` CSV; not classified as
+    bypass/safe this pass; behavior unchanged)
+  - `eligible_for_research_backtest=true` is **not** credibility unlock
+- Files in this inventory change set (exactly three):
+  - `docs/standalone_backtest_route_inventory.md`
+  - `tests/test_standalone_backtest_routes.py`
   - `docs/project_memory.md`
 - Formal Gate remains fail-closed (unchanged):
   - `gate_status=BACKTEST_CREDIBILITY_BLOCKED`
@@ -41,17 +41,32 @@ Snapshot time: `2026-07-15 +08:00`
   - `shadow_allowed=false`
   - `production_allowed=false`
   - `gate_unlock=false`
+- Explicit non-actions: no real backtest/mining/optimization; no Gate unlock;
+  no delete/410 of backtest routes; no change to IC 410 tombstones; no
+  `daily_signal` behavior change.
 - Push is **not** authorized. Do not push. Do not deploy. Do not unlock Gate.
 - Next action only: wait for separate **push authorization**.
-- Pre-existing dirty scripts/tools/docs/data/results outside these five files
+- Pre-existing dirty scripts/tools/docs/data/results outside this change set
   remain protected and out of scope.
 - Memory maintenance rules are defined in `docs/memory_protocol.md`.
 
+## 2026-07-15 Standalone Backtest Route Inventory Complete Cutpoint
+
+- Status: `confirmed` for inventory + scoped fail-closed audit + focused
+  contracts. Push/deploy remain unauthorized.
+- Mainline: `legacy_standalone_backtest_route_inventory_complete`.
+- Parent: `7f4ec360ee11f9c0924c4a6af6802c9936996e2a`.
+- Bypass verdict limited to four `/api/backtest/*` launch POSTs and restricted
+  task/WS scopes traced in inventory — not whole-task-system clearance.
+- Next-round residual: `daily_signal` scope-boundary review (unscoped; can write
+  daily_backtest CSV; not assessed as safe; no behavior change).
+
 ## 2026-07-15 Legacy Route Dead Impl Removal Complete Cutpoint
 
-- Status: `confirmed` for removal of unbound retired implementations after
-  zero-caller audit. Push/deploy remain unauthorized.
-- Mainline: `legacy_ic_backtest_dead_impl_removal_complete`.
+- Status: `historical` for dead-impl removal tip
+  `7f4ec360ee11f9c0924c4a6af6802c9936996e2a`; live mainline is the standalone
+  backtest inventory complete cutpoint above.
+- Mainline at that tip: `legacy_ic_backtest_dead_impl_removal_complete`.
 - Parent: `1d204685ed7c912aef1f5ff29b4f66c12947484b`.
 - 410 tombstones retained; dead `_retired_impl_*` removed.
 - Explicit non-actions: no push; no deploy; no Gate unlock.
