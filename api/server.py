@@ -1524,6 +1524,29 @@ def _with_legacy_route_fields(payload: dict, **kwargs: object) -> dict:
 
 
 
+def _log_legacy_route_call(
+    *,
+    route: str,
+    method: str,
+    disposition: str = "retire_candidate",
+) -> None:
+    """Structured invoke log for retirement readiness only.
+
+    Emits one stable event per real handler entry. Aggregation of call volume
+    is the responsibility of the log sink / platform, not process memory.
+    Never logs request bodies, tokens, cookies, query values, or user ids.
+    """
+    log.info(
+        "legacy_route_call event=invoke route=%s method=%s disposition=%s "
+        "research_only=true",
+        route,
+        method,
+        disposition,
+    )
+
+
+
+
 def _formal_gate_response(scope: str) -> JSONResponse | None:
     decision = evaluate_formal_gate(scope)
     if decision.get("allowed", False):
@@ -2275,6 +2298,7 @@ async def api_ic_test_raw_series(body: dict):
         "alpha": 0.05  // optional: FDR 水平
     }
     """
+    _log_legacy_route_call(route="/api/ic_test", method="POST")
     from core.ic_significance import batch_test_factors
 
     expressions = body.get("expressions", [])
@@ -2318,6 +2342,7 @@ def api_ga_ic_test(mode: str = "gp", alpha: float = 0.05, method: str = "newey_w
 
     Returns: {results: {expression: {significant, p_value, adjusted_p, ...}}}
     """
+    _log_legacy_route_call(route="/api/ga_ic_test", method="GET")
     from core.ic_significance import batch_test_factors
 
     ic_dir = DATA / "factor" / "ic"

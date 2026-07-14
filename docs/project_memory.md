@@ -6,72 +6,85 @@ This file records confirmed project decisions so future work does not reopen set
 
 ## Current Snapshot
 
-Snapshot time: `2026-07-14 23:05 +08:00`
+Snapshot time: `2026-07-14 23:55 +08:00`
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
-- Current mainline: `legacy_ic_backtest_route_inventory_committed_local_pending_push`.
-- Parent / prior remote-synced tip remains
-  `6b4710c9b8218854be98f780fffa8c6d733d4421`
-  (`docs: record integration checkpoint and memory protocol`). That tip was
-  `master`/`origin/master` `0/0` before this local inventory commit.
-- This local commit records only the standalone IC/backtest legacy route
-  inventory pass (docs + route marking + focused tests). The commit hash is
-  intentionally **not** inlined here; read it from Git history after the commit
-  lands (`git log` / `git rev-parse HEAD`).
+- Current mainline:
+  `legacy_ic_backtest_retirement_readiness_committed_local_pending_push`.
+- Parent / baseline inventory tip remains
+  `dbe451c756a50028763cf73b4d91ac17ea6716fc`
+  (`chore(api): inventory legacy IC backtest routes`). That tip is on
+  `origin/master`. **Git tip presence is not runtime deploy evidence.**
+- This local commit records retirement readiness assessment + minimal
+  `legacy_route_call` invoke telemetry for:
+  - `POST /api/ic_test`
+  - `GET /api/ga_ic_test`
+- The commit hash for this readiness/telemetry commit is intentionally **not**
+  inlined here; read it from Git history after the commit lands
+  (`git log` / `git rev-parse HEAD`).
 - Files in this local commit (exactly four):
-  - `docs/legacy_ic_backtest_route_inventory.md`
   - `api/server.py`
   - `tests/test_legacy_ic_backtest_routes.py`
+  - `docs/legacy_ic_backtest_route_retirement_readiness.md`
   - `docs/project_memory.md`
-- Dispositions locked (no route deletion in this commit):
-  - retire-candidate: `POST /api/ic_test`, `GET /api/ga_ic_test`
-  - keep_secondary: `POST /api/ic/multi_period|quantile|group|full_eval`
-  - keep + gate-blocked: research backtest POSTs used by the frontend
-- Accepted integration commit unchanged:
-  `ccb5639de24a3d0a49fabf1ea7cb9fe63c64a697`
-  (tree `7b7b2757639d214f31ac0af9f66644babc45d4af`).
-- Formal Gate remains fail-closed (unchanged by this commit):
+- Readiness verdict remains **`EVIDENCE_UNAVAILABLE` / `NOT_READY`**.
+  Silent window is **not started** and **not claimed**. No deploy of this tip
+  is claimed by this memory update.
+- Logging design: one structured `legacy_route_call event=invoke` per real
+  handler entry; fields only `route`, `method`, `disposition`,
+  `research_only=true`. No process-local aggregate counters. No body / query /
+  header / token / user-id logging. Successor routes unchanged.
+- Proposed (not pre-existing formal) silent-window length: 14 consecutive
+  calendar days after a proven instrumented deploy — see readiness doc.
+- Formal Gate remains fail-closed (unchanged):
   - `gate_status=BACKTEST_CREDIBILITY_BLOCKED`
   - `factor_mining_allowed=false`
   - `optimization_allowed=false`
   - `shadow_allowed=false`
   - `production_allowed=false`
   - `gate_unlock=false`
-- Push is **not** authorized. Do not push. Do not amend. Do not update remote
-  refs. After this local commit, `master` is expected to be ahead of
-  `origin/master` by `1`.
-- Next action only: wait for separate **push authorization**. Do not start
-  route delete/410 retirement, real backtests, factor mining, optimization,
-  shadow, or production work.
-- Pre-existing dirty scripts/tools/docs/data/results outside the four committed
-  files remain protected and out of scope.
+- Push is **not** authorized. Do not push. Do not deploy. Do not delete/410
+  routes. Do not unlock Gate. Do not run real backtests, factor mining, or
+  optimization unless separately authorized.
+- Next action only: wait for separate **push authorization**; afterward still
+  requires separate authorization to deploy the instrumented tip into a named
+  observed environment before any silent window can start.
+- Pre-existing dirty scripts/tools/docs/data/results outside these four files
+  remain protected and out of scope.
 - Memory maintenance rules are defined in `docs/memory_protocol.md`.
+
+## 2026-07-14 Legacy Route Retirement Readiness Local Commit Cutpoint
+
+- Status: `confirmed` for local readiness/telemetry commit scope; push remains
+  `pending` (not authorized). Deploy and silent window remain unstarted.
+- Mainline: `legacy_ic_backtest_retirement_readiness_committed_local_pending_push`.
+- Parent: `dbe451c756a50028763cf73b4d91ac17ea6716fc`.
+- Verdict retained: `EVIDENCE_UNAVAILABLE` / `NOT_READY`.
+- Scope: exactly the four files listed in Current Snapshot. Commit hash not
+  inlined; obtain from Git history after commit.
+- Explicit non-actions: no route deletion/410; no successor change; no Gate
+  unlock; no fabricated zero-traffic claim; no deploy claim.
+
+## 2026-07-14 Legacy Route Retirement Readiness Assessment Cutpoint
+
+- Status: `historical` for the pre-commit worktree assessment; superseded by the
+  local-commit cutpoint above once the readiness commit lands.
+- Baseline tip assessed: `dbe451c756a50028763cf73b4d91ac17ea6716fc`.
+- Verdict: `EVIDENCE_UNAVAILABLE` / `NOT_READY`.
 
 ## 2026-07-14 Legacy IC/Backtest Route Inventory Local Commit Cutpoint
 
-- Status: `confirmed` for local inventory commit scope; push remains `pending`
-  (not authorized).
-- Mainline: `legacy_ic_backtest_route_inventory_committed_local_pending_push`.
-- Parent: `6b4710c9b8218854be98f780fffa8c6d733d4421`.
-- Scope (exactly four files listed in Current Snapshot). Commit hash not
-  inlined; obtain from Git history after commit.
-- Code: rename `POST /api/ic_test` handler to `api_ic_test_raw_series`; add
-  `_legacy_route_fields` / `_with_legacy_route_fields` metadata on retire-candidate
-  and keep_secondary dual IC routes. Routes are not deleted.
-- Docs: `docs/legacy_ic_backtest_route_inventory.md` inventory and dispositions.
-- Tests: `tests/test_legacy_ic_backtest_routes.py`.
-- Gate unchanged fail-closed. No source approval. No remote sync claim for this
-  commit.
+- Status: `confirmed` for local inventory commit; later push completed under
+  separate authorization to tip `dbe451c756a50028763cf73b4d91ac17ea6716fc`.
+  Live next action is retirement readiness, not another inventory commit.
+- Parent before inventory commit: `6b4710c9b8218854be98f780fffa8c6d733d4421`.
+- Four-file inventory commit content remains the baseline for route dispositions.
 
 ## 2026-07-14 Remote Sync Closure Cutpoint
 
-- Status: `superseded` as a description of the live worktree after the
-  inventory local commit. The prior remote fast-forward of
-  `de40542..6b4710c` to `origin/master` remains historically true for tip
-  `6b4710c`. Claims that a later single-file memory-closure child of `6b4710c`
-  was already committed and pushed are **not** true and must not be re-read as
-  current. Prefer Current Snapshot above.
+- Status: `historical`. Source tip progressed beyond `6b4710c` to inventory tip
+  `dbe451c` on `origin/master`. Do not re-read as the live mainline.
 
 ## 2026-07-14 Memory Protocol Adoption Cutpoint
 
