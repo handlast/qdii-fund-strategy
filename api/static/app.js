@@ -11,7 +11,8 @@ const htmlEscape = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp
 const GATE_SCOPES = [
   'factor_mine', 'gp_evolve', 'walkforward',
   'backtest_run', 'backtest_unified', 'backtest_dual', 'backtest_compare',
-  'gp_register', 'daily_signal', 'daily_pipeline',
+  'gp_register', 'daily_signal', 'daily_pipeline', 'daily_fetch',
+  'ic_full', 'ic_rolling', 'alphalens', 'ic_test', 'factor_eval', 'register',
 ];
 const SCOPE_BUTTONS = [
   { id: 'gaRunBtn', scopeFrom: () => (document.getElementById('ga-arg-mode')?.value === 'gp' ? 'gp_evolve' : 'factor_mine') },
@@ -21,6 +22,11 @@ const SCOPE_BUTTONS = [
   { id: 'dualRunBtn', scope: 'backtest_dual' },
   { id: 'btnCompareRun', scope: 'backtest_compare' },
   { id: 'dailyRunBtn', scope: 'daily_signal' },
+  { id: 'dailyFetchRunBtn', scope: 'daily_fetch' },
+  { id: 'icRunBtn', scope: 'ic_full' },
+  { id: 'rollingRunBtn', scope: 'ic_rolling' },
+  { id: 'icTestRunBtn', scope: 'ic_test' },
+  { id: 'evalRunBtn', scope: 'factor_eval' },
 ];
 let _gateCapabilities = null;
 let _gateCapabilitiesFailed = false;

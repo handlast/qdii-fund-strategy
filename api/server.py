@@ -1602,6 +1602,13 @@ GATE_CAPABILITY_SCOPES = (
     "gp_register",
     "daily_signal",
     "daily_pipeline",
+    "daily_fetch",
+    "ic_full",
+    "ic_rolling",
+    "alphalens",
+    "ic_test",
+    "factor_eval",
+    "register",
 )
 
 
@@ -3294,7 +3301,10 @@ async def api_ic_test(body: dict):
     args.extend(["--method", str(method), "--alpha", str(alpha),
                  "--max-funds", str(max_funds), "--forward-days", str(forward_days)])
 
-    tid = await start_task("ic_test", args)
+    try:
+        tid = await start_task("ic_test", args)
+    except TaskBlockedError as exc:
+        return _formal_gate_blocked_response("ic_test", exc.decision)
     return {"ok": True, "task_id": tid, "msg": "IC检验已启动，通过 WebSocket /ws/task 订阅进度"}
 
 
@@ -3676,7 +3686,7 @@ async def api_daily_fetch_start(body: dict[str, Any]):
     try:
         task_id = await start_task(task_name, args + signal_args)
     except TaskBlockedError as exc:
-        # run_signal=true maps to daily_pipeline (mixed signal+backtest via daily_strategy).
+        # Both daily_fetch (mixed ops+mine) and daily_pipeline (run_signal=true) are restricted.
         return _formal_gate_blocked_response(task_name, exc.decision)
     return {
         "ok": True,

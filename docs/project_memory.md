@@ -10,31 +10,37 @@ Snapshot time: `2026-07-15 +08:00`
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
-- Current mainline: `daily_signal_scope_boundary_gate_closure_complete`.
-- Parent baseline:
-  `3bfad668edbfb243bafdcbc26678f5e224a3efc5`
-  (`chore(api): inventory standalone backtest routes`).
-- Local commit message (this closure): `fix(api): gate daily signal and pipeline tasks`.
-  Do not invent a commit hash in memory; use the real hash only after the local commit exists.
-- `daily_signal` / `daily_pipeline` Gate closure (local commit; not pushed/deployed):
-  - Classification: **`mixed_signal_and_backtest`** for both
-  - Evidence: `strategies/daily_strategy.py` always runs historical `run_backtest`,
-    writes `*_daily_backtest.csv` with path P&L metrics, and also emits latest
-    operational buy-amount/suggestion outputs; `GET /api/daily_backtest/{code}` + FE
-    charts consume the CSV as backtest history
-  - Minimal fix: `"daily_signal"` and `"daily_pipeline"` in `FORMAL_GATE_SCOPES`;
-    REST `/api/task/start/{name}`, WS `/ws/task`, and
-    `POST /api/daily_fetch/start` (`run_signal=true` → `daily_pipeline`) fail-closed
-    before subprocess under current Gate (HTTP 409 / WS blocked; no Popen; no task
-    record; no file write)
-  - `daily_fetch` with `run_signal=false` remains operational-only and unscoped
-  - Direct CLI of `strategies/daily_strategy.py` and `scripts/daily_pipeline.py`
-    remains trusted-operator boundary (not HTTP Gate bypass); behavior unchanged
-  - Doc: `docs/daily_signal_scope_boundary_review.md`
-  - Tests: `tests/test_daily_signal_scope_boundary.py`
-- Four `/api/backtest/*` launch POSTs remain fail-closed (prior inventory).
-- Legacy IC: 410 tombstones retained; retired implementations removed at tip
-  `7f4ec360ee11f9c0924c4a6af6802c9936996e2a` (`legacy_ic_backtest_dead_impl_removal_complete`).
+- Current mainline: `task_system_formal_gate_scope_closure_complete`.
+- Parent baseline (pre-commit tip on origin/master):
+  `e5401694a07e1ea335ca766f213d1df915d70d3b`
+  (`fix(api): gate daily signal and pipeline tasks`).
+- Local commit message (this closure):
+  `fix(api): close formal gate gaps in task registry`.
+  Do not invent a commit hash in memory; report the real hash only after the
+  local commit exists. Not pushed/deployed.
+- Scope of this closure: **`TASK_REGISTRY gate closure` only**.
+  Do **not** claim whole-API Gate closure.
+- All 12 `TASK_REGISTRY` names are in `FORMAL_GATE_SCOPES` for HTTP/task/WS
+  launch under current Gate (`BACKTEST_CREDIBILITY_BLOCKED`).
+- New registry scopes added relative to parent baseline:
+  `daily_fetch`, `ic_full`, `ic_rolling`, `alphalens`, `ic_test`, `factor_eval`,
+  `register` (prior: `daily_signal`, `daily_pipeline`, mining/backtest scopes).
+- `daily_fetch` disposition: **mixed** + **`keep_gate_blocked`** (conservative
+  temporary whole-task fail-closed; default profile nests
+  policy/report_mine/market_mine). Future pure-fetch profile/task split is
+  deferred — not implemented in this closure.
+- Wrappers: `POST /api/ic/test` and `POST /api/daily_fetch/start` return formal
+  409 when blocked (no Popen / task record / result write).
+- Doc: `docs/task_system_gate_scope_inventory.md`
+- Tests: `tests/test_task_system_gate_scope_inventory.py`
+- Non-registry residual High / Med (still open; next independent mainlines):
+  - `POST /api/gp_ic_test`
+  - `POST /api/batch_ic_significance`
+  - `POST /api/ic/full_eval`, `/api/ic/multi_period`, `/api/ic/quantile`, `/api/ic/group`
+  - `POST /api/factor/combine`
+  - `POST /api/factor_cache/build*` (build / build_missing)
+  - `ga_save` capability/FE pre-hint gap (API already fail-closed)
+- Direct CLI of scripts remains trusted-operator boundary (not HTTP Gate).
 - Formal Gate remains fail-closed (unchanged unlock state):
   - `gate_status=BACKTEST_CREDIBILITY_BLOCKED`
   - `factor_mining_allowed=false`
@@ -42,13 +48,24 @@ Snapshot time: `2026-07-15 +08:00`
   - `shadow_allowed=false`
   - `production_allowed=false`
   - `gate_unlock=false`
-- Explicit non-actions: no real daily_signal run; no real backtest/mining/
-  optimization; no results rewrite; no Gate unlock; no strategy algorithm change;
-  no push; no deploy; no CLI trust-boundary change.
+- Explicit non-actions: no real task/subprocess in this closure; no Gate unlock;
+  no algorithm change; no results rewrite; no profile split; no push/deploy.
 - Next action only: wait for separate **push authorization**.
   Do not push. Do not deploy. Do not unlock Gate.
 - Pre-existing dirty files outside this change set remain out of scope.
 - Memory maintenance rules are defined in `docs/memory_protocol.md`.
+
+## 2026-07-15 Task System Formal Gate Scope Closure Complete Cutpoint
+
+- Status: `confirmed` for **TASK_REGISTRY gate closure** in a local commit;
+  **not** pushed/deployed; **not** whole-API Gate closure.
+- Mainline: `task_system_formal_gate_scope_closure_complete`.
+- Parent baseline: `e5401694a07e1ea335ca766f213d1df915d70d3b`.
+- All 12 registry task names restricted; seven new scopes vs parent as listed in
+  Current Snapshot.
+- Non-registry residuals retained (gp_ic_test, batch_ic_significance, ic/*
+  eval routes, factor/combine, factor_cache/build*, ga_save UI pre-hint gap).
+- Next action only: wait for separate push authorization.
 
 ## 2026-07-15 daily_signal Scope-Boundary Gate Closure Complete Cutpoint
 

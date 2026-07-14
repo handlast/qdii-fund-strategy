@@ -211,49 +211,37 @@ def test_daily_fetch_without_signal_not_forced_through_pipeline_scope_in_source(
     block = _SERVER_SRC[start:end]
     assert 'task_name = "daily_pipeline" if body.get("run_signal") else "daily_fetch"' in block
 
-def test_daily_fetch_run_signal_false_operational_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    """run_signal=false stays on unscoped daily_fetch; Gate must not block it."""
+def test_daily_fetch_run_signal_false_blocked_no_subprocess(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """run_signal=false maps to daily_fetch; mixed ops+mine is fail-closed under Gate."""
     from api import server, tasks
 
     called: list[str] = []
 
-    class FakePopen:
-        def __init__(self, *a, **k):
-            called.append("popen")
-            self.pid = 4242
-            self.stdout = type("S", (), {"readline": lambda self: b"", "close": lambda self: None})()
-            self.returncode = 0
+    def boom(*_a, **_k):
+        called.append("popen")
+        raise AssertionError("Popen must not run when Gate blocked")
 
-        def poll(self):
-            return 0
-
-        def wait(self, timeout=None):
-            return 0
-
-    # Keep real evaluate_formal_gate; only mock process spawn.
-    monkeypatch.setattr(tasks.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(tasks, "_evaluate_task_gate", lambda name: _blocked_decision(name))
+    monkeypatch.setattr(tasks.subprocess, "Popen", boom)
     before = set(tasks._tasks)
 
     response = asyncio.run(
         server.api_daily_fetch_start({"profile": "daily", "run_signal": False, "days": 1})
     )
-    assert isinstance(response, dict), response
-    assert response.get("ok") is True
-    assert response.get("task_name") == "daily_fetch"
-    assert response.get("task_id")
-    assert called == ["popen"]
-    assert response["task_id"] in tasks._tasks
-    # cleanup task record created by operational path
-    tasks._tasks.pop(response["task_id"], None)
+    assert getattr(response, "status_code", None) == 409
+    body = json.loads(response.body)
+    assert body["status"] == "blocked"
+    assert body["gate_status"] == "BACKTEST_CREDIBILITY_BLOCKED"
+    assert body.get("task_name") == "daily_fetch" or body.get("scope") == "daily_fetch"
+    assert called == []
     assert set(tasks._tasks) == before
 
 
-def test_formal_gate_scopes_only_add_daily_signal_and_pipeline() -> None:
+def test_formal_gate_scopes_include_daily_family_under_blocked() -> None:
     from scripts.check_backtest_eligibility import FORMAL_GATE_SCOPES, evaluate_formal_gate
 
-    assert "daily_signal" in FORMAL_GATE_SCOPES
-    assert "daily_pipeline" in FORMAL_GATE_SCOPES
-    assert "daily_fetch" not in FORMAL_GATE_SCOPES
-    assert evaluate_formal_gate("daily_fetch")["allowed"] is True
-    assert evaluate_formal_gate("daily_signal")["allowed"] is False
-    assert evaluate_formal_gate("daily_pipeline")["allowed"] is False
+    for scope in ("daily_signal", "daily_pipeline", "daily_fetch"):
+        assert scope in FORMAL_GATE_SCOPES
+        assert evaluate_formal_gate(scope)["allowed"] is False

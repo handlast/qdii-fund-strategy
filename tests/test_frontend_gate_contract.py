@@ -51,10 +51,12 @@ def test_capability_failure_fail_closed_for_write_scopes() -> None:
     # write scopes mapped
     for scope in [
         "factor_mine", "gp_evolve", "walkforward", "backtest_run",
-        "backtest_unified", "backtest_dual", "backtest_compare", "gp_register", "daily_signal", "daily_pipeline",
+        "backtest_unified", "backtest_dual", "backtest_compare", "gp_register",
+        "daily_signal", "daily_pipeline", "daily_fetch",
+        "ic_full", "ic_rolling", "alphalens", "ic_test", "factor_eval", "register",
     ]:
         assert scope in APP_JS
-    for btn in ["gaRunBtn", "wfRunBtn", "btRunBtn", "ubtRunBtn", "dualRunBtn", "btnCompareRun", "dailyRunBtn"]:
+    for btn in ["gaRunBtn", "wfRunBtn", "btRunBtn", "ubtRunBtn", "dualRunBtn", "btnCompareRun", "dailyRunBtn", "dailyFetchRunBtn", "icRunBtn", "rollingRunBtn", "icTestRunBtn", "evalRunBtn"]:
         assert btn in APP_JS
     assert "loadCapabilities" in APP_JS
     assert "/api/gate/capabilities" in APP_JS

@@ -67,7 +67,7 @@ def test_early_return_paths_seed_empty_charts() -> None:
 
 
 def test_formal_gate_scopes_not_expanded_in_frontend() -> None:
-    # Frontend must keep core scopes locked mapping; daily_signal is restricted.
+    # Frontend must keep core scopes locked mapping; IC/register scopes are restricted.
     assert "FORMAL_GATE_SCOPES = frozenset" in ELIG
     for scope in [
         "factor_mine",
@@ -81,12 +81,22 @@ def test_formal_gate_scopes_not_expanded_in_frontend() -> None:
         "backtest_dual",
         "daily_signal",
         "daily_pipeline",
+        "daily_fetch",
+        "ic_full",
+        "ic_rolling",
+        "alphalens",
+        "ic_test",
+        "factor_eval",
+        "register",
     ]:
         assert f'"{scope}"' in ELIG or f"'{scope}'" in ELIG
-    # Must not lock IC/rolling/eval purely from credibility block in SCOPE_BUTTONS
     scope_block_start = APP_JS.find("const SCOPE_BUTTONS")
-    scope_block = APP_JS[scope_block_start : scope_block_start + 800]
-    for btn in ["icRunBtn", "icTestRunBtn", "rollingRunBtn", "evalRunBtn", "btnBackfill"]:
+    scope_block = APP_JS[scope_block_start : scope_block_start + 1200]
+    # Operational/misc buttons remain out of formal scope button map.
+    for btn in ["btnBackfill"]:
         assert btn not in scope_block
-    for btn in ["gaRunBtn", "wfRunBtn", "btRunBtn", "ubtRunBtn", "dualRunBtn", "btnCompareRun"]:
+    for btn in [
+        "gaRunBtn", "wfRunBtn", "btRunBtn", "ubtRunBtn", "dualRunBtn", "btnCompareRun",
+        "dailyFetchRunBtn", "icRunBtn", "icTestRunBtn", "rollingRunBtn", "evalRunBtn",
+    ]:
         assert btn in scope_block

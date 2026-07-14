@@ -805,7 +805,8 @@ def test_gate_capabilities_endpoint_returns_required_scopes_and_fields(monkeypat
         restricted = {
             "factor_mine", "gp_evolve", "walkforward", "backtest_run",
             "backtest_unified", "backtest_dual", "backtest_compare", "gp_register",
-            "daily_signal", "daily_pipeline",
+            "daily_signal", "daily_pipeline", "daily_fetch",
+            "ic_full", "ic_rolling", "alphalens", "ic_test", "factor_eval", "register",
         }
         if scope in restricted:
             return {
@@ -848,7 +849,8 @@ def test_gate_capabilities_endpoint_returns_required_scopes_and_fields(monkeypat
     required = {
         "factor_mine", "gp_evolve", "walkforward", "backtest_run",
         "backtest_unified", "backtest_dual", "backtest_compare", "gp_register",
-        "daily_signal", "daily_pipeline",
+        "daily_signal", "daily_pipeline", "daily_fetch",
+        "ic_full", "ic_rolling", "alphalens", "ic_test", "factor_eval", "register",
     }
     assert required.issubset(set(payload["capabilities"]))
     blocked = payload["capabilities"]["factor_mine"]

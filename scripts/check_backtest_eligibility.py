@@ -44,6 +44,13 @@ FORMAL_GATE_SCOPES = frozenset({
     "backtest_dual",
     "daily_signal",
     "daily_pipeline",
+    "daily_fetch",
+    "ic_full",
+    "ic_rolling",
+    "alphalens",
+    "ic_test",
+    "factor_eval",
+    "register",
 })
 FORMAL_GATE_PERMISSION_FIELDS = (
     "factor_mining_allowed",
