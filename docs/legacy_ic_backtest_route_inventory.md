@@ -2,11 +2,11 @@
 
 Last updated: 2026-07-15
 
-Status: `legacy_ic_backtest_route_410_retirement_implemented` for two
-owner-authorized former retire-candidates. Other route dispositions remain
-confirmed. This document does **not** unlock the formal Gate, approve adjusted
-NAV sources, authorize real backtests, factor mining, optimization, shadow
-mode, or production trading. Push/deploy are separate decisions.
+Status: `legacy_ic_backtest_dead_impl_removal_complete` — 410 tombstones
+retained; unbound retired implementations removed at code level. Other route
+dispositions remain confirmed. This document does **not** unlock the formal
+Gate, approve adjusted NAV sources, authorize real backtests, factor mining,
+optimization, shadow mode, or production trading. Push/deploy are separate.
 
 ## Scope
 
@@ -59,8 +59,8 @@ through `_formal_gate_response` / task gate evaluation.
 
 | Method | Path | Frontend | Successor / dual | Disposition |
 |--------|------|----------|------------------|-------------|
-| POST | `/api/ic_test` | orphan | Successor (confirmed): `POST /api/ic/test` + `GET /api/ic/test_results`. Raw IC-series helper. | **retired_gone (HTTP 410)** — owner-authorized; silent-window waived |
-| GET | `/api/ga_ic_test` | orphan | Successor (confirmed): `POST /api/gp_ic_test`. FE uses GP live path; file-based batch unused | **retired_gone (HTTP 410)** — owner-authorized; silent-window waived |
+| POST | `/api/ic_test` | orphan | Successor (confirmed): `POST /api/ic/test` + `GET /api/ic/test_results`. | **retired_gone (HTTP 410 tombstone)** — old impl removed |
+| GET | `/api/ga_ic_test` | orphan | Successor (confirmed): `POST /api/gp_ic_test`. | **retired_gone (HTTP 410 tombstone)** — old impl removed |
 | POST | `/api/ic/multi_period` | orphan | FE factor-eval tab uses WS `factor_eval` + `/api/ic/eval_results` | **keep_secondary** debug dual; mark legacy dual; do not expose new FE control |
 | POST | `/api/ic/quantile` | orphan | same as above | **keep_secondary** |
 | POST | `/api/ic/group` | orphan | same as above | **keep_secondary** |
@@ -93,10 +93,10 @@ and unsafe for direct imports/tests. This pass renames the legacy handler to
 
 ## Decisions Locked By This Inventory
 
-1. Owner-authorized **HTTP 410** for `POST /api/ic_test` and `GET /api/ga_ic_test`
-   (personal-local project; no external API users; proposed 14-day silent window
-   **waived** by owner attestation). Retired implementations kept unbound as
-   `_retired_impl_*` (not physically deleted). Push/deploy remain separate.
+1. Owner-authorized **HTTP 410 tombstones** for `POST /api/ic_test` and
+   `GET /api/ga_ic_test` retained. Unbound `_retired_impl_*` calculation bodies
+   **removed** after zero-caller audit (Git remains rollback). Silent-window was
+   waived earlier by owner attestation. Push/deploy remain separate.
 2. Do **not** add new frontend controls for secondary dual REST IC eval routes.
 3. Canonical FE path for factor evaluation remains: WS `factor_eval` +
    `GET /api/ic/eval_results`.
@@ -116,27 +116,31 @@ and unsafe for direct imports/tests. This pass renames the legacy handler to
 
 ## Implementation Applied With This Document
 
-- Docs: this inventory (410 disposition update).
+- Docs: this inventory (dead-impl removal status).
 - Code:
-  - `POST /api/ic_test` / `GET /api/ga_ic_test` return HTTP 410 with JSON
-    `error`, `legacy_route`, `legacy_successor`, `legacy_disposition=retired_gone`.
-  - Public handlers accept any body/query without old-model validation (no 422).
-  - Old logic unbound: `_retired_impl_api_ic_test_raw_series`,
-    `_retired_impl_api_ga_ic_test`.
-  - `legacy_route_call` logs use `disposition=retired_gone` (no sensitive fields).
+  - 410 **tombstones** retained on `POST /api/ic_test` and `GET /api/ga_ic_test`
+    with stable JSON: `error`, `legacy_route`, `legacy_successor`,
+    `legacy_disposition=retired_gone`.
+  - `_retired_impl_api_ic_test_raw_series` and `_retired_impl_api_ga_ic_test`
+    **deleted** after reference audit found zero callers.
+  - No exclusive dead helpers/imports found beyond those two functions; shared
+    symbols (`_error`, `_read_json`, `DATA`, `batch_test_factors` elsewhere)
+    retained.
+  - `legacy_route_call` logs unchanged (`disposition=retired_gone`).
   - keep_secondary + successors unchanged.
-- Tests: 410 contracts including empty body / invalid JSON / missing fields.
-- Memory mainline: `legacy_ic_backtest_route_410_retirement_implemented`.
+- Tests: 410 contracts + static assert retired impl names absent.
+- Memory mainline: `legacy_ic_backtest_dead_impl_removal_complete`.
 
 ## Owner Attestation (2026-07-15)
 
 - Personal/local project only; no external API users.
 - Owner accepts residual unknown-caller risk.
 - Proposed 14-day silent-window policy waived for this retirement only.
+- Code-level retirement complete once dead unbound implementations are removed
+  (this pass); commit/push still separate.
 
 ## Next Authorized Steps (not auto-run)
 
 1. Separate **push** authorization (then optional deploy).
-2. Optional later: physical delete of `_retired_impl_*` (Git remains rollback).
-3. Optional later: REST task center panel for `/api/tasks*` (separate mainline).
-4. Gate unlock still requires approved adjusted NAV source evidence; unchanged.
+2. Optional later: REST task center panel for `/api/tasks*` (separate mainline).
+3. Gate unlock still requires approved adjusted NAV source evidence; unchanged.

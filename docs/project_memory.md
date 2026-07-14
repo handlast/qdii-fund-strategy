@@ -10,29 +10,25 @@ Snapshot time: `2026-07-15 +08:00`
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
-- Current mainline: `legacy_ic_backtest_route_410_retirement_implemented`.
-- Parent / baseline before this retirement:
-  `c8bcbfec51c4cd5e2f28d9ca5dccb8dc6f191174`
-  (`chore(api): add legacy route retirement telemetry`).
-- Inventory tip remains `dbe451c756a50028763cf73b4d91ac17ea6716fc`.
-- Owner attestation (personal-local project):
-  - pure personal local use;
-  - no external API users / out-of-repo callers;
-  - owner accepts unknown-caller residual risk;
-  - proposed 14-day silent-window policy **explicitly waived** for this
-    retirement only.
-- Implemented retirement (source):
-  - `POST /api/ic_test` → HTTP **410**, `legacy_disposition=retired_gone`,
-    successor `POST /api/ic/test + GET /api/ic/test_results`
-  - `GET /api/ga_ic_test` → HTTP **410**, `legacy_disposition=retired_gone`,
-    successor `POST /api/gp_ic_test`
-  - public handlers do not run original IC/GA calculation and do not require
-    the old request model (empty body / invalid JSON / missing fields → 410);
-  - unbound retired implementations retained as
-    `_retired_impl_api_ic_test_raw_series` / `_retired_impl_api_ga_ic_test`;
-  - `legacy_route_call` logs use `disposition=retired_gone` with no
-    body/query/header/token/user fields.
-- Files in this retirement change set (exactly five):
+- Current mainline: `legacy_ic_backtest_dead_impl_removal_complete`.
+- Parent baseline before this removal:
+  `1d204685ed7c912aef1f5ff29b4f66c12947484b`
+  (`feat(api): retire legacy IC test routes`).
+- Code-level retirement for the two legacy IC routes:
+  - **410 tombstones retained** on `POST /api/ic_test` and `GET /api/ga_ic_test`
+    with stable JSON (`error`, `legacy_route`, `legacy_successor`,
+    `legacy_disposition=retired_gone`) and `legacy_route_call` logging.
+  - **Retired implementations removed**:
+    `_retired_impl_api_ic_test_raw_series`, `_retired_impl_api_ga_ic_test`
+    after zero-caller reference audit.
+  - No exclusive dead helpers/imports beyond those two functions; shared
+    symbols (`_error`, `_read_json`, `DATA`, `log`, other `batch_test_factors`
+    call sites) retained.
+  - Owner-attested retirement complete **at code level** for these two routes.
+- Successors unchanged:
+  - `/api/ic_test` → `POST /api/ic/test + GET /api/ic/test_results`
+  - `/api/ga_ic_test` → `POST /api/gp_ic_test`
+- Files in this change set (exactly five):
   - `api/server.py`
   - `tests/test_legacy_ic_backtest_routes.py`
   - `docs/legacy_ic_backtest_route_inventory.md`
@@ -46,18 +42,26 @@ Snapshot time: `2026-07-15 +08:00`
   - `production_allowed=false`
   - `gate_unlock=false`
 - Push is **not** authorized. Do not push. Do not deploy. Do not unlock Gate.
-  Do not run real backtests, factor mining, or optimization unless separately
-  authorized.
 - Next action only: wait for separate **push authorization**.
 - Pre-existing dirty scripts/tools/docs/data/results outside these five files
   remain protected and out of scope.
 - Memory maintenance rules are defined in `docs/memory_protocol.md`.
 
+## 2026-07-15 Legacy Route Dead Impl Removal Complete Cutpoint
+
+- Status: `confirmed` for removal of unbound retired implementations after
+  zero-caller audit. Push/deploy remain unauthorized.
+- Mainline: `legacy_ic_backtest_dead_impl_removal_complete`.
+- Parent: `1d204685ed7c912aef1f5ff29b4f66c12947484b`.
+- 410 tombstones retained; dead `_retired_impl_*` removed.
+- Explicit non-actions: no push; no deploy; no Gate unlock.
+
 ## 2026-07-15 Legacy Route 410 Retirement Implemented Cutpoint
 
-- Status: `confirmed` for owner-authorized 410 implementation of the two
-  inventory retire-candidates. Push/deploy remain unauthorized.
-- Mainline: `legacy_ic_backtest_route_410_retirement_implemented`.
+- Status: `historical` for the 410 tombstone introduction commit tip
+  `1d204685ed7c912aef1f5ff29b4f66c12947484b`; live mainline is the dead-impl
+  removal complete cutpoint above.
+- Mainline at that tip: `legacy_ic_backtest_route_410_retirement_implemented`.
 - Parent: `c8bcbfec51c4cd5e2f28d9ca5dccb8dc6f191174`.
 - Silent-window waiver recorded; prior readiness was `EVIDENCE_UNAVAILABLE` /
   `NOT_READY` before waiver.

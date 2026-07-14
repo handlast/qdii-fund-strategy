@@ -48,46 +48,35 @@ def test_legacy_route_helper_exists_in_server() -> None:
     assert '"production_allowed": False' in _SERVER_SRC
 
 
-def test_single_public_registration_and_unbound_impl() -> None:
+def test_retired_impl_functions_removed() -> None:
+    assert "_retired_impl_api_ic_test_raw_series" not in _SERVER_SRC
+    assert "_retired_impl_api_ga_ic_test" not in _SERVER_SRC
+    assert "def _retired_impl_" not in _SERVER_SRC
+
+
+def test_single_public_410_registration() -> None:
     assert _SERVER_SRC.count('@app.post("/api/ic_test")') == 1
     assert _SERVER_SRC.count('@app.get("/api/ga_ic_test")') == 1
     assert "async def api_ic_test_retired_gone(" in _SERVER_SRC
-    assert "async def _retired_impl_api_ic_test_raw_series(" in _SERVER_SRC
-    assert "def _retired_impl_api_ga_ic_test(" in _SERVER_SRC
-    # No decorator on retired implementations.
-    ic_impl = _SERVER_SRC[
-        _SERVER_SRC.index("async def _retired_impl_api_ic_test_raw_series(") : _SERVER_SRC.index(
-            '@app.get("/api/ga_ic_test")'
-        )
-    ]
-    ga_impl = _SERVER_SRC[
-        _SERVER_SRC.index("def _retired_impl_api_ga_ic_test(") : _SERVER_SRC.index(
-            '@app.post("/api/gp_ic_test")'
-        )
-    ]
-    assert "@app." not in ic_impl
-    assert "@app." not in ga_impl
-
-
-def test_public_handlers_skip_old_request_models() -> None:
-    # No body/query typed models on public 410 handlers (avoids FastAPI 422).
+    assert "def api_ga_ic_test(" in _SERVER_SRC
     ic_pub = _SERVER_SRC[
         _SERVER_SRC.index('@app.post("/api/ic_test")') : _SERVER_SRC.index(
-            "async def _retired_impl_api_ic_test_raw_series("
+            '@app.get("/api/ga_ic_test")'
         )
     ]
     ga_pub = _SERVER_SRC[
         _SERVER_SRC.index('@app.get("/api/ga_ic_test")') : _SERVER_SRC.index(
-            "def _retired_impl_api_ga_ic_test("
+            '@app.post("/api/gp_ic_test")'
         )
     ]
-    assert "body:" not in ic_pub
     assert "batch_test_factors" not in ic_pub
     assert "batch_test_factors" not in ga_pub
+    assert "body:" not in ic_pub
     assert "mode:" not in ga_pub
-    assert "alpha:" not in ga_pub
     assert 'successor="POST /api/ic/test + GET /api/ic/test_results"' in ic_pub
     assert 'successor="POST /api/gp_ic_test"' in ga_pub
+    assert "_legacy_route_gone_response" in ic_pub
+    assert "_legacy_route_gone_response" in ga_pub
 
 
 def test_canonical_ic_test_task_route_not_marked_retire() -> None:
@@ -113,16 +102,17 @@ def test_secondary_eval_routes_still_keep_secondary() -> None:
         assert 'disposition="keep_secondary"' in window
 
 
-def test_legacy_inventory_doc_records_410_retirement() -> None:
+def test_legacy_inventory_doc_records_dead_impl_removal() -> None:
     text = _DOC.read_text(encoding="utf-8")
     assert "/api/ic_test" in text
     assert "/api/ga_ic_test" in text
     assert "BACKTEST_CREDIBILITY_BLOCKED" in text
     assert "410" in text
     assert "retired_gone" in text
+    assert "tombstone" in text.lower() or "410 handler" in text.lower()
+    assert "removed" in text.lower()
     assert "POST /api/ic/test" in text and "GET /api/ic/test_results" in text
     assert "POST /api/gp_ic_test" in text
-    assert "legacy_ic_backtest_route_410_retirement_implemented" in text
 
 
 def test_log_helper_has_no_process_local_counter() -> None:
@@ -185,7 +175,6 @@ def test_handlers_return_410_without_running_calc(
 
 
 def test_http_post_ic_test_always_410_for_bad_bodies(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Empty body, invalid JSON, and missing fields must not become 422."""
     from api import server
 
     called = {"batch": 0}
@@ -198,13 +187,13 @@ def test_http_post_ic_test_always_410_for_bad_bodies(monkeypatch: pytest.MonkeyP
     client = TestClient(server.app)
 
     cases = [
-        client.post("/api/ic_test"),  # empty body
+        client.post("/api/ic_test"),
         client.post(
             "/api/ic_test",
             content=b"not-json{",
             headers={"Content-Type": "application/json"},
         ),
-        client.post("/api/ic_test", json={}),  # missing fields
+        client.post("/api/ic_test", json={}),
         client.post("/api/ic_test", json={"expressions": []}),
         client.post(
             "/api/ic_test",
@@ -238,28 +227,6 @@ def test_http_get_ga_ic_test_always_410(monkeypatch: pytest.MonkeyPatch) -> None
     assert called["batch"] == 0
 
 
-def test_retired_impl_remains_callable_but_unbound(monkeypatch: pytest.MonkeyPatch) -> None:
-    from api import server
-
-    monkeypatch.setattr(
-        "core.ic_significance.batch_test_factors",
-        lambda factor_ics, method="newey_west", alpha=0.05: {
-            "f1": {"significant": False, "p_value": 1.0}
-        },
-    )
-    body = {
-        "expressions": [{"name": "f1", "ics": [0.01, -0.02, 0.03, 0.04]}],
-        "method": "newey_west",
-        "alpha": 0.05,
-    }
-    result = asyncio.run(server._retired_impl_api_ic_test_raw_series(body))
-    assert isinstance(result, dict)
-    assert result["ok"] is True
-    assert result.get("retired_implementation") is True
-    public = asyncio.run(server.api_ic_test_retired_gone())
-    assert getattr(public, "status_code", None) == 410
-
-
 def test_successor_routes_not_instrumented_as_410() -> None:
     start = _SERVER_SRC.index('@app.post("/api/ic/test")')
     end = _SERVER_SRC.index('@app.get("/api/ic/test_results")', start)
@@ -273,13 +240,12 @@ def test_successor_routes_not_instrumented_as_410() -> None:
 def test_readiness_and_memory_mainline() -> None:
     ready = _READY.read_text(encoding="utf-8")
     mem = _MEMORY.read_text(encoding="utf-8")
-    assert "legacy_ic_backtest_route_410_retirement_implemented" in ready
+    assert "legacy_ic_backtest_dead_impl_removal_complete" in ready
+    assert "tombstone" in ready.lower()
     assert "BACKTEST_CREDIBILITY_BLOCKED" in ready
-    assert "waiv" in ready.lower() or "WAIVED" in ready
-    assert "owner" in ready.lower()
-    assert "POST /api/ic/test" in ready and "POST /api/gp_ic_test" in ready
-    head = mem[:4500]
-    assert "legacy_ic_backtest_route_410_retirement_implemented" in head
-    assert "uncommitted" not in head.lower()
+    head = mem[:5000]
+    assert "legacy_ic_backtest_dead_impl_removal_complete" in head
+    assert "retired implementations removed" in head.lower()
+    assert "410 tombstones retained" in head.lower() or "tombstones retained" in head.lower()
+    assert "Do not push" in head or "push authorization" in head.lower()
     assert "BACKTEST_CREDIBILITY_BLOCKED" in head
-    assert "Do not push" in head or "not authorized" in head.lower()

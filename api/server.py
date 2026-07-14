@@ -1522,8 +1522,6 @@ def _with_legacy_route_fields(payload: dict, **kwargs: object) -> dict:
     return {**payload, **_legacy_route_fields(**kwargs)}  # type: ignore[arg-type]
 
 
-
-
 def _log_legacy_route_call(
     *,
     route: str,
@@ -1543,7 +1541,6 @@ def _log_legacy_route_call(
         method,
         disposition,
     )
-
 
 
 def _legacy_route_gone_payload(
@@ -2345,55 +2342,6 @@ async def api_ic_test_retired_gone():
     )
 
 
-async def _retired_impl_api_ic_test_raw_series(body: dict):
-    """Retired implementation (unbound from public route). Keep for rollback reference only.
-
-    body: {
-        "expressions": [
-            {"name": "expr1", "ics": [0.01, -0.02, 0.03, ...]},
-            {"name": "expr2", "ics": [0.05, 0.02, ...]}
-        ],
-        "method": "newey_west",  // optional: newey_west | naive | permutation
-        "alpha": 0.05  // optional: FDR 水平
-    }
-    """
-    from core.ic_significance import batch_test_factors
-
-    expressions = body.get("expressions", [])
-    if not expressions or not isinstance(expressions, list):
-        return _error("expressions is required (list of {name, ics})", 400)
-
-    method = body.get("method", "newey_west")
-    try:
-        alpha = float(body.get("alpha", 0.05))
-    except (ValueError, TypeError):
-        return _error("alpha must be numeric", 400)
-
-    factor_ics: dict[str, list[float]] = {}
-    for expr in expressions:
-        name = expr.get("name", "")
-        ics = expr.get("ics", [])
-        if name and isinstance(ics, list) and len(ics) >= 3:
-            factor_ics[name] = [float(x) for x in ics if x is not None]
-
-    if not factor_ics:
-        return _error("no valid expressions (need name + >=3 IC values each)", 400)
-
-    try:
-        results = batch_test_factors(factor_ics, method=method, alpha=alpha)
-    except Exception as e:
-        log.exception("ic_test failed")
-        return _error(f"IC test failed: {e}", 500)
-
-    return {
-        "ok": True,
-        "method": method,
-        "alpha": alpha,
-        "results": results,
-        "retired_implementation": True,
-    }
-
-
 @app.get("/api/ga_ic_test")
 def api_ga_ic_test():
     """Retired public route (HTTP 410). Successor: POST /api/gp_ic_test.
@@ -2410,65 +2358,6 @@ def api_ga_ic_test():
             "GP live path uses /api/gp_ic_test."
         ),
     )
-
-
-def _retired_impl_api_ga_ic_test(mode: str = "gp", alpha: float = 0.05, method: str = "newey_west"):
-    """Retired implementation (unbound from public route). Keep for rollback reference only."""
-    from core.ic_significance import batch_test_factors
-
-    ic_dir = DATA / "factor" / "ic"
-    if not ic_dir.exists():
-        return _error("no IC data")
-
-    try:
-        files = sorted(ic_dir.glob(f"{'gp_evolve' if mode == 'gp' else 'ga_combine'}_*.json"), reverse=True)
-    except Exception:
-        return _error("glob failed", 500)
-
-    if not files:
-        return _error("no GP/GA results found")
-
-    data = _read_json(files[0])
-    result = data.get("result", {})
-    top_expressions = result.get("top_expressions", [])
-
-    if not top_expressions:
-        return {
-            "ok": True,
-            "results": {},
-            "message": "no top expressions available",
-            "retired_implementation": True,
-        }
-
-    # 从 top_expressions[].ics 提取 per-window IC series
-    factor_ics: dict[str, list[float]] = {}
-    for expr_info in top_expressions:
-        expr = expr_info.get("expression", "")
-        ics = expr_info.get("ics", [])
-        if expr and len(ics) >= 3:
-            factor_ics[expr] = [float(x) for x in ics if x is not None]
-
-    if not factor_ics:
-        return {
-            "ok": True,
-            "results": {},
-            "message": "no IC series found (need >=3 windows per expression)",
-            "retired_implementation": True,
-        }
-
-    try:
-        results = batch_test_factors(factor_ics, method=method, alpha=alpha)
-    except Exception as e:
-        log.exception("ga_ic_test failed")
-        return _error(f"IC test failed: {e}", 500)
-
-    return {
-        "ok": True,
-        "method": method,
-        "alpha": alpha,
-        "results": results,
-        "retired_implementation": True,
-    }
 
 
 @app.post("/api/gp_ic_test")

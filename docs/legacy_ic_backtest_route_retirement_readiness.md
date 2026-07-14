@@ -2,7 +2,7 @@
 
 Last updated: 2026-07-15
 
-Mainline: `legacy_ic_backtest_route_410_retirement_implemented`
+Mainline: `legacy_ic_backtest_dead_impl_removal_complete`
 
 ## Verdict
 
@@ -200,14 +200,19 @@ explicit adoption:
   `legacy_disposition=retired_gone` (successors match inventory).
 - No body/query model on public handlers → empty body, invalid JSON, and missing
   fields all get 410 (not 422).
-- Unbound retired implementations retained:
-  `_retired_impl_api_ic_test_raw_series`, `_retired_impl_api_ga_ic_test`.
+- **410 tombstones retained.** Unbound retired implementations **removed**:
+  `_retired_impl_api_ic_test_raw_series`, `_retired_impl_api_ga_ic_test` (zero
+  callers in repo audit; Git remains rollback).
+- Reference audit: no exclusive helpers/imports only used by those two functions;
+  shared `_error` / `_read_json` / `DATA` / other `batch_test_factors` call sites
+  kept.
 - `legacy_route_call` disposition distinguishes 410 via `retired_gone`.
 - Successors / keep_secondary / gate-blocked routes unchanged.
+- Dead unbound implementations removed; 410 tombstones retained. Push/deploy
+  remain separate authorizations.
 
 ## Explicit Non-Actions
 
-- No physical delete of retired implementation bodies in this pass.
 - No successor / keep_secondary behavior change.
 - No gate unlock.
 - No real backtest, factor mining, or optimization.
@@ -220,4 +225,6 @@ explicit adoption:
 | `POST /api/ic_test` | none | 410 | `retired_gone` | `POST /api/ic/test` + `GET /api/ic/test_results` |
 | `GET /api/ga_ic_test` | none | 410 | `retired_gone` | `POST /api/gp_ic_test` |
 
-**Final label:** `legacy_ic_backtest_route_410_retirement_implemented`.
+**Final label:** `legacy_ic_backtest_dead_impl_removal_complete` (410 tombstones kept; dead unbound impls removed).
+
+Owner-attested retirement complete **at code level** for the two routes. Push/deploy remain separate authorizations.
