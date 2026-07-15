@@ -5,6 +5,30 @@ NAV source candidate must satisfy before it can enter the backtest credibility
 evidence chain. It is not a source approval, not a data-fetch plan, not a
 manifest update, and not a gate unlock.
 
+## Research-Only Policy Boundary
+
+The absence of an approved adjusted NAV source does not prohibit a bounded
+internal research-only calculation from using already-present local inputs,
+provided their use is otherwise permitted. Local presence is not treated as
+proof of source permission, retention rights, or redistribution rights. The
+calculation still requires explicit labels and scope:
+
+- every result must carry `research_only=true` and its exact NAV/return basis;
+- `unit_nav` and `acc_nav` may be used only as degraded or research bases, never
+  as adjusted NAV or credible total-return evidence;
+- missing or unit-only universe rows must be reported, not silently dropped;
+- research-only output must not clear `missing_adjusted_nav_source`,
+  `BACKTEST_CREDIBILITY_BLOCKED`, or any permission flag;
+- this policy does not authorize network fetching, batch scraping, source
+  approval, data retention, redistribution, factor mining, optimization,
+  shadow mode, or production trading.
+- no new `data/**` or `results/**` artifact may be written without a separate
+  explicit write authorization.
+
+Research eligibility and backtest credibility are separate results. A checker
+may return `RESEARCH_BACKTEST_ELIGIBLE` while the credibility gate remains
+`BACKTEST_CREDIBILITY_BLOCKED`.
+
 ## Qualified Adjusted NAV Source Criteria
 
 - A qualified source must explicitly provide an adjusted NAV series for the fund. `acc_nav` is not `adjusted_nav`.
@@ -111,9 +135,10 @@ read-only evaluation must prove:
 - Basis markers for every row: `nav_basis_used`, `return_basis`, `research_only`,
   `production_allowed=false`, and degraded reason when applicable.
 
-Partial samples are allowed only for read-only candidate-source evaluation
-fixtures. They cannot clear `missing_adjusted_nav_source` or support a production
-or shadow conclusion.
+Partial samples are allowed for read-only candidate-source evaluation fixtures
+and bounded research-only calculations. They cannot clear
+`missing_adjusted_nav_source` or support a credible, production, or shadow
+conclusion.
 
 ## Reproducibility Requirements
 
@@ -149,10 +174,10 @@ Rejection keeps the gate blocked and keeps all allowed flags false.
 
 ## Allowed Next Step
 
-The only allowed next implementation step is a minimal read-only
-candidate-source evaluation fixture or checker design that consumes tiny local
-fixtures and verifies the contract fields, identity separation, timing semantics,
-coverage rules, and rejection rules above.
+The allowed next implementation step is either a minimal read-only
+candidate-source evaluation fixture/checker design or a separately scoped
+research-only calculation that consumes already-present local inputs and
+preserves the labels and constraints above.
 
 That future step must not fetch data, backfill NAV, update allowlist rows, update
 the real manifest, write `data/**`, write `results/**`, run factor mining, run

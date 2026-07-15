@@ -8,14 +8,19 @@ not a completed human review, not a signoff, and not a gate unlock.
 required field below and records an explicit decision. This packet does not
 perform that decision.
 
-Current required gate and permission state remains:
+Current credibility gate and permission state remains:
 
-- `BACKTEST_ELIGIBILITY_BLOCKED`
 - `BACKTEST_CREDIBILITY_BLOCKED`
 - `factor_mining_allowed=false`
 - `optimization_allowed=false`
 - `shadow_allowed=false`
 - `production_allowed=false`
+
+The eligibility checker may separately report
+`RESEARCH_BACKTEST_ELIGIBLE` for an explicitly scoped, research-only
+calculation over already-present local inputs. That result does not clear the
+credibility gate, approve a source, authorize a credible or production
+backtest, or authorize new `data/**` / `results/**` writes.
 
 ## Review Record To Be Filled By Human Reviewer
 
@@ -101,8 +106,9 @@ Suggested factual checklist items:
   as a production return basis.
 - `packet_no_completed_review_claim`: confirm this packet does not claim a
   completed review, signoff, or approval.
-- `gate_remains_blocked`: confirm the current state remains
-  `BACKTEST_ELIGIBILITY_BLOCKED` / `BACKTEST_CREDIBILITY_BLOCKED`.
+- `gate_remains_blocked`: confirm the credibility gate remains
+  `BACKTEST_CREDIBILITY_BLOCKED`, production eligibility remains false, and
+  any `RESEARCH_BACKTEST_ELIGIBLE` result is explicitly marked research-only.
 
 Factual Checklist Mode cannot complete signoff, clear `review_status: pending`,
 unlock any gate, or prove a real backtest result credible. It cannot replace
