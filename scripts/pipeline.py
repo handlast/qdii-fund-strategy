@@ -26,6 +26,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
 from core.config import DATA_DIR
+from core.backtest.data import filter_holdings_as_of
 from core.backtest.position import clip_market_series_as_of, prepare_market_nav_series
 from scripts._backtest_common import (
     QDII_KEYWORDS,
@@ -614,13 +615,8 @@ def run_pipeline_backtest(
         logger.warning("top_k=%d < 1，强制为 1", top_k)
         top_k = 1
 
-    # 构建股票→行业映射
-    if sector_map is None:
-        if not holdings.empty:
-            sector_map = build_stock_sector_map(holdings, universe)
-            logger.info("股票行业映射: %d 只", len(sector_map))
-        else:
-            sector_map = STOCK_SECTOR_MAP
+    # sector_map 默认仅作 fallback；每月由 signal_end 可见 holdings 重建
+    default_sector_map = sector_map if sector_map is not None else STOCK_SECTOR_MAP
 
     # 市场 NAV
     market_nav = _build_market_nav(nav_cache, regime_window)
@@ -654,15 +650,22 @@ def run_pipeline_backtest(
             logger.info("%s: 业绩过滤后无活跃行业，跳过", month_str)
             continue
 
-        # Step 2: 搜索候选
+        signal_end = month_end(year, month)
+
+        # 仅使用 signal_end 当时可见的持仓（缺日期/未来披露 fail-closed）
+        visible_holdings = filter_holdings_as_of(holdings, signal_end)
+        if not visible_holdings.empty:
+            month_sector_map = build_stock_sector_map(visible_holdings, universe)
+        else:
+            month_sector_map = default_sector_map
+
+        # Step 2: 搜索候选（sector_map / holdings 匹配共用可见切片）
         candidates = search_fund_candidates(
-            active_sectors, universe, holdings, sector_map,
+            active_sectors, universe, visible_holdings, month_sector_map,
         )
         if not candidates:
             logger.info("%s: 无候选基金，跳过", month_str)
             continue
-
-        signal_end = month_end(year, month)
 
         # Step 3: 主力过滤
         candidates = filter_by_main_force(
@@ -710,10 +713,10 @@ def run_pipeline_backtest(
             raw_returns.append(ret)
             weighted_returns.append(ret * p.position_pct)
 
-            # 收集基金明细
+            # 收集基金明细（top_holdings 与候选同一可见切片）
             top_holdings = ""
-            if not holdings.empty:
-                h = holdings[holdings["fund_code"] == p.code].sort_values("weight_pct", ascending=False).head(5)
+            if not visible_holdings.empty:
+                h = visible_holdings[visible_holdings["fund_code"] == p.code].sort_values("weight_pct", ascending=False).head(5)
                 if not h.empty:
                     top_holdings = ", ".join(
                         f"{row['stock_name']}({row['weight_pct']:.1f}%)"

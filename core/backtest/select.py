@@ -25,6 +25,7 @@ def select_by_sector(
     *,
     sectors: tuple[str, ...] = (),
     top_k: int = 100,
+    as_of: object | None = None,
     **kwargs: object,
 ) -> list[FundCandidate]:
     """按行业匹配选基。
@@ -35,6 +36,7 @@ def select_by_sector(
         data: 回测数据容器。
         sectors: 目标行业列表，如 ("科技", "新能源")。
         top_k: 最多返回候选数。
+        as_of: 决策日；传给 load_holdings，仅使用当时可见持仓。
 
     Returns:
         候选基金列表，按匹配方法排序（name > holdings）。
@@ -50,7 +52,7 @@ def select_by_sector(
     if not universe:
         return []
 
-    holdings = data.load_holdings()
+    holdings = data.load_holdings(as_of=as_of)
 
     # 构建持仓行业映射
     holdings_sector: dict[str, str] = {}
@@ -178,6 +180,7 @@ def select_by_holdings(
     *,
     target_stocks: list[str],
     top_k: int = 20,
+    as_of: object | None = None,
     **kwargs: object,
 ) -> list[FundCandidate]:
     """按重仓股匹配选基。找持有目标股票的基金。
@@ -186,6 +189,7 @@ def select_by_holdings(
         data: 回测数据容器。
         target_stocks: 目标股票名称列表。
         top_k: 最多返回候选数。
+        as_of: 决策日；传给 load_holdings，仅使用当时可见持仓。
 
     Returns:
         候选基金列表，按持仓匹配权重降序。
@@ -196,7 +200,7 @@ def select_by_holdings(
     if top_k <= 0:
         return []
 
-    holdings = data.load_holdings()
+    holdings = data.load_holdings(as_of=as_of)
     universe = data.load_universe()
 
     if holdings.empty:

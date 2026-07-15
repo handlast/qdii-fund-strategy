@@ -6,32 +6,36 @@ This file records confirmed project decisions so future work does not reopen set
 
 ## Current Snapshot
 
-Snapshot time: `2026-07-15 +08:00` (market-regime as-of remediation accepted)
+Snapshot time: `2026-07-15 +08:00` (holdings availability as-of remediation finalized, pending scheduler acceptance)
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
 - Assessment baseline before this commit: parent HEAD =
-  `9380d3de432fdca67aa572d70805ecf63ceb2e8a`
-  (`docs: record backtest framework readiness`). Exact post-commit refs must
-  still be read from Git; this file does not invent its own commit hash.
+  `e2dd70897b85e2f3dcd0df35464cf82ed42e17f3`
+  (`fix(backtest): clip market regime inputs as of decision date`). Exact
+  post-commit refs must still be read from Git; this file does not invent its
+  own commit hash.
 - Legacy route invariant retained:
   `legacy_ic_backtest_dead_impl_removal_complete`; retired implementations removed;
   HTTP 410 tombstones retained. No push authorization is pending for that closed
   historical route line. Gate remains `BACKTEST_CREDIBILITY_BLOCKED`.
-- Current mainline assessment: `market_regime_as_of_remediation_accepted` on top of
-  prior `backtest_framework_readiness_assessed`.
+- Current mainline assessment: `holdings_availability_as_of_remediation_finalized`
+  (executor) on top of accepted `market_regime_as_of_remediation` and
+  `backtest_framework_readiness_assessed`. Scheduler acceptance is **pending**;
+  executor must not self-assign `accepted`.
   "Framework ready" remains split into three claims:
   - **bounded research-only guardrails: READY** for explicitly scoped runs that
     satisfy the checker constraints and do not use an unresolved legacy timing
     path;
   - **unified credible real backtest: NOT READY**;
   - **production backtest/trading: NOT READY**.
-- Explicit conclusion: 回测基础设施和拒绝机制基本成型，市场 regime 输入的 decision-date
-  as-of 裁剪已调度器 accepted，但统一可信回测框架尚未完成；不得推广任何真实收益、
-  Sharpe、回撤、XIRR 或生产结论。 Backtest infrastructure and fail-closed
-  rejection mechanisms are largely in place, and market-regime as-of clipping is
-  accepted, but the unified credible real-backtest framework is not complete. Do
-  not promote any real return, Sharpe, drawdown, XIRR, or production conclusion.
+- Explicit conclusion: 回测基础设施和拒绝机制基本成型，市场 regime 与 holdings
+  可见性 decision-date as-of 工程项已落地（holdings 待调度器验收），但统一可信
+  回测框架尚未完成；不得推广任何真实收益、Sharpe、回撤、XIRR 或生产结论。
+  Backtest infrastructure and fail-closed rejection mechanisms are largely in
+  place, including synthetic holdings publication/available-date guardrails, but
+  the unified credible real-backtest framework is not complete. Do not promote
+  any real return, Sharpe, drawdown, XIRR, or production conclusion.
 - Checker / credibility (unchanged product gate surface):
   - `status=RESEARCH_BACKTEST_ELIGIBLE` (**research-only** execution scope;
     explicitly labeled local inputs)
@@ -44,17 +48,30 @@ Snapshot time: `2026-07-15 +08:00` (market-regime as-of remediation accepted)
   - `shadow_allowed=false`
   - `production_allowed=false`
   - `gate_unlock=false`
-- Market-regime as-of remediation (**accepted by scheduler**):
-  - `scripts/pipeline.py` position sizing and metadata regime now share the same
-    `signal_end`-clipped market-nav slice (no full-series monthly look-ahead path);
-  - modular `core/backtest/engine.py` injects previous month-end `as_of` into
-    position functions; `core/backtest/position.py::apply_regime` clips
-    `market_index` to that boundary;
-  - `as_of` / `decision_date` are engine-reserved keys; future caller kwargs cannot
-    override them;
-  - RangeIndex / numeric index series fail closed to empty;
-  - timezone-aware vs naive timestamp comparison does not crash;
-  - duplicate-date fund series are fail-closed excluded from regime inputs.
+- Holdings availability as-of remediation (**finalized** by executor; **pending
+  scheduler acceptance**):
+  - `core/backtest/data.py::filter_holdings_as_of` requires parseable
+    `report_date` / `publication_date` / `available_date` with
+    `report_date <= publication_date <= available_date <= as_of`; missing
+    columns, NaT, chronology contradictions, and future publication/available
+    dates fail closed;
+  - quarter/filename identity is never treated as visibility proof; no invented
+    publication/available dates from `holdings_YYYYQN.csv` names;
+  - per fund, only the latest visible report period is kept;
+  - modular `engine` loads holdings, selects, and displays top_holdings with the
+    same previous month-end `as_of`;
+  - `select_by_sector` / `select_by_holdings` pass `as_of` into `load_holdings`
+    and do not undated-reload static full holdings on the historical path;
+  - pipeline builds per-month `visible_holdings` at `signal_end` and reuses that
+    slice for sector_map, candidate matching, and top_holdings;
+  - empty visible holdings allows name matching to continue with empty
+    holdings-match and empty top_holdings;
+  - tz-aware vs tz-naive holdings/as_of mismatch and mixed awareness fail closed
+    to empty without raising TypeError (no cross-timezone business conversion);
+  - this is a **synthetic guardrail only**, not real holdings source/disclosure
+    evidence or production authorization.
+- Market-regime as-of remediation (**accepted by scheduler**, prior commit):
+  - pipeline and modular regime inputs clip to decision-date boundaries.
 - What is ready at framework level:
   - fail-closed eligibility/credibility gates and permission flags;
   - NAV-basis separation (`adjusted_nav` / `acc_nav` / unit/legacy NAV) with
@@ -62,14 +79,16 @@ Snapshot time: `2026-07-15 +08:00` (market-regime as-of remediation accepted)
   - walk-forward chronology checks for feature as-of / available dates;
   - decision-date/as-of clipping for pipeline and modular market-regime inputs
     with synthetic regression coverage;
+  - decision-date holdings visibility filtering for modular + pipeline paths
+    with synthetic regression coverage;
   - T-trading fixture coverage for confirmation, settlement, business-day /
     holiday handling, pending cash, and lot-level short-redemption fees;
   - contract-only result-manifest rejection for missing checksums, timing,
     basis, ledger, permissions, and unknown NAV basis;
   - API task and non-registry Gate coverage retained from pushed Gate tips.
 - Why the unified framework is still not ready for a credible real backtest:
-  - quarterly holdings selection uses quarter identity, not proven
-    publication/available dates;
+  - holdings as-of is a synthetic code guardrail only; real publication/available
+    source evidence and dated holdings datasets are not approved;
   - factor-cache selection clips panel keys to `as_of`, but valuation /
     computation / publication / available-date semantics are not proven;
   - the result-artifact checker validates a contract shape only; no approved
@@ -78,32 +97,33 @@ Snapshot time: `2026-07-15 +08:00` (market-regime as-of remediation accepted)
     result exists;
   - the adjusted-NAV source remains unapproved and complete adjusted coverage
     remains zero.
-- Closed by this remediation (removed from open look-ahead residuals):
-  - pipeline full `market_nav` not clipped by `signal_end` — **closed**;
-  - modular `apply_regime` full `market_index` without decision-date — **closed**.
-- Verification for this accepted remediation (executor evidence):
-  - focused regime as-of suite:
-    `python -m pytest -q tests/test_backtest_regime_as_of.py --basetemp D:\\tmp\\pytest_regime_as_of_executor`
-    → **29 passed**;
+- Closed by this remediation (removed from open engineering look-ahead residuals
+  after modular + pipeline both closed):
+  - holdings load/select/display using quarter identity or undated static full
+    holdings on historical decision paths — **closed** (synthetic guardrail);
+  - prior market-regime full-series look-ahead residuals remain **closed**.
+- Verification for this remediation (executor evidence):
+  - focused holdings as-of suite:
+    `python -m pytest -q tests/test_backtest_holdings_as_of.py --basetemp D:\\tmp\\pytest_holdings_as_of_fix -p no:cacheprovider`
+    → **20 passed**;
+  - related holdings/regime/eligibility/memory suite → **96 passed**;
   - full tests with writable `D:\\tmp` basetemp:
-    `python -m pytest -q tests --basetemp D:\\tmp\\pytest_market_regime_as_of_full`
-    → **585 passed, 1 skipped, 12 warnings, 45 subtests**;
-  - `python -m py_compile core/backtest/engine.py core/backtest/position.py scripts/pipeline.py tests/test_backtest_regime_as_of.py`
+    `python -m pytest -q tests --basetemp D:\\tmp\\pytest_holdings_full_fix -p no:cacheprovider`
+    → **605 passed, 1 skipped, 14 warnings, 45 subtests**;
+  - `python -m py_compile core/backtest/data.py core/backtest/engine.py core/backtest/select.py scripts/pipeline.py tests/test_backtest_holdings_as_of.py`
     → pass;
-  - staged five-file `git diff --check` → pass;
-  - targeted memory contract:
-    `tests/test_legacy_ic_backtest_routes.py::test_readiness_and_memory_mainline`
-    → pass (legacy 410/Gate first-5000 invariants retained).
+  - staged six-file `git diff --check` → pass.
 - Source-tree residual: pre-existing modified tracked scripts/tools plus many
   untracked data/result artifacts remain outside this commit. They are
   preserved, not accepted, and prevent treating this dirty worktree as clean
   release evidence.
-- Commit scope for this remediation (exactly five paths; hash from Git after
+- Commit scope for this remediation (exactly six paths; hash from Git after
   commit):
+  - `core/backtest/data.py`
   - `core/backtest/engine.py`
-  - `core/backtest/position.py`
+  - `core/backtest/select.py`
   - `scripts/pipeline.py`
-  - `tests/test_backtest_regime_as_of.py`
+  - `tests/test_backtest_holdings_as_of.py`
   - `docs/project_memory.md`
 - Explicit non-claims (unchanged fail-closed product state):
   - **not deployed**
@@ -114,17 +134,63 @@ Snapshot time: `2026-07-15 +08:00` (market-regime as-of remediation accepted)
   - **not** Gate unlock
   - **not** whole-API Gate closure
   - **not** a real backtest run or promoted return/Sharpe/drawdown/XIRR claim
-- Next backtest-framework remediation priority: holdings publication/available
-  date handling, then factor-cache date semantics, then real
-  source/checksum/ledger/benchmark/QDII evidence chain and adjusted-NAV
-  source/coverage. This recommendation is not an authorization to run a real
-  backtest, write results, mine factors, optimize, shadow, or deploy.
+  - **not** real holdings disclosure/publication evidence
+- Next backtest-framework remediation priority: factor-cache date semantics,
+  then real source/checksum/ledger/benchmark/QDII evidence chain and
+  adjusted-NAV source/coverage. This recommendation is not an authorization to
+  run a real backtest, write results, mine factors, optimize, shadow, or deploy.
 - Later source approval, real packet admission, NAV backfill, or production
   backtest work requires **new separate authorization**. Do **not** deploy.
   Do **not** unlock Gate without that authorization.
-- Pre-existing dirty worktree files outside this five-file commit remain out of
+- Pre-existing dirty worktree files outside this six-file commit remain out of
   scope.
 - Memory maintenance rules are defined in `docs/memory_protocol.md`.
+
+## 2026-07-15 Holdings Availability As-Of Remediation Cutpoint
+
+- Status: **`finalized`** for executor delivery; **pending scheduler acceptance**.
+  Executor does not self-assign `accepted`. No push, deploy, Gate unlock, or
+  production claim.
+- Parent (pre-commit): `e2dd70897b85e2f3dcd0df35464cf82ed42e17f3`
+  (`fix(backtest): clip market regime inputs as of decision date`). Exact
+  commit hash is read from Git after commit; not invented here.
+- Title (fixed): `fix(backtest): enforce holdings availability as of decision date`
+- Files (exactly six):
+  - `core/backtest/data.py`
+  - `core/backtest/engine.py`
+  - `core/backtest/select.py`
+  - `scripts/pipeline.py`
+  - `tests/test_backtest_holdings_as_of.py`
+  - `docs/project_memory.md`
+- Completed behavior:
+  - fail-closed `filter_holdings_as_of` chronology gate;
+  - no filename-derived publication/available dates;
+  - latest visible report period per fund;
+  - modular engine shared previous month-end as_of for load/select/display;
+  - pipeline monthly `visible_holdings` at `signal_end` shared by
+    sector_map/selection/top_holdings;
+  - undated static holdings excluded from historical holdings matching;
+  - tz-aware/naive mismatch and mixed awareness fail closed without TypeError.
+- Three-layer readiness after this remediation (unchanged product posture):
+  - bounded research-only guardrails: READY
+  - unified credible real backtest: NOT READY
+  - production backtest/trading: NOT READY
+- Remaining open blockers:
+  - factor-cache date semantics
+  - real source/checksum/ledger/benchmark/QDII evidence chain
+  - adjusted-NAV source/coverage
+  - real dated holdings source/disclosure evidence (guardrail is synthetic only)
+- Closed engineering residual (modular + pipeline both closed):
+  - holdings publication/available-date historical look-ahead code path
+- Verification evidence:
+  - focused: **20 passed** (`tests/test_backtest_holdings_as_of.py`)
+  - related: **96 passed**
+  - full: **605 passed, 1 skipped, 14 warnings, 45 subtests**
+  - `py_compile` on five Python files: pass
+  - `git diff --check` on staged six files: pass
+- Explicit non-actions: no push; no deploy; no Gate unlock; no real backtest;
+  no promotion of return/Sharpe/drawdown/XIRR/production conclusions; no
+  staging of dirty scripts/tools or data/results outside the six-file set.
 
 ## 2026-07-15 Market Regime As-Of Lookahead Remediation Cutpoint
 

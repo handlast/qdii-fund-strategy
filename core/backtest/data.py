@@ -23,6 +23,154 @@ HOLDINGS_FILE: Path = DATA_DIR / "reports" / "fund_holdings.csv"
 FACTOR_DAILY_DIR: Path = DATA_DIR / "factor" / "daily"
 NEWS_DAILY_DIR: Path = DATA_DIR / "news" / "daily"
 
+# Required chronology columns for historical holdings visibility (fail-closed).
+HOLDINGS_DATE_COLS: tuple[str, ...] = ("report_date", "publication_date", "available_date")
+_HOLDINGS_CACHE_UNSET = object()
+
+
+def _parse_as_of_timestamp(as_of: object) -> pd.Timestamp | None:
+    """Parse decision-date boundary; invalid/NaT → None (fail-closed)."""
+    if as_of is None:
+        return None
+    try:
+        ts = pd.Timestamp(as_of)
+    except (TypeError, ValueError):
+        return None
+    if pd.isna(ts):
+        return None
+    return ts
+
+
+def _timestamp_is_aware(ts: pd.Timestamp) -> bool:
+    return getattr(ts, "tzinfo", None) is not None
+
+
+def _series_tz_kind(series: pd.Series) -> str:
+    """Return naive | aware | mixed | empty for a datetime series."""
+    non_na = series.dropna()
+    if non_na.empty:
+        return "empty"
+    flags = [_timestamp_is_aware(pd.Timestamp(v)) for v in non_na]
+    if all(flags):
+        return "aware"
+    if not any(flags):
+        return "naive"
+    return "mixed"
+
+
+def filter_holdings_as_of(
+    holdings: pd.DataFrame | None,
+    as_of: object,
+) -> pd.DataFrame:
+    """Fail-closed holdings visibility filter as of a decision date.
+
+    A row is visible only when it has parseable report_date, publication_date,
+    and available_date satisfying::
+
+        report_date <= publication_date <= available_date <= as_of
+
+    Missing columns, NaT, chronology contradictions, or future
+    publication/available dates are excluded. Quarter identity / filename is
+    never used. When multiple report periods for one fund are visible, only
+    rows from the latest visible report_date are kept.
+
+    tz-aware and tz-naive values are never mixed in comparisons: awareness
+    mismatch or mixed awareness fails closed to an empty DataFrame (no invented
+    cross-timezone business-date conversion). Chronology TypeError also
+    fails closed.
+    """
+    if holdings is None or not isinstance(holdings, pd.DataFrame) or holdings.empty:
+        return pd.DataFrame()
+
+    as_of_ts = _parse_as_of_timestamp(as_of)
+    if as_of_ts is None:
+        log.warning("holdings as_of 无法解析 (%r)，fail-closed 空持仓", as_of)
+        return pd.DataFrame()
+
+    missing = [c for c in HOLDINGS_DATE_COLS if c not in holdings.columns]
+    if missing:
+        log.warning(
+            "holdings 缺少可见性日期列 %s，fail-closed 空持仓",
+            missing,
+        )
+        return pd.DataFrame()
+
+    df = holdings.copy()
+    for col in HOLDINGS_DATE_COLS:
+        df[col] = pd.to_datetime(df[col], errors="coerce")
+
+    as_of_kind = "aware" if _timestamp_is_aware(as_of_ts) else "naive"
+    for col in HOLDINGS_DATE_COLS:
+        kind = _series_tz_kind(df[col])
+        if kind == "mixed":
+            log.warning(
+                "holdings 列 %s 时区 aware/naive 混用，fail-closed 空持仓",
+                col,
+            )
+            return pd.DataFrame()
+        if kind not in ("empty", as_of_kind):
+            log.warning(
+                "holdings 列 %s 时区 awareness (%s) 与 as_of (%s) 不一致，"
+                "fail-closed 空持仓（不跨时区转换）",
+                col,
+                kind,
+                as_of_kind,
+            )
+            return pd.DataFrame()
+
+    try:
+        valid_dates = df[list(HOLDINGS_DATE_COLS)].notna().all(axis=1)
+        chrono = (
+            (df["report_date"] <= df["publication_date"])
+            & (df["publication_date"] <= df["available_date"])
+            & (df["available_date"] <= as_of_ts)
+        )
+        visible = df.loc[valid_dates & chrono].copy()
+    except TypeError as exc:
+        log.warning(
+            "holdings 日期比较不兼容 (%s)，fail-closed 空持仓",
+            exc,
+        )
+        return pd.DataFrame()
+
+    if visible.empty:
+        return pd.DataFrame()
+
+    if "fund_code" not in visible.columns:
+        return pd.DataFrame()
+
+    visible["fund_code"] = visible["fund_code"].astype(str).str.zfill(6)
+    try:
+        latest = visible.groupby("fund_code", sort=False)["report_date"].transform("max")
+        visible = visible.loc[visible["report_date"] == latest].copy()
+    except TypeError as exc:
+        log.warning(
+            "holdings 最新报告期选择日期不兼容 (%s)，fail-closed 空持仓",
+            exc,
+        )
+        return pd.DataFrame()
+
+    if "stock_code" in visible.columns:
+        visible["stock_code"] = visible["stock_code"].astype(str).str.zfill(6)
+    if "weight_pct" in visible.columns:
+        visible["weight_pct"] = pd.to_numeric(visible["weight_pct"], errors="coerce").fillna(0.0)
+
+    return visible.reset_index(drop=True)
+
+
+def _normalize_holdings_frame(df: pd.DataFrame) -> pd.DataFrame:
+    """Standardize fund/stock codes and weight; preserve any date columns."""
+    if df is None or df.empty:
+        return pd.DataFrame()
+    out = df.copy()
+    if "fund_code" in out.columns:
+        out["fund_code"] = out["fund_code"].astype(str).str.zfill(6)
+    if "stock_code" in out.columns:
+        out["stock_code"] = out["stock_code"].astype(str).str.zfill(6)
+    if "weight_pct" in out.columns:
+        out["weight_pct"] = pd.to_numeric(out["weight_pct"], errors="coerce").fillna(0.0)
+    return out
+
 
 @dataclass(frozen=True)
 class PolicySignal:
@@ -82,7 +230,7 @@ class BacktestData:
     universe: dict[str, str] = field(default_factory=dict)
     nav_cache: dict[str, pd.Series] = field(default_factory=dict)
     holdings: pd.DataFrame = field(default_factory=pd.DataFrame)
-    _holdings_as_of: str | None = field(default=None, repr=False)
+    _holdings_as_of: object = field(default=_HOLDINGS_CACHE_UNSET, repr=False)
     signals: dict[str, PolicySignal] = field(default_factory=dict)
     market_index: pd.Series = field(default_factory=pd.Series)
     _nav_loaded: bool = field(default=False, repr=False)
@@ -203,96 +351,81 @@ class BacktestData:
         return self.nav_cache
 
     def load_holdings(self, as_of: str | None = None) -> pd.DataFrame:
-        """加载持仓数据，优先使用季度快照。
+        """加载持仓数据；历史路径按 as_of 做可见性过滤。
 
         Args:
-            as_of: 截止日期 "YYYY-MM-DD"，用于选择最近的季度持仓快照。
-                   为None时使用静态文件。
+            as_of: 决策日 "YYYY-MM-DD"。提供时仅返回
+                report_date/publication_date/available_date 满足
+                report_date <= publication_date <= available_date <= as_of
+                的行；缺列、NaT、顺序矛盾或未来披露日期一律排除。
+                不以 holdings_YYYYQN.csv 文件名认定可见。
+                为 None 时加载静态文件（非历史匹配路径，可含无日期行）。
 
         Returns:
-            DataFrame[fund_code, stock_code, stock_name, weight_pct]。
-            文件不存在时返回空DataFrame。
+            DataFrame[fund_code, stock_code, stock_name, weight_pct, ...]。
+            文件不存在或 as_of 过滤后无可见行时返回空 DataFrame。
         """
-        # 缓存命中：同一as_of直接返回
-        if not self.holdings.empty and as_of == self._holdings_as_of:
+        cache_key = as_of
+        if self._holdings_as_of is not _HOLDINGS_CACHE_UNSET and cache_key == self._holdings_as_of:
             return self.holdings
 
-        # 尝试加载季度持仓快照 (data/reports/holdings_YYYYQN.csv)
-        if as_of:
-            quarterly = self._load_quarterly_holdings(as_of)
-            if not quarterly.empty:
-                self.holdings = quarterly
-                self._holdings_as_of = as_of
-                return quarterly
+        if as_of is not None:
+            raw = self._load_all_holdings_raw()
+            visible = filter_holdings_as_of(raw, as_of)
+            self.holdings = visible
+            self._holdings_as_of = cache_key
+            log.info("持仓(as_of=%s): %d 行可见", as_of, len(visible))
+            return visible
 
-        # 回退到静态文件
+        # as_of=None：非历史路径，允许静态无日期文件（不得用于历史 as_of 匹配）
         if not HOLDINGS_FILE.exists():
             log.warning("持仓文件不存在: %s", HOLDINGS_FILE)
-            return pd.DataFrame()
-        df = pd.read_csv(HOLDINGS_FILE, dtype={"fund_code": str, "stock_code": str})
-        df["fund_code"] = df["fund_code"].str.zfill(6)
-        df["stock_code"] = df["stock_code"].str.zfill(6)
-        df["weight_pct"] = pd.to_numeric(df["weight_pct"], errors="coerce").fillna(0.0)
+            self.holdings = pd.DataFrame()
+            self._holdings_as_of = cache_key
+            return self.holdings
+        try:
+            df = pd.read_csv(HOLDINGS_FILE, dtype={"fund_code": str, "stock_code": str})
+            df = _normalize_holdings_frame(df)
+        except Exception as e:
+            log.warning("静态持仓加载失败: %s -> %s", HOLDINGS_FILE, e)
+            df = pd.DataFrame()
         self.holdings = df
-        self._holdings_as_of = as_of
-        log.info("持仓(静态): %d 行", len(df))
+        self._holdings_as_of = cache_key
+        log.info("持仓(静态/无 as_of): %d 行", len(df))
         return df
 
-    def _load_quarterly_holdings(self, as_of: str) -> pd.DataFrame:
-        """加载最近的季度持仓快照。
+    def _load_all_holdings_raw(self) -> pd.DataFrame:
+        """加载全部 holdings 表（季度文件 + 静态），不按文件名做可见性判断。
 
-        扫描 data/reports/ 目录下 holdings_YYYYQN.csv 文件，
-        选择 <= as_of 的最近季度。
-
-        Args:
-            as_of: 截止日期 "YYYY-MM-DD"。
-
-        Returns:
-            DataFrame 或空DataFrame（无季度文件时）。
+        可见性仅由行内 report_date/publication_date/available_date 决定。
+        不从文件名推导 publication/available 日期。
         """
         import re
+
+        frames: list[pd.DataFrame] = []
         reports_dir = DATA_DIR / "reports"
-        pattern = re.compile(r"holdings_(\d{4})Q(\d)\.csv")
+        pattern = re.compile(r"holdings_\d{4}Q\d\.csv")
 
-        # 扫描可用的季度文件
-        available: list[tuple[int, int, Path]] = []
-        for f in reports_dir.glob("holdings_*Q*.csv"):
-            m = pattern.match(f.name)
-            if m:
-                year, quarter = int(m.group(1)), int(m.group(2))
-                available.append((year, quarter, f))
+        if reports_dir.exists():
+            for path in sorted(reports_dir.glob("holdings_*Q*.csv")):
+                if not pattern.match(path.name):
+                    continue
+                try:
+                    df = pd.read_csv(path, dtype={"fund_code": str, "stock_code": str})
+                    frames.append(_normalize_holdings_frame(df))
+                except Exception as e:
+                    log.warning("持仓文件加载失败: %s -> %s", path, e)
 
-        if not available:
+        if HOLDINGS_FILE.exists():
+            try:
+                df = pd.read_csv(HOLDINGS_FILE, dtype={"fund_code": str, "stock_code": str})
+                frames.append(_normalize_holdings_frame(df))
+            except Exception as e:
+                log.warning("静态持仓加载失败: %s -> %s", HOLDINGS_FILE, e)
+
+        if not frames:
             return pd.DataFrame()
-
-        # 计算 as_of 所在季度
-        dt = pd.Timestamp(as_of)
-        as_of_q = (dt.month - 1) // 3 + 1
-        as_of_key = (dt.year, as_of_q)
-
-        # 选择 <= as_of 的最近季度
-        available.sort(key=lambda x: (x[0], x[1]))
-        best = None
-        for year, quarter, path in available:
-            if (year, quarter) <= as_of_key:
-                best = (year, quarter, path)
-            else:
-                break
-
-        if best is None:
-            return pd.DataFrame()
-
-        year, quarter, path = best
-        try:
-            df = pd.read_csv(path, dtype={"fund_code": str, "stock_code": str})
-            df["fund_code"] = df["fund_code"].str.zfill(6)
-            df["stock_code"] = df["stock_code"].str.zfill(6)
-            df["weight_pct"] = pd.to_numeric(df["weight_pct"], errors="coerce").fillna(0.0)
-            log.info("持仓(季度): %s Q%d, %d 行", year, quarter, len(df))
-            return df
-        except Exception as e:
-            log.warning("季度持仓加载失败: %s -> %s", path, e)
-            return pd.DataFrame()
+        return pd.concat(frames, ignore_index=True)
 
     def load_signals(
         self,

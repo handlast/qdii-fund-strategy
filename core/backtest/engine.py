@@ -265,11 +265,11 @@ def run_backtest(
         signal = signals.get(month_str)
         sectors = signal.sectors if signal else ()
 
-        # 按月加载对应季度持仓（避免时间穿越）
-        holdings = data.load_holdings(as_of=f"{month_str}-28")
-
-        # Step 1: 选基（信号月初触发，用上月末数据避免前视偏差）
+        # 决策日 = 上月末；holdings / 选基 / top_holdings 共用同一 as_of
         prev_month_end = (pd.Timestamp(f"{month_str}-01") - pd.offsets.Day(1)).strftime("%Y-%m-%d")
+        holdings = data.load_holdings(as_of=prev_month_end)
+
+        # Step 1: 选基（信号月初触发，用上月末可见持仓避免前视偏差）
         candidates = config.select_fn(
             data, top_k=config.top_k * 10,
             sectors=sectors, as_of=prev_month_end, **config.select_kwargs,
