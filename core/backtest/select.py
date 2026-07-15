@@ -153,8 +153,11 @@ def select_by_factor(
 
     universe = data.load_universe()
 
-    # 优先从因子缓存读取
-    scores = data.cache_weighted_scores(as_of or "9999-12-31", factor_weights)
+    # Prefer factor cache only when as_of is provided and chronology-qualified.
+    # Missing/illegal as_of must not invent a far-future panel key (fail-closed).
+    # Cache None keeps research-only real-time NAV fallback (not production-ready
+    # publication semantics).
+    scores = data.cache_weighted_scores(as_of, factor_weights)
     if scores is not None:
         log.info("选基(因子缓存): %d只", len(scores))
     else:

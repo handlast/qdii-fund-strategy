@@ -6,36 +6,41 @@ This file records confirmed project decisions so future work does not reopen set
 
 ## Current Snapshot
 
-Snapshot time: `2026-07-15 +08:00` (holdings availability as-of remediation finalized, pending scheduler acceptance)
+Snapshot time: `2026-07-15 +08:00` (factor-cache chronology guardrail finalized, pending scheduler acceptance; holdings as-of accepted+pushed at f837b8c)
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
 - Assessment baseline before this commit: parent HEAD =
-  `e2dd70897b85e2f3dcd0df35464cf82ed42e17f3`
-  (`fix(backtest): clip market regime inputs as of decision date`). Exact
-  post-commit refs must still be read from Git; this file does not invent its
-  own commit hash.
+  `f837b8c3dffd519f8d83dd7720af2974040e28d3`
+  (`fix(backtest): enforce holdings availability as of decision date`).
+  That holdings commit is **accepted + pushed** on origin/master. Exact
+  post-commit refs for this factor-cache task must still be read from Git;
+  this file does not invent its own commit hash.
 - Legacy route invariant retained:
   `legacy_ic_backtest_dead_impl_removal_complete`; retired implementations removed;
   HTTP 410 tombstones retained. No push authorization is pending for that closed
   historical route line. Gate remains `BACKTEST_CREDIBILITY_BLOCKED`.
-- Current mainline assessment: `holdings_availability_as_of_remediation_finalized`
-  (executor) on top of accepted `market_regime_as_of_remediation` and
-  `backtest_framework_readiness_assessed`. Scheduler acceptance is **pending**;
-  executor must not self-assign `accepted`.
+- Current mainline assessment:
+  `factor_cache_chronology_guardrail_finalized` (executor) on top of accepted+pushed
+  `holdings_availability_as_of_remediation` (`f837b8c`), accepted
+  `market_regime_as_of_remediation`, and `backtest_framework_readiness_assessed`.
+  Scheduler acceptance for this factor-cache task is **pending**; executor must
+  not self-assign `accepted`.
   "Framework ready" remains split into three claims:
   - **bounded research-only guardrails: READY** for explicitly scoped runs that
     satisfy the checker constraints and do not use an unresolved legacy timing
     path;
   - **unified credible real backtest: NOT READY**;
   - **production backtest/trading: NOT READY**.
-- Explicit conclusion: 回测基础设施和拒绝机制基本成型，市场 regime 与 holdings
-  可见性 decision-date as-of 工程项已落地（holdings 待调度器验收），但统一可信
-  回测框架尚未完成；不得推广任何真实收益、Sharpe、回撤、XIRR 或生产结论。
-  Backtest infrastructure and fail-closed rejection mechanisms are largely in
-  place, including synthetic holdings publication/available-date guardrails, but
-  the unified credible real-backtest framework is not complete. Do not promote
-  any real return, Sharpe, drawdown, XIRR, or production conclusion.
+- Explicit conclusion: 回测基础设施和拒绝机制基本成型，市场 regime、holdings
+  可见性、以及 factor-cache snapshot chronology 的 decision-date 工程护栏已落地
+  （本 factor-cache 任务待调度器验收），但真实 factor/NAV publication 证据仍缺，
+  统一可信回测与生产回测仍 **NOT READY**；不得推广任何真实收益、Sharpe、回撤、
+  XIRR 或生产结论。 Backtest infrastructure and fail-closed rejection mechanisms
+  are largely in place, including synthetic holdings and factor-cache chronology
+  guardrails, but real factor/NAV publication evidence is still missing and the
+  unified credible real-backtest framework is not complete. Do not promote any
+  real return, Sharpe, drawdown, XIRR, or production conclusion.
 - Checker / credibility (unchanged product gate surface):
   - `status=RESEARCH_BACKTEST_ELIGIBLE` (**research-only** execution scope;
     explicitly labeled local inputs)
@@ -48,8 +53,8 @@ Snapshot time: `2026-07-15 +08:00` (holdings availability as-of remediation fina
   - `shadow_allowed=false`
   - `production_allowed=false`
   - `gate_unlock=false`
-- Holdings availability as-of remediation (**finalized** by executor; **pending
-  scheduler acceptance**):
+- Holdings availability as-of remediation (**accepted + pushed** at
+  `f837b8c3dffd519f8d83dd7720af2974040e28d3`):
   - `core/backtest/data.py::filter_holdings_as_of` requires parseable
     `report_date` / `publication_date` / `available_date` with
     `report_date <= publication_date <= available_date <= as_of`; missing
@@ -70,6 +75,32 @@ Snapshot time: `2026-07-15 +08:00` (holdings availability as-of remediation fina
     to empty without raising TypeError (no cross-timezone business conversion);
   - this is a **synthetic guardrail only**, not real holdings source/disclosure
     evidence or production authorization.
+- Factor-cache chronology guardrail (**finalized** by executor; **pending
+  scheduler acceptance**):
+  - each historical factor snapshot used for scoring requires explicit
+    `valuation_date` / `publication_date` / `available_date` /
+    `computation_date` with
+    `panel_key == valuation_date` and
+    `valuation_date <= publication_date <= available_date <= computation_date <= as_of`;
+  - missing fields, NaT, unparseable dates, chronology contradictions, future
+    available/computation dates, and tz-aware/naive mismatches fail closed;
+  - dates are never invented from panel key, `built_at`, filename, mtime, or
+    build time; old/source-only metadata remains readable via `get()` /
+    `get_all()` for research, but historical backtest consumers reject it;
+  - builder without real publication/available evidence marks
+    `chronology_status=not_established` and does not write fabricated snapshot
+    chronology;
+  - `cache_weighted_scores` returns None when `as_of` is missing/illegal, when
+    any requested factor is missing/opaque/unqualified, when factor weights are
+    non-finite, or when only partial weights would be available; picks the
+    latest qualified snapshot per factor; scores only the per-code full
+    requested-factor intersection of **finite** values (NaN/+inf/-inf/non-numeric
+    treated as missing; final scores must be finite);
+  - `select_by_factor` no longer substitutes `9999-12-31` for missing `as_of`;
+    cache None keeps research-only real-time NAV fallback (publication semantics
+    still not closed);
+  - this is a **synthetic guardrail only**; real factor/NAV publication evidence
+    remains absent; credible/production backtest still **NOT READY**.
 - Market-regime as-of remediation (**accepted by scheduler**, prior commit):
   - pipeline and modular regime inputs clip to decision-date boundaries.
 - What is ready at framework level:
@@ -81,6 +112,8 @@ Snapshot time: `2026-07-15 +08:00` (holdings availability as-of remediation fina
     with synthetic regression coverage;
   - decision-date holdings visibility filtering for modular + pipeline paths
     with synthetic regression coverage;
+  - decision-date factor-cache snapshot chronology filtering for historical
+    weighted scores with synthetic regression coverage;
   - T-trading fixture coverage for confirmation, settlement, business-day /
     holiday handling, pending cash, and lot-level short-redemption fees;
   - contract-only result-manifest rejection for missing checksums, timing,
@@ -89,19 +122,26 @@ Snapshot time: `2026-07-15 +08:00` (holdings availability as-of remediation fina
 - Why the unified framework is still not ready for a credible real backtest:
   - holdings as-of is a synthetic code guardrail only; real publication/available
     source evidence and dated holdings datasets are not approved;
-  - factor-cache selection clips panel keys to `as_of`, but valuation /
-    computation / publication / available-date semantics are not proven;
+  - factor-cache chronology is a synthetic consumer guardrail only; real factor
+    valuation/publication/available/computation evidence is not established, and
+    current builder writes `not_established` rather than inventing dates;
   - the result-artifact checker validates a contract shape only; no approved
     real manifest, source/checksum chain, ledger, benchmark membership trace,
     QDII FX/calendar/publication evidence, or independently reproducible real
     result exists;
   - the adjusted-NAV source remains unapproved and complete adjusted coverage
     remains zero.
-- Closed by this remediation (removed from open engineering look-ahead residuals
-  after modular + pipeline both closed):
+- Closed by recent remediations (engineering look-ahead residuals, synthetic only):
   - holdings load/select/display using quarter identity or undated static full
-    holdings on historical decision paths — **closed** (synthetic guardrail);
+    holdings on historical decision paths — **closed** (synthetic guardrail;
+    accepted+pushed at `f837b8c`);
+  - factor-cache historical scoring using panel-key `<= as_of` without explicit
+    snapshot chronology, silent partial weights, and `9999-12-31` as_of sentinel
+    — **closed** for the cache consumer / fallback wiring / persistence tests in
+    this task (synthetic guardrail; pending scheduler acceptance);
   - prior market-regime full-series look-ahead residuals remain **closed**.
+  Real factor/NAV publication evidence is still missing; do not treat chronology
+  residual closure as credibility or production readiness.
 - Verification for this remediation (executor evidence):
   - focused holdings as-of suite:
     `python -m pytest -q tests/test_backtest_holdings_as_of.py --basetemp D:\\tmp\\pytest_holdings_as_of_fix -p no:cacheprovider`
@@ -135,10 +175,10 @@ Snapshot time: `2026-07-15 +08:00` (holdings availability as-of remediation fina
   - **not** whole-API Gate closure
   - **not** a real backtest run or promoted return/Sharpe/drawdown/XIRR claim
   - **not** real holdings disclosure/publication evidence
-- Next backtest-framework remediation priority: factor-cache date semantics,
-  then real source/checksum/ledger/benchmark/QDII evidence chain and
-  adjusted-NAV source/coverage. This recommendation is not an authorization to
-  run a real backtest, write results, mine factors, optimize, shadow, or deploy.
+- Next backtest-framework remediation priority after scheduler acceptance of
+  this factor-cache chronology guardrail: real factor/NAV publication evidence,
+  dated holdings source approval, adjusted-NAV coverage, and result-artifact
+  provenance — not more synthetic sentinel clamps alone.
 - Later source approval, real packet admission, NAV backfill, or production
   backtest work requires **new separate authorization**. Do **not** deploy.
   Do **not** unlock Gate without that authorization.
@@ -146,11 +186,65 @@ Snapshot time: `2026-07-15 +08:00` (holdings availability as-of remediation fina
   scope.
 - Memory maintenance rules are defined in `docs/memory_protocol.md`.
 
+
+## 2026-07-15 Factor Cache Chronology Guardrail Cutpoint
+
+- Status: **finalized** by executor; **pending scheduler acceptance**.
+  Executor does not self-assign `accepted`. No push, deploy, Gate unlock, or
+  real backtest from this task.
+- Parent: `f837b8c3dffd519f8d83dd7720af2974040e28d3`
+  (`fix(backtest): enforce holdings availability as of decision date`) —
+  recorded here as **accepted + pushed**.
+- Scope (exactly five paths when committed):
+  - `core/factor_cache.py` — read-only `get_factor_metadata`; builder marks
+    `chronology_status=not_established` without inventing publication/available
+    dates; metadata still stored in existing index JSON only.
+  - `core/backtest/data.py` — snapshot chronology resolve/visibility helpers;
+    fail-closed `cache_weighted_scores` requiring every requested factor to have
+    a qualified snapshot and selecting the latest qualified one.
+  - `core/backtest/select.py` — drop `9999-12-31` as_of sentinel; retain
+    research-only real-time NAV fallback when cache returns None.
+  - `tests/test_backtest_factor_cache_as_of.py` — synthetic regression suite.
+  - `docs/project_memory.md` — this cutpoint + current snapshot.
+- Contract enforced:
+  - `panel_key == valuation_date`;
+  - `valuation_date <= publication_date <= available_date <= computation_date <= as_of`;
+  - missing/NaT/bad chronology/tz awareness mismatch/future dates fail closed;
+  - no derivation from panel key / built_at / mtime / filename / build time;
+  - opaque or partial requested factors → whole score None;
+  - only finite per-code full requested-factor intersection is scored
+    (`math.isfinite` on values, weights, and final scores; NaN/+inf/-inf/invalid
+    strings treated as missing; non-finite weight → whole None);
+  - old `get()` / `get_all()` research reads preserved.
+- Verification evidence (executor, post finite-value / full-intersection amend;
+  basetemp only under `D:\tmp`):
+  - focused `tests/test_backtest_factor_cache_as_of.py` → **23 passed**;
+  - related holdings/regime/credibility/eligibility → **107 passed**;
+  - full `pytest -q tests` (4 batches, `D:\tmp` basetemp) → **639 passed,
+    1 skipped, 45 subtests** (180+81+165+213);
+  - `python -m py_compile core/backtest/data.py tests/test_backtest_factor_cache_as_of.py`
+    (plus remaining commit paths) → pass;
+  - five-file `git diff --check` → pass;
+  - repo root has **no** `.pytest_tmp`.
+- Status remains **finalized** / **pending scheduler acceptance**. Gate /
+  readiness surface unchanged (`RESEARCH_BACKTEST_ELIGIBLE`, production=false,
+  `BACKTEST_CREDIBILITY_BLOCKED`, `adjusted_nav_complete_count=0`).
+- Explicit non-claims:
+  - real factor/NAV publication evidence still absent;
+  - `RESEARCH_BACKTEST_ELIGIBLE` research-only scope unchanged;
+  - `eligible_for_production_backtest=false`;
+  - `gate_status=BACKTEST_CREDIBILITY_BLOCKED`;
+  - `adjusted_nav_complete_count=0`;
+  - credible/production backtest still **NOT READY**.
+- Explicit non-actions: no push; no deploy; no Gate unlock; no real backtest;
+  no rewrite of live `data/factor/cache`; no `data/**` or `results/**` writes
+  from this remediation.
+
 ## 2026-07-15 Holdings Availability As-Of Remediation Cutpoint
 
-- Status: **`finalized`** for executor delivery; **pending scheduler acceptance**.
-  Executor does not self-assign `accepted`. No push, deploy, Gate unlock, or
-  production claim.
+- Status: **accepted + pushed** at `f837b8c3dffd519f8d83dd7720af2974040e28d3`
+  (was finalized by executor; scheduler acceptance completed).
+  Historical body retained for audit; no further Gate unlock or production claim.
 - Parent (pre-commit): `e2dd70897b85e2f3dcd0df35464cf82ed42e17f3`
   (`fix(backtest): clip market regime inputs as of decision date`). Exact
   commit hash is read from Git after commit; not invented here.

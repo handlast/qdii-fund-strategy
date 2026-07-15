@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,7 +26,25 @@ NEWS_DAILY_DIR: Path = DATA_DIR / "news" / "daily"
 
 # Required chronology columns for historical holdings visibility (fail-closed).
 HOLDINGS_DATE_COLS: tuple[str, ...] = ("report_date", "publication_date", "available_date")
+# Required chronology fields for historical factor-cache snapshot visibility.
+FACTOR_SNAPSHOT_DATE_COLS: tuple[str, ...] = (
+    "valuation_date",
+    "publication_date",
+    "available_date",
+    "computation_date",
+)
 _HOLDINGS_CACHE_UNSET = object()
+
+
+def _as_finite_float(value: object) -> float | None:
+    """Parse a finite float; NaN/inf/non-numeric → None (fail-closed)."""
+    try:
+        fval = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(fval):
+        return None
+    return float(fval)
 
 
 def _parse_as_of_timestamp(as_of: object) -> pd.Timestamp | None:
@@ -156,6 +175,113 @@ def filter_holdings_as_of(
         visible["weight_pct"] = pd.to_numeric(visible["weight_pct"], errors="coerce").fillna(0.0)
 
     return visible.reset_index(drop=True)
+
+
+
+def _timestamp_awareness_kind(ts: pd.Timestamp) -> str:
+    return "aware" if _timestamp_is_aware(ts) else "naive"
+
+
+def resolve_factor_snapshot_metadata(
+    factor_meta: object,
+    panel_key: object,
+) -> dict | None:
+    """Return explicit snapshot chronology for a panel key, or None.
+
+    Never invents valuation/publication/available/computation dates from the
+    panel key, built_at, cache filename, or mtime. Lookup uses only the
+    `snapshots` map stored in factor metadata (exact key or timestamp-equal
+    key / valuation_date).
+    """
+    if not isinstance(factor_meta, dict):
+        return None
+    snapshots = factor_meta.get("snapshots")
+    if not isinstance(snapshots, dict) or not snapshots:
+        return None
+
+    key_str = str(panel_key)
+    direct = snapshots.get(key_str)
+    if isinstance(direct, dict):
+        return direct
+    # Also try raw key if caller passed a non-str panel key present in map.
+    if panel_key in snapshots and isinstance(snapshots[panel_key], dict):
+        return snapshots[panel_key]
+
+    pk_ts = _parse_as_of_timestamp(panel_key)
+    if pk_ts is None:
+        return None
+    for snap_key, snap_meta in snapshots.items():
+        if not isinstance(snap_meta, dict):
+            continue
+        sk_ts = _parse_as_of_timestamp(snap_key)
+        if sk_ts is not None and sk_ts == pk_ts:
+            return snap_meta
+        vd_ts = _parse_as_of_timestamp(snap_meta.get("valuation_date"))
+        if vd_ts is not None and vd_ts == pk_ts:
+            return snap_meta
+    return None
+
+
+def factor_snapshot_is_visible(
+    panel_key: object,
+    snapshot_meta: object,
+    as_of: object,
+) -> bool:
+    """Fail-closed visibility for one factor-cache snapshot.
+
+    Requires parseable valuation_date / publication_date / available_date /
+    computation_date with::
+
+        panel_key == valuation_date
+        valuation_date <= publication_date <= available_date
+            <= computation_date <= as_of
+
+    Missing fields, NaT, unparseable dates, chronology contradictions, future
+    available/computation dates, and tz-aware/naive mismatches all fail closed
+    without raising.
+    """
+    as_of_ts = _parse_as_of_timestamp(as_of)
+    if as_of_ts is None:
+        return False
+    if not isinstance(snapshot_meta, dict):
+        return False
+
+    missing = [c for c in FACTOR_SNAPSHOT_DATE_COLS if c not in snapshot_meta]
+    if missing:
+        return False
+
+    parsed: dict[str, pd.Timestamp] = {}
+    for col in FACTOR_SNAPSHOT_DATE_COLS:
+        ts = _parse_as_of_timestamp(snapshot_meta.get(col))
+        if ts is None:
+            return False
+        parsed[col] = ts
+
+    panel_ts = _parse_as_of_timestamp(panel_key)
+    if panel_ts is None:
+        return False
+
+    kinds = {
+        _timestamp_awareness_kind(panel_ts),
+        _timestamp_awareness_kind(as_of_ts),
+        *(_timestamp_awareness_kind(parsed[c]) for c in FACTOR_SNAPSHOT_DATE_COLS),
+    }
+    if len(kinds) != 1:
+        return False
+
+    try:
+        if panel_ts != parsed["valuation_date"]:
+            return False
+        return (
+            parsed["valuation_date"]
+            <= parsed["publication_date"]
+            <= parsed["available_date"]
+            <= parsed["computation_date"]
+            <= as_of_ts
+        )
+    except TypeError:
+        return False
+
 
 
 def _normalize_holdings_frame(df: pd.DataFrame) -> pd.DataFrame:
@@ -588,36 +714,116 @@ class BacktestData:
 
     def cache_weighted_scores(
         self,
-        as_of: str,
+        as_of: object | None,
         factor_weights: dict[str, float],
         codes: set[str] | None = None,
     ) -> dict[str, float] | None:
-        """从因子缓存计算加权评分。
+        """从因子缓存计算加权评分（历史路径 fail-closed）。
+
+        仅使用带显式 snapshot chronology 的合格快照::
+
+            panel_key == valuation_date
+            valuation_date <= publication_date <= available_date
+                <= computation_date <= as_of
 
         Args:
-            as_of: 截止日期 "YYYY-MM-DD"，取 <= 此日期的最近快照。
-            factor_weights: {因子名: 权重}。
+            as_of: 决策日边界；缺失/非法时返回 None（不读 cache 值）。
+            factor_weights: {因子名: 权重}；每个 requested factor 都必须有
+                至少一个合格快照，否则整体返回 None（禁止部分权重）。
+                每个权重必须可转为有限 float；否则整体返回 None。
             codes: 可选过滤集，只返回这些基金的评分。
 
         Returns:
-            {code: weighted_score} 或 None（缓存不可用/无数据）。
+            {code: weighted_score} 或 None（as_of 非法、缓存不可用、opaque
+            metadata、任一 requested factor 缺失/无合格快照、交集为空、
+            权重非有限、或结果为空）。
+
+        Per-code contract: a fund is scored only when it has a **finite** value
+        in every requested factor's selected snapshot (full factor intersection).
+        NaN / +inf / -inf / non-numeric values are treated as missing. Missing
+        one factor never yields a half-weight score. Final scores must be
+        finite or the code is dropped; an empty result is None.
         """
+        as_of_ts = _parse_as_of_timestamp(as_of)
+        if as_of_ts is None:
+            return None
+        if not factor_weights:
+            return None
+
+        finite_weights: dict[str, float] = {}
+        for fname, w in factor_weights.items():
+            fw = _as_finite_float(w)
+            if fw is None:
+                return None
+            finite_weights[str(fname)] = fw
+
         cache = self.factor_cache
         if cache is None:
             return None
-        raw: dict[str, float] = {}
-        for fname, w in factor_weights.items():
+
+        get_meta = getattr(cache, "get_factor_metadata", None)
+        # fname -> {code: finite value} at that factor's latest qualified snapshot
+        per_factor_values: dict[str, dict[str, float]] = {}
+        for fname, w in finite_weights.items():
             panel = cache.get(fname)
             if panel is None:
-                continue
-            available = sorted(d for d in panel if d <= as_of)
-            if not available:
-                continue
-            closest = available[-1]
+                return None
+
+            factor_meta: object = None
+            if callable(get_meta):
+                try:
+                    factor_meta = get_meta(fname)
+                except Exception:
+                    factor_meta = None
+            if factor_meta is None and hasattr(cache, "_meta"):
+                # Research caches without accessor remain opaque for backtest.
+                factor_meta = getattr(cache, "_meta", {}).get(str(fname))
+
+            qualified: list[tuple[pd.Timestamp, object]] = []
+            for panel_key in panel:
+                snap_meta = resolve_factor_snapshot_metadata(factor_meta, panel_key)
+                if not factor_snapshot_is_visible(panel_key, snap_meta, as_of_ts):
+                    continue
+                key_ts = _parse_as_of_timestamp(panel_key)
+                if key_ts is None:
+                    continue
+                qualified.append((key_ts, panel_key))
+
+            if not qualified:
+                return None
+
+            qualified.sort(key=lambda item: item[0])
+            closest = qualified[-1][1]
+            values: dict[str, float] = {}
             for code, val in panel[closest].items():
-                if val is not None and val == val:  # skip NaN
-                    if codes is None or code in codes:
-                        raw[code] = raw.get(code, 0) + val * w
+                fval = _as_finite_float(val)
+                if fval is None:
+                    continue
+                code_s = str(code)
+                if codes is None or code_s in codes or code in codes:
+                    values[code_s] = fval
+            # Snapshot exists but no usable finite fund values still blocks.
+            if not values:
+                return None
+            per_factor_values[str(fname)] = values
+
+        # Full intersection: only codes with finite values in every requested factor.
+        code_sets = [set(vals.keys()) for vals in per_factor_values.values()]
+        if not code_sets:
+            return None
+        common_codes = set.intersection(*code_sets)
+        if not common_codes:
+            return None
+
+        raw: dict[str, float] = {}
+        for code in common_codes:
+            score = 0.0
+            for fname, fw in finite_weights.items():
+                score += per_factor_values[fname][code] * fw
+            if not math.isfinite(score):
+                continue
+            raw[code] = float(score)
+
         return raw or None
 
     @classmethod

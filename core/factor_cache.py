@@ -252,7 +252,11 @@ class FactorPanelCache:
                 arr = _panel_to_array(nav_panels[fname], fund_codes, date_strs)
                 del nav_panels[fname]
                 panels[fname] = arr
-                _new_meta[fname] = {"source": "nav"}
+                # No real publication/available evidence: do not invent chronology.
+                _new_meta[fname] = {
+                    "source": "nav",
+                    "chronology_status": "not_established",
+                }
                 kept += 1
                 _flush_if_needed()
             del nav_panels, direction_map
@@ -498,6 +502,31 @@ class FactorPanelCache:
             result[str(fn)] = panel
         return result
 
+    def get_factor_metadata(self, factor_name: str) -> dict | None:
+        """Read-only factor metadata from the index JSON (shallow copy).
+
+        Returns None when the factor is unknown. Empty dict when the factor
+        exists but has no metadata entry. Does not invent valuation /
+        publication / available / computation dates from panel keys, built_at,
+        filenames, or mtimes. Nested `snapshots` maps are shallow-copied one
+        level so callers cannot mutate the cache index in place.
+        """
+        key = str(factor_name)
+        known = {str(f) for f in self._factors}
+        if key not in known and key not in self._meta:
+            return None
+        meta = self._meta.get(key)
+        if not isinstance(meta, dict):
+            return {}
+        out = dict(meta)
+        snaps = out.get("snapshots")
+        if isinstance(snaps, dict):
+            out["snapshots"] = {
+                str(sk): dict(sv) if isinstance(sv, dict) else sv
+                for sk, sv in snaps.items()
+            }
+        return out
+
     def list_factors(self) -> list[str]:
         return [str(f) for f in self._factors]
 
@@ -578,7 +607,12 @@ class FactorPanelCache:
             vals = series.reindex(fund_codes).to_numpy(dtype=np.float64)
             arr = np.broadcast_to(vals[:, np.newaxis], (len(fund_codes), n_dates)).copy()
             panels[col] = arr
-            meta = {"source": "tsfresh", "direction": tsf_dirs.get(col, 1)}
+            meta = {
+                "source": "tsfresh",
+                "direction": tsf_dirs.get(col, 1),
+                # Static full-history tsfresh has no established snapshot chronology.
+                "chronology_status": "not_established",
+            }
             if meta_out is not None:
                 meta_out[col] = meta
             count += 1
