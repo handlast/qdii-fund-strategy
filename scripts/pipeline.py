@@ -26,6 +26,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
 from core.config import DATA_DIR
+from core.backtest.position import clip_market_series_as_of, prepare_market_nav_series
 from scripts._backtest_common import (
     QDII_KEYWORDS,
     classify_market_regime,
@@ -468,25 +469,45 @@ def apply_market_regime(
     funds: list[ScoredFund],
     market_nav: pd.Series,
     window: int = 60,
-) -> list[PositionedFund]:
+    as_of: pd.Timestamp | str | None = None,
+) -> tuple[list[PositionedFund], str]:
     """市场状态 → 仓位系数。
 
     Args:
         funds: 已评分基金列表。
-        market_nav: 市场指数 NAV 序列。
+        market_nav: 市场指数 NAV 序列（可含完整历史；将按 as_of 裁剪）。
         window: 回看窗口。
+        as_of: 决策日/可见性上界；仅使用 index <= as_of 的点。
 
     Returns:
-        已分配仓位的基金列表。
+        (已分配仓位的基金列表, regime 字符串)。仓位与返回的 regime 基于同一裁剪序列。
 
     边界校验:
-        - funds 为空 → 返回空列表
-        - market_nav < window → 默认 normal (100%)
+        - funds 为空 → ([], "normal")
+        - as_of 裁剪后序列为空或短历史 → 默认 normal (100%)
     """
     if not funds:
-        return []
+        return [], "normal"
 
-    regime = classify_market_regime(market_nav, window)
+    visible = market_nav
+    if as_of is not None:
+        visible = clip_market_series_as_of(market_nav, as_of)
+
+    if visible is None or visible.empty:
+        regime = "normal"
+        position_pct = REGIME_POSITION.get(regime, 1.0)
+        result = [
+            PositionedFund(
+                code=f.code, name=f.name, sector=f.sector,
+                quality_score=f.quality_score, position_pct=position_pct,
+            )
+            for f in funds
+        ]
+        logger.info("市场状态: %s (空/不可用序列), 仓位=%.0f%%, 基金=%d只",
+                    regime, position_pct * 100, len(result))
+        return result, regime
+
+    regime = classify_market_regime(visible, window)
     position_pct = REGIME_POSITION.get(regime, 1.0)
 
     result: list[PositionedFund] = []
@@ -497,37 +518,54 @@ def apply_market_regime(
         ))
 
     logger.info("市场状态: %s, 仓位=%.0f%%, 基金=%d只", regime, position_pct * 100, len(result))
-    return result
+    return result, regime
 
 
 # ── Step 6: 回测 ──────────────────────────────────────────────────────────
 
 
 def _build_market_nav(nav_cache: dict[str, pd.Series], window: int) -> pd.Series:
-    """从全部基金等权 NAV 近似市场指数。
+    """从全部基金等权 NAV 近似市场指数（完整日期轴，供按月 as-of 裁剪）。
 
     Returns:
-        等权平均NAV序列。数据不足时返回空Series。
+        等权平均 NAV 序列。数据不足时返回空 Series。
 
     边界校验:
         - nav_cache 为空 → 空 Series
-        - 所有基金长度 < window → 空 Series（让 classify_market_regime 返回 "normal"）
+        - 无基金长度 >= window → 空 Series（短历史走默认 regime）
+        - RangeIndex/纯数字索引、无法解析日期、重复日期 → 丢弃该基金（fail-closed）
+        - 全部输入无效 → 空 Series
+        - 不因任一基金重复标签而使整个 pipeline 崩溃
     """
     if not nav_cache:
         return pd.Series(dtype=float)
 
-    all_navs = list(nav_cache.values())
-    min_len = min(len(n) for n in all_navs)
-    if min_len < window:
+    cleaned: list[pd.Series] = []
+    for raw in nav_cache.values():
+        s = prepare_market_nav_series(raw)
+        if s.empty or len(s) < window:
+            continue
+        cleaned.append(s)
+
+    if not cleaned:
         return pd.Series(dtype=float)
 
-    # 等权平均（取最近 window 天）
-    aligned = [n.iloc[-window:].values for n in all_navs if len(n) >= window]
-    if not aligned:
+    try:
+        df = pd.concat(cleaned, axis=1, join="outer")
+    except ValueError as exc:
+        # 防御：若仍出现索引对齐问题，fail-closed 为空序列
+        logger.warning("市场 NAV 合成失败，返回空序列: %s", exc)
         return pd.Series(dtype=float)
-    avg_arr = np.mean(aligned, axis=0)
-    ref_nav = next(n for n in all_navs if len(n) >= window)
-    return pd.Series(avg_arr, index=ref_nav.index[-window:])
+
+    avg = df.mean(axis=1, skipna=True).dropna()
+    if avg.empty:
+        return pd.Series(dtype=float)
+    # 合成后若出现重复标签，fail-closed
+    if bool(getattr(avg.index, "has_duplicates", False)):
+        logger.warning("合成市场 NAV 含重复日期，fail-closed 返回空序列")
+        return pd.Series(dtype=float)
+    return avg.sort_index()
+
 
 
 def run_pipeline_backtest(
@@ -643,8 +681,10 @@ def run_pipeline_backtest(
         scored.sort(key=lambda f: f.quality_score, reverse=True)
         selected_scored = scored[:top_k]
 
-        # Step 5: 市场状态 → 仓位
-        positioned = apply_market_regime(selected_scored, market_nav, regime_window)
+        # Step 5: 市场状态 → 仓位（仅使用 signal_end 及之前可见的市场序列）
+        positioned, regime = apply_market_regime(
+            selected_scored, market_nav, regime_window, as_of=signal_end,
+        )
         if not positioned:
             continue
 
@@ -724,7 +764,7 @@ def run_pipeline_backtest(
             "signal_month": month_str,
             "return_month": f"{next_year}-{next_month:02d}",
             "sectors": ", ".join(signal.sectors) or "全池",
-            "regime": classify_market_regime(market_nav, regime_window),
+            "regime": regime,
             "position": f"{positioned[0].position_pct:.0%}",
             "strategy": round(strategy_ret * 100, 2),
             "benchmark": round(benchmark_ret * 100, 2),

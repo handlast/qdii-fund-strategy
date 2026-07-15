@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
+import inspect
 from typing import Callable
 
 import numpy as np
@@ -78,6 +79,58 @@ class MonthResult:
 
 
 # ── 工具函数 ──────────────────────────────────────────────────────────────────
+
+
+
+def _call_position_fn(
+    position_fn: Callable[..., object],
+    funds: list[ScoredFund],
+    data: BacktestData,
+    as_of: pd.Timestamp,
+    position_kwargs: dict,
+) -> tuple[list[PositionedFund], str]:
+    """调用仓位函数；as_of/decision_date 为引擎保留边界参数。
+
+    - 调用前始终从 position_kwargs 剥离 as_of / decision_date，防止调用方
+      用未来日期覆盖引擎上月末决策日。
+    - 再按签名注入且仅注入引擎计算的 as_of：
+        * apply_regime 或接受 as_of → 注入 as_of
+        * 仅接受 decision_date → 注入 decision_date（值为引擎 as_of）
+        * 仅 **kwargs → 注入 as_of
+        * 旧签名 → 不注入日期键
+    - 其余 position_kwargs 原样保留。
+    """
+    kwargs = dict(position_kwargs or {})
+    # 引擎保留键：调用方不得覆盖
+    kwargs.pop("as_of", None)
+    kwargs.pop("decision_date", None)
+
+    inject_key: str | None = None
+    if position_fn is apply_regime:
+        inject_key = "as_of"
+    else:
+        try:
+            params = inspect.signature(position_fn).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "as_of" in params:
+            inject_key = "as_of"
+        elif "decision_date" in params:
+            inject_key = "decision_date"
+        elif any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            inject_key = "as_of"
+
+    if inject_key is not None:
+        kwargs[inject_key] = as_of
+
+    result = position_fn(funds, data, **kwargs)
+    if not isinstance(result, tuple) or len(result) != 2:
+        raise TypeError(
+            "position_fn must return (list[PositionedFund], regime:str); "
+            f"got {type(result)!r}"
+        )
+    return result  # type: ignore[return-value]
+
 
 
 def _get_monthly_return(nav: pd.Series, year: int, month: int) -> float | None:
@@ -240,7 +293,9 @@ def run_backtest(
             continue
 
         # Step 3: 仓位
-        positioned, regime = config.position_fn(top_funds, data, **config.position_kwargs)
+        positioned, regime = _call_position_fn(
+            config.position_fn, top_funds, data, as_of, config.position_kwargs
+        )
 
         if not positioned:
             continue
