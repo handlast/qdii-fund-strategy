@@ -6,10 +6,88 @@ This file records confirmed project decisions so future work does not reopen set
 
 ## Current Snapshot
 
-Snapshot time: `2026-07-15 +08:00` (remote sync closure of adjusted-NAV docs)
+Snapshot time: `2026-07-15 +08:00` (backtest framework readiness reassessment)
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
+- Assessment baseline: HEAD = origin/master =
+  `f66f8e00923a7cd011c8c2dd044866117e45bc2b`; ahead/behind = 0/0 at the
+  start of this memory-only reassessment. Exact current refs must still be read
+  from Git.
+- Legacy route invariant retained:
+  `legacy_ic_backtest_dead_impl_removal_complete`; retired implementations removed;
+  HTTP 410 tombstones retained. No push authorization is pending for that closed
+  historical route line. Gate remains `BACKTEST_CREDIBILITY_BLOCKED`.
+- Current mainline assessment: `backtest_framework_readiness_assessed`.
+  "Framework ready" is split into three claims:
+  - **bounded research-only guardrails: READY** for explicitly scoped runs that
+    satisfy the checker constraints and do not use an unresolved legacy timing
+    path;
+  - **unified credible real backtest: NOT READY**;
+  - **production backtest/trading: NOT READY**.
+- Explicit conclusion: 回测基础设施和拒绝机制基本成型，但统一可信回测框架尚未完成；
+  不得推广任何真实收益、Sharpe、回撤、XIRR 或生产结论。 Backtest
+  infrastructure and fail-closed rejection mechanisms are largely in place, but
+  the unified credible real-backtest framework is not complete. Do not promote
+  any real return, Sharpe, drawdown, XIRR, or production conclusion.
+- Checker / credibility (authoritative for this reassessment):
+  - `status=RESEARCH_BACKTEST_ELIGIBLE` (**research-only** execution scope;
+    explicitly labeled local inputs)
+  - `eligible_for_production_backtest=false`
+  - `gate_status=BACKTEST_CREDIBILITY_BLOCKED`
+  - `adjusted_nav_complete_count=0`
+  - `missing_universe_nav_codes=6`
+  - `factor_mining_allowed=false`
+  - `optimization_allowed=false`
+  - `shadow_allowed=false`
+  - `production_allowed=false`
+  - `gate_unlock=false`
+- What is ready at framework level:
+  - fail-closed eligibility/credibility gates and permission flags;
+  - NAV-basis separation (`adjusted_nav` / `acc_nav` / unit/legacy NAV) with
+    degraded and research-only labels;
+  - walk-forward chronology checks for feature as-of / available dates;
+  - T-trading fixture coverage for confirmation, settlement, business-day /
+    holiday handling, pending cash, and lot-level short-redemption fees;
+  - contract-only result-manifest rejection for missing checksums, timing,
+    basis, ledger, permissions, and unknown NAV basis;
+  - API task and non-registry Gate coverage retained from pushed Gate tips.
+- Why the unified framework is not ready for a credible real backtest:
+  - `scripts/pipeline.py` builds `market_nav` once from the full series and
+    passes it to each monthly regime decision without clipping to the period's
+    `signal_end` (`_build_market_nav` / `apply_market_regime`), leaving a
+    possible look-ahead path;
+  - `core/backtest/position.py::apply_regime()` consumes the full
+    `data.market_index` and receives no decision-date/as-of boundary from
+    `core/backtest/engine.py`;
+  - quarterly holdings selection uses quarter identity, not proven
+    publication/available dates;
+  - factor-cache selection clips panel keys to `as_of`, but valuation /
+    computation / publication / available-date semantics are not proven;
+  - the result-artifact checker validates a contract shape only; no approved
+    real manifest, source/checksum chain, ledger, benchmark membership trace,
+    QDII FX/calendar/publication evidence, or independently reproducible real
+    result exists;
+  - the adjusted-NAV source remains unapproved and complete adjusted coverage
+    remains zero.
+- Verification for this reassessment:
+  - eligibility checker exit 0: `RESEARCH_BACKTEST_ELIGIBLE`, research eligible
+    true, production eligible false, seven credibility blockers, no research
+    blockers;
+  - checker inventory: 1,986 total codes / 135 universe codes; 0 complete
+    adjusted-NAV codes; 3 acc-NAV research-only codes; 127 in-universe
+    unit-only rows; 1,850 out-of-universe legacy rows; 6 missing universe NAV
+    codes;
+  - full tests with writable `D:\\tmp` basetemp:
+    `python -m pytest -q tests --basetemp D:\\tmp\\pytest_backtest_readiness_executor`
+    → **556 passed, 1 skipped, 11 warnings, 45 subtests** (exit 0). Targeted
+    `tests/test_legacy_ic_backtest_routes.py::test_readiness_and_memory_mainline`
+    with `--basetemp D:\\tmp\\pytest_memory_invariant_executor` → **1 passed**.
+    Prior failing evidence (555 passed / 1 failed) is superseded by this rerun.
+- Source-tree residual: 19 pre-existing modified tracked scripts/tools plus
+  many untracked data/result artifacts remain outside this task. They are
+  preserved, not accepted by this memory assessment, and prevent treating this
+  dirty worktree as clean release evidence.
 - Pre-this-memory-commit branch position (read from Git before this docs commit):
   - HEAD = origin/master = remote master =
     `288e70287adf1c9f094736e5fa6031edcaf50c2c`
@@ -31,30 +109,57 @@ Snapshot time: `2026-07-15 +08:00` (remote sync closure of adjusted-NAV docs)
   - **not** credible/production backtest authorization
   - **not** Gate unlock
   - **not** whole-API Gate closure
-- Checker / credibility:
-  - `status=RESEARCH_BACKTEST_ELIGIBLE` (**research-only** execution scope;
-    explicitly labeled local inputs)
-  - `eligible_for_production_backtest=false`
-  - `gate_status=BACKTEST_CREDIBILITY_BLOCKED`
-  - `adjusted_nav_complete_count=0`
-  - `missing_universe_nav_codes=6`
-  - `factor_mining_allowed=false`
-  - `optimization_allowed=false`
-  - `shadow_allowed=false`
-  - `production_allowed=false`
-  - `gate_unlock=false`
 - Retained fail-closed gate surface from prior pushed tips (including
   `d65ca7d` non-registry inventory + minimal fixes): TASK_REGISTRY 12/12;
   `factor_combine` / `policy_backfill` gated; `ga_save` / `gp_register`
   fail-closed; research_only / operational_only residual classes as recorded.
 - Docs: `docs/non_registry_quant_rest_gate_inventory.md`,
   `docs/evidence_packets/akshare_adjusted_nav_candidate/*`
-- Next action for **this docs closeout**: **none remaining**.
+- Next backtest-framework remediation priority: decision-date/as-of clipping
+  for pipeline and modular market-regime inputs, with synthetic regression
+  tests; then publication/available-date handling for holdings and factor
+  panels. This recommendation is not an authorization to run a real backtest,
+  write results, mine factors, optimize, shadow, or deploy.
+- Next action for the prior adjusted-NAV docs closeout: **none remaining**.
 - Later source approval, real packet admission, NAV backfill, or production
   backtest work requires **new separate authorization**. Do **not** deploy.
   Do **not** unlock Gate without that authorization.
 - Pre-existing dirty worktree files outside memory commits remain out of scope.
 - Memory maintenance rules are defined in `docs/memory_protocol.md`.
+
+## 2026-07-15 Backtest Framework Readiness Reassessment Cutpoint
+
+- Status: **`verified`** for a memory-only assessment; no framework code, data,
+  results, Gate, or permission flag changed by this task.
+- Verdict: bounded research-only guardrails are usable under explicit checker
+  constraints; the unified credible-real and production backtest framework is
+  **not ready**.
+- Three-layer readiness:
+  - bounded research-only guardrails: READY
+  - unified credible real backtest: NOT READY
+  - production backtest/trading: NOT READY
+- Explicit conclusion: 回测基础设施和拒绝机制基本成型，但统一可信回测框架尚未完成；
+  不得推广任何真实收益、Sharpe、回撤、XIRR 或生产结论。
+- Current checker (exit 0, cited not re-run in this memory-only closeout):
+  `RESEARCH_BACKTEST_ELIGIBLE` / `eligible_for_production_backtest=false` /
+  `BACKTEST_CREDIBILITY_BLOCKED`; `adjusted_nav_complete_count=0`; 3 acc-NAV
+  research-only; 127 in-universe unit-only; 1,850 out-of-universe legacy rows;
+  6 missing universe NAV; mining/optimization/shadow/production all false.
+- Confirmed engineering residuals: unclipped full-series market-regime inputs
+  in pipeline/modular paths, holdings publication visibility, factor-panel date
+  semantics, and absence of a real source/checksum/ledger/benchmark/QDII timing
+  evidence chain.
+- Final test evidence after restoring the Current Snapshot 5000-character
+  legacy/gate invariant:
+  - targeted:
+    `python -m pytest -q tests/test_legacy_ic_backtest_routes.py::test_readiness_and_memory_mainline --basetemp D:\\tmp\\pytest_memory_invariant_executor`
+    → **1 passed**
+  - full:
+    `python -m pytest -q tests --basetemp D:\\tmp\\pytest_backtest_readiness_executor`
+    → **556 passed, 1 skipped, 11 warnings, 45 subtests**
+- No real backtest was run. No commit/push/deploy. No current return, Sharpe,
+  drawdown, XIRR, alpha, factor ranking, or parameter choice is promoted by
+  this assessment.
 
 ## 2026-07-15 Remote Sync Closure Cutpoint
 
