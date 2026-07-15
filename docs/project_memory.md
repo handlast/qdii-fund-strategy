@@ -7,8 +7,8 @@ This file records confirmed project decisions so future work does not reopen set
 ## Current Snapshot
 
 Snapshot time: `2026-07-15 +08:00` (degraded `acc_nav_research_only` selection
-baseline **implemented + verified locally**; not accepted; not pushed; not
-deployed; Gate unchanged)
+baseline **accepted locally** at `c8f87fe`; not pushed; not deployed; Gate
+unchanged)
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
@@ -22,8 +22,13 @@ deployed; Gate unchanged)
 - Durable accepted + pushed remote tip (unchanged product baseline):
   - accepted+pushed chain through factor-cache chronology guardrail remains on
     `origin/master` history (code tip `8ee1ac1` / memory `48cdf57` lineage);
-  - current local task parent / baseline HEAD for this research runner =
+  - `origin/master` remains
     `2445c5a3a94e70af2d95dd5906591da2b16f0a45`;
+  - accepted local research code tip =
+    `c8f87feeddbe25854a43d6ea0154bbe01f1ee13d`, parent `2445c5a`; it is
+    **not pushed** and **not deployed**;
+  - exact current docs-only reconciliation tip must be read from Git; this
+    memory does not invent its own future commit hash;
   - accepted/pushed ≠ deploy / Gate unlock / production / real credible backtest.
 - Checker / credibility (**unchanged product gate surface**; re-verified):
   - `status=RESEARCH_BACKTEST_ELIGIBLE`
@@ -37,7 +42,7 @@ deployed; Gate unchanged)
   - `shadow_allowed=false`
   - `production_allowed=false`
   - `gate_unlock=false`
-- **New degraded research baseline (local, not accepted):**
+- **Degraded research baseline (accepted locally at `c8f87fe`; not pushed):**
   - runner: `scripts/research_acc_nav_selection_baseline.py`
   - tests: `tests/test_research_acc_nav_selection_baseline.py`
   - fixed pilot funds default: `012922,021842` (in-universe)
@@ -69,6 +74,15 @@ deployed; Gate unchanged)
   - `limited_two_fund_pilot=true`
   - compound figures may be printed as diagnostics only; do **not** interpret as
     valid selection skill, alpha, or deployable edge
+- Independent acceptance evidence:
+  - focused suite: **27 passed**
+  - related eligibility/NAV-basis/manifest/credibility suite: **81 passed**
+  - fixed-input exception paths: **6 passed**
+  - unsafe Gate/permission probes (open Gate, true permission, string bool,
+    missing field): all **rejected**
+  - `py_compile` and three-file `git diff --check`: pass
+  - smoke before/after `data/**` + `results/**`: 33,454 files both sides,
+    metadata snapshot diff **0**
 - Next allowed step (only with this fixed baseline unless re-authorized):
   - code/process verification and reproducibility checks on the fixed contract
   - **still require separate authorization** for: parameter optimization, factor
@@ -78,7 +92,7 @@ deployed; Gate unchanged)
   optimization; no Gate unlock; `acc_nav` ≠ `adjusted_nav`.
 
 
-## 2026-07-15 — degraded acc_nav selection baseline (local)
+## 2026-07-15 — degraded acc_nav selection baseline accepted locally
 
 - **confirmed:** user authorized temporary use of the existing research-only
   degraded channel while reliable adjusted NAV is unavailable.
@@ -99,7 +113,16 @@ deployed; Gate unchanged)
 - **contract hardening (amend of 33006c1):** strict eligibility (status/gate/
   exact bool permissions; no overwrite), fixed CLI (no --funds/date/top-k/cost),
   full scoped-universe required each month, manifest path+sha256 binding only.
-- **pending:** independent orchestrator acceptance; no push.
+- **accepted:** independent orchestrator review accepted commit
+  `c8f87feeddbe25854a43d6ea0154bbe01f1ee13d` after reproducing the contract
+  checks, focused/related suites, fixed-input exception tests, and stdout-only
+  smoke. Parent remains `2445c5a3a94e70af2d95dd5906591da2b16f0a45`.
+- **verified independently:** focused **27 passed**; related **81 passed**;
+  fixed-input exception subset **6 passed**; unsafe Gate/permission probes all
+  rejected; `py_compile` / diff-check pass; smoke caused zero `data/**` or
+  `results/**` file metadata changes.
+- **pending remote sync only:** accepted code tip `c8f87fe` is local and not
+  pushed. Push requires separate user authorization; no deploy is authorized.
 - **blocked / paused:** adjusted NAV mainline remains
   `paused_pending_reliable_review`.
 
