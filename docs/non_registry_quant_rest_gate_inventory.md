@@ -3,16 +3,21 @@
 Last updated: 2026-07-15
 
 Status: `non_registry_quant_rest_gate_scope_inventory_complete`
-(local commit intended; not pushed/deployed; not whole-API Gate closure)
+(tip `d65ca7d` **pushed** to origin/master; **not deployed**; **not** whole-API
+Gate closure)
 
-Baseline tip: `d9beddaa1b72d64bb3b592eee750d7848795c330`
+Pushed tip: `d65ca7d2ab855a5f3b3b2d1400ee337819a8e9ef`
+(`fix(api): gate non-registry factor operations`)
+
+Parent tip: `d9beddaa1b72d64bb3b592eee750d7848795c330`
 (`fix(api): close formal gate gaps in task registry`)
 
 Gate: `BACKTEST_CREDIBILITY_BLOCKED`
 
 **Conclusion scope:** non-registry in-process quant REST classification + minimal
-fixes. **Not** whole-API Gate closure. TASK_REGISTRY 12/12 remains fail-closed
-from prior tip.
+fixes. Scheduler accepted this limited scope on `d65ca7d`. **Not** whole-API
+Gate closure. **Not** deployment. TASK_REGISTRY 12/12 remains fail-closed from
+prior tip.
 
 `eligible_for_research_backtest=true` is **not** a mining/optimization/production
 unlock.

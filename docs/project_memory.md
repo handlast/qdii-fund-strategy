@@ -6,57 +6,107 @@ This file records confirmed project decisions so future work does not reopen set
 
 ## Current Snapshot
 
-Snapshot time: `2026-07-15 +08:00`
+Snapshot time: `2026-07-15 +08:00` (mainline state rebaseline after `3d9c042`)
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
-- Current mainline: `non_registry_quant_rest_gate_scope_inventory_complete`.
-- Last synced remote baseline:
-  `d9beddaa1b72d64bb3b592eee750d7848795c330`
-  (`fix(api): close formal gate gaps in task registry`).
-- Local commit message (this closure):
-  `fix(api): gate non-registry factor operations`.
-  Do not invent a commit hash in memory; report the real hash only after the
-  local commit exists. Not pushed/deployed.
-- Scope of this closure: **non-registry quant REST gate inventory + minimal
-  fixes** only. Do **not** claim whole-API Gate closure.
-- Completed today (cumulative, confirmed):
-  - **TASK_REGISTRY 12/12** fail-closed under `FORMAL_GATE_SCOPES` (prior tip
-    `d9bedda`)
-  - `daily_signal` / `daily_pipeline` / `daily_fetch` controlled via registry Gate
-  - Non-registry **`factor_combine`** and **`policy_backfill`** added to
-    `FORMAL_GATE_SCOPES`; REST handlers call `_formal_gate_response` **before**
-    expensive compute / mine / write
-  - **`ga_save`** capability/FE pre-hint aligned; API Gate remains before disk
-    write; FE auto-save does not POST when capability blocked
-  - **`gp_register`** remains fail-closed; Gate before compute and all write/
-    registry updates
-  - **research_only_allowed** (no persistence): `gp_ic_test`,
-    `batch_ic_significance`, `ic/multi_period`, `ic/quantile`, `ic/group`,
-    `ic/full_eval` (`keep_secondary` duals retained; primary task path gated)
-  - **operational_only_allowed**: `factor_cache/build`, `build_missing`, `clear`
-    (reproducible panel cache only; no strategy select/register/publish)
-- Docs: `docs/non_registry_quant_rest_gate_inventory.md`
-- Tests: `tests/test_non_registry_quant_rest_gate.py`
-- Legacy IC residual retained from tip
-  `legacy_ic_backtest_dead_impl_removal_complete`: HTTP 410 tombstones retained;
-  retired implementations removed; not reopened this pass.
-- Formal Gate remains fail-closed (unchanged unlock state):
+- Branch position (pre-this-memory-commit facts; after this state-docs commit
+  lands, expect **ahead 2 / behind 0**; the new commit hash must be read from
+  Git and is **not** invented here):
+  - local HEAD: `3d9c042502a3d130bfa7a4a044d551a4d3da1187`
+  - origin/master: `d65ca7d2ab855a5f3b3b2d1400ee337819a8e9ef`
+  - ahead/behind vs origin/master: **1/0**
+- Current mainline: **official adjusted-NAV content-review docs closeout** is
+  locally committed and scheduler-accepted; waiting only for a separate
+  **push authorization / sync decision**. Not deployed.
+- Latest local tip (accepted docs closeout):
+  - hash: `3d9c042502a3d130bfa7a4a044d551a4d3da1187`
+  - parent: `d65ca7d2ab855a5f3b3b2d1400ee337819a8e9ef`
+  - title: `docs: close official adjusted NAV content review`
+  - scope (exactly six files, docs-only):
+    - `docs/adjusted_nav_source_contract.md`
+    - `docs/backtest_checker_human_review_packet.md`
+    - `docs/evidence_packets/akshare_adjusted_nav_candidate/README.md`
+    - `docs/evidence_packets/akshare_adjusted_nav_candidate/evidence_gap_log.md`
+    - `docs/evidence_packets/akshare_adjusted_nav_candidate/official_source_terms_schema_document_content_review.md`
+    - `docs/evidence_packets/akshare_adjusted_nav_candidate/packet_index.md`
+- Explicit non-claims for `3d9c042`: **not** source approval; **not** evidence
+  packet admission; **not** NAV backfill; **not** credible/production
+  backtest; **not** Gate unlock; **not** whole-API Gate closure; **not**
+  deploy.
+- Remote baseline still on origin (pushed earlier, Gate limited scope accepted):
+  `d65ca7d` (`fix(api): gate non-registry factor operations`). Gate-protection
+  mainline for non-registry inventory + minimal fixes remains **ended** at that
+  tip; still **not** whole-API Gate closure and **not** deployed.
+- Inventory doc post-push status correction remains accepted as uncommitted
+  (or co-committed in the state rebaseline commit) work for
+  `docs/non_registry_quant_rest_gate_inventory.md`; it records `d65ca7d`
+  **pushed**, not deployed, not whole-API closure.
+- Checker / credibility (fail-closed; adjusted NAV source **not** approved):
+  - `status=RESEARCH_BACKTEST_ELIGIBLE` (execution-scope only; labeled local
+    inputs)
+  - `eligible_for_production_backtest=false`
   - `gate_status=BACKTEST_CREDIBILITY_BLOCKED`
+  - `adjusted_nav_complete_count=0`
+  - `missing_universe_nav_codes=6`
   - `factor_mining_allowed=false`
   - `optimization_allowed=false`
   - `shadow_allowed=false`
   - `production_allowed=false`
   - `gate_unlock=false`
-- Explicit non-actions: no real IC/combine/cache/mine/backtest; no algorithm
-  change; no results rewrite; no Gate unlock; no push/deploy claimed.
-- Next action only: wait for separate **push authorization**, then end today's
-  work. Do not push. Do not deploy. Do not unlock Gate.
-- Suggested next mainline (single, after push): none required for Gate closure
-  today; optional later: profile-split pure operational fetch if operators need
-  unscoped data refresh.
-- Pre-existing dirty files outside this change set remain out of scope.
+- Retained gate surface from `d65ca7d` / prior tips (unchanged unlock state):
+  TASK_REGISTRY 12/12 fail-closed; non-registry `factor_combine` /
+  `policy_backfill` gated; `ga_save` / `gp_register` fail-closed;
+  research_only and operational_only residual classes as previously recorded.
+- Docs: `docs/non_registry_quant_rest_gate_inventory.md`,
+  `docs/evidence_packets/akshare_adjusted_nav_candidate/*`
+- Next action **only**: wait for separate **push authorization**. Do **not**
+  push without it. Do **not** deploy. Do **not** unlock Gate. Do **not** start
+  adjusted-NAV source approval, packet admission, NAV backfill, or production
+  backtest without new authorization.
+- Pre-existing dirty worktree files outside this state-docs set remain out of
+  scope and must be preserved.
 - Memory maintenance rules are defined in `docs/memory_protocol.md`.
+
+## 2026-07-15 Official Adjusted NAV Content Review Docs Closeout Local Commit Cutpoint
+
+- Status: `confirmed` — local docs-only commit accepted by scheduler; **not**
+  pushed; **not** deployed.
+- Commit: `3d9c042502a3d130bfa7a4a044d551a4d3da1187`
+- Parent: `d65ca7d2ab855a5f3b3b2d1400ee337819a8e9ef`
+- Title: `docs: close official adjusted NAV content review`
+- Files (exactly six): adjusted_nav_source_contract, human_review_packet,
+  packet README, evidence_gap_log, official_source_terms_schema_document_content_review,
+  packet_index.
+- Verification evidence (scheduler / executor): staged set exactly six files;
+  `git diff --check` pass; content keeps research-only vs production credibility
+  separation; source approval false; `BACKTEST_CREDIBILITY_BLOCKED`; no Gate
+  unlock / data fetch / production claim; post-commit six targets clean; branch
+  was ahead 1 / behind 0 vs origin/master.
+- Meaning: records completed official content-review documentation + consistency
+  repair and research/credibility boundary wording. Does **not** approve a
+  source, admit a real evidence packet, backfill NAV, clear credibility, or
+  unlock Gate.
+- Next action only: separate push authorization / sync decision for local
+  commits beyond `d65ca7d`.
+
+## 2026-07-15 Post-Push Mainline Memory Reconciliation Cutpoint
+
+- Status: `confirmed` docs-only reconciliation after push of
+  `d65ca7d2ab855a5f3b3b2d1400ee337819a8e9ef`.
+- Facts reconciled: HEAD / origin/master / remote master aligned; ahead/behind
+  0/0; title `fix(api): gate non-registry factor operations`; **pushed**,
+  **not deployed**.
+- Acceptance scope: scheduler accepted **only** non-registry quant REST Gate
+  inventory + minimal fixes; **not** whole-API Gate closure; **not** deploy.
+- Gate-protection mainline for this scoped work is **ended**. No new product
+  mainline invented.
+- Credibility Gate remains fail-closed; adjusted NAV source still unapproved
+  (`adjusted_nav_complete_count=0`, `missing_universe_nav_codes=6`).
+- Supersedes current-state claims that `d65ca7d` was unpushed or that next
+  action was still "wait for push authorization". Historical cutpoints below
+  retain their as-of wording.
+- This cutpoint is docs-only: no commit/push/deploy from this reconciliation.
 
 ## 2026-07-15 Non-Registry Quant REST Gate Inventory Complete Cutpoint
 
