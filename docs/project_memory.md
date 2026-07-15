@@ -6,26 +6,36 @@ This file records confirmed project decisions so future work does not reopen set
 
 ## Current Snapshot
 
-Snapshot time: `2026-07-15 +08:00` (factor-cache chronology guardrail finalized, pending scheduler acceptance; holdings as-of accepted+pushed at f837b8c)
+Snapshot time: `2026-07-15 +08:00` (factor-cache chronology guardrail **accepted** at `8ee1ac1`; docs-only memory reconciliation on top; neither local tip pushed)
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
-- Assessment baseline before this commit: parent HEAD =
-  `f837b8c3dffd519f8d83dd7720af2974040e28d3`
-  (`fix(backtest): enforce holdings availability as of decision date`).
-  That holdings commit is **accepted + pushed** on origin/master. Exact
-  post-commit refs for this factor-cache task must still be read from Git;
-  this file does not invent its own commit hash.
+- Branch / tip facts (read exact current docs-only commit hash from Git; do
+  not treat this file as inventing the amended memory-commit hash):
+  - **accepted code tip** = `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9`
+    (`fix(backtest): require factor cache availability metadata`);
+  - **parent of accepted code tip** = `f837b8c3dffd519f8d83dd7720af2974040e28d3`
+    (`fix(backtest): enforce holdings availability as of decision date`,
+    **accepted + pushed**);
+  - **current HEAD** = docs-only memory reconciliation commit on top of
+    `8ee1ac1` (message
+    `docs(memory): record accepted factor-cache chronology guardrail`); read
+    the exact hash from Git after amend;
+  - **origin/master** = `f837b8c3dffd519f8d83dd7720af2974040e28d3`;
+  - **ahead/behind vs origin/master** = **2 / 0** (both local commits unpushed);
+  - independent review of `8ee1ac1`: **PASS**; scheduler formal status for
+    `8ee1ac1`: **accepted**; neither local commit is pushed or deployed.
 - Legacy route invariant retained:
   `legacy_ic_backtest_dead_impl_removal_complete`; retired implementations removed;
   HTTP 410 tombstones retained. No push authorization is pending for that closed
   historical route line. Gate remains `BACKTEST_CREDIBILITY_BLOCKED`.
 - Current mainline assessment:
-  `factor_cache_chronology_guardrail_finalized` (executor) on top of accepted+pushed
+  `factor_cache_chronology_guardrail_accepted` at
+  `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9` on top of accepted+pushed
   `holdings_availability_as_of_remediation` (`f837b8c`), accepted
   `market_regime_as_of_remediation`, and `backtest_framework_readiness_assessed`.
-  Scheduler acceptance for this factor-cache task is **pending**; executor must
-  not self-assign `accepted`.
+  Independent acceptance agent: **PASS**; scheduler: **accepted**. Acceptance
+  does **not** authorize push, deploy, Gate unlock, or a real backtest.
   "Framework ready" remains split into three claims:
   - **bounded research-only guardrails: READY** for explicitly scoped runs that
     satisfy the checker constraints and do not use an unresolved legacy timing
@@ -33,14 +43,16 @@ Snapshot time: `2026-07-15 +08:00` (factor-cache chronology guardrail finalized,
   - **unified credible real backtest: NOT READY**;
   - **production backtest/trading: NOT READY**.
 - Explicit conclusion: 回测基础设施和拒绝机制基本成型，市场 regime、holdings
-  可见性、以及 factor-cache snapshot chronology 的 decision-date 工程护栏已落地
-  （本 factor-cache 任务待调度器验收），但真实 factor/NAV publication 证据仍缺，
-  统一可信回测与生产回测仍 **NOT READY**；不得推广任何真实收益、Sharpe、回撤、
-  XIRR 或生产结论。 Backtest infrastructure and fail-closed rejection mechanisms
-  are largely in place, including synthetic holdings and factor-cache chronology
-  guardrails, but real factor/NAV publication evidence is still missing and the
-  unified credible real-backtest framework is not complete. Do not promote any
-  real return, Sharpe, drawdown, XIRR, or production conclusion.
+  可见性、以及 factor-cache snapshot chronology 的 decision-date 工程护栏已
+  **accepted**（accepted code tip `8ee1ac1`；其上另有本地 docs-only memory
+  commit；二者均尚未 push），但真实 factor/NAV publication 证据仍缺，统一可信
+  回测与生产回测仍 **NOT READY**；不得推广任何真实收益、Sharpe、回撤、XIRR 或
+  生产结论。 Backtest infrastructure and fail-closed rejection mechanisms are
+  largely in place, including synthetic holdings and accepted factor-cache
+  chronology guardrails, but real factor/NAV publication evidence is still
+  missing and the unified credible real-backtest framework is not complete. Do
+  not promote any real return, Sharpe, drawdown, XIRR, or production conclusion.
+  **Accepted ≠ Gate unlock / production / real backtest.**
 - Checker / credibility (unchanged product gate surface):
   - `status=RESEARCH_BACKTEST_ELIGIBLE` (**research-only** execution scope;
     explicitly labeled local inputs)
@@ -75,8 +87,9 @@ Snapshot time: `2026-07-15 +08:00` (factor-cache chronology guardrail finalized,
     to empty without raising TypeError (no cross-timezone business conversion);
   - this is a **synthetic guardrail only**, not real holdings source/disclosure
     evidence or production authorization.
-- Factor-cache chronology guardrail (**finalized** by executor; **pending
-  scheduler acceptance**):
+- Factor-cache chronology guardrail (**accepted** at
+  `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9`; independent review **PASS**;
+  local only — **not pushed**, **not deployed**):
   - each historical factor snapshot used for scoring requires explicit
     `valuation_date` / `publication_date` / `available_date` /
     `computation_date` with
@@ -136,35 +149,35 @@ Snapshot time: `2026-07-15 +08:00` (factor-cache chronology guardrail finalized,
     holdings on historical decision paths — **closed** (synthetic guardrail;
     accepted+pushed at `f837b8c`);
   - factor-cache historical scoring using panel-key `<= as_of` without explicit
-    snapshot chronology, silent partial weights, and `9999-12-31` as_of sentinel
-    — **closed** for the cache consumer / fallback wiring / persistence tests in
-    this task (synthetic guardrail; pending scheduler acceptance);
+    snapshot chronology, silent partial weights, non-finite values, and
+    `9999-12-31` as_of sentinel — **closed** (synthetic guardrail; **accepted**
+    at `8ee1ac1`; independent review PASS; still not real publication evidence);
   - prior market-regime full-series look-ahead residuals remain **closed**.
   Real factor/NAV publication evidence is still missing; do not treat chronology
   residual closure as credibility or production readiness.
-- Verification for this remediation (executor evidence):
-  - focused holdings as-of suite:
-    `python -m pytest -q tests/test_backtest_holdings_as_of.py --basetemp D:\\tmp\\pytest_holdings_as_of_fix -p no:cacheprovider`
-    → **20 passed**;
-  - related holdings/regime/eligibility/memory suite → **96 passed**;
-  - full tests with writable `D:\\tmp` basetemp:
-    `python -m pytest -q tests --basetemp D:\\tmp\\pytest_holdings_full_fix -p no:cacheprovider`
-    → **605 passed, 1 skipped, 14 warnings, 45 subtests**;
-  - `python -m py_compile core/backtest/data.py core/backtest/engine.py core/backtest/select.py scripts/pipeline.py tests/test_backtest_holdings_as_of.py`
-    → pass;
-  - staged six-file `git diff --check` → pass.
+- Verification for the accepted factor-cache code tip `8ee1ac1` (independent
+  acceptance agent + executor; basetemp only under `D:\\tmp`):
+  - independent review verdict: **PASS**;
+  - focused `tests/test_backtest_factor_cache_as_of.py` → **23 passed**;
+  - related holdings/regime/credibility/eligibility → **107 passed**;
+  - `python -m py_compile` on the **four Python paths** in the accepted
+    five-file code tip
+    (`core/factor_cache.py`, `core/backtest/data.py`, `core/backtest/select.py`,
+    `tests/test_backtest_factor_cache_as_of.py`) → pass;
+  - five-file `git diff --check` on the accepted code tip → pass;
+  - independent probe (finite helper, chronology visibility, opaque metadata
+    reject, `get`/`get_all`) → pass.
 - Source-tree residual: pre-existing modified tracked scripts/tools plus many
-  untracked data/result artifacts remain outside this commit. They are
-  preserved, not accepted, and prevent treating this dirty worktree as clean
-  release evidence.
-- Commit scope for this remediation (exactly six paths; hash from Git after
-  commit):
+  untracked data/result artifacts remain outside the accepted factor-cache code
+  tip and this docs-only memory reconciliation. They are preserved, not accepted,
+  and prevent treating this dirty worktree as clean release evidence.
+- Accepted code tip scope (exactly five paths at `8ee1ac1`):
+  - `core/factor_cache.py`
   - `core/backtest/data.py`
-  - `core/backtest/engine.py`
   - `core/backtest/select.py`
-  - `scripts/pipeline.py`
-  - `tests/test_backtest_holdings_as_of.py`
-  - `docs/project_memory.md`
+  - `tests/test_backtest_factor_cache_as_of.py`
+  - `docs/project_memory.md` (then superseded by this docs-only reconciliation
+    commit on top; read current docs commit hash from Git)
 - Explicit non-claims (unchanged fail-closed product state):
   - **not deployed**
   - **not** source approval
@@ -175,26 +188,67 @@ Snapshot time: `2026-07-15 +08:00` (factor-cache chronology guardrail finalized,
   - **not** whole-API Gate closure
   - **not** a real backtest run or promoted return/Sharpe/drawdown/XIRR claim
   - **not** real holdings disclosure/publication evidence
-- Next backtest-framework remediation priority after scheduler acceptance of
-  this factor-cache chronology guardrail: real factor/NAV publication evidence,
-  dated holdings source approval, adjusted-NAV coverage, and result-artifact
-  provenance — not more synthetic sentinel clamps alone.
-- Later source approval, real packet admission, NAV backfill, or production
-  backtest work requires **new separate authorization**. Do **not** deploy.
-  Do **not** unlock Gate without that authorization.
-- Pre-existing dirty worktree files outside this six-file commit remain out of
-  scope.
+- Next action only:
+  - wait for **separate remote-sync / push authorization** for the two unpushed
+    local commits (accepted code tip `8ee1ac1` + docs-only memory reconciliation;
+    branch is **ahead 2 / behind 0** vs `origin/master`=`f837b8c`), and/or
+  - continue only already-authorized evidence completion work (real factor/NAV
+    publication evidence, dated holdings source approval, adjusted-NAV coverage,
+    result-artifact provenance).
+  Do **not** read `accepted` as Gate unlock, deploy permission, or real-backtest
+  authorization. Later source approval, real packet admission, NAV backfill, or
+  production backtest work still requires **new separate authorization**.
+- Pre-existing dirty worktree files outside the accepted five-file code tip and
+  this docs-only memory reconciliation remain out of scope.
 - Memory maintenance rules are defined in `docs/memory_protocol.md`.
 
 
+
+## 2026-07-15 Factor Cache Chronology Guardrail Acceptance Memory Reconciliation Cutpoint
+
+- Status: **confirmed** for docs-only memory reconciliation after scheduler
+  **accepted** `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9` (independent review
+  **PASS**). This cutpoint changes only `docs/project_memory.md`. Read the
+  exact current docs-only commit hash from Git (amended tip supersedes any
+  previously printed hash such as `bc8e6f0`).
+- Facts recorded:
+  - accepted code tip = `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9`
+  - parent of accepted code tip = `f837b8c3dffd519f8d83dd7720af2974040e28d3`
+  - current HEAD = this docs-only memory commit (on top of `8ee1ac1`; exact
+    hash from Git)
+  - independent review verdict = **PASS**
+  - focused tests = **23 passed**
+  - related tests = **107 passed**
+  - `py_compile` on the **four Python paths** in the accepted five-file code
+    tip; five-file `git diff --check`; independent probe = pass
+  - `origin/master` still `f837b8c`; branch **ahead 2 / behind 0**; both local
+    commits **not pushed / not deployed**
+- Non-claims retained: `RESEARCH_BACKTEST_ELIGIBLE`; production=false;
+  `BACKTEST_CREDIBILITY_BLOCKED`; `adjusted_nav_complete_count=0`; real
+  factor/NAV publication evidence absent; unified credible/production backtest
+  **NOT READY**. Do not treat acceptance as Gate unlock or real-backtest
+  authorization.
+- Next action only: wait for separate remote-sync authorization, or continue
+  already-authorized evidence completion. No push/deploy from this docs commit.
+
 ## 2026-07-15 Factor Cache Chronology Guardrail Cutpoint
 
-- Status: **finalized** by executor; **pending scheduler acceptance**.
-  Executor does not self-assign `accepted`. No push, deploy, Gate unlock, or
-  real backtest from this task.
-- Parent: `f837b8c3dffd519f8d83dd7720af2974040e28d3`
-  (`fix(backtest): enforce holdings availability as of decision date`) —
-  recorded here as **accepted + pushed**.
+- Status: **accepted** (scheduler formal acceptance after independent review
+  **PASS**). Accepted commit:
+  `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9`
+  (`fix(backtest): require factor cache availability metadata`).
+  Parent remains `f837b8c3dffd519f8d83dd7720af2974040e28d3`
+  (`fix(backtest): enforce holdings availability as of decision date`,
+  accepted+pushed). After the docs-only memory reconciliation on top of this
+  tip, the branch is **ahead 2 / behind 0** vs `origin/master`=`f837b8c`
+  (pre-memory-commit state was ahead 1 for `8ee1ac1` alone). Both local
+  commits are **not pushed**, **not deployed**. Read the exact current docs
+  commit hash from Git.
+- Historical executor handoff (superseded by the acceptance above, retained for
+  audit only): the implementation tip was previously recorded as **finalized /
+  pending scheduler acceptance** by the execution agent; that pending state is
+  no longer current. Acceptance was assigned only by the independent acceptance
+  agent / scheduler, not by the executor.
 - Scope (exactly five paths when committed):
   - `core/factor_cache.py` — read-only `get_factor_metadata`; builder marks
     `chronology_status=not_established` without inventing publication/available
@@ -216,19 +270,25 @@ Snapshot time: `2026-07-15 +08:00` (factor-cache chronology guardrail finalized,
     (`math.isfinite` on values, weights, and final scores; NaN/+inf/-inf/invalid
     strings treated as missing; non-finite weight → whole None);
   - old `get()` / `get_all()` research reads preserved.
-- Verification evidence (executor, post finite-value / full-intersection amend;
+- Verification evidence recorded at acceptance (independent agent + executor;
   basetemp only under `D:\tmp`):
+  - independent review verdict: **PASS**;
   - focused `tests/test_backtest_factor_cache_as_of.py` → **23 passed**;
   - related holdings/regime/credibility/eligibility → **107 passed**;
-  - full `pytest -q tests` (4 batches, `D:\tmp` basetemp) → **639 passed,
-    1 skipped, 45 subtests** (180+81+165+213);
-  - `python -m py_compile core/backtest/data.py tests/test_backtest_factor_cache_as_of.py`
-    (plus remaining commit paths) → pass;
-  - five-file `git diff --check` → pass;
-  - repo root has **no** `.pytest_tmp`.
-- Status remains **finalized** / **pending scheduler acceptance**. Gate /
-  readiness surface unchanged (`RESEARCH_BACKTEST_ELIGIBLE`, production=false,
-  `BACKTEST_CREDIBILITY_BLOCKED`, `adjusted_nav_complete_count=0`).
+  - `python -m py_compile` on the **four Python paths** in the accepted
+    five-file code tip → pass;
+  - five-file `git diff --check` on the accepted code tip → pass;
+  - independent in-process probe (finite helper, chronology visibility, opaque
+    metadata reject, `get`/`get_all` research path) → pass;
+  - executor full suite (historical, 4 batches under `D:\tmp`) had been
+    **639 passed, 1 skipped, 45 subtests** prior to acceptance; not re-run in
+    this memory-only reconciliation.
+- Gate / readiness surface **unchanged** after acceptance:
+  `RESEARCH_BACKTEST_ELIGIBLE`, `eligible_for_production_backtest=false`,
+  `BACKTEST_CREDIBILITY_BLOCKED`, `adjusted_nav_complete_count=0`. Real
+  factor/NAV publication evidence still absent; unified credible/production
+  backtest still **NOT READY**. Acceptance is **not** Gate unlock and **not**
+  real-backtest authorization.
 - Explicit non-claims:
   - real factor/NAV publication evidence still absent;
   - `RESEARCH_BACKTEST_ELIGIBLE` research-only scope unchanged;
