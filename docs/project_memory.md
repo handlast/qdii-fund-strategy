@@ -6,45 +6,34 @@ This file records confirmed project decisions so future work does not reopen set
 
 ## Current Snapshot
 
-Snapshot time: `2026-07-15 +08:00` (mainline state rebaseline after `3d9c042`)
+Snapshot time: `2026-07-15 +08:00` (remote sync closure of adjusted-NAV docs)
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
-- Branch position (pre-this-memory-commit facts; after this state-docs commit
-  lands, expect **ahead 2 / behind 0**; the new commit hash must be read from
-  Git and is **not** invented here):
-  - local HEAD: `3d9c042502a3d130bfa7a4a044d551a4d3da1187`
-  - origin/master: `d65ca7d2ab855a5f3b3b2d1400ee337819a8e9ef`
-  - ahead/behind vs origin/master: **1/0**
-- Current mainline: **official adjusted-NAV content-review docs closeout** is
-  locally committed and scheduler-accepted; waiting only for a separate
-  **push authorization / sync decision**. Not deployed.
-- Latest local tip (accepted docs closeout):
-  - hash: `3d9c042502a3d130bfa7a4a044d551a4d3da1187`
-  - parent: `d65ca7d2ab855a5f3b3b2d1400ee337819a8e9ef`
-  - title: `docs: close official adjusted NAV content review`
-  - scope (exactly six files, docs-only):
-    - `docs/adjusted_nav_source_contract.md`
-    - `docs/backtest_checker_human_review_packet.md`
-    - `docs/evidence_packets/akshare_adjusted_nav_candidate/README.md`
-    - `docs/evidence_packets/akshare_adjusted_nav_candidate/evidence_gap_log.md`
-    - `docs/evidence_packets/akshare_adjusted_nav_candidate/official_source_terms_schema_document_content_review.md`
-    - `docs/evidence_packets/akshare_adjusted_nav_candidate/packet_index.md`
-- Explicit non-claims for `3d9c042`: **not** source approval; **not** evidence
-  packet admission; **not** NAV backfill; **not** credible/production
-  backtest; **not** Gate unlock; **not** whole-API Gate closure; **not**
-  deploy.
-- Remote baseline still on origin (pushed earlier, Gate limited scope accepted):
-  `d65ca7d` (`fix(api): gate non-registry factor operations`). Gate-protection
-  mainline for non-registry inventory + minimal fixes remains **ended** at that
-  tip; still **not** whole-API Gate closure and **not** deployed.
-- Inventory doc post-push status correction remains accepted as uncommitted
-  (or co-committed in the state rebaseline commit) work for
-  `docs/non_registry_quant_rest_gate_inventory.md`; it records `d65ca7d`
-  **pushed**, not deployed, not whole-API closure.
-- Checker / credibility (fail-closed; adjusted NAV source **not** approved):
-  - `status=RESEARCH_BACKTEST_ELIGIBLE` (execution-scope only; labeled local
-    inputs)
+- Pre-this-memory-commit branch position (read from Git before this docs commit):
+  - HEAD = origin/master = remote master =
+    `288e70287adf1c9f094736e5fa6031edcaf50c2c`
+  - ahead/behind = **0/0**
+- This memory commit does **not** invent its own hash. After it lands, the
+  current tip must be read from Git (`git rev-parse HEAD` /
+  `origin/master` / `ls-remote`).
+- `3d9c042` and `288e702` are **accepted and pushed** to origin/master.
+  - `3d9c042` — `docs: close official adjusted NAV content review` (six packet
+    docs; parent `d65ca7d`)
+  - `288e702` — `docs: reconcile gate and evidence closeout state` (memory +
+    inventory rebaseline; parent `3d9c042`)
+- Official adjusted-NAV content-review **docs closeout is complete**.
+- Explicit non-claims (unchanged fail-closed product state):
+  - **not deployed**
+  - **not** source approval
+  - **not** evidence packet admission
+  - **not** NAV backfill
+  - **not** credible/production backtest authorization
+  - **not** Gate unlock
+  - **not** whole-API Gate closure
+- Checker / credibility:
+  - `status=RESEARCH_BACKTEST_ELIGIBLE` (**research-only** execution scope;
+    explicitly labeled local inputs)
   - `eligible_for_production_backtest=false`
   - `gate_status=BACKTEST_CREDIBILITY_BLOCKED`
   - `adjusted_nav_complete_count=0`
@@ -54,19 +43,39 @@ Snapshot time: `2026-07-15 +08:00` (mainline state rebaseline after `3d9c042`)
   - `shadow_allowed=false`
   - `production_allowed=false`
   - `gate_unlock=false`
-- Retained gate surface from `d65ca7d` / prior tips (unchanged unlock state):
-  TASK_REGISTRY 12/12 fail-closed; non-registry `factor_combine` /
-  `policy_backfill` gated; `ga_save` / `gp_register` fail-closed;
-  research_only and operational_only residual classes as previously recorded.
+- Retained fail-closed gate surface from prior pushed tips (including
+  `d65ca7d` non-registry inventory + minimal fixes): TASK_REGISTRY 12/12;
+  `factor_combine` / `policy_backfill` gated; `ga_save` / `gp_register`
+  fail-closed; research_only / operational_only residual classes as recorded.
 - Docs: `docs/non_registry_quant_rest_gate_inventory.md`,
   `docs/evidence_packets/akshare_adjusted_nav_candidate/*`
-- Next action **only**: wait for separate **push authorization**. Do **not**
-  push without it. Do **not** deploy. Do **not** unlock Gate. Do **not** start
-  adjusted-NAV source approval, packet admission, NAV backfill, or production
-  backtest without new authorization.
-- Pre-existing dirty worktree files outside this state-docs set remain out of
-  scope and must be preserved.
+- Next action for **this docs closeout**: **none remaining**.
+- Later source approval, real packet admission, NAV backfill, or production
+  backtest work requires **new separate authorization**. Do **not** deploy.
+  Do **not** unlock Gate without that authorization.
+- Pre-existing dirty worktree files outside memory commits remain out of scope.
 - Memory maintenance rules are defined in `docs/memory_protocol.md`.
+
+## 2026-07-15 Remote Sync Closure Cutpoint
+
+- Status: `confirmed` — remote sync for the adjusted-NAV content-review docs
+  closeout chain is closed at pre-memory tip
+  `288e70287adf1c9f094736e5fa6031edcaf50c2c`.
+- Pushed and accepted commits:
+  - `3d9c042502a3d130bfa7a4a044d551a4d3da1187`
+    (`docs: close official adjusted NAV content review`)
+  - `288e70287adf1c9f094736e5fa6031edcaf50c2c`
+    (`docs: reconcile gate and evidence closeout state`)
+- Pre-this-memory-commit refs: HEAD = origin/master = remote master =
+  `288e702`; ahead/behind = 0/0.
+- Meaning: docs closeout + state rebaseline are on remote. Still **not**
+  deployed; still **not** source approval, packet admission, NAV backfill, or
+  Gate unlock.
+- Supersedes current-state claims that local commits were still waiting for
+  push, or that HEAD/origin remained on `d65ca7d` / ahead 1–2.
+- Historical cutpoints below retain as-of wording.
+- This memory commit's own hash is not written here; read it from Git after
+  commit/push.
 
 ## 2026-07-15 Official Adjusted NAV Content Review Docs Closeout Local Commit Cutpoint
 
