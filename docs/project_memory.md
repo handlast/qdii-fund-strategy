@@ -6,211 +6,102 @@ This file records confirmed project decisions so future work does not reopen set
 
 ## Current Snapshot
 
-Snapshot time: `2026-07-15 +08:00` (factor-cache chronology guardrail **accepted + pushed** through `48cdf57` on origin/master; not deployed)
+Snapshot time: `2026-07-15 +08:00` (degraded `acc_nav_research_only` selection
+baseline **implemented + verified locally**; not accepted; not pushed; not
+deployed; Gate unchanged)
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
-- Durable accepted + pushed chain (factor-cache remote sync closed):
-  - **accepted + pushed code tip** = `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9`
-    (`fix(backtest): require factor cache availability metadata`);
-  - **accepted + pushed memory reconciliation** =
-    `48cdf57fe0eb70f832da64384235ea4cd63f118f`
-    (`docs(memory): record accepted factor-cache chronology guardrail`);
-  - **parent of code tip** = `f837b8c3dffd519f8d83dd7720af2974040e28d3`
-    (holdings as-of; previously accepted + pushed);
-  - ordinary fast-forward remote sync confirmed for range
-    `f837b8c..48cdf57` onto `origin/master`;
-  - at sync closure: local HEAD, `origin/master`, and remote
-    `refs/heads/master` were all `48cdf57…`; ahead/behind **0 / 0**;
-  - independent review of `8ee1ac1`: **PASS**; scheduler: **accepted** for both
-    commits in the push range;
-  - **not deployed**; accepted/pushed ≠ Gate unlock or real-backtest authorization;
-  - exact **current** Git tip after any later docs-only commits: **read from Git**
-    (this file does not hard-code this reconciliation commit’s own future hash).
-- Legacy route invariant retained:
-  `legacy_ic_backtest_dead_impl_removal_complete`; retired implementations removed;
-  HTTP 410 tombstones retained. No push authorization is pending for that closed
-  historical route line. Gate remains `BACKTEST_CREDIBILITY_BLOCKED`.
-- Current mainline assessment:
-  `factor_cache_chronology_guardrail_accepted_pushed` through
-  `48cdf57fe0eb70f832da64384235ea4cd63f118f` (code tip `8ee1ac1` + memory
-  reconciliation) on top of accepted+pushed
-  `holdings_availability_as_of_remediation` (`f837b8c`), accepted
-  `market_regime_as_of_remediation`, and `backtest_framework_readiness_assessed`.
-  Independent acceptance of `8ee1ac1`: **PASS**; scheduler **accepted**; ordinary
-  fast-forward push of the accepted chain is **complete**. Accepted/pushed does
-  **not** authorize deploy, Gate unlock, or a real backtest.
-  "Framework ready" remains split into three claims:
-  - **bounded research-only guardrails: READY** for explicitly scoped runs that
-    satisfy the checker constraints and do not use an unresolved legacy timing
-    path;
-  - **unified credible real backtest: NOT READY**;
-  - **production backtest/trading: NOT READY**.
-- Explicit conclusion: 回测基础设施和拒绝机制基本成型，市场 regime、holdings
-  可见性、以及 factor-cache snapshot chronology 的 decision-date 工程护栏已
-  **accepted + pushed**（code tip `8ee1ac1` 与 memory reconciliation `48cdf57`
-  已在 `origin/master`；**not deployed**），但真实 factor/NAV publication 证据
-  仍缺，统一可信回测与生产回测仍 **NOT READY**；不得推广任何真实收益、Sharpe、
-  回撤、XIRR 或生产结论。 Backtest infrastructure and fail-closed rejection
-  mechanisms are largely in place, including synthetic holdings and
-  accepted+pushed factor-cache chronology guardrails, but real factor/NAV
-  publication evidence is still missing and the unified credible real-backtest
-  framework is not complete. Do not promote any real return, Sharpe, drawdown,
-  XIRR, or production conclusion.
-  **Accepted/pushed ≠ deploy / Gate unlock / production / real backtest.**
-- Checker / credibility (unchanged product gate surface):
-  - `status=RESEARCH_BACKTEST_ELIGIBLE` (**research-only** execution scope;
-    explicitly labeled local inputs)
+- **User authorization (confirmed, temporary):** while a reliable `adjusted_nav`
+  source remains unavailable, the existing **research-only degraded channel** may
+  continue the quant research mainline. This is **not** `adjusted_nav` source
+  approval, **not** Gate unlock, and **not** production/shadow authorization.
+- **Adjusted NAV mainline status:** `paused_pending_reliable_review` — paused for
+  lack of a reliable approved adjusted-NAV source/review path; **not solved** and
+  **not permanently abandoned**.
+- Durable accepted + pushed remote tip (unchanged product baseline):
+  - accepted+pushed chain through factor-cache chronology guardrail remains on
+    `origin/master` history (code tip `8ee1ac1` / memory `48cdf57` lineage);
+  - current local task parent / baseline HEAD for this research runner =
+    `2445c5a3a94e70af2d95dd5906591da2b16f0a45`;
+  - accepted/pushed ≠ deploy / Gate unlock / production / real credible backtest.
+- Checker / credibility (**unchanged product gate surface**; re-verified):
+  - `status=RESEARCH_BACKTEST_ELIGIBLE`
+  - `eligible_for_research_backtest=true`
   - `eligible_for_production_backtest=false`
   - `gate_status=BACKTEST_CREDIBILITY_BLOCKED`
   - `adjusted_nav_complete_count=0`
-  - `missing_universe_nav_codes=6`
+  - `acc_nav_complete_count=3`
   - `factor_mining_allowed=false`
   - `optimization_allowed=false`
   - `shadow_allowed=false`
   - `production_allowed=false`
   - `gate_unlock=false`
-- Holdings availability as-of remediation (**accepted + pushed** at
-  `f837b8c3dffd519f8d83dd7720af2974040e28d3`):
-  - `core/backtest/data.py::filter_holdings_as_of` requires parseable
-    `report_date` / `publication_date` / `available_date` with
-    `report_date <= publication_date <= available_date <= as_of`; missing
-    columns, NaT, chronology contradictions, and future publication/available
-    dates fail closed;
-  - quarter/filename identity is never treated as visibility proof; no invented
-    publication/available dates from `holdings_YYYYQN.csv` names;
-  - per fund, only the latest visible report period is kept;
-  - modular `engine` loads holdings, selects, and displays top_holdings with the
-    same previous month-end `as_of`;
-  - `select_by_sector` / `select_by_holdings` pass `as_of` into `load_holdings`
-    and do not undated-reload static full holdings on the historical path;
-  - pipeline builds per-month `visible_holdings` at `signal_end` and reuses that
-    slice for sector_map, candidate matching, and top_holdings;
-  - empty visible holdings allows name matching to continue with empty
-    holdings-match and empty top_holdings;
-  - tz-aware vs tz-naive holdings/as_of mismatch and mixed awareness fail closed
-    to empty without raising TypeError (no cross-timezone business conversion);
-  - this is a **synthetic guardrail only**, not real holdings source/disclosure
-    evidence or production authorization.
-- Factor-cache chronology guardrail (**accepted + pushed** at code tip
-  `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9`, with accepted+pushed memory
-  reconciliation `48cdf57fe0eb70f832da64384235ea4cd63f118f`; independent review
-  **PASS**; **not deployed**):
-  - each historical factor snapshot used for scoring requires explicit
-    `valuation_date` / `publication_date` / `available_date` /
-    `computation_date` with
-    `panel_key == valuation_date` and
-    `valuation_date <= publication_date <= available_date <= computation_date <= as_of`;
-  - missing fields, NaT, unparseable dates, chronology contradictions, future
-    available/computation dates, and tz-aware/naive mismatches fail closed;
-  - dates are never invented from panel key, `built_at`, filename, mtime, or
-    build time; old/source-only metadata remains readable via `get()` /
-    `get_all()` for research, but historical backtest consumers reject it;
-  - builder without real publication/available evidence marks
-    `chronology_status=not_established` and does not write fabricated snapshot
-    chronology;
-  - `cache_weighted_scores` returns None when `as_of` is missing/illegal, when
-    any requested factor is missing/opaque/unqualified, when factor weights are
-    non-finite, or when only partial weights would be available; picks the
-    latest qualified snapshot per factor; scores only the per-code full
-    requested-factor intersection of **finite** values (NaN/+inf/-inf/non-numeric
-    treated as missing; final scores must be finite);
-  - `select_by_factor` no longer substitutes `9999-12-31` for missing `as_of`;
-    cache None keeps research-only real-time NAV fallback (publication semantics
-    still not closed);
-  - this is a **synthetic guardrail only**; real factor/NAV publication evidence
-    remains absent; credible/production backtest still **NOT READY**.
-- Market-regime as-of remediation (**accepted by scheduler**, prior commit):
-  - pipeline and modular regime inputs clip to decision-date boundaries.
-- What is ready at framework level:
-  - fail-closed eligibility/credibility gates and permission flags;
-  - NAV-basis separation (`adjusted_nav` / `acc_nav` / unit/legacy NAV) with
-    degraded and research-only labels;
-  - walk-forward chronology checks for feature as-of / available dates;
-  - decision-date/as-of clipping for pipeline and modular market-regime inputs
-    with synthetic regression coverage;
-  - decision-date holdings visibility filtering for modular + pipeline paths
-    with synthetic regression coverage;
-  - decision-date factor-cache snapshot chronology filtering for historical
-    weighted scores with synthetic regression coverage;
-  - T-trading fixture coverage for confirmation, settlement, business-day /
-    holiday handling, pending cash, and lot-level short-redemption fees;
-  - contract-only result-manifest rejection for missing checksums, timing,
-    basis, ledger, permissions, and unknown NAV basis;
-  - API task and non-registry Gate coverage retained from pushed Gate tips.
-- Why the unified framework is still not ready for a credible real backtest:
-  - holdings as-of is a synthetic code guardrail only; real publication/available
-    source evidence and dated holdings datasets are not approved;
-  - factor-cache chronology is a synthetic consumer guardrail only; real factor
-    valuation/publication/available/computation evidence is not established, and
-    current builder writes `not_established` rather than inventing dates;
-  - the result-artifact checker validates a contract shape only; no approved
-    real manifest, source/checksum chain, ledger, benchmark membership trace,
-    QDII FX/calendar/publication evidence, or independently reproducible real
-    result exists;
-  - the adjusted-NAV source remains unapproved and complete adjusted coverage
-    remains zero.
-- Closed by recent remediations (engineering look-ahead residuals, synthetic only):
-  - holdings load/select/display using quarter identity or undated static full
-    holdings on historical decision paths — **closed** (synthetic guardrail;
-    accepted+pushed at `f837b8c`);
-  - factor-cache historical scoring using panel-key `<= as_of` without explicit
-    snapshot chronology, silent partial weights, non-finite values, and
-    `9999-12-31` as_of sentinel — **closed** (synthetic guardrail; **accepted**
-    at `8ee1ac1`; independent review PASS; still not real publication evidence);
-  - prior market-regime full-series look-ahead residuals remain **closed**.
-  Real factor/NAV publication evidence is still missing; do not treat chronology
-  residual closure as credibility or production readiness.
-- Verification for the accepted factor-cache code tip `8ee1ac1` (independent
-  acceptance agent + executor; basetemp only under `D:\\tmp`):
-  - independent review verdict: **PASS**;
-  - focused `tests/test_backtest_factor_cache_as_of.py` → **23 passed**;
-  - related holdings/regime/credibility/eligibility → **107 passed**;
-  - `python -m py_compile` on the **four Python paths** in the accepted
-    five-file code tip
-    (`core/factor_cache.py`, `core/backtest/data.py`, `core/backtest/select.py`,
-    `tests/test_backtest_factor_cache_as_of.py`) → pass;
-  - five-file `git diff --check` on the accepted code tip → pass;
-  - independent probe (finite helper, chronology visibility, opaque metadata
-    reject, `get`/`get_all`) → pass.
-- Source-tree residual: pre-existing modified tracked scripts/tools plus many
-  untracked data/result artifacts remain outside the accepted factor-cache code
-  tip and this docs-only memory reconciliation. They are preserved, not accepted,
-  and prevent treating this dirty worktree as clean release evidence.
-- Accepted code tip scope (exactly five paths at `8ee1ac1`):
-  - `core/factor_cache.py`
-  - `core/backtest/data.py`
-  - `core/backtest/select.py`
-  - `tests/test_backtest_factor_cache_as_of.py`
-  - `docs/project_memory.md` (then superseded by this docs-only reconciliation
-    commit on top; read current docs commit hash from Git)
-- Explicit non-claims (unchanged fail-closed product state):
-  - **not deployed**
-  - **not** source approval
-  - **not** evidence packet admission
-  - **not** NAV backfill
-  - **not** credible/production backtest authorization
-  - **not** Gate unlock
-  - **not** whole-API Gate closure
-  - **not** a real backtest run or promoted return/Sharpe/drawdown/XIRR claim
-  - **not** real holdings disclosure/publication evidence
-- Next action only:
-  - wait for the user to **explicitly choose/authorize** a subsequent evidence-
-    completion task (real factor/NAV publication evidence, dated holdings source
-    approval, adjusted-NAV coverage, result-artifact provenance), if any;
-  - do **not** auto-start real backtest, data fetch/backfill, optimization, or
-    production workflows.
-  Do **not** read accepted/pushed as Gate unlock, deploy permission, or
-  real-backtest authorization. Later source approval, real packet admission,
-  NAV backfill, or production backtest work still requires **new separate
-  authorization**. Do **not** re-open push authorization for `8ee1ac1` /
-  `48cdf57` — that remote sync is closed.
-- Pre-existing dirty worktree files outside the accepted factor-cache chain
-  remain out of scope (not cleaned by remote sync or this memory note).
-- Memory maintenance rules are defined in `docs/memory_protocol.md`.
+- **New degraded research baseline (local, not accepted):**
+  - runner: `scripts/research_acc_nav_selection_baseline.py`
+  - tests: `tests/test_research_acc_nav_selection_baseline.py`
+  - fixed pilot funds default: `012922,021842` (in-universe)
+  - `017641` is out-of-universe control and enters only via explicit
+    `--include-control`; never default; no open `--funds` surface
+  - fixed params: `start=2025-01-01`, `final_decision_month=2026-05`,
+    `top_k=1`, `cost_bps=20`, monthly rebalance, existing quality-score formula
+  - return basis: **only** manifest-marked `return_basis=acc_nav_research_only`
+  - fail-closed: missing/illegal manifest, `has_acc_nav!=true`,
+    `research_only!=true`, `production_allowed!=false`, incomplete/non-positive/
+    non-finite `acc_nav`, or unit-nav-only input → refuse (no unit_nav fallback)
+  - synthetic visibility lag: **2 business days** on score cutoff;
+    `real_first_visible_datetime_established=false`
+  - execution model: monthly return **proxy** only; no share/cash ledger;
+    `acc_nav` is **not** an executable fill price
+  - I/O: default **stdout-only**; does not create dirs; does not write
+    `data/**` or `results/**`
+  - no `--optimize` / grid / random-trials / production switches
+  - CLI fixed surface only: `--include-control`, `--manifest`, `--json`
+  - each month requires finite scores+returns for all scoped funds else skip
+  - manifest declared path + sha256 binding; no basename/file fallback
+  - eligibility Gate/permissions must match exactly; no field overwrite
+- Smoke diagnostic (degraded research diagnostic only; **not** credible alpha /
+  recommendation / production):
+  - funds `012922,021842`; months decision `2025-01`..`2026-05` = **17**;
+    effective months **16** after full-universe requirement; empty: `2025-01`
+    `missing_score_codes=['021842']` (021842 history insufficient under lag/score min days)
+  - `return_basis_counts={'acc_nav_research_only': 2}`
+  - `limited_two_fund_pilot=true`
+  - compound figures may be printed as diagnostics only; do **not** interpret as
+    valid selection skill, alpha, or deployable edge
+- Next allowed step (only with this fixed baseline unless re-authorized):
+  - code/process verification and reproducibility checks on the fixed contract
+  - **still require separate authorization** for: parameter optimization, factor
+    mining, expanding fund universe, writing `results/**`, shadow, production,
+    Gate unlock, or adjusted-NAV claims
+- Non-claims retained: no production backtest; no shadow; no mining; no
+  optimization; no Gate unlock; `acc_nav` ≠ `adjusted_nav`.
 
 
+## 2026-07-15 — degraded acc_nav selection baseline (local)
 
+- **confirmed:** user authorized temporary use of the existing research-only
+  degraded channel while reliable adjusted NAV is unavailable.
+- **confirmed:** this is not adjusted-NAV/source approval and does not change
+  Gate or the four permission flags.
+- **confirmed:** fixed pilot contract locked in
+  `scripts/research_acc_nav_selection_baseline.py` with stdout-only runner and
+  focused tests in `tests/test_research_acc_nav_selection_baseline.py`.
+- **verified:** `build_eligibility_summary` /
+  `python scripts/check_backtest_eligibility.py` path reports
+  `RESEARCH_BACKTEST_ELIGIBLE`, research=true, production=false,
+  `BACKTEST_CREDIBILITY_BLOCKED`, permissions all false,
+  `adjusted_nav_complete_count=0`, `acc_nav_complete_count=3`.
+- **verified smoke (diagnostic only):** default 012922+021842, 2025-01..2026-05,
+  top_k=1, cost_bps=20, lag=2bd; decision_month_count=17, effective=16;
+  empty month 2025-01 missing_score_codes=['021842']; basis counts
+  acc_nav_research_only=2; no data/results writes.
+- **contract hardening (amend of 33006c1):** strict eligibility (status/gate/
+  exact bool permissions; no overwrite), fixed CLI (no --funds/date/top-k/cost),
+  full scoped-universe required each month, manifest path+sha256 binding only.
+- **pending:** independent orchestrator acceptance; no push.
+- **blocked / paused:** adjusted NAV mainline remains
+  `paused_pending_reliable_review`.
 
 ## 2026-07-15 Factor Cache Remote Sync Closure Cutpoint
 
