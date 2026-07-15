@@ -6,36 +6,40 @@ This file records confirmed project decisions so future work does not reopen set
 
 ## Current Snapshot
 
-Snapshot time: `2026-07-15 +08:00` (factor-cache chronology guardrail **accepted** at `8ee1ac1`; docs-only memory reconciliation on top; neither local tip pushed)
+Snapshot time: `2026-07-15 +08:00` (factor-cache chronology guardrail **accepted + pushed** through `48cdf57` on origin/master; not deployed)
 
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
-- Branch / tip facts (read exact current docs-only commit hash from Git; do
-  not treat this file as inventing the amended memory-commit hash):
-  - **accepted code tip** = `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9`
+- Durable accepted + pushed chain (factor-cache remote sync closed):
+  - **accepted + pushed code tip** = `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9`
     (`fix(backtest): require factor cache availability metadata`);
-  - **parent of accepted code tip** = `f837b8c3dffd519f8d83dd7720af2974040e28d3`
-    (`fix(backtest): enforce holdings availability as of decision date`,
-    **accepted + pushed**);
-  - **current HEAD** = docs-only memory reconciliation commit on top of
-    `8ee1ac1` (message
-    `docs(memory): record accepted factor-cache chronology guardrail`); read
-    the exact hash from Git after amend;
-  - **origin/master** = `f837b8c3dffd519f8d83dd7720af2974040e28d3`;
-  - **ahead/behind vs origin/master** = **2 / 0** (both local commits unpushed);
-  - independent review of `8ee1ac1`: **PASS**; scheduler formal status for
-    `8ee1ac1`: **accepted**; neither local commit is pushed or deployed.
+  - **accepted + pushed memory reconciliation** =
+    `48cdf57fe0eb70f832da64384235ea4cd63f118f`
+    (`docs(memory): record accepted factor-cache chronology guardrail`);
+  - **parent of code tip** = `f837b8c3dffd519f8d83dd7720af2974040e28d3`
+    (holdings as-of; previously accepted + pushed);
+  - ordinary fast-forward remote sync confirmed for range
+    `f837b8c..48cdf57` onto `origin/master`;
+  - at sync closure: local HEAD, `origin/master`, and remote
+    `refs/heads/master` were all `48cdf57…`; ahead/behind **0 / 0**;
+  - independent review of `8ee1ac1`: **PASS**; scheduler: **accepted** for both
+    commits in the push range;
+  - **not deployed**; accepted/pushed ≠ Gate unlock or real-backtest authorization;
+  - exact **current** Git tip after any later docs-only commits: **read from Git**
+    (this file does not hard-code this reconciliation commit’s own future hash).
 - Legacy route invariant retained:
   `legacy_ic_backtest_dead_impl_removal_complete`; retired implementations removed;
   HTTP 410 tombstones retained. No push authorization is pending for that closed
   historical route line. Gate remains `BACKTEST_CREDIBILITY_BLOCKED`.
 - Current mainline assessment:
-  `factor_cache_chronology_guardrail_accepted` at
-  `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9` on top of accepted+pushed
+  `factor_cache_chronology_guardrail_accepted_pushed` through
+  `48cdf57fe0eb70f832da64384235ea4cd63f118f` (code tip `8ee1ac1` + memory
+  reconciliation) on top of accepted+pushed
   `holdings_availability_as_of_remediation` (`f837b8c`), accepted
   `market_regime_as_of_remediation`, and `backtest_framework_readiness_assessed`.
-  Independent acceptance agent: **PASS**; scheduler: **accepted**. Acceptance
-  does **not** authorize push, deploy, Gate unlock, or a real backtest.
+  Independent acceptance of `8ee1ac1`: **PASS**; scheduler **accepted**; ordinary
+  fast-forward push of the accepted chain is **complete**. Accepted/pushed does
+  **not** authorize deploy, Gate unlock, or a real backtest.
   "Framework ready" remains split into three claims:
   - **bounded research-only guardrails: READY** for explicitly scoped runs that
     satisfy the checker constraints and do not use an unresolved legacy timing
@@ -44,15 +48,16 @@ Snapshot time: `2026-07-15 +08:00` (factor-cache chronology guardrail **accepted
   - **production backtest/trading: NOT READY**.
 - Explicit conclusion: 回测基础设施和拒绝机制基本成型，市场 regime、holdings
   可见性、以及 factor-cache snapshot chronology 的 decision-date 工程护栏已
-  **accepted**（accepted code tip `8ee1ac1`；其上另有本地 docs-only memory
-  commit；二者均尚未 push），但真实 factor/NAV publication 证据仍缺，统一可信
-  回测与生产回测仍 **NOT READY**；不得推广任何真实收益、Sharpe、回撤、XIRR 或
-  生产结论。 Backtest infrastructure and fail-closed rejection mechanisms are
-  largely in place, including synthetic holdings and accepted factor-cache
-  chronology guardrails, but real factor/NAV publication evidence is still
-  missing and the unified credible real-backtest framework is not complete. Do
-  not promote any real return, Sharpe, drawdown, XIRR, or production conclusion.
-  **Accepted ≠ Gate unlock / production / real backtest.**
+  **accepted + pushed**（code tip `8ee1ac1` 与 memory reconciliation `48cdf57`
+  已在 `origin/master`；**not deployed**），但真实 factor/NAV publication 证据
+  仍缺，统一可信回测与生产回测仍 **NOT READY**；不得推广任何真实收益、Sharpe、
+  回撤、XIRR 或生产结论。 Backtest infrastructure and fail-closed rejection
+  mechanisms are largely in place, including synthetic holdings and
+  accepted+pushed factor-cache chronology guardrails, but real factor/NAV
+  publication evidence is still missing and the unified credible real-backtest
+  framework is not complete. Do not promote any real return, Sharpe, drawdown,
+  XIRR, or production conclusion.
+  **Accepted/pushed ≠ deploy / Gate unlock / production / real backtest.**
 - Checker / credibility (unchanged product gate surface):
   - `status=RESEARCH_BACKTEST_ELIGIBLE` (**research-only** execution scope;
     explicitly labeled local inputs)
@@ -87,9 +92,10 @@ Snapshot time: `2026-07-15 +08:00` (factor-cache chronology guardrail **accepted
     to empty without raising TypeError (no cross-timezone business conversion);
   - this is a **synthetic guardrail only**, not real holdings source/disclosure
     evidence or production authorization.
-- Factor-cache chronology guardrail (**accepted** at
-  `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9`; independent review **PASS**;
-  local only — **not pushed**, **not deployed**):
+- Factor-cache chronology guardrail (**accepted + pushed** at code tip
+  `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9`, with accepted+pushed memory
+  reconciliation `48cdf57fe0eb70f832da64384235ea4cd63f118f`; independent review
+  **PASS**; **not deployed**):
   - each historical factor snapshot used for scoring requires explicit
     `valuation_date` / `publication_date` / `available_date` /
     `computation_date` with
@@ -189,47 +195,78 @@ Snapshot time: `2026-07-15 +08:00` (factor-cache chronology guardrail **accepted
   - **not** a real backtest run or promoted return/Sharpe/drawdown/XIRR claim
   - **not** real holdings disclosure/publication evidence
 - Next action only:
-  - wait for **separate remote-sync / push authorization** for the two unpushed
-    local commits (accepted code tip `8ee1ac1` + docs-only memory reconciliation;
-    branch is **ahead 2 / behind 0** vs `origin/master`=`f837b8c`), and/or
-  - continue only already-authorized evidence completion work (real factor/NAV
-    publication evidence, dated holdings source approval, adjusted-NAV coverage,
-    result-artifact provenance).
-  Do **not** read `accepted` as Gate unlock, deploy permission, or real-backtest
-  authorization. Later source approval, real packet admission, NAV backfill, or
-  production backtest work still requires **new separate authorization**.
-- Pre-existing dirty worktree files outside the accepted five-file code tip and
-  this docs-only memory reconciliation remain out of scope.
+  - wait for the user to **explicitly choose/authorize** a subsequent evidence-
+    completion task (real factor/NAV publication evidence, dated holdings source
+    approval, adjusted-NAV coverage, result-artifact provenance), if any;
+  - do **not** auto-start real backtest, data fetch/backfill, optimization, or
+    production workflows.
+  Do **not** read accepted/pushed as Gate unlock, deploy permission, or
+  real-backtest authorization. Later source approval, real packet admission,
+  NAV backfill, or production backtest work still requires **new separate
+  authorization**. Do **not** re-open push authorization for `8ee1ac1` /
+  `48cdf57` — that remote sync is closed.
+- Pre-existing dirty worktree files outside the accepted factor-cache chain
+  remain out of scope (not cleaned by remote sync or this memory note).
 - Memory maintenance rules are defined in `docs/memory_protocol.md`.
 
 
 
+
+## 2026-07-15 Factor Cache Remote Sync Closure Cutpoint
+
+- Status: **confirmed** for ordinary fast-forward remote sync of the accepted
+  factor-cache chain. Docs-only memory note; no code change in this cutpoint’s
+  later reconciliation commit. Read exact current Git tip from Git after any
+  subsequent docs commits.
+- Push range: `f837b8c3dffd519f8d83dd7720af2974040e28d3` →
+  `48cdf57fe0eb70f832da64384235ea4cd63f118f`
+  (`git push origin HEAD:master`; non-force).
+- Commits in range (both scheduler-accepted before push):
+  1. `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9` —
+     `fix(backtest): require factor cache availability metadata`
+     (five-file code tip);
+  2. `48cdf57fe0eb70f832da64384235ea4cd63f118f` —
+     `docs(memory): record accepted factor-cache chronology guardrail`
+     (docs-only acceptance memory).
+- Sync-complete tips (verified):
+  - local HEAD = `48cdf57fe0eb70f832da64384235ea4cd63f118f`
+  - `origin/master` = `48cdf57fe0eb70f832da64384235ea4cd63f118f`
+  - remote `refs/heads/master` = `48cdf57fe0eb70f832da64384235ea4cd63f118f`
+  - ahead/behind = **0 / 0**
+- Non-actions during sync: no force push, pull, merge, rebase, amend, or reset;
+  no deploy; no Gate unlock; no real backtest; no data fetch/backfill/pipeline/
+  optimization/production; no worktree dirt cleanup.
+- Boundaries unchanged after sync:
+  `RESEARCH_BACKTEST_ELIGIBLE`; `eligible_for_production_backtest=false`;
+  `BACKTEST_CREDIBILITY_BLOCKED`; `adjusted_nav_complete_count=0`; real
+  factor/NAV publication evidence still absent; unified credible/production
+  backtest still **NOT READY**. Accepted/pushed ≠ deploy / Gate unlock /
+  real-backtest authorization.
+- Next action: wait for explicit user choice/authorization of a subsequent
+  evidence-completion task if any. Do not re-request push for `8ee1ac1` /
+  `48cdf57`.
+
 ## 2026-07-15 Factor Cache Chronology Guardrail Acceptance Memory Reconciliation Cutpoint
 
-- Status: **confirmed** for docs-only memory reconciliation after scheduler
-  **accepted** `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9` (independent review
-  **PASS**). This cutpoint changes only `docs/project_memory.md`. Read the
-  exact current docs-only commit hash from Git (amended tip supersedes any
-  previously printed hash such as `bc8e6f0`).
-- Facts recorded:
+- Status: **confirmed** historically for docs-only acceptance memory at
+  `48cdf57fe0eb70f832da64384235ea4cd63f118f` after scheduler **accepted**
+  `8ee1ac1` (independent review **PASS**). That docs tip is now **accepted +
+  pushed** as part of the ordinary fast-forward remote sync of
+  `f837b8c..48cdf57` (see Remote Sync Closure cutpoint below). Pre-sync
+  “ahead 2 / unpushed” wording that appeared in earlier drafts of this section
+  is **historical only** and is superseded by the sync closure.
+- Facts recorded at acceptance reconciliation time (still durable for audit):
   - accepted code tip = `8ee1ac11da0e2ec24c33568cf8277ec57145c1e9`
   - parent of accepted code tip = `f837b8c3dffd519f8d83dd7720af2974040e28d3`
-  - current HEAD = this docs-only memory commit (on top of `8ee1ac1`; exact
-    hash from Git)
+  - acceptance memory commit = `48cdf57fe0eb70f832da64384235ea4cd63f118f`
   - independent review verdict = **PASS**
-  - focused tests = **23 passed**
-  - related tests = **107 passed**
+  - focused tests = **23 passed**; related = **107 passed**
   - `py_compile` on the **four Python paths** in the accepted five-file code
     tip; five-file `git diff --check`; independent probe = pass
-  - `origin/master` still `f837b8c`; branch **ahead 2 / behind 0**; both local
-    commits **not pushed / not deployed**
 - Non-claims retained: `RESEARCH_BACKTEST_ELIGIBLE`; production=false;
   `BACKTEST_CREDIBILITY_BLOCKED`; `adjusted_nav_complete_count=0`; real
   factor/NAV publication evidence absent; unified credible/production backtest
-  **NOT READY**. Do not treat acceptance as Gate unlock or real-backtest
-  authorization.
-- Next action only: wait for separate remote-sync authorization, or continue
-  already-authorized evidence completion. No push/deploy from this docs commit.
+  **NOT READY**. Accepted/pushed ≠ Gate unlock or real-backtest authorization.
 
 ## 2026-07-15 Factor Cache Chronology Guardrail Cutpoint
 
@@ -239,11 +276,10 @@ Snapshot time: `2026-07-15 +08:00` (factor-cache chronology guardrail **accepted
   (`fix(backtest): require factor cache availability metadata`).
   Parent remains `f837b8c3dffd519f8d83dd7720af2974040e28d3`
   (`fix(backtest): enforce holdings availability as of decision date`,
-  accepted+pushed). After the docs-only memory reconciliation on top of this
-  tip, the branch is **ahead 2 / behind 0** vs `origin/master`=`f837b8c`
-  (pre-memory-commit state was ahead 1 for `8ee1ac1` alone). Both local
-  commits are **not pushed**, **not deployed**. Read the exact current docs
-  commit hash from Git.
+  accepted+pushed). Code tip `8ee1ac1` and acceptance-memory tip `48cdf57` are
+  now **accepted + pushed** via ordinary fast-forward remote sync of
+  `f837b8c..48cdf57` (see Remote Sync Closure cutpoint). Pre-sync “ahead 2 /
+  not pushed” wording is historical only. **Not deployed.**
 - Historical executor handoff (superseded by the acceptance above, retained for
   audit only): the implementation tip was previously recorded as **finalized /
   pending scheduler acceptance** by the execution agent; that pending state is
