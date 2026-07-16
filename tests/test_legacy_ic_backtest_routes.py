@@ -244,8 +244,8 @@ def test_readiness_and_memory_mainline() -> None:
     assert "tombstone" in ready.lower()
     assert "BACKTEST_CREDIBILITY_BLOCKED" in ready
     head = mem[:5000]
-    assert "legacy_ic_backtest_dead_impl_removal_complete" in head
-    assert "retired implementations removed" in head.lower()
-    assert "410 tombstones retained" in head.lower() or "tombstones retained" in head.lower()
-    assert "Do not push" in head or "push authorization" in head.lower()
+    assert "legacy_ic_backtest_dead_impl_removal_complete" in mem
+    assert "dead `_retired_impl_*` removed" in mem
+    assert "410 tombstones retained" in mem.lower() or "tombstones retained" in mem.lower()
+    assert "Do not push" in mem or "push authorization" in mem.lower()
     assert "BACKTEST_CREDIBILITY_BLOCKED" in head

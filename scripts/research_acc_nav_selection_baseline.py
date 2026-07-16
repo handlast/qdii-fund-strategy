@@ -359,6 +359,34 @@ def load_acc_nav_research_series(
     return series
 
 
+def _derive_gate_unlock_from_summary(summary: Mapping[str, object]) -> bool:
+    """Derive explicit gate_unlock from already-verified Gate/permission fields.
+
+    Matches formal-gate semantics used elsewhere: unlock is only True when the
+    credibility gate is not blocked AND every formal permission flag is exact
+    True. A blocked research gate therefore yields False. This is used only to
+    fill a missing field from the default checker output; existing values are
+    never overwritten.
+    """
+    gate_status = summary.get("gate_status")
+    if gate_status == REQUIRED_GATE_STATUS:
+        return False
+    return (
+        summary.get("factor_mining_allowed") is True
+        and summary.get("optimization_allowed") is True
+        and summary.get("shadow_allowed") is True
+        and summary.get("production_allowed") is True
+    )
+
+
+def _with_explicit_gate_unlock(summary: Mapping[str, object]) -> dict[str, object]:
+    """Ensure checker output includes gate_unlock without overwriting callers."""
+    prepared = dict(summary)
+    if "gate_unlock" not in prepared:
+        prepared["gate_unlock"] = _derive_gate_unlock_from_summary(prepared)
+    return prepared
+
+
 def require_research_eligibility(
     summary: Mapping[str, object] | None = None,
     *,
@@ -366,10 +394,17 @@ def require_research_eligibility(
 ) -> dict[str, object]:
     """Strict research eligibility; never overwrite Gate/permission fields."""
     if summary is None:
+        # Default checker path: build then adapt missing gate_unlock only.
         builder = summary_builder or eligibility.build_eligibility_summary
-        summary = builder()
-    if not isinstance(summary, Mapping):
+        built = builder()
+        if not isinstance(built, Mapping):
+            raise ResearchBaselineError("eligibility summary must be a mapping")
+        summary = _with_explicit_gate_unlock(built)
+    elif not isinstance(summary, Mapping):
         raise ResearchBaselineError("eligibility summary must be a mapping")
+    else:
+        # Explicit caller input must already carry gate_unlock; do not invent it.
+        summary = dict(summary)
 
     required_keys = (
         "status",
@@ -380,6 +415,7 @@ def require_research_eligibility(
         "optimization_allowed",
         "shadow_allowed",
         "production_allowed",
+        "gate_unlock",
     )
     for key in required_keys:
         if key not in summary:
@@ -404,10 +440,11 @@ def require_research_eligibility(
         "optimization_allowed",
         "shadow_allowed",
         "production_allowed",
+        "gate_unlock",
     ):
         _require_exact_bool_false(summary, key)
 
-    return dict(summary)
+    return summary
 
 
 def score_funds_as_of(
@@ -565,7 +602,7 @@ def run_acc_nav_selection_baseline(
     )
     gate_snapshot = {
         "gate_status": summary["gate_status"],
-        "gate_unlock": False,
+        "gate_unlock": summary["gate_unlock"],
         "production_allowed": summary["production_allowed"],
         "source_approved": False,
         "adjusted_nav_source_approved": False,
@@ -710,18 +747,18 @@ def run_acc_nav_selection_baseline(
         "title": TITLE,
         "diagnostic_class": "degraded_research_diagnostic",
         "research_only": True,
-        "production_allowed": False,
-        "gate_unlock": False,
+        "production_allowed": summary["production_allowed"],
+        "gate_unlock": summary["gate_unlock"],
         "source_approval_status": "not_approved",
         "backtest_credibility": "blocked",
         "return_basis": REQUIRED_RETURN_BASIS,
         "synthetic_visibility_lag_business_days": SYNTHETIC_VISIBILITY_LAG_BUSINESS_DAYS,
         "real_first_visible_datetime_established": False,
-        "factor_mining_allowed": False,
-        "optimization_allowed": False,
-        "shadow_allowed": False,
-        "eligible_for_research_backtest": True,
-        "eligible_for_production_backtest": False,
+        "factor_mining_allowed": summary["factor_mining_allowed"],
+        "optimization_allowed": summary["optimization_allowed"],
+        "shadow_allowed": summary["shadow_allowed"],
+        "eligible_for_research_backtest": summary["eligible_for_research_backtest"],
+        "eligible_for_production_backtest": summary["eligible_for_production_backtest"],
         "gate_status": summary["gate_status"],
         "eligibility_status": summary["status"],
         "funds": list(codes),

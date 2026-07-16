@@ -1,13 +1,14 @@
 # Project Memory
 
-Last updated: 2026-07-15
+Last updated: 2026-07-16
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
 ## Current Snapshot
 
-Snapshot time: `2026-07-15 +08:00` (degraded `acc_nav_research_only` selection
-baseline **accepted locally** at `c8f87fe`; not pushed; not deployed; Gate
+Snapshot time: `2026-07-16 +08:00` (degraded `acc_nav_research_only` selection
+baseline local tip includes gate_unlock fail-closed fix on top of prior local
+acceptance `c8f87fe` / docs `9216ecf`; not pushed; not deployed; Gate
 unchanged)
 
 - Read this section first. It is the authoritative current state; dated sections
@@ -65,6 +66,12 @@ unchanged)
   - each month requires finite scores+returns for all scoped funds else skip
   - manifest declared path + sha256 binding; no basename/file fallback
   - eligibility Gate/permissions must match exactly; no field overwrite
+  - `gate_unlock` required as exact boolean `False` on the verified eligibility
+    mapping; missing / `True` / string `"false"` / `0` all fail closed
+  - default checker path may omit `gate_unlock`; baseline adapter fills it only
+    when missing by deriving from Gate/permission fields (blocked gate => False)
+    and never overwrites a provided value
+  - `gate_snapshot` and result `gate_unlock` use verified `summary["gate_unlock"]`
 - Smoke diagnostic (degraded research diagnostic only; **not** credible alpha /
   recommendation / production):
   - funds `012922,021842`; months decision `2025-01`..`2026-05` = **17**;
@@ -74,7 +81,7 @@ unchanged)
   - `limited_two_fund_pilot=true`
   - compound figures may be printed as diagnostics only; do **not** interpret as
     valid selection skill, alpha, or deployable edge
-- Independent acceptance evidence:
+- Independent acceptance evidence (pre-gate_unlock fix):
   - focused suite: **27 passed**
   - related eligibility/NAV-basis/manifest/credibility suite: **81 passed**
   - fixed-input exception paths: **6 passed**
@@ -83,6 +90,24 @@ unchanged)
   - `py_compile` and three-file `git diff --check`: pass
   - smoke before/after `data/**` + `results/**`: 33,454 files both sides,
     metadata snapshot diff **0**
+- **gate_unlock fail-closed fix (accepted locally by scheduler; commit authorized; not pushed, not deployed):**
+  - root cause: default `build_eligibility_summary()` omits `gate_unlock`;
+    baseline did not require it and hard-coded `gate_snapshot/result` to False
+  - fix: require exact bool `False`; default-builder adapter fills missing only;
+    never overwrite explicit input; snapshot/result use verified summary value
+  - **Scheduler independent acceptance evidence:** focused **34 passed**;
+    legacy **12 passed**; three-file `py_compile` passed; four-file `git
+    diff --check` passed; executor project suite under `tests/`: **681 passed,
+    1 skipped, 14 warnings, 45 subtests**
+  - broader related eligibility/NAV/manifest/credibility suite: **141 passed**
+  - fixed-input smoke twice: identical stdout; `data/**`/`results/**` metadata unchanged
+  - gate_unlock negative subset: **5 passed**
+  - formal project test boundary is `tests/`; bare-root `pytest` is a
+    non-gating diagnostic only
+  - exact resulting commit tip must be read from Git after commit; this memory
+    does not predeclare its hash
+  - scheduler acceptance does not mean commit, push, deploy, Gate unlock,
+    adjusted NAV approval, credible real backtest, or production authorization
 - Next allowed step (only with this fixed baseline unless re-authorized):
   - code/process verification and reproducibility checks on the fixed contract
   - **still require separate authorization** for: parameter optimization, factor
@@ -91,6 +116,31 @@ unchanged)
 - Non-claims retained: no production backtest; no shadow; no mining; no
   optimization; no Gate unlock; `acc_nav` ≠ `adjusted_nav`.
 
+
+## 2026-07-15 — gate_unlock fail-closed contract fix (accepted locally)
+
+- **defect:** independent reproducibility audit found baseline did not require
+  `gate_unlock` and hard-coded unlock=False after eligibility validation,
+  violating exact Gate/permission match and missing-field fail-closed.
+- **fix:** in `scripts/research_acc_nav_selection_baseline.py` only — require
+  exact boolean `gate_unlock=False`; default builder adapter fills missing
+  field from Gate/permission derivation without overwrite; snapshot/result use
+  verified summary value. Tests and fixture updated accordingly.
+- **non-actions:** no eligibility public API change; no Gate mutation; no push.
+- **scheduler independent acceptance evidence:** focused **34 passed**; legacy
+  **12 passed**; three-file `py_compile` passed; four-file `git diff --check`
+  passed; executor project suite under `tests/`: **681 passed, 1 skipped, 14
+  warnings, 45 subtests**; the named 10-file related eligibility/NAV/manifest/
+  credibility suite **141 passed**; two fixed-input smoke runs had exit `0`,
+  identical stdout, and no `data/**` / `results/**` metadata changes.
+- **acceptance boundary:** accepted locally by the scheduler does not mean
+  commit, push, deploy, Gate unlock, adjusted NAV approval, credible real
+  backtest, or production authorization.
+- **raw-root diagnostic (non-gating):** bare-root `python -m pytest -q` also
+  discovers ignored `_libs/` vendor tests and non-project `scripts/*_test.py`;
+  its non-zero collection/cleanup result is outside the project test contract
+  and does not block this fix. The formal project test boundary is `tests/`,
+  which passed in full (**681 passed, 1 skipped, 45 subtests**).
 
 ## 2026-07-15 — degraded acc_nav selection baseline accepted locally
 

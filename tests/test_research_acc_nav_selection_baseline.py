@@ -117,6 +117,7 @@ def _eligibility_ok() -> dict[str, object]:
         "optimization_allowed": False,
         "shadow_allowed": False,
         "production_allowed": False,
+        "gate_unlock": False,
         "adjusted_nav_complete_count": 0,
         "acc_nav_complete_count": 2,
     }
@@ -295,9 +296,10 @@ def test_acc_nav_basis_selected(tmp_path: Path) -> None:
 
 def test_output_metadata_and_permissions(tmp_path: Path) -> None:
     paths = _write_two_fund_fixture(tmp_path)
+    summary = _eligibility_ok()
     result = baseline.run_acc_nav_selection_baseline(
         manifest_path=paths["manifest"],
-        eligibility_summary=_eligibility_ok(),
+        eligibility_summary=summary,
     )
     assert result["title"].startswith("DEGRADED RESEARCH ONLY")
     assert result["return_basis"] == "acc_nav_research_only"
@@ -306,12 +308,21 @@ def test_output_metadata_and_permissions(tmp_path: Path) -> None:
     assert result["backtest_credibility"] == "blocked"
     assert result["research_only"] is True
     assert result["production_allowed"] is False
+    assert result["production_allowed"] is summary["production_allowed"]
     assert result["gate_unlock"] is False
+    assert result["gate_unlock"] is summary["gate_unlock"]
     assert result["source_approval_status"] == "not_approved"
     assert result["factor_mining_allowed"] is False
+    assert result["factor_mining_allowed"] is summary["factor_mining_allowed"]
     assert result["optimization_allowed"] is False
+    assert result["optimization_allowed"] is summary["optimization_allowed"]
     assert result["shadow_allowed"] is False
+    assert result["shadow_allowed"] is summary["shadow_allowed"]
     assert result["eligible_for_production_backtest"] is False
+    assert (
+        result["eligible_for_production_backtest"]
+        is summary["eligible_for_production_backtest"]
+    )
     assert result["limited_two_fund_pilot"] is True
     assert result["funds"] == ["012922", "021842"]
     text = baseline.format_table(result)
@@ -389,6 +400,78 @@ def test_eligibility_does_not_overwrite_unsafe_fields() -> None:
     bad["optimization_allowed"] = True
     with pytest.raises(baseline.ResearchBaselineError):
         baseline.require_research_eligibility(bad)
+
+
+def test_eligibility_gate_unlock_missing_rejected() -> None:
+    bad = _eligibility_ok()
+    del bad["gate_unlock"]
+    with pytest.raises(baseline.ResearchBaselineError, match="missing required field"):
+        baseline.require_research_eligibility(bad)
+
+
+def test_eligibility_gate_unlock_true_rejected() -> None:
+    bad = _eligibility_ok()
+    bad["gate_unlock"] = True
+    with pytest.raises(baseline.ResearchBaselineError, match="gate_unlock"):
+        baseline.require_research_eligibility(bad)
+
+
+def test_eligibility_gate_unlock_string_false_rejected() -> None:
+    bad = _eligibility_ok()
+    bad["gate_unlock"] = "false"
+    with pytest.raises(baseline.ResearchBaselineError, match="boolean False"):
+        baseline.require_research_eligibility(bad)
+
+
+def test_eligibility_gate_unlock_int_zero_rejected() -> None:
+    bad = _eligibility_ok()
+    bad["gate_unlock"] = 0
+    with pytest.raises(baseline.ResearchBaselineError, match="boolean False"):
+        baseline.require_research_eligibility(bad)
+
+
+def test_default_builder_adapter_supplies_gate_unlock() -> None:
+    """Checker-like builder may omit gate_unlock; adapter must fill False only when missing."""
+
+    def builder() -> dict[str, object]:
+        raw = _eligibility_ok()
+        del raw["gate_unlock"]
+        return raw
+
+    verified = baseline.require_research_eligibility(summary_builder=builder)
+    assert verified["gate_unlock"] is False
+    assert "gate_unlock" in verified
+
+
+def test_builder_does_not_overwrite_existing_gate_unlock() -> None:
+    """Adapter must not sanitize unsafe gate_unlock from builder output."""
+
+    def builder_true() -> dict[str, object]:
+        raw = _eligibility_ok()
+        raw["gate_unlock"] = True
+        return raw
+
+    with pytest.raises(baseline.ResearchBaselineError, match="gate_unlock"):
+        baseline.require_research_eligibility(summary_builder=builder_true)
+
+    def builder_zero() -> dict[str, object]:
+        raw = _eligibility_ok()
+        raw["gate_unlock"] = 0
+        return raw
+
+    with pytest.raises(baseline.ResearchBaselineError, match="boolean False"):
+        baseline.require_research_eligibility(summary_builder=builder_zero)
+
+
+def test_gate_unlock_output_uses_verified_summary_value(tmp_path: Path) -> None:
+    paths = _write_two_fund_fixture(tmp_path)
+    summary = _eligibility_ok()
+    result = baseline.run_acc_nav_selection_baseline(
+        manifest_path=paths["manifest"],
+        eligibility_summary=summary,
+    )
+    assert result["gate_unlock"] is False
+    assert result["gate_unlock"] is summary["gate_unlock"]
 
 
 def test_include_control_adds_017641(tmp_path: Path) -> None:
