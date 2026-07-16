@@ -7,8 +7,8 @@ This file records confirmed project decisions so future work does not reopen set
 ## Current Snapshot
 
 Snapshot time: `2026-07-16 +08:00` (degraded `acc_nav_research_only` selection
-baseline local tip includes gate_unlock fail-closed fix on top of prior local
-acceptance `c8f87fe` / docs `9216ecf`; not pushed; not deployed; Gate
+baseline includes the accepted+pushed gate_unlock fail-closed fix on top of
+the accepted+pushed `c8f87fe` / docs `9216ecf` chain; not deployed; Gate
 unchanged)
 
 - Read this section first. It is the authoritative current state; dated sections
@@ -20,16 +20,14 @@ unchanged)
 - **Adjusted NAV mainline status:** `paused_pending_reliable_review` — paused for
   lack of a reliable approved adjusted-NAV source/review path; **not solved** and
   **not permanently abandoned**.
-- Durable accepted + pushed remote tip (unchanged product baseline):
-  - accepted+pushed chain through factor-cache chronology guardrail remains on
-    `origin/master` history (code tip `8ee1ac1` / memory `48cdf57` lineage);
-  - `origin/master` remains
-    `2445c5a3a94e70af2d95dd5906591da2b16f0a45`;
-  - accepted local research code tip =
-    `c8f87feeddbe25854a43d6ea0154bbe01f1ee13d`, parent `2445c5a`; it is
-    **not pushed** and **not deployed**;
-  - exact current docs-only reconciliation tip must be read from Git; this
-    memory does not invent its own future commit hash;
+- Durable accepted + pushed remote tip (current product baseline):
+  - accepted+pushed chain through the gate_unlock fail-closed fix is closed by
+    the ordinary fast-forward range `2445c5a..7b890e1`;
+  - the current confirmed code tip on `origin/master` is `7b890e1`;
+  - the accepted+pushed chain includes research code `c8f87fe`, acceptance
+    memory `9216ecf`, and the gate_unlock fix `7b890e1`;
+  - this docs-only reconciliation does not predeclare its own future commit
+    hash; current Git history remains authoritative;
   - accepted/pushed ≠ deploy / Gate unlock / production / real credible backtest.
 - Checker / credibility (**unchanged product gate surface**; re-verified):
   - `status=RESEARCH_BACKTEST_ELIGIBLE`
@@ -43,7 +41,7 @@ unchanged)
   - `shadow_allowed=false`
   - `production_allowed=false`
   - `gate_unlock=false`
-- **Degraded research baseline (accepted locally at `c8f87fe`; not pushed):**
+- **Degraded research baseline (accepted+pushed at `c8f87fe`; not deployed):**
   - runner: `scripts/research_acc_nav_selection_baseline.py`
   - tests: `tests/test_research_acc_nav_selection_baseline.py`
   - fixed pilot funds default: `012922,021842` (in-universe)
@@ -90,7 +88,9 @@ unchanged)
   - `py_compile` and three-file `git diff --check`: pass
   - smoke before/after `data/**` + `results/**`: 33,454 files both sides,
     metadata snapshot diff **0**
-- **gate_unlock fail-closed fix (accepted locally by scheduler; commit authorized; not pushed, not deployed):**
+- **gate_unlock fail-closed fix (accepted+pushed by scheduler at
+  `7b890e1051a14436df6839feaea5231929effaa9`; not deployed; Gate remains
+  locked):**
   - root cause: default `build_eligibility_summary()` omits `gate_unlock`;
     baseline did not require it and hard-coded `gate_snapshot/result` to False
   - fix: require exact bool `False`; default-builder adapter fills missing only;
@@ -104,10 +104,9 @@ unchanged)
   - gate_unlock negative subset: **5 passed**
   - formal project test boundary is `tests/`; bare-root `pytest` is a
     non-gating diagnostic only
-  - exact resulting commit tip must be read from Git after commit; this memory
-    does not predeclare its hash
-  - scheduler acceptance does not mean commit, push, deploy, Gate unlock,
-    adjusted NAV approval, credible real backtest, or production authorization
+  - scheduler acceptance and ordinary fast-forward push do not mean deploy,
+    Gate unlock, adjusted NAV approval, credible real backtest, or production
+    authorization
 - Next allowed step (only with this fixed baseline unless re-authorized):
   - code/process verification and reproducibility checks on the fixed contract
   - **still require separate authorization** for: parameter optimization, factor
@@ -117,7 +116,37 @@ unchanged)
   optimization; no Gate unlock; `acc_nav` ≠ `adjusted_nav`.
 
 
-## 2026-07-15 — gate_unlock fail-closed contract fix (accepted locally)
+## 2026-07-16 Remote-Sync Closure Cutpoint
+
+- Status: **scheduler accepted** — the ordinary fast-forward remote sync is
+  closed for the accepted degraded research chain.
+- Push range: `2445c5a..7b890e1` (ordinary fast-forward push).
+- Commits in the pushed range:
+  - `c8f87fe` — accepted degraded `acc_nav_research_only` selection baseline;
+  - `9216ecf` — accepted memory for the degraded baseline;
+  - `7b890e1` (`7b890e1051a14436df6839feaea5231929effaa9`) — accepted
+    gate_unlock fail-closed fix.
+- Confirmed sync result: `HEAD = origin/master = remote master = 7b890e1`;
+  ahead/behind = **0 / 0**.
+- No force push, no deploy, and no Gate unlock. Research boundaries remain
+  unchanged: `adjusted_nav` mainline
+  `paused_pending_reliable_review`; `acc_nav_research_only` remains a degraded
+  research diagnostic; `BACKTEST_CREDIBILITY_BLOCKED`;
+  `eligible_for_production_backtest=false`; `factor_mining_allowed=false`;
+  `optimization_allowed=false`; `shadow_allowed=false`;
+  `production_allowed=false`; `gate_unlock=false`.
+- This closure supersedes the synchronization-pending wording in the related
+  2026-07-15 cutpoints below. Those pre-sync statements remain historical only;
+  they are not current work items. This docs-only reconciliation does not
+  predeclare its own future commit hash.
+
+
+## 2026-07-15 — gate_unlock fail-closed contract fix (historical pre-sync acceptance)
+
+- Historical status: accepted locally by the scheduler before the
+  2026-07-16 remote-sync closure; the then-local/not-pushed state is superseded
+  by the closure cutpoint above. The fix is now accepted+pushed at
+  `7b890e1051a14436df6839feaea5231929effaa9`.
 
 - **defect:** independent reproducibility audit found baseline did not require
   `gate_unlock` and hard-coded unlock=False after eligibility validation,
@@ -126,23 +155,25 @@ unchanged)
   exact boolean `gate_unlock=False`; default builder adapter fills missing
   field from Gate/permission derivation without overwrite; snapshot/result use
   verified summary value. Tests and fixture updated accordingly.
-- **non-actions:** no eligibility public API change; no Gate mutation; no push.
+- **non-actions at the pre-sync acceptance cutpoint:** no eligibility public API
+  change; no Gate mutation; push had not yet occurred.
 - **scheduler independent acceptance evidence:** focused **34 passed**; legacy
   **12 passed**; three-file `py_compile` passed; four-file `git diff --check`
   passed; executor project suite under `tests/`: **681 passed, 1 skipped, 14
   warnings, 45 subtests**; the named 10-file related eligibility/NAV/manifest/
   credibility suite **141 passed**; two fixed-input smoke runs had exit `0`,
   identical stdout, and no `data/**` / `results/**` metadata changes.
-- **acceptance boundary:** accepted locally by the scheduler does not mean
-  commit, push, deploy, Gate unlock, adjusted NAV approval, credible real
-  backtest, or production authorization.
+- **acceptance boundary at that time:** scheduler acceptance did not yet mean
+  deploy, Gate unlock, adjusted NAV approval, credible real backtest, or
+  production authorization. The later remote-sync closure supersedes only the
+  then-local/not-pushed status; all other non-claims remain.
 - **raw-root diagnostic (non-gating):** bare-root `python -m pytest -q` also
   discovers ignored `_libs/` vendor tests and non-project `scripts/*_test.py`;
   its non-zero collection/cleanup result is outside the project test contract
   and does not block this fix. The formal project test boundary is `tests/`,
   which passed in full (**681 passed, 1 skipped, 45 subtests**).
 
-## 2026-07-15 — degraded acc_nav selection baseline accepted locally
+## 2026-07-15 — degraded acc_nav selection baseline (historical pre-sync acceptance)
 
 - **confirmed:** user authorized temporary use of the existing research-only
   degraded channel while reliable adjusted NAV is unavailable.
@@ -163,7 +194,8 @@ unchanged)
 - **contract hardening (amend of 33006c1):** strict eligibility (status/gate/
   exact bool permissions; no overwrite), fixed CLI (no --funds/date/top-k/cost),
   full scoped-universe required each month, manifest path+sha256 binding only.
-- **accepted:** independent orchestrator review accepted commit
+- **accepted locally at this historical cutpoint:** independent orchestrator
+  review accepted commit
   `c8f87feeddbe25854a43d6ea0154bbe01f1ee13d` after reproducing the contract
   checks, focused/related suites, fixed-input exception tests, and stdout-only
   smoke. Parent remains `2445c5a3a94e70af2d95dd5906591da2b16f0a45`.
@@ -171,8 +203,10 @@ unchanged)
   fixed-input exception subset **6 passed**; unsafe Gate/permission probes all
   rejected; `py_compile` / diff-check pass; smoke caused zero `data/**` or
   `results/**` file metadata changes.
-- **pending remote sync only:** accepted code tip `c8f87fe` is local and not
-  pushed. Push requires separate user authorization; no deploy is authorized.
+- **historical pre-sync state (superseded by the 2026-07-16 Remote-Sync Closure
+  Cutpoint):** accepted code tip `c8f87fe` was local and not pushed at this
+  cutpoint. It is now accepted+pushed in the ordinary fast-forward range
+  `2445c5a..7b890e1`; no deploy is authorized.
 - **blocked / paused:** adjusted NAV mainline remains
   `paused_pending_reliable_review`.
 
