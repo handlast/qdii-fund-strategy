@@ -73,6 +73,12 @@ from core.scoring import (  # noqa: F401
     purchase_execution_status, cap_amount_by_purchase_limit, cap_latest_amount_by_purchase_limit,
     build_anti_smile_guard,
 )
+from core.backtest.personal_research import (
+    DEFAULT_PERSONAL_RESEARCH_CONTRACT,
+    FeeSchedule,
+    PersonalResearchContract,
+    calculate_personal_research_returns,
+)
 
 DEFAULT_MARKET_CSV: str | None = None
 DEFAULT_VALUATION_CSV: str | None = None
@@ -97,7 +103,19 @@ def make_demo_nav() -> pd.DataFrame:
     shock = rng.normal(0.00025, 0.011, len(dates))
     returns = shock + cycle
     nav = 1.0 * np.cumprod(1 + returns)
-    return pd.DataFrame({"date": dates, "nav": nav})
+    result = pd.DataFrame({"date": dates, "nav": nav})
+    result.attrs.update(
+        {
+            "nav_type": "unit_nav",
+            "execution_nav_basis": "unit_nav",
+            "execution_nav_selection": {
+                "selected_column": "nav",
+                "return_basis": "execution_price_unit_nav",
+                "purpose": "execution_price",
+            },
+        }
+    )
+    return result
 
 
 def make_demo_market() -> pd.DataFrame:
@@ -388,7 +406,148 @@ def performance_metrics(
 
 def build_execution_score(scored_df: pd.DataFrame, cfg: BacktestConfig) -> pd.Series:
     lag_days = max(int(cfg.signal_lag_days), int(cfg.fund_nav_signal_lag_days))
-    return scored_df["score"].shift(lag_days).fillna(50.0)
+    if lag_days < 0:
+        raise ValueError("signal_lag_days and fund_nav_signal_lag_days must be non-negative")
+    scores = pd.to_numeric(scored_df["score"], errors="coerce")
+    return scores.shift(lag_days).fillna(50.0)
+
+
+def _validate_nonnegative_scalar(value: object, label: str, *, allow_none: bool = False) -> float | None:
+    if value is None and allow_none:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be finite and non-negative") from exc
+    if not np.isfinite(number) or number < 0:
+        raise ValueError(f"{label} must be finite and non-negative")
+    return number
+
+
+def _validate_amount_values(values: object, label: str) -> pd.Series:
+    numeric = pd.to_numeric(values, errors="coerce")
+    array = numeric.to_numpy(dtype=float) if isinstance(numeric, pd.Series) else np.asarray(numeric, dtype=float)
+    if not np.isfinite(array).all() or (array < 0).any():
+        raise ValueError(f"{label} must be finite and non-negative")
+    if isinstance(numeric, pd.Series):
+        return numeric.astype(float)
+    return pd.Series(array, dtype=float)
+
+
+def _validate_daily_config_amounts(cfg: BacktestConfig) -> None:
+    _validate_nonnegative_scalar(cfg.fixed_amount, "fixed_amount")
+    minimum = _validate_nonnegative_scalar(cfg.min_dynamic_amount, "min_dynamic_amount")
+    maximum = _validate_nonnegative_scalar(cfg.max_dynamic_amount, "max_dynamic_amount")
+    if minimum is not None and maximum is not None and minimum > maximum:
+        raise ValueError("min_dynamic_amount must be <= max_dynamic_amount")
+    _validate_nonnegative_scalar(cfg.fee_rate, "fee_rate")
+    _validate_nonnegative_scalar(cfg.cash_budget, "cash_budget", allow_none=True)
+    _validate_nonnegative_scalar(cfg.daily_purchase_limit, "daily_purchase_limit", allow_none=True)
+    for label, value in (
+        ("signal_lag_days", cfg.signal_lag_days),
+        ("fund_nav_signal_lag_days", cfg.fund_nav_signal_lag_days),
+    ):
+        try:
+            lag = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{label} must be a non-negative integer") from exc
+        if lag != value or lag < 0:
+            raise ValueError(f"{label} must be a non-negative integer")
+
+
+def _resolve_execution_nav(df: pd.DataFrame) -> pd.Series:
+    """Resolve the execution price explicitly to unit NAV.
+
+    ``nav`` is retained as a legacy unit-NAV column for existing fixtures.  A
+    frame containing only an accumulated or adjusted candidate is rejected;
+    it may never silently become a subscription price.
+    """
+    if not isinstance(df, pd.DataFrame):
+        raise TypeError("daily execution NAV input must be a DataFrame")
+    attrs = dict(df.attrs) if isinstance(df.attrs, dict) else {}
+    selection = attrs.get("execution_nav_selection")
+    selected_column = ""
+    if isinstance(selection, dict):
+        selected_column = str(selection.get("selected_column") or "").strip()
+        if selected_column and selected_column not in {"unit_nav", "nav"}:
+            raise ValueError("daily execution NAV must use unit_nav, not acc_nav or adjusted_nav")
+
+    if "unit_nav" in df.columns:
+        column = "unit_nav"
+    elif "nav" in df.columns:
+        column = "nav"
+    else:
+        raise ValueError("daily execution NAV requires an explicit unit_nav column")
+
+    if selected_column and selected_column != column and selected_column != "unit_nav":
+        raise ValueError("daily execution NAV metadata does not identify unit_nav")
+
+    declared_type = str(
+        attrs.get("execution_nav_basis")
+        or attrs.get("nav_type")
+        or attrs.get("selected_column")
+        or ""
+    ).strip().lower()
+    declared_return_basis = str(attrs.get("return_basis") or "").strip().lower()
+    if declared_type in {"acc_nav", "adjusted_nav", "adjusted", "acc"}:
+        raise ValueError("daily execution NAV cannot use acc_nav or adjusted_nav")
+    if column == "nav" and "unit_nav" not in df.columns:
+        if declared_return_basis in {
+            "acc_nav",
+            "acc_nav_research_only",
+            "adjusted_nav",
+            "adjusted_nav_research_candidate",
+        } and declared_type not in {"unit_nav", "nav", "unit_nav_unadjusted"}:
+            raise ValueError("daily execution NAV cannot use a return-only NAV basis")
+        if ("acc_nav" in df.columns or "adjusted_nav" in df.columns) and declared_type not in {
+            "unit_nav", "nav", "unit_nav_unadjusted"
+        }:
+            raise ValueError("daily execution NAV must be explicitly identified as unit_nav")
+
+    values = pd.to_numeric(df[column], errors="coerce")
+    _validate_amount_values(values, "execution NAV")
+    if (values <= 0).any():
+        raise ValueError("execution NAV must be finite and > 0")
+    result = pd.Series(values.to_numpy(dtype=float), index=df.index, name="unit_nav")
+    result.attrs.update(attrs)
+    result.attrs["execution_nav_basis"] = "unit_nav"
+    result.attrs["execution_nav_selected_column"] = column
+    return result
+
+
+def _with_execution_nav(df: pd.DataFrame) -> pd.DataFrame:
+    out = df.copy()
+    execution_nav = _resolve_execution_nav(out)
+    out["nav"] = execution_nav.to_numpy(dtype=float)
+    out.attrs["execution_nav_basis"] = "unit_nav"
+    out.attrs["execution_nav_selected_column"] = str(
+        execution_nav.attrs.get("execution_nav_selected_column") or "unit_nav"
+    )
+    return out
+
+
+def _validated_execution_score(df: pd.DataFrame, cfg: BacktestConfig) -> pd.Series:
+    if "score" not in df.columns:
+        raise ValueError("daily backtest input missing columns: ['score']")
+    scores = pd.to_numeric(df["score"], errors="coerce")
+    if not np.isfinite(scores.to_numpy(dtype=float)).all():
+        raise ValueError("score must be finite and verifiable")
+    expected = build_execution_score(pd.DataFrame({"score": scores}, index=df.index), cfg)
+    if "execution_score" not in df.columns:
+        return expected.rename("execution_score")
+    supplied = pd.to_numeric(df["execution_score"], errors="coerce")
+    supplied_values = supplied.to_numpy(dtype=float)
+    expected_values = expected.to_numpy(dtype=float)
+    if not np.isfinite(supplied_values).all():
+        raise ValueError("execution_score must be finite; missing values cannot be verified")
+    mismatch = ~np.isclose(supplied_values, expected_values, rtol=0.0, atol=1e-9)
+    if mismatch.any():
+        rows = list(df.index[mismatch][:5])
+        raise ValueError(
+            "execution_score must equal score.shift(max(signal_lag_days, "
+            f"fund_nav_signal_lag_days)).fillna(50.0); mismatched rows {rows}"
+        )
+    return pd.Series(supplied_values, index=df.index, name="execution_score")
 
 
 _PURCHASE_BLOCK_STATUS_KEYWORDS = ("暂停", "关闭", "不可")
@@ -505,11 +664,11 @@ def _apply_purchase_constraints(
     daily: pd.DataFrame,
     cfg: BacktestConfig,
     purchase_constraints: pd.DataFrame,
-    cash_budget: float,
+    cash_budget: float | None,
 ) -> pd.DataFrame:
     constraints = _normalize_purchase_constraints(purchase_constraints, cfg.fund_code)
     out = daily.copy()
-    out["model_amount"] = pd.to_numeric(out["amount"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    out["model_amount"] = _validate_amount_values(out["amount"], "precomputed amount")
     out["amount"] = out["model_amount"]
     out["_purchase_constraint_date"] = pd.to_datetime(out["date"], errors="coerce").dt.normalize()
     out = out.merge(constraints, on="_purchase_constraint_date", how="left")
@@ -530,20 +689,23 @@ def _apply_purchase_constraints(
         _set_purchase_reason(out, idx, f"历史申购状态为{status}，不买", skipped=True)
 
     limits = pd.to_numeric(out["purchase_constraint_daily_limit"], errors="coerce")
-    amount = pd.to_numeric(out["amount"], errors="coerce").fillna(0.0)
+    finite_limits = limits.dropna()
+    _validate_amount_values(finite_limits, "daily purchase limit")
+    min_purchase = pd.to_numeric(out["purchase_constraint_min_purchase_amount"], errors="coerce")
+    _validate_amount_values(min_purchase.dropna(), "minimum purchase amount")
+    amount = _validate_amount_values(out["amount"], "purchase amount")
     capped_by_limit = limits.gt(0) & amount.gt(limits)
     out.loc[capped_by_limit, "amount"] = limits.loc[capped_by_limit]
     out.loc[capped_by_limit, "capped_by_daily_limit"] = True
     for idx in out.index[capped_by_limit]:
         _set_purchase_reason(out, idx, f"超过历史日限额{float(limits.loc[idx]):.0f}元，已截断")
 
-    if pd.notna(cash_budget) and float(cash_budget) > 0:
+    if cash_budget is not None:
         remaining_budget = float(cash_budget)
         capped_amounts: list[float] = []
         budget_remaining: list[float] = []
         capped_by_budget: list[bool] = []
         min_blocked: list[bool] = []
-        min_purchase = pd.to_numeric(out["purchase_constraint_min_purchase_amount"], errors="coerce")
         for idx, raw_amount in pd.to_numeric(out["amount"], errors="coerce").fillna(0.0).items():
             requested_amount = max(float(raw_amount), 0.0)
             available_amount = remaining_budget / (1.0 + float(cfg.fee_rate)) if cfg.fee_rate > 0 else remaining_budget
@@ -582,6 +744,7 @@ def _apply_purchase_constraints(
     else:
         _apply_min_purchase_constraint(out)
 
+    _validate_amount_values(out["amount"], "purchase amount")
     return out
 
 
@@ -643,33 +806,251 @@ def build_risk_alerts(scored_df: pd.DataFrame, cfg: BacktestConfig, purchase_sta
     return out.tail(max(1, int(cfg.alert_max_rows))).reset_index(drop=True)
 
 
+def _validate_daily_backtest_input(df: pd.DataFrame, cfg: BacktestConfig) -> pd.Series:
+    if df.empty:
+        raise ValueError("daily backtest input is empty")
+    required = {"date", "nav", "score"}
+    missing = sorted(required.difference(df.columns))
+    if missing:
+        raise ValueError(f"daily backtest input missing columns: {missing}")
+
+    dates = pd.to_datetime(df["date"], errors="coerce")
+    if dates.isna().any():
+        raise ValueError("daily backtest dates must be parseable")
+    dates = dates.dt.normalize()
+    if not dates.is_monotonic_increasing or dates.duplicated().any():
+        raise ValueError("daily backtest dates must be strictly increasing and unique")
+
+    nav = pd.to_numeric(df["nav"], errors="coerce")
+    values = nav.to_numpy(dtype=float)
+    if not np.isfinite(values).all() or not (values > 0).all():
+        raise ValueError("daily backtest NAV must be finite and > 0")
+    _validate_daily_config_amounts(cfg)
+    return dates
+
+
+def _run_personal_research_strategy(
+    df: pd.DataFrame,
+    spec: StrategySpec,
+    cfg: BacktestConfig,
+    *,
+    contract: PersonalResearchContract,
+    fee_schedule: FeeSchedule | None,
+    purchase_constraints: pd.DataFrame | None,
+) -> tuple[dict, pd.DataFrame]:
+    """Run the explicit personal lot model while preserving legacy columns."""
+    validated = contract.validate_frame(df, require_score=True)
+    execution_frame = validated.copy()
+    execution_nav = pd.to_numeric(execution_frame["unit_nav"], errors="coerce")
+    execution_frame["nav"] = execution_nav.to_numpy(dtype=float)
+    dates = _validate_daily_backtest_input(execution_frame, cfg)
+    execution_score = _validated_execution_score(execution_frame, cfg)
+    daily = execution_frame[["date", "nav", "score"]].copy()
+    daily["date"] = dates.to_numpy()
+    daily["nav"] = execution_nav.to_numpy(dtype=float)
+    daily["score"] = pd.to_numeric(daily["score"], errors="coerce").to_numpy(dtype=float)
+    daily["execution_score"] = execution_score.to_numpy(dtype=float)
+
+    if spec.mode == "fixed":
+        fixed_amount = spec.fixed_amount if spec.fixed_amount is not None else cfg.fixed_amount
+        _validate_nonnegative_scalar(fixed_amount, "fixed_amount")
+        daily["amount"] = float(fixed_amount)
+    elif spec.mode == "dynamic":
+        _validate_nonnegative_scalar(cfg.min_dynamic_amount, "min_dynamic_amount")
+        _validate_nonnegative_scalar(cfg.max_dynamic_amount, "max_dynamic_amount")
+        daily["amount"] = daily["execution_score"].map(
+            lambda value: score_to_amount(value, cfg.min_dynamic_amount, cfg.max_dynamic_amount)
+        )
+    elif spec.mode == "pause_dynamic":
+        if "pause_dynamic_amount" in execution_frame.columns:
+            daily["amount"] = _validate_amount_values(
+                execution_frame["pause_dynamic_amount"], "precomputed pause_dynamic_amount"
+            ).to_numpy(dtype=float)
+        else:
+            guard = build_anti_smile_guard(execution_frame, cfg)
+            pause_plan = pause_dynamic_amounts(
+                daily["execution_score"],
+                cfg,
+                guard["anti_smile_guard_active"],
+                guard["anti_smile_guard_reason"],
+            )
+            daily["amount"] = pause_plan["amount"].to_numpy(dtype=float)
+    else:
+        raise ValueError(f"未知策略模式: {spec.mode}")
+
+    _validate_amount_values(daily["amount"], "strategy amount")
+    if spec.daily_cap is not None:
+        daily["amount"] = daily["amount"].clip(
+            upper=_validate_nonnegative_scalar(spec.daily_cap, "daily_cap")
+        )
+
+    # A personal fee schedule is the only source that can make a fee a
+    # confirmed net-return input.  Without it the gross replay still runs.
+    buy_fee_rate = (
+        float(fee_schedule.buy_rate)
+        if fee_schedule is not None and fee_schedule.buy_rate is not None
+        else 0.0
+    )
+    constraint_cfg = replace(cfg, fee_rate=buy_fee_rate)
+    cash_budget = None if cfg.cash_budget is None else float(cfg.cash_budget)
+    if purchase_constraints is not None:
+        daily = _apply_purchase_constraints(
+            daily,
+            constraint_cfg,
+            purchase_constraints,
+            cash_budget,
+        )
+    elif cash_budget is not None:
+        remaining_budget = cash_budget
+        capped_amounts: list[float] = []
+        budget_remaining: list[float] = []
+        for raw_amount in pd.to_numeric(daily["amount"], errors="coerce").fillna(0.0):
+            requested = max(float(raw_amount), 0.0)
+            amount = min(requested, max(remaining_budget / (1.0 + buy_fee_rate), 0.0))
+            remaining_budget = max(
+                remaining_budget - amount - amount * buy_fee_rate,
+                0.0,
+            )
+            capped_amounts.append(amount)
+            budget_remaining.append(remaining_budget)
+        daily["amount"] = capped_amounts
+        daily["budget_remaining"] = budget_remaining
+    _validate_amount_values(daily["amount"], "strategy amount")
+
+    replay_frame = daily[["date", "nav", "score"]].copy()
+    replay_frame["unit_nav"] = replay_frame["nav"]
+    replay_frame.attrs = dict(validated.attrs)
+    replay = calculate_personal_research_returns(
+        replay_frame,
+        daily["amount"],
+        contract=contract,
+        fee_schedule=fee_schedule,
+    )
+    result_daily = replay["daily"].copy()
+    result_daily["signal_amount"] = daily["amount"].to_numpy(dtype=float)
+    result_daily["execution_score"] = daily["execution_score"].to_numpy(dtype=float)
+    result_daily.attrs["execution_nav_basis"] = "unit_nav"
+    result_daily.attrs["research_only"] = True
+    result_daily.attrs["production_allowed"] = False
+
+    summary = dict(replay["summary"])
+    closed_or_marked = summary.get("net_proceeds")
+    gross_value = summary.get("gross_proceeds")
+    gross_flows: list[tuple[pd.Timestamp, float]] = []
+    net_flows: list[tuple[pd.Timestamp, float]] = []
+    for lot in replay["lots"]:
+        buy_date = pd.Timestamp(lot["buy_date"])
+        buy_outflow = -float(lot["amount"])
+        gross_flows.append((buy_date, buy_outflow))
+        net_flows.append((buy_date, -(float(lot["amount"]) + float(lot.get("buy_fee") or 0.0))))
+        if lot.get("status") == "closed":
+            sell_date = pd.Timestamp(lot["sell_date"])
+            gross_flows.append((sell_date, float(lot.get("gross_proceeds") or 0.0)))
+            net_flows.append((sell_date, float(lot.get("net_proceeds") or lot.get("gross_proceeds") or 0.0)))
+    gross_xirr = xirr(gross_flows)
+    net_return_confirmed = summary.get("net_return_status") == "ok"
+    net_xirr = xirr(net_flows) if net_return_confirmed else float("nan")
+    summary.update(
+        {
+            "策略": spec.name,
+            "execution_nav_basis": "unit_nav",
+            "投入本金": round(float(summary.get("net_invested") or summary.get("gross_invested") or 0.0), 2),
+            "期末市值": float(closed_or_marked if closed_or_marked is not None else gross_value or 0.0),
+            "总收益率": summary.get("net_return")
+            if summary.get("net_return") is not None
+            else summary.get("gross_price_return"),
+            "时间加权收益率": summary.get("net_twr")
+            if summary.get("net_twr") is not None
+            else summary.get("gross_twr"),
+            "XIRR": net_xirr if net_return_confirmed and np.isfinite(net_xirr) else gross_xirr,
+            "gross_XIRR": gross_xirr,
+            "net_XIRR": net_xirr if net_return_confirmed and np.isfinite(net_xirr) else None,
+            "gross_return_basis": "unit_nav_price_return",
+            "net_return_status": summary.get("net_return_status"),
+            "research_only": True,
+            "production_allowed": False,
+            "gate_unlock": False,
+            "backtest_credibility": "BACKTEST_CREDIBILITY_BLOCKED",
+        }
+    )
+    return summary, result_daily
+
+
 def run_strategy(
     df: pd.DataFrame,
     spec: StrategySpec,
     cfg: BacktestConfig,
     purchase_constraints: pd.DataFrame | None = None,
+    *,
+    research_contract: PersonalResearchContract | None = None,
+    personal_contract: PersonalResearchContract | None = None,
+    contract: PersonalResearchContract | None = None,
+    fee_schedule: FeeSchedule | None = None,
 ) -> tuple[dict, pd.DataFrame]:
     """执行单个定投策略。"""
-    daily = df[["date", "nav", "score"]].copy()
+    explicit_contracts = [item for item in (research_contract, personal_contract, contract) if item is not None]
+    if len({id(item) for item in explicit_contracts}) > 1:
+        raise TypeError("provide only one personal research contract")
+    selected_contract = (
+        research_contract
+        or personal_contract
+        or contract
+        or getattr(cfg, "personal_research_contract", None)
+        or getattr(cfg, "research_contract", None)
+    )
+    personal_mode = (
+        bool(getattr(cfg, "personal_research", False))
+        or selected_contract is not None
+        or fee_schedule is not None
+        or getattr(cfg, "fee_schedule", None) is not None
+    )
+    if personal_mode:
+        if selected_contract is None:
+            selected_contract = DEFAULT_PERSONAL_RESEARCH_CONTRACT
+        if not isinstance(selected_contract, PersonalResearchContract):
+            raise TypeError("personal research contract must be PersonalResearchContract")
+        selected_fee_schedule = fee_schedule or getattr(cfg, "fee_schedule", None)
+        if selected_fee_schedule is not None and not isinstance(selected_fee_schedule, FeeSchedule):
+            raise TypeError("fee_schedule must be FeeSchedule")
+        return _run_personal_research_strategy(
+            df,
+            spec,
+            cfg,
+            contract=selected_contract,
+            fee_schedule=selected_fee_schedule,
+            purchase_constraints=purchase_constraints,
+        )
+    execution_frame = _with_execution_nav(df)
+    dates = _validate_daily_backtest_input(execution_frame, cfg)
+    execution_nav = _resolve_execution_nav(execution_frame)
+    execution_score = _validated_execution_score(execution_frame, cfg)
+    daily = execution_frame[["date", "nav", "score"]].copy()
+    daily["date"] = dates.to_numpy()
+    daily["nav"] = execution_nav.to_numpy(dtype=float)
+    daily["score"] = pd.to_numeric(daily["score"], errors="coerce").to_numpy(dtype=float)
+    daily.attrs["execution_nav_basis"] = "unit_nav"
     daily["nav_return"] = daily["nav"].pct_change(fill_method=None)
-    if "execution_score" in df.columns:
-        daily["execution_score"] = pd.to_numeric(df["execution_score"], errors="coerce").fillna(50.0).to_numpy()
-    else:
-        daily["execution_score"] = build_execution_score(daily, cfg)
+    daily["execution_score"] = execution_score.to_numpy(dtype=float)
 
     if spec.mode == "fixed":
-        daily["amount"] = float(spec.fixed_amount or cfg.fixed_amount)
+        fixed_amount = spec.fixed_amount if spec.fixed_amount is not None else cfg.fixed_amount
+        _validate_nonnegative_scalar(fixed_amount, "fixed_amount")
+        daily["amount"] = float(fixed_amount)
     elif spec.mode == "dynamic":
+        _validate_nonnegative_scalar(cfg.min_dynamic_amount, "min_dynamic_amount")
+        _validate_nonnegative_scalar(cfg.max_dynamic_amount, "max_dynamic_amount")
         daily["amount"] = daily["execution_score"].map(
             lambda s: score_to_amount(s, cfg.min_dynamic_amount, cfg.max_dynamic_amount)
         )
     elif spec.mode == "pause_dynamic":
-        if "pause_dynamic_amount" in df.columns:
-            daily["amount"] = pd.to_numeric(df["pause_dynamic_amount"], errors="coerce").fillna(0.0).to_numpy()
-            daily["pause_state"] = df.get("pause_state", pd.Series("未知", index=df.index)).to_numpy()
-            daily["pause_reason"] = df.get("pause_reason", pd.Series("", index=df.index)).to_numpy()
+        if "pause_dynamic_amount" in execution_frame.columns:
+            daily["amount"] = _validate_amount_values(
+                execution_frame["pause_dynamic_amount"], "precomputed pause_dynamic_amount"
+            ).to_numpy(dtype=float)
+            daily["pause_state"] = execution_frame.get("pause_state", pd.Series("未知", index=execution_frame.index)).to_numpy()
+            daily["pause_reason"] = execution_frame.get("pause_reason", pd.Series("", index=execution_frame.index)).to_numpy()
         else:
-            anti_smile_guard = build_anti_smile_guard(df, cfg)
+            anti_smile_guard = build_anti_smile_guard(execution_frame, cfg)
             pause_plan = pause_dynamic_amounts(
                 daily["execution_score"],
                 cfg,
@@ -682,13 +1063,16 @@ def run_strategy(
     else:
         raise ValueError(f"未知策略模式: {spec.mode}")
 
+    _validate_amount_values(daily["amount"], "strategy amount")
     if spec.daily_cap is not None:
-        daily["amount"] = daily["amount"].clip(upper=float(spec.daily_cap))
+        daily_cap = _validate_nonnegative_scalar(spec.daily_cap, "daily_cap")
+        daily["amount"] = daily["amount"].clip(upper=float(daily_cap))
+    _validate_amount_values(daily["amount"], "strategy amount")
 
-    cash_budget = pd.to_numeric(pd.Series([cfg.cash_budget]), errors="coerce").iloc[0]
+    cash_budget = None if cfg.cash_budget is None else float(cfg.cash_budget)
     if purchase_constraints is not None:
         daily = _apply_purchase_constraints(daily, cfg, purchase_constraints, cash_budget)
-    elif pd.notna(cash_budget) and float(cash_budget) > 0:
+    elif cash_budget is not None:
         remaining_budget = float(cash_budget)
         capped_amounts: list[float] = []
         budget_remaining: list[float] = []
@@ -701,6 +1085,8 @@ def run_strategy(
             budget_remaining.append(remaining_budget)
         daily["amount"] = capped_amounts
         daily["budget_remaining"] = budget_remaining
+
+    _validate_amount_values(daily["amount"], "strategy amount")
 
     daily["fee"] = daily["amount"] * cfg.fee_rate
     daily["cash_flow"] = daily["amount"] + daily["fee"]
@@ -716,11 +1102,11 @@ def run_strategy(
     end_value_before_flow = start_value * (daily["nav"] / previous_nav)
     daily["portfolio_return"] = np.where(
         start_value > 0,
-        (end_value_before_flow - start_value) / start_value,
+        (end_value_before_flow - start_value - daily["fee"]) / start_value,
         np.nan,
     )
 
-    if pd.notna(cash_budget) and float(cash_budget) > 0:
+    if cash_budget is not None:
         benchmark_budget = float(cash_budget)
     else:
         benchmark_daily_budget = spec.daily_cap if spec.daily_cap is not None else cfg.max_dynamic_amount
@@ -732,6 +1118,7 @@ def run_strategy(
         benchmark_budget=benchmark_budget,
     )
     summary["策略"] = spec.name
+    summary["execution_nav_basis"] = "unit_nav"
     return summary, daily
 
 
@@ -740,14 +1127,16 @@ def run_backtest(
     cfg: BacktestConfig,
     purchase_constraints: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    execution_score = (
-        scored_df["execution_score"]
-        if "execution_score" in scored_df.columns
-        else build_execution_score(scored_df, cfg)
-    )
+    _validate_daily_config_amounts(cfg)
+    execution_nav = _resolve_execution_nav(scored_df)
+    execution_score = _validated_execution_score(scored_df, cfg)
+    validated_df = scored_df.copy()
+    validated_df["nav"] = execution_nav.to_numpy(dtype=float)
+    validated_df["execution_score"] = execution_score.to_numpy(dtype=float)
     dynamic_amount = execution_score.map(
         lambda s: score_to_amount(s, cfg.min_dynamic_amount, cfg.max_dynamic_amount)
     )
+    _validate_amount_values(dynamic_amount, "dynamic amount")
     equivalent_fixed_amount = float(dynamic_amount.mean())
     strategies = [
         StrategySpec(name=f"固定{cfg.fixed_amount:.0f}", mode="fixed", fixed_amount=cfg.fixed_amount),
@@ -759,7 +1148,7 @@ def run_backtest(
     summaries = []
     daily_parts = []
     for spec in strategies:
-        summary, daily = run_strategy(scored_df, spec, cfg, purchase_constraints=purchase_constraints)
+        summary, daily = run_strategy(validated_df, spec, cfg, purchase_constraints=purchase_constraints)
         summaries.append(summary)
         daily["strategy"] = spec.name
         daily_parts.append(daily)
@@ -870,6 +1259,15 @@ def conservative_parameter_grid(
 
 
 def prepare_scored_for_config(nav_with_market: pd.DataFrame, cfg: BacktestConfig, fund_code: str | None = None) -> pd.DataFrame:
+    _validate_daily_config_amounts(cfg)
+    # An empty, schema-free frame is still useful to callers that inject a
+    # mocked indicator builder.  There is no execution NAV to resolve in that
+    # case; any actual NAV-bearing frame remains subject to the strict
+    # unit_nav-only check below.
+    if not nav_with_market.empty or any(
+        column in nav_with_market.columns for column in ("unit_nav", "nav", "acc_nav", "adjusted_nav")
+    ):
+        nav_with_market = _with_execution_nav(nav_with_market)
     indicators = compute_indicators(nav_with_market, cfg.rolling_percentile_window, cfg.drawdown_window)
 
     # 加载共振评分（已算好存在 daily_factors 中）
@@ -890,7 +1288,8 @@ def prepare_scored_for_config(nav_with_market: pd.DataFrame, cfg: BacktestConfig
             pass
 
     scored = compute_score(indicators)
-    scored["execution_score"] = build_execution_score(scored, cfg)
+    scored["execution_score"] = _validated_execution_score(scored, cfg).to_numpy(dtype=float)
+    scored.attrs["execution_nav_basis"] = "unit_nav"
     anti_smile_guard = build_anti_smile_guard(scored, cfg)
     scored["anti_smile_guard_active"] = anti_smile_guard["anti_smile_guard_active"].to_numpy()
     scored["anti_smile_guard_reason"] = anti_smile_guard["anti_smile_guard_reason"].to_numpy()
@@ -1332,6 +1731,9 @@ def save_outputs(
     cfg: BacktestConfig,
     purchase_status: dict[str, object] | None = None,
 ) -> Path:
+    _validate_daily_config_amounts(cfg)
+    scored_df = _with_execution_nav(scored_df)
+    scored_df["execution_score"] = _validated_execution_score(scored_df, cfg).to_numpy(dtype=float)
     RESULTS_DIR.mkdir(exist_ok=True)
     prefix = f"{cfg.output_prefix}_{cfg.fund_code}"
 
@@ -1462,10 +1864,7 @@ def save_outputs(
     ]
     existing_cols = [col for col in suggestion_cols if col in scored_df.columns]
     suggestion = scored_df[existing_cols].copy()
-    if "execution_score" in scored_df.columns:
-        suggestion["执行评分_滞后"] = pd.to_numeric(scored_df["execution_score"], errors="coerce").fillna(50.0).to_numpy()
-    else:
-        suggestion["执行评分_滞后"] = build_execution_score(scored_df, cfg)
+    suggestion["执行评分_滞后"] = _validated_execution_score(scored_df, cfg).to_numpy(dtype=float)
     suggestion["模型建议金额_QDII保守10_20"] = suggestion["执行评分_滞后"].map(
         lambda s: score_to_amount(s, cfg.min_dynamic_amount, cfg.max_dynamic_amount)
     )
@@ -1474,10 +1873,9 @@ def save_outputs(
         purchase_status,
     )
     if "pause_dynamic_amount" in scored_df.columns:
-        suggestion["模型建议金额_低分暂停动态"] = pd.to_numeric(
-            scored_df["pause_dynamic_amount"],
-            errors="coerce",
-        ).fillna(0.0).to_numpy()
+        suggestion["模型建议金额_低分暂停动态"] = _validate_amount_values(
+            scored_df["pause_dynamic_amount"], "precomputed pause_dynamic_amount"
+        ).to_numpy(dtype=float)
         suggestion["建议金额_低分暂停动态"] = cap_latest_amount_by_purchase_limit(
             suggestion["模型建议金额_低分暂停动态"],
             purchase_status,

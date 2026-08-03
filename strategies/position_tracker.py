@@ -14,6 +14,46 @@ import sys
 from datetime import date
 from pathlib import Path
 
+_LEGACY_DCA_DISABLED_MESSAGE = (
+    "record-dca is disabled: legacy daily_strategy CSV cannot write the ledger."
+)
+
+
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="QDII基金做T策略")
+    sub = p.add_subparsers(dest="command")
+
+    dca = sub.add_parser("record-dca", help="已停用：旧 daily_strategy CSV 不可写账")
+    dca.add_argument("--prefix", help="完整输出前缀，如 yfd_global_growth_c_012922")
+    dca.add_argument("--output-prefix", help="输出前缀（不含基金代码）")
+    dca.add_argument("--fund", help="基金代码")
+    dca.add_argument("--date", type=str, default=None, help="记账日期 YYYY-MM-DD（默认CSV日期）")
+
+    rec = sub.add_parser("recommend", help="基于近期数据生成投资建议")
+    rec.add_argument("--fund", default="021842", help="基金代码")
+    rec.add_argument("--days", type=int, default=14, help="回看天数（默认14天）")
+
+    snap = sub.add_parser("snapshot", help="从daily_strategy CSV更新DB快照（只更新NAV和评分，不动持仓）")
+    snap.add_argument("--fund", default=None, help="基金代码（不指定则扫描全部）")
+
+    p.add_argument("--fund", default="021842", help="基金代码")
+    p.add_argument("--score", type=float, help="当日执行评分")
+    p.add_argument("--nav", type=float, help="当日净值")
+    p.add_argument("--dca-amount", type=float, default=0.0, help="今日DCA已买入金额")
+    p.add_argument("--date", type=str, default=None, help="交易日期 YYYY-MM-DD")
+    p.add_argument("--execute", action="store_true", help="实际记录交易（默认dry-run）")
+    return p.parse_args()
+
+
+_DIRECT_CLI_ARGS: argparse.Namespace | None = None
+
+# Parse before project imports so every valid record-dca CLI form fails closed.
+if __name__ == "__main__":
+    _DIRECT_CLI_ARGS = parse_args()
+    if _DIRECT_CLI_ARGS.command == "record-dca":
+        print(_LEGACY_DCA_DISABLED_MESSAGE, file=sys.stderr)
+        raise SystemExit(2)
+
 import pandas as pd
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -39,7 +79,22 @@ from strategies.t_signal import (  # noqa: F401
     compute_t_signal,
 )
 from strategies.snapshot import snapshot_from_csv, record_snapshot_from_signal  # noqa: F401
-from strategies.recommendation import generate_recommendation, print_recommendation  # noqa: F401
+
+
+# Keep the record-dca rejection path free of recommendation import side effects.
+def generate_recommendation(
+    fund_code: str,
+    lookback_days: int = 14,
+) -> dict[str, object]:
+    from strategies.recommendation import generate_recommendation as generate
+
+    return generate(fund_code, lookback_days=lookback_days)
+
+
+def print_recommendation(rec: dict[str, object]) -> None:
+    from strategies.recommendation import print_recommendation as print_rec
+
+    print_rec(rec)
 
 
 # ── 主入口：做T策略编排 ─────────────────────────────────────────────────────
@@ -133,49 +188,16 @@ def print_t_summary(signal: dict[str, object]) -> None:
     print(f"{'='*50}\n")
 
 
-# ── CLI ──────────────────────────────────────────────────────────────────────
-
-def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="QDII基金做T策略")
-    sub = p.add_subparsers(dest="command")
-
-    dca = sub.add_parser("record-dca", help="从daily_strategy CSV记录DCA到账本")
-    dca.add_argument("--prefix", help="完整输出前缀，如 yfd_global_growth_c_012922")
-    dca.add_argument("--output-prefix", help="输出前缀（不含基金代码）")
-    dca.add_argument("--fund", help="基金代码")
-    dca.add_argument("--date", type=str, default=None, help="记账日期 YYYY-MM-DD（默认CSV日期）")
-
-    rec = sub.add_parser("recommend", help="基于近期数据生成投资建议")
-    rec.add_argument("--fund", default="021842", help="基金代码")
-    rec.add_argument("--days", type=int, default=14, help="回看天数（默认14天）")
-
-    snap = sub.add_parser("snapshot", help="从daily_strategy CSV更新DB快照（只更新NAV和评分，不动持仓）")
-    snap.add_argument("--fund", default=None, help="基金代码（不指定则扫描全部）")
-
-    p.add_argument("--fund", default="021842", help="基金代码")
-    p.add_argument("--score", type=float, help="当日执行评分")
-    p.add_argument("--nav", type=float, help="当日净值")
-    p.add_argument("--dca-amount", type=float, default=0.0, help="今日DCA已买入金额")
-    p.add_argument("--date", type=str, default=None, help="交易日期 YYYY-MM-DD")
-    p.add_argument("--execute", action="store_true", help="实际记录交易（默认dry-run）")
-    return p.parse_args()
-
-
 def main() -> None:
+    args = _DIRECT_CLI_ARGS if _DIRECT_CLI_ARGS is not None else parse_args()
+
+    if args.command == "record-dca":
+        print(_LEGACY_DCA_DISABLED_MESSAGE, file=sys.stderr)
+        raise SystemExit(2)
+
     init_db()
     from core.db import migrate_csv_to_db
     migrate_csv_to_db()
-    args = parse_args()
-
-    if args.command == "record-dca":
-        trade_date = date.fromisoformat(args.date) if args.date else None
-        record_dca_from_csv(
-            prefix=getattr(args, "prefix", None),
-            fund_code=getattr(args, "fund", None),
-            output_prefix=getattr(args, "output_prefix", None),
-            trade_date=trade_date,
-        )
-        return
 
     if args.command == "recommend":
         rec = generate_recommendation(args.fund, lookback_days=args.days)

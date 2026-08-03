@@ -19,10 +19,11 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.stats import spearmanr
 
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
+
+from core.ic_engine import compute_ic
 
 from core.config import DATA_DIR
 from core.schemas import CombineOutput, FactorEvalResult
@@ -115,8 +116,8 @@ def monthly_ics(
         mr = [r for r, m in zip(returns, mask) if m]
         if len(mf) < 10:
             continue
-        corr, _ = spearmanr(mf, mr)
-        if not np.isnan(corr):
+        corr = compute_ic(mf, mr)
+        if np.isfinite(corr):
             monthly.append(corr)
     return monthly
 

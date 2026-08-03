@@ -29,6 +29,12 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
 from core.ic_engine import compute_ic
+from scripts._backtest_common import (
+    DEFAULT_RETURN_BASIS,
+    get_period_return,
+    load_nav_frames_strict,
+    select_return_nav_frame,
+)
 
 DATA_DIR = _ROOT / "data" / "historical"
 NAV_DIR = DATA_DIR / "nav"
@@ -37,13 +43,18 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger(__name__)
 
 
-def load_nav_data(min_len: int = 252) -> dict[str, pd.DataFrame]:
-    data = {}
-    for f in NAV_DIR.glob("*.csv"):
-        code = f.stem
-        df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
-        if len(df) >= min_len:
-            data[code] = df
+def load_nav_data(
+    min_len: int = 252,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+) -> dict[str, pd.DataFrame]:
+    data, rejected = load_nav_frames_strict(
+        nav_dir=NAV_DIR,
+        min_days=min_len,
+        return_basis=return_basis,
+    )
+    if rejected:
+        log.warning("nav_contract_rejected: %d NAV files excluded", len(rejected))
     return data
 
 
@@ -278,8 +289,18 @@ CUSTOM_FACTORS = {
 }
 
 
-def compute_custom_factors(nav_df: pd.DataFrame, as_of: pd.Timestamp) -> dict[str, float]:
-    sub = nav_df[nav_df["date"] <= as_of]
+def compute_custom_factors(
+    nav_df: pd.DataFrame,
+    as_of: pd.Timestamp,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+) -> dict[str, float]:
+    frame = select_return_nav_frame(
+        nav_df,
+        return_basis=return_basis,
+        context="custom_factors.compute_custom_factors",
+    )
+    sub = frame[frame["date"] <= as_of]
     if len(sub) < 60:
         return {}
     nav = sub["nav"].values.astype(float)
@@ -300,6 +321,8 @@ def compute_custom_factors(nav_df: pd.DataFrame, as_of: pd.Timestamp) -> dict[st
 def test_factor_ic(
     nav_data: dict[str, pd.DataFrame],
     segments: list[dict],
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
 ) -> dict[str, dict]:
     """对所有自定义因子跑IC测试。"""
     # 预计算
@@ -308,14 +331,23 @@ def test_factor_ic(
         raw = {}
         fwd = {}
         for code, df in nav_data.items():
-            f = compute_custom_factors(df, seg["start"])
+            f = compute_custom_factors(
+                df,
+                seg["start"],
+                return_basis=return_basis,
+            )
             if not f:
                 continue
-            sub = df[(df["date"] >= seg["start"]) & (df["date"] <= seg["end"])]
-            if len(sub) < 5:
+            ret = get_period_return(
+                df,
+                pd.Timestamp(seg["start"]) + pd.Timedelta(days=1),
+                pd.Timestamp(seg["end"]),
+                return_basis=return_basis,
+            )
+            if ret is None:
                 continue
             raw[code] = f
-            fwd[code] = sub["nav"].iloc[-1] / sub["nav"].iloc[0] - 1
+            fwd[code] = ret
         if len(raw) >= 10:
             precomputed.append({"regime": seg["regime"], "raw": raw, "fwd": fwd})
 
@@ -355,10 +387,29 @@ def test_factor_ic(
 
 
 def load_existing_factor_results() -> dict[str, float]:
-    """加载已有因子的IC作对比。"""
+    """Load only a versioned research run for comparison.
+
+    The unversioned result is a legacy artifact and must not be compared with
+    a new research run as if both used the same contract.
+    """
     import json
-    path = _ROOT / "results" / "weight_optimization.json"
-    if not path.exists():
+
+    run_root = _ROOT / "results" / "research_runs"
+    candidates = sorted(
+        run_root.glob("*/weight_optimization.json"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    ) if run_root.exists() else []
+    path = next(
+        (
+            candidate
+            for candidate in candidates
+            if candidate.is_file()
+            and candidate.parent.joinpath("run_manifest.json").is_file()
+        ),
+        None,
+    )
+    if path is None:
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
     diag = data.get("factor_diagnosis", {})
@@ -375,7 +426,10 @@ def main() -> None:
         sys.exit(1)
 
     log.info("加载数据 (min_nav=%d)...", args.min_nav)
-    nav_data = load_nav_data(args.min_nav)
+    nav_data = load_nav_data(
+        args.min_nav,
+        return_basis=DEFAULT_RETURN_BASIS,
+    )
     segments = build_segments()
     log.info("  基金: %d, 段: %d", len(nav_data), len(segments))
 
@@ -384,7 +438,11 @@ def main() -> None:
         sys.exit(1)
 
     log.info("计算自定义因子IC...")
-    results = test_factor_ic(nav_data, segments)
+    results = test_factor_ic(
+        nav_data,
+        segments,
+        return_basis=DEFAULT_RETURN_BASIS,
+    )
 
     existing = load_existing_factor_results()
 

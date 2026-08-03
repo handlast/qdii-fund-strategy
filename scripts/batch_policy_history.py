@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
+
+log = logging.getLogger(__name__)
 import time
 from datetime import date, timedelta
 from pathlib import Path
@@ -166,8 +169,8 @@ def run(start: date, end: date) -> None:
                     "fake_count": data.get("policy_fake_count", 0),
                     "active_sectors": data.get("active_sectors", ""),
                 })
-            except Exception:
-                pass
+            except Exception as e:
+                log.debug("已有政策数据读取失败 %s: %s", target, e)
             current += timedelta(days=1)
             continue
 

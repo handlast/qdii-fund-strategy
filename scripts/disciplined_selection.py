@@ -14,9 +14,14 @@
 
 from __future__ import annotations
 
+import logging
+
+log = logging.getLogger(__name__)
+
 import argparse
 import sys
 import time
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -27,6 +32,17 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
 from core.utils import calc_risk_metrics
+from core.data_fetcher import (
+    fetch_fund_nav_from_akshare,
+    load_nav_csv_with_metadata,
+    write_nav_csv_with_metadata,
+)
+from core.metrics import (
+    DEFAULT_RETURN_BASIS,
+    RETURN_BASIS_ACC_RESEARCH,
+    RETURN_BASIS_ADJUSTED_RESEARCH,
+    RETURN_BASIS_UNIT_RESEARCH,
+)
 
 DATA_DIR = _ROOT / "data" / "historical"
 
@@ -109,38 +125,42 @@ def build_universe(sample_size: int = 150, seed: int = 42) -> list[dict]:
 
 # ── 净值拉取 ──────────────────────────────────────────────────────────────
 
-def fetch_nav(code: str, years: int = 10) -> pd.DataFrame | None:
-    import akshare as ak
+def fetch_nav(
+    code: str,
+    years: int = 10,
+    *,
+    source_metadata: Mapping[str, object] | None = None,
+) -> pd.DataFrame | None:
     nav_dir = DATA_DIR / "nav"
     cache = nav_dir / f"{str(code).zfill(6)}.csv"
     if cache.exists():
-        df = pd.read_csv(cache, parse_dates=["date"])
+        df = load_nav_csv_with_metadata(cache, parse_dates=["date"])
         if len(df) >= 120:
             return df
     try:
-        df = ak.fund_open_fund_info_em(symbol=code, indicator="单位净值走势", period="成立来")
-        if df is None or df.empty:
-            return None
-        df.columns = ["date", "nav", "daily_return_pct"]
-        df["date"] = pd.to_datetime(df["date"])
-        df["nav"] = pd.to_numeric(df["nav"], errors="coerce")
-        df = df.dropna(subset=["nav"]).sort_values("date").reset_index(drop=True)
+        df = fetch_fund_nav_from_akshare(code, source_metadata=source_metadata)
         cutoff = datetime.now() - timedelta(days=years * 365)
         df = df[df["date"] >= cutoff].reset_index(drop=True)
         if len(df) < 120:
             return None
         nav_dir.mkdir(parents=True, exist_ok=True)
-        df.to_csv(cache, index=False)
+        write_nav_csv_with_metadata(df, cache, source_metadata=source_metadata)
         return df
-    except Exception:
+    except Exception as e:
+        log.debug("NAV获取失败 %s: %s", code, e)
         return None
 
 
-def fetch_all_nav(funds: list[dict], years: int = 10) -> dict[str, pd.DataFrame]:
+def fetch_all_nav(
+    funds: list[dict],
+    years: int = 10,
+    *,
+    source_metadata: Mapping[str, object] | None = None,
+) -> dict[str, pd.DataFrame]:
     print(f"[2/6] 拉取 {len(funds)} 只基金净值...")
     data: dict[str, pd.DataFrame] = {}
     for i, fund in enumerate(funds):
-        df = fetch_nav(fund["code"], years)
+        df = fetch_nav(fund["code"], years, source_metadata=source_metadata)
         if df is not None:
             data[fund["code"]] = df
         if (i + 1) % 20 == 0:
@@ -198,9 +218,87 @@ DEFAULT_WEIGHTS = {
 }
 
 
-def compute_factors(nav_df: pd.DataFrame, as_of: pd.Timestamp, tenure: int = 0) -> dict[str, float]:
+def _basis_column(nav_df: pd.DataFrame, return_basis: str) -> str | None:
+    basis = {
+        "adjusted_nav": RETURN_BASIS_ADJUSTED_RESEARCH,
+        "acc_nav": RETURN_BASIS_ACC_RESEARCH,
+        "unit_nav": RETURN_BASIS_UNIT_RESEARCH,
+        "unit_nav_unadjusted": RETURN_BASIS_UNIT_RESEARCH,
+        "nav": RETURN_BASIS_UNIT_RESEARCH,
+    }.get(str(return_basis), str(return_basis))
+    if basis == RETURN_BASIS_ADJUSTED_RESEARCH:
+        return "adjusted_nav" if "adjusted_nav" in nav_df.columns else None
+    if basis == RETURN_BASIS_ACC_RESEARCH:
+        return "acc_nav" if "acc_nav" in nav_df.columns else None
+    if basis == RETURN_BASIS_UNIT_RESEARCH:
+        if "unit_nav" in nav_df.columns:
+            return "unit_nav"
+        return "nav" if "nav" in nav_df.columns else None
+    raise ValueError(f"unsupported return basis: {return_basis}")
+
+
+def _basis_frame(nav_df: pd.DataFrame, return_basis: str) -> pd.DataFrame:
+    column = _basis_column(nav_df, return_basis)
+    if column is None:
+        raise ValueError(f"NAV basis {return_basis} is unavailable")
+    frame = nav_df.copy()
+    frame["date"] = pd.to_datetime(frame["date"], errors="coerce").dt.normalize()
+    frame["nav"] = pd.to_numeric(frame[column], errors="coerce")
+    frame = frame.dropna(subset=["date", "nav"]).sort_values("date").reset_index(drop=True)
+    if frame.empty or not np.isfinite(frame["nav"]).all() or not (frame["nav"] > 0).all():
+        raise ValueError(f"NAV basis {return_basis} contains invalid values")
+    return frame
+
+
+def _latest_before(frame: pd.DataFrame, date: pd.Timestamp) -> tuple[float, pd.Timestamp] | None:
+    visible = frame[frame["date"] < date]
+    if visible.empty:
+        return None
+    row = visible.iloc[-1]
+    return float(row["nav"]), pd.Timestamp(row["date"])
+
+
+def _next_real_nav(frame: pd.DataFrame, date: pd.Timestamp) -> tuple[float, pd.Timestamp] | None:
+    future = frame[frame["date"] > date]
+    if future.empty:
+        return None
+    row = future.iloc[0]
+    return float(row["nav"]), pd.Timestamp(row["date"])
+
+
+def _period_return_between_signals(
+    frame: pd.DataFrame,
+    signal_date: pd.Timestamp,
+    next_signal_date: pd.Timestamp,
+) -> float | None:
+    # The decision uses information available before signal_date.  Use that
+    # last visible NAV as the denominator; the first NAV inside the holding
+    # interval must not silently redefine the starting point.
+    start = frame[frame["date"] < signal_date]
+    end = frame[frame["date"] < next_signal_date]
+    if start.empty or end.empty:
+        return None
+    if pd.Timestamp(start.iloc[-1]["date"]) >= pd.Timestamp(end.iloc[-1]["date"]):
+        return None
+    start_nav = float(start.iloc[-1]["nav"])
+    end_nav = float(end.iloc[-1]["nav"])
+    if start_nav <= 0 or end_nav <= 0:
+        return None
+    return end_nav / start_nav - 1.0
+
+
+def compute_factors(
+    nav_df: pd.DataFrame,
+    as_of: pd.Timestamp,
+    tenure: int = 0,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+    include_as_of: bool = True,
+) -> dict[str, float]:
     """计算单只基金在 as_of 日期的因子值。"""
-    sub = nav_df[nav_df["date"] <= as_of]
+    frame = _basis_frame(nav_df, return_basis)
+    comparator = frame["date"] <= as_of if include_as_of else frame["date"] < as_of
+    sub = frame[comparator]
     if len(sub) < 60:
         return {}
 
@@ -296,8 +394,8 @@ def fetch_aum_filter(codes: list[str], min_aum: float = 2.0, max_aum: float = 20
                     except ValueError:
                         pass
                     break
-        except Exception:
-            pass  # 拿不到规模的也放行
+        except Exception as e:
+            log.debug("基金规模获取失败 %s: %s", code, e)
             passed.add(code)
 
         if (i + 1) % 20 == 0:
@@ -320,6 +418,8 @@ def run_backtest(
     tp_pct: float = 30.0,
     sl_pct: float = -15.0,
     weights: dict[str, float] | None = None,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
 ) -> pd.DataFrame:
     """有纪律的选基回测。
 
@@ -332,8 +432,17 @@ def run_backtest(
     if weights is None:
         weights = DEFAULT_WEIGHTS
 
+    return_data: dict[str, pd.DataFrame] = {}
+    execution_data: dict[str, pd.DataFrame] = {}
+    for code, frame in funds_data.items():
+        try:
+            return_data[code] = _basis_frame(frame, return_basis)
+            execution_data[code] = _basis_frame(frame, RETURN_BASIS_UNIT_RESEARCH)
+        except (KeyError, TypeError, ValueError) as exc:
+            log.debug("跳过 %s 的 NAV basis: %s", code, exc)
+
     all_dates: set[pd.Timestamp] = set()
-    for df in funds_data.values():
+    for df in execution_data.values():
         all_dates.update(df["date"].tolist())
     common_dates = sorted(all_dates)
 
@@ -359,15 +468,22 @@ def run_backtest(
         # 计算所有基金因子
         raw_factors: dict[str, dict[str, float]] = {}
         current_navs: dict[str, float] = {}
-        for code, nav_df in funds_data.items():
-            sub = nav_df[nav_df["date"] <= eval_date]
-            if len(sub) < 60:
-                continue
+        for code, nav_df in return_data.items():
             tenure = manager_tenure.get(code, 0)
-            factors = compute_factors(nav_df, eval_date, tenure)
-            if factors:
+            try:
+                factors = compute_factors(
+                    nav_df,
+                    eval_date,
+                    tenure,
+                    return_basis=return_basis,
+                    include_as_of=False,
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+            visible_execution = _latest_before(execution_data[code], eval_date)
+            if factors and visible_execution is not None:
                 raw_factors[code] = factors
-                current_navs[code] = float(sub["nav"].iloc[-1])
+                current_navs[code] = visible_execution[0]
 
         if len(raw_factors) < top_k + 2:
             continue
@@ -411,33 +527,41 @@ def run_backtest(
                 continue
             if code not in current_navs:
                 continue
+            execution = _next_real_nav(execution_data[code], eval_date)
+            if execution is None or execution[1] > next_date:
+                continue
             holdings[code] = {
-                "buy_price": current_navs[code],
-                "buy_date": eval_date,
+                "buy_price": execution[0],
+                "buy_date": execution[1],
             }
             n_to_buy -= 1
 
         # 计算到下个换仓日的收益
         period_returns = []
         for code, pos in holdings.items():
-            nav_df = funds_data[code]
-            sub = nav_df[(nav_df["date"] >= eval_date) & (nav_df["date"] <= next_date)]
-            if len(sub) >= 2:
-                ret = (sub["nav"].iloc[-1] / pos["buy_price"] - 1) * 100
-                period_returns.append(ret)
-                # 更新持仓价格
-                pos["buy_price"] = float(sub["nav"].iloc[-1])
+            ret = _period_return_between_signals(
+                return_data[code],
+                eval_date,
+                next_date,
+            )
+            if ret is not None:
+                period_returns.append(ret * 100)
+                execution_end = execution_data[code][
+                    (execution_data[code]["date"] > eval_date)
+                    & (execution_data[code]["date"] < next_date)
+                ]
+                if not execution_end.empty:
+                    pos["buy_price"] = float(execution_end.iloc[-1]["nav"])
 
         port_return = np.mean(period_returns) if period_returns else 0.0
         portfolio_values.append(portfolio_values[-1] * (1 + port_return / 100))
 
         # 基准：等权所有基金
         bench_returns = []
-        for code, nav_df in funds_data.items():
-            sub = nav_df[(nav_df["date"] >= eval_date) & (nav_df["date"] <= next_date)]
-            if len(sub) >= 2:
-                ret = (sub["nav"].iloc[-1] / sub["nav"].iloc[0] - 1) * 100
-                bench_returns.append(ret)
+        for code, nav_df in return_data.items():
+            ret = _period_return_between_signals(nav_df, eval_date, next_date)
+            if ret is not None:
+                bench_returns.append(ret * 100)
         bench_return = np.mean(bench_returns) if bench_returns else 0.0
 
         records.append({
@@ -450,7 +574,16 @@ def run_backtest(
             "holdings": ",".join(holdings.keys()),
         })
 
-    return pd.DataFrame(records)
+    result = pd.DataFrame(records)
+    result.attrs.update({
+        "return_basis": return_basis,
+        "execution_basis": RETURN_BASIS_UNIT_RESEARCH,
+        "research_only": True,
+        "production_allowed": False,
+        "gate_unlock": False,
+        "backtest_credibility": "BACKTEST_CREDIBILITY_BLOCKED",
+    })
+    return result
 
 
 # ── 随机基线 ──────────────────────────────────────────────────────────────
@@ -461,10 +594,18 @@ def run_random_baseline(
     rebal_days: int = 21,
     lookback_days: int = 252,
     n_trials: int = 100,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
 ) -> pd.DataFrame:
     """随机选基基线。"""
+    return_data: dict[str, pd.DataFrame] = {}
+    for code, frame in funds_data.items():
+        try:
+            return_data[code] = _basis_frame(frame, return_basis)
+        except (KeyError, TypeError, ValueError) as exc:
+            log.debug("跳过 %s 的随机基线 NAV basis: %s", code, exc)
     all_dates: set[pd.Timestamp] = set()
-    for df in funds_data.values():
+    for df in return_data.values():
         all_dates.update(df["date"].tolist())
     common_dates = sorted(all_dates)
 
@@ -482,11 +623,10 @@ def run_random_baseline(
 
         valid_codes: list[str] = []
         forward_returns: dict[str, float] = {}
-        for code, nav_df in funds_data.items():
-            sub = nav_df[(nav_df["date"] >= eval_date) & (nav_df["date"] <= next_date)]
-            if len(sub) >= 2:
-                ret = (sub["nav"].iloc[-1] / sub["nav"].iloc[0] - 1) * 100
-                forward_returns[code] = ret
+        for code, nav_df in return_data.items():
+            ret = _period_return_between_signals(nav_df, eval_date, next_date)
+            if ret is not None:
+                forward_returns[code] = ret * 100
                 valid_codes.append(code)
 
         if len(valid_codes) < top_k:
@@ -501,7 +641,15 @@ def run_random_baseline(
     for trial in range(n_trials):
         cum = np.prod([1 + r / 100 for r in trial_returns[trial]]) - 1
         results.append({"trial": trial, "cumulative_return": cum * 100})
-    return pd.DataFrame(results)
+    result = pd.DataFrame(results)
+    result.attrs.update({
+        "return_basis": return_basis,
+        "research_only": True,
+        "production_allowed": False,
+        "gate_unlock": False,
+        "backtest_credibility": "BACKTEST_CREDIBILITY_BLOCKED",
+    })
+    return result
 
 
 # ── 报告 ──────────────────────────────────────────────────────────────────
@@ -592,10 +740,17 @@ def main() -> None:
         nav_data, fund_types, manager_tenure,
         top_k=args.top, rebal_days=args.rebal,
         tp_pct=args.tp, sl_pct=args.sl,
+        return_basis=DEFAULT_RETURN_BASIS,
     )
 
     # 5. 随机基线
-    random_df = run_random_baseline(nav_data, args.top, args.rebal, n_trials=args.random_trials)
+    random_df = run_random_baseline(
+        nav_data,
+        args.top,
+        args.rebal,
+        n_trials=args.random_trials,
+        return_basis=DEFAULT_RETURN_BASIS,
+    )
 
     # 6. 报告
     print_report(bt, random_df)

@@ -3,6 +3,7 @@
 优化：先预计算所有因子，再穷举权重。
 """
 
+import argparse
 import sys
 import time
 from itertools import combinations_with_replacement
@@ -18,6 +19,16 @@ sys.path.insert(0, str(_ROOT))
 DATA_DIR = _ROOT / "data" / "historical"
 NAV_DIR = DATA_DIR / "nav"
 
+from scripts._backtest_common import (
+    DEFAULT_RETURN_BASIS,
+    get_period_return,
+    load_nav_frames_strict,
+    select_return_nav_frame,
+    build_research_run_manifest,
+    versioned_research_output_dir,
+    write_research_run_manifest,
+)
+
 FACTORS = ["sharpe", "max_drawdown", "volatility", "calmar", "return_consistency", "momentum_1m", "sortino", "momentum_3m"]
 FACTOR_DIR = {
     "sharpe": 1, "calmar": 1, "max_drawdown": -1,
@@ -26,13 +37,17 @@ FACTOR_DIR = {
 }
 
 
-def load_nav_data() -> dict[str, pd.DataFrame]:
-    data = {}
-    for f in NAV_DIR.glob("*.csv"):
-        code = f.stem
-        df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
-        if len(df) >= 252:
-            data[code] = df
+def load_nav_data(
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+) -> dict[str, pd.DataFrame]:
+    data, rejected = load_nav_frames_strict(
+        nav_dir=NAV_DIR,
+        min_days=252,
+        return_basis=return_basis,
+    )
+    if rejected:
+        print(f"nav_contract_rejected: {len(rejected)}")
     return data
 
 
@@ -57,8 +72,18 @@ def build_regime_segments() -> list[dict]:
     return segments
 
 
-def compute_factors_at(nav_df: pd.DataFrame, as_of: pd.Timestamp) -> dict[str, float]:
-    sub = nav_df[nav_df["date"] <= as_of]
+def compute_factors_at(
+    nav_df: pd.DataFrame,
+    as_of: pd.Timestamp,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+) -> dict[str, float]:
+    frame = select_return_nav_frame(
+        nav_df,
+        return_basis=return_basis,
+        context="weight_grid_search.compute_factors_at",
+    )
+    sub = frame[frame["date"] <= as_of]
     if len(sub) < 60:
         return {}
 
@@ -107,6 +132,8 @@ def compute_factors_at(nav_df: pd.DataFrame, as_of: pd.Timestamp) -> dict[str, f
 def precompute_all(
     nav_data: dict[str, pd.DataFrame],
     segments: list[dict],
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
 ) -> list[dict]:
     """预计算每个regime段的所有基金因子值和前向收益。"""
     print("预计算因子...")
@@ -123,14 +150,18 @@ def precompute_all(
             sub_start = df[df["date"] <= start]
             if len(sub_start) < 60:
                 continue
-            factors = compute_factors_at(df, start)
+            factors = compute_factors_at(df, start, return_basis=return_basis)
             if not factors:
                 continue
 
-            sub_end = df[(df["date"] >= start) & (df["date"] <= end)]
-            if len(sub_end) < 5:
+            fwd_ret = get_period_return(
+                df,
+                pd.Timestamp(start) + pd.Timedelta(days=1),
+                pd.Timestamp(end),
+                return_basis=return_basis,
+            )
+            if fwd_ret is None:
                 continue
-            fwd_ret = sub_end["nav"].iloc[-1] / sub_end["nav"].iloc[0] - 1
 
             raw_factors[code] = factors
             forward_returns[code] = fwd_ret
@@ -212,13 +243,18 @@ def compute_ic(precomputed: list[dict], weights: list[float]) -> dict:
 
 
 def main() -> None:
+    argparse.ArgumentParser(description="因子权重网格搜索").parse_args()
     print("加载数据...")
-    nav_data = load_nav_data()
+    nav_data = load_nav_data(return_basis=DEFAULT_RETURN_BASIS)
     segments = build_regime_segments()
     print(f"  基金: {len(nav_data)}, regime段: {len(segments)}")
 
     # 预计算
-    precomputed = precompute_all(nav_data, segments)
+    precomputed = precompute_all(
+        nav_data,
+        segments,
+        return_basis=DEFAULT_RETURN_BASIS,
+    )
 
     # 生成权重组合 (10%步长)
     n = len(FACTORS)
@@ -283,8 +319,22 @@ def main() -> None:
         print(f"{i:2d} {r['avg_ic']:>7.4f} {r['stability']:>4.0%} {r['bull_ic']:>7.4f} {r['neutral_ic']:>7.4f} {r['bear_ic']:>7.4f} {r['n_seg']:>2d}  {w_str}")
 
     # 保存
-    out_dir = _ROOT / "results"
-    out_dir.mkdir(exist_ok=True)
+    run_id, out_dir = versioned_research_output_dir("weight_grid_search")
+    input_paths = [
+        Path(str(frame.attrs["source_path"]))
+        for frame in nav_data.values()
+        if frame.attrs.get("source_path")
+    ]
+    write_research_run_manifest(
+        out_dir,
+        build_research_run_manifest(
+            run_id=run_id,
+            return_basis=DEFAULT_RETURN_BASIS,
+            input_paths=input_paths,
+            sidecar_paths=[path.with_suffix(".metadata.json") for path in input_paths],
+            exclusions={},
+        ),
+    )
     out = []
     for r in results:
         row = {
@@ -300,7 +350,7 @@ def main() -> None:
             row[f"w_{f}"] = v
         out.append(row)
     pd.DataFrame(out).to_csv(out_dir / "weight_grid_search.csv", index=False)
-    print(f"\n完整结果已保存到 results/weight_grid_search.csv")
+    print(f"\n完整结果已保存到 {out_dir / 'weight_grid_search.csv'}")
 
 
 if __name__ == "__main__":

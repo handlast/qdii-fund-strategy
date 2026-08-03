@@ -3,6 +3,7 @@
 用法: python scripts/factor_alpha_test.py
 """
 
+import argparse
 import logging
 import sys
 from pathlib import Path
@@ -16,16 +17,29 @@ sys.path.insert(0, str(_ROOT))
 
 NAV_DIR = _ROOT / "data" / "historical" / "nav"
 
+from scripts._backtest_common import (
+    DEFAULT_RETURN_BASIS,
+    get_monthly_return as shared_get_monthly_return,
+    load_nav_frames_strict,
+)
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger(__name__)
 
 
-def get_monthly_return(nav_df: pd.DataFrame, year: int, month: int) -> float | None:
-    mask = (nav_df["date"].dt.year == year) & (nav_df["date"].dt.month == month)
-    sub = nav_df[mask]
-    if len(sub) < 2:
-        return None
-    return float(sub["nav"].iloc[-1] / sub["nav"].iloc[0] - 1)
+def get_monthly_return(
+    nav_df: pd.DataFrame,
+    year: int,
+    month: int,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+) -> float | None:
+    return shared_get_monthly_return(
+        nav_df,
+        year,
+        month,
+        return_basis=return_basis,
+    )
 
 
 def load_all() -> pd.DataFrame:
@@ -39,12 +53,13 @@ def load_all() -> pd.DataFrame:
     pf = pd.read_csv(_ROOT / "data" / "historical" / "fund_policy_factors_monthly.csv", dtype={"fund_code": str})
     pf["fund_code"] = pf["fund_code"].str.zfill(6)
 
-    nav_data = {}
-    for f in NAV_DIR.glob("*.csv"):
-        code = f.stem
-        df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
-        if len(df) >= 60:
-            nav_data[code] = df
+    nav_data, rejected = load_nav_frames_strict(
+        nav_dir=NAV_DIR,
+        min_days=60,
+        return_basis=DEFAULT_RETURN_BASIS,
+    )
+    if rejected:
+        log.warning("nav_contract_rejected: %d NAV files excluded", len(rejected))
 
     log.info("研报因子: %d月, %d基金", rf["month"].nunique(), rf["fund_code"].nunique())
     log.info("Extra因子: %d基金", ef["fund_code"].nunique())
@@ -59,7 +74,12 @@ def load_all() -> pd.DataFrame:
             continue
         parts = month.split("-")
         y, m = int(parts[0]), int(parts[1])
-        cur_ret = get_monthly_return(nav_data[code], y, m)
+        cur_ret = get_monthly_return(
+            nav_data[code],
+            y,
+            m,
+            return_basis=DEFAULT_RETURN_BASIS,
+        )
         if cur_ret is None:
             continue
 
@@ -210,6 +230,7 @@ def test_factor_construction(panel: pd.DataFrame) -> None:
 
 
 def main() -> None:
+    argparse.ArgumentParser(description="因子 Alpha/IC 研究").parse_args()
     log.info("加载数据...")
     panel = load_all()
     if panel.empty:

@@ -28,9 +28,14 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
 from core.config import DATA_DIR
+from core.metrics import (
+    DEFAULT_RETURN_BASIS,
+    NavBasisError,
+    validate_research_nav_aggregation_contract,
+)
 from scripts._backtest_common import (
     QDII_KEYWORDS, FUND_SECTOR_KEYWORDS,
-    load_universe, load_nav, classify_fund_sector, get_monthly_return,
+    load_universe, load_nav_strict, classify_fund_sector, get_monthly_return,
     month_end, compute_quality_scores_normalized,
 )
 
@@ -182,6 +187,8 @@ def run_unified_backtest(
     cost_bps: float = 20.0,
     regime_window: int = 60,
     density_threshold: float = 0.05,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
 ) -> pd.DataFrame:
     """统一回测。
 
@@ -203,7 +210,11 @@ def run_unified_backtest(
     nav_cache: dict[str, pd.Series] = {}
     for _, row in universe.iterrows():
         code = str(row["code6"])
-        nav = load_nav(code)
+        try:
+            nav = load_nav_strict(code, return_basis=return_basis)
+        except Exception as exc:
+            print(f"nav_contract_rejected {code}: {exc}")
+            continue
         if nav is not None:
             nav_cache[code] = nav
     print(f"基金池: {len(universe)} 只, 有NAV: {len(nav_cache)} 只")
@@ -213,6 +224,14 @@ def run_unified_backtest(
     all_navs = list(nav_cache.values())
     if not all_navs:
         print("[ERROR] 无NAV数据")
+        return pd.DataFrame()
+    try:
+        nav_contract = validate_research_nav_aggregation_contract(
+            nav_cache,
+            context="scripts.unified_backtest",
+        )
+    except NavBasisError as exc:
+        print(f"[ERROR] NAV contract rejected: {exc}")
         return pd.DataFrame()
 
     # 提取有政策信号的月份
@@ -297,7 +316,12 @@ def run_unified_backtest(
             nav = nav_cache.get(code)
             if nav is None:
                 continue
-            ret = get_monthly_return(nav, next_year, next_month)
+            ret = get_monthly_return(
+                nav,
+                next_year,
+                next_month,
+                return_basis=return_basis,
+            )
             if ret is not None:
                 returns.append(ret)
 
@@ -333,7 +357,12 @@ def run_unified_backtest(
             nav = nav_cache.get(code)
             if nav is None:
                 continue
-            ret = get_monthly_return(nav, next_year, next_month)
+            ret = get_monthly_return(
+                nav,
+                next_year,
+                next_month,
+                return_basis=return_basis,
+            )
             if ret is not None:
                 all_sector_returns.append(ret)
         policy_return = np.mean(all_sector_returns) * 100 if all_sector_returns else 0.0
@@ -342,7 +371,12 @@ def run_unified_backtest(
         all_returns: list[float] = []
         for code in nav_cache:
             nav = nav_cache[code]
-            ret = get_monthly_return(nav, next_year, next_month)
+            ret = get_monthly_return(
+                nav,
+                next_year,
+                next_month,
+                return_basis=return_basis,
+            )
             if ret is not None:
                 all_returns.append(ret)
         benchmark_return = np.mean(all_returns) * 100 if all_returns else 0.0
@@ -364,7 +398,13 @@ def run_unified_backtest(
 
         prev_pool = current_set
 
-    return pd.DataFrame(results)
+    result = pd.DataFrame(results)
+    result.attrs.update({
+        "return_basis": return_basis,
+        "nav_contract": nav_contract,
+        **BACKTEST_METADATA,
+    })
+    return result
 
 
 # ── 报告 ──────────────────────────────────────────────────────────────────────
@@ -432,6 +472,7 @@ def main() -> None:
         cost_bps=args.cost_bps,
         regime_window=args.regime_window,
         density_threshold=args.density_threshold,
+        return_basis=DEFAULT_RETURN_BASIS,
     )
     print_report(df)
 

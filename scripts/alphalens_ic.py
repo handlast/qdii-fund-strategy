@@ -19,12 +19,11 @@ log = logging.getLogger(__name__)
 
 import numpy as np
 import pandas as pd
-from scipy.stats import spearmanr
 
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
-from core.factor_utils import FACTOR_DIRECTION, compute_nav_factors, load_universe
+from core.factor_utils import FACTOR_DIRECTION, FINTA_FACTOR_DIRECTION, compute_nav_factors, load_universe
 
 DATA_DIR = _ROOT / "data" / "historical"
 NAV_DIR = DATA_DIR / "nav"
@@ -63,35 +62,9 @@ def load_report_factors_monthly() -> pd.DataFrame:
     return df
 
 
-# ── IC计算 ────────────────────────────────────────────────────────────────
+# ── IC计算（委托 core.ic_engine）─────────────────────────────────────────────
 
-def compute_cross_section_ic(
-    factor_values: dict[str, float],
-    nav_wide: pd.DataFrame,
-    dt: pd.Timestamp,
-    forward_days: int,
-    min_obs: int = 30,
-) -> float | None:
-    """单截面Spearman IC。"""
-    dt_idx = nav_wide.index.get_loc(dt)
-    if dt_idx + forward_days >= len(nav_wide):
-        return None
-
-    fwd = nav_wide.iloc[dt_idx + forward_days]
-    cur = nav_wide.iloc[dt_idx]
-
-    common = [c for c in factor_values
-              if c in nav_wide.columns
-              and pd.notna(fwd.get(c)) and pd.notna(cur.get(c))
-              and cur[c] > 0 and pd.notna(factor_values[c])]
-    if len(common) < min_obs:
-        return None
-
-    vals = [factor_values[c] for c in common]
-    rets = [fwd[c] / cur[c] - 1 for c in common]
-
-    ic, _ = spearmanr(vals, rets)
-    return ic if not np.isnan(ic) else None
+from core.ic_engine import compute_panel_ic as _compute_panel_ic
 
 
 def run_factor_ic(
@@ -101,28 +74,11 @@ def run_factor_ic(
     nav_wide: pd.DataFrame,
     forward_days: int = 20,
 ) -> dict | None:
-    """因子IC分析。"""
-    ics = []
-    for dt in sorted(panels.keys()):
-        ic = compute_cross_section_ic(panels[dt], nav_wide, dt, forward_days)
-        if ic is not None:
-            ics.append(ic * direction)
-
-    if len(ics) < 5:
+    """因子IC分析。委托 core.ic_engine.compute_panel_ic。"""
+    result = _compute_panel_ic(panels, nav_wide, direction, forward_days)
+    if result is None:
         return None
-
-    arr = np.array(ics)
-    return {
-        "factor": name,
-        "direction": "+" if direction > 0 else "-",
-        "mean_ic": float(arr.mean()),
-        "ic_std": float(arr.std()),
-        "icir": float(arr.mean() / arr.std()) if arr.std() > 1e-10 else 0,
-        "positive_pct": float((arr > 0).mean()),
-        "n_periods": len(ics),
-        "max_ic": float(np.max(arr)),
-        "min_ic": float(np.min(arr)),
-    }
+    return {"factor": name, **result}
 
 
 def compute_quantile_returns(
@@ -309,9 +265,33 @@ def main() -> None:
     else:
         log.info("  Report factors: 0 (file not found)")
 
-    # ── 4. Run IC analysis ──
-    all_panels = {**nav_panels, **static_panels, **report_panels}
-    direction_map = {**FACTOR_DIRECTION}
+    # ── 4. Finta factors (market-level, same value for all funds) ──
+    finta_path = DATA_DIR / "factor" / "finta_factors.csv"
+    finta_panels: dict[str, dict[pd.Timestamp, dict[str, float]]] = {}
+    if finta_path.exists():
+        finta_df = pd.read_csv(finta_path, parse_dates=["date"])
+        finta_df = finta_df.set_index("date")
+        finta_factor_cols = [c for c in finta_df.columns if c != "source"]
+        for fname in finta_factor_cols:
+            panels = {}
+            for dt in monthly_dates:
+                # 找最近的数据日期
+                mask = finta_df.index <= dt
+                if not mask.any():
+                    continue
+                val = finta_df.loc[finta_df.index[mask][-1], fname]
+                if pd.notna(val):
+                    # 市场级因子：所有基金共享同一值
+                    panels[dt] = {code: float(val) for code in nav_data}
+            if panels:
+                finta_panels[fname] = panels
+        log.info(f"  Finta factors: {len(finta_panels)}")
+    else:
+        log.info("  Finta factors: 0 (run scripts/finta_factors.py first)")
+
+    # ── 5. Run IC analysis ──
+    all_panels = {**nav_panels, **static_panels, **report_panels, **finta_panels}
+    direction_map = {**FACTOR_DIRECTION, **FINTA_FACTOR_DIRECTION}
     # Static factors: positive direction by default
     for f in extra_factor_names + xq_factor_names + report_factor_names:
         if f not in direction_map:

@@ -19,6 +19,7 @@ import argparse
 import json
 import sys
 import time
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -31,7 +32,23 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
 from core.config import RESULTS_DIR
+from core.data_fetcher import fetch_fund_nav_from_akshare
+from core.metrics import (
+    RETURN_BASIS_ACC_RESEARCH,
+    RETURN_BASIS_ADJUSTED_RESEARCH,
+    DEFAULT_RETURN_BASIS,
+    NavBasisError,
+    select_nav_series,
+    validate_real_nav_source_contract,
+)
 from core.utils import calc_risk_metrics
+from scripts._backtest_common import (
+    build_research_run_manifest,
+    get_period_return,
+    nav_contract_rejected,
+    versioned_research_output_dir,
+    write_research_run_manifest,
+)
 
 # ── 因子列表 ──────────────────────────────────────────────────────────────
 
@@ -159,22 +176,55 @@ def fetch_top_qdii(top_n: int = 10) -> list[str]:
     return list(seen_base.values())[:top_n]
 
 
-def fetch_nav_history(code: str, years: int = 3) -> pd.DataFrame | None:
-    import akshare as ak
+def fetch_nav_history(
+    code: str,
+    years: int = 3,
+    *,
+    source_metadata: Mapping[str, object] | None = None,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+    rejection: dict[str, object] | None = None,
+) -> pd.DataFrame | None:
     try:
-        df = ak.fund_open_fund_info_em(symbol=code, indicator="单位净值走势", period="成立来")
-        if df is None or df.empty:
-            return None
-        df.columns = ["date", "nav", "daily_return_pct"]
-        df["date"] = pd.to_datetime(df["date"])
-        df["nav"] = pd.to_numeric(df["nav"], errors="coerce")
-        df = df.dropna(subset=["nav"]).sort_values("date").reset_index(drop=True)
+        if not source_metadata:
+            raise NavBasisError(
+                f"{code}: nav_contract_rejected: remote NAV source metadata is required"
+            )
+        df = fetch_fund_nav_from_akshare(code, source_metadata=source_metadata)
+        df.attrs["source_metadata"] = dict(source_metadata)
+        df.attrs["code"] = str(code)
+        selection = select_nav_series(
+            df,
+            usage="return_metric",
+            context=f"optimize_weights.fetch_nav_history:{code}",
+            return_basis=return_basis,
+        )
+        series = selection.series
+        series.attrs["source_metadata"] = dict(source_metadata)
+        series.attrs["return_basis"] = selection.return_basis
+        validate_real_nav_source_contract(
+            {str(code): series},
+            context=f"optimize_weights.fetch_nav_history:{code}",
+        )
+        df = df.copy()
+        df["date"] = pd.DatetimeIndex(series.index)
+        df["nav"] = series.to_numpy(dtype=float)
+        df.attrs.update(series.attrs)
         cutoff = datetime.now() - timedelta(days=years * 365)
         df = df[df["date"] >= cutoff].reset_index(drop=True)
         if len(df) < 120:
             return None
         return df
-    except Exception:
+    except Exception as exc:
+        if rejection is not None:
+            rejection.update(
+                nav_contract_rejected(
+                    code,
+                    str(exc)
+                    if "nav_contract_rejected" in str(exc)
+                    else f"nav_contract_rejected: {exc}",
+                    return_basis=return_basis,
+                )
+            )
         return None
 
 
@@ -230,9 +280,21 @@ class PrecomputedWindow:
     forward_returns: np.ndarray                 # shape (n_funds,)
 
 
-def compute_nav_factors(nav_df: pd.DataFrame, as_of_date: pd.Timestamp) -> dict[str, float]:
+def compute_nav_factors(
+    nav_df: pd.DataFrame,
+    as_of_date: pd.Timestamp,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+) -> dict[str, float]:
     """从 NAV 历史计算尽可能多的因子（只用 as_of_date 及之前的数据）。"""
-    sub = nav_df[nav_df["date"] <= as_of_date].copy()
+    selected = select_nav_series(
+        nav_df,
+        usage="return_metric",
+        context="optimize_weights.compute_nav_factors",
+        return_basis=return_basis,
+    ).series
+    sub = pd.DataFrame({"date": selected.index, "nav": selected.to_numpy()})
+    sub = sub[sub["date"] <= as_of_date].copy()
     if len(sub) < 60:
         return {}
 
@@ -282,6 +344,8 @@ def precompute_windows(
     step_days: int = 63,
     period: str | None = None,
     factors: list[str] | None = None,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
 ) -> list[PrecomputedWindow]:
     """预计算所有评估窗口的因子矩阵和未来收益。"""
     if factors is None:
@@ -307,14 +371,22 @@ def precompute_windows(
         raw_factors: dict[str, dict[str, float]] = {}
         forward_returns: dict[str, float] = {}
         for code, nav_df in funds_data.items():
-            metrics = compute_nav_factors(nav_df, eval_date)
+            metrics = compute_nav_factors(
+                nav_df,
+                eval_date,
+                return_basis=return_basis,
+            )
             if not metrics:
                 continue
             raw_factors[code] = metrics
-            nav_now = nav_df[nav_df["date"] <= eval_date].tail(1)
-            nav_future = nav_df[nav_df["date"] >= future_date].head(1)
-            if not nav_now.empty and not nav_future.empty:
-                forward_returns[code] = (nav_future["nav"].iloc[0] / nav_now["nav"].iloc[0] - 1) * 100
+            ret = get_period_return(
+                nav_df,
+                eval_date + timedelta(days=1),
+                future_date,
+                return_basis=return_basis,
+            )
+            if ret is not None:
+                forward_returns[code] = ret * 100
 
         if len(raw_factors) < 6:
             continue
@@ -550,6 +622,8 @@ def evaluate_by_type_fast(
     funds_data: dict[str, pd.DataFrame],
     fund_types: dict[str, str],
     weights: dict[str, float],
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
 ) -> dict[str, dict[str, float]]:
     """按基金类型分别评估 IC（快速版：按类型预计算）。"""
     by_type: dict[str, dict[str, pd.DataFrame]] = {}
@@ -561,7 +635,11 @@ def evaluate_by_type_fast(
     for ftype, data in by_type.items():
         if len(data) < 6:
             continue
-        windows = precompute_windows(data, factors=SCREEN_FACTORS)
+        windows = precompute_windows(
+            data,
+            factors=SCREEN_FACTORS,
+            return_basis=return_basis,
+        )
         if not windows:
             continue
         mean_ic, ic_list, n_win = evaluate_weights_fast(windows, weights, SCREEN_FACTORS)
@@ -695,8 +773,35 @@ def save_results(
     baseline: dict[str, float] | None = None,
     mode: str = "diverse",
     top_n: int = 10,
+    *,
+    output_dir: Path | None = None,
+    run_id: str | None = None,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+    input_paths: list[Path] | tuple[Path, ...] = (),
+    sidecar_paths: list[Path] | tuple[Path, ...] = (),
+    exclusions: Mapping[str, object] | None = None,
+    fee_bps: float | None = None,
 ) -> Path:
-    out: dict[str, object] = {"mode": mode, "engine": "v3_ic"}
+    if output_dir is None:
+        generated_id, output_dir = versioned_research_output_dir(
+            "weight_optimization",
+            root=RESULTS_DIR,
+            run_id=run_id,
+        )
+        run_id = generated_id
+    elif run_id is None:
+        run_id = output_dir.name
+
+    out: dict[str, object] = {
+        "mode": mode,
+        "engine": "v3_ic",
+        "run_id": run_id,
+        "return_basis": return_basis,
+        "research_only": True,
+        "production_allowed": False,
+        "gate_unlock": False,
+        "status": "BACKTEST_CREDIBILITY_BLOCKED",
+    }
     top_list = []
     for i, ws in enumerate(results[:top_n]):
         top_list.append({
@@ -725,9 +830,18 @@ def save_results(
     if baseline:
         out["random_baseline"] = baseline
 
-    path = RESULTS_DIR / "weight_optimization.json"
-    RESULTS_DIR.mkdir(exist_ok=True)
+    path = output_dir / "weight_optimization.json"
+    output_dir.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    manifest = build_research_run_manifest(
+        run_id=str(run_id),
+        return_basis=return_basis,
+        input_paths=tuple(input_paths),
+        sidecar_paths=tuple(sidecar_paths),
+        fee_bps=fee_bps,
+        exclusions=exclusions,
+    )
+    write_research_run_manifest(output_dir, manifest)
     return path
 
 
@@ -741,10 +855,20 @@ def main() -> None:
     parser.add_argument("--iterations", type=int, default=2000, help="随机搜索次数")
     parser.add_argument("--years", type=int, default=6, help="NAV 历史年数")
     parser.add_argument("--baseline-trials", type=int, default=200, help="随机基线测试次数")
+    parser.add_argument(
+        "--return-basis",
+        choices=(DEFAULT_RETURN_BASIS, RETURN_BASIS_ACC_RESEARCH, RETURN_BASIS_ADJUSTED_RESEARCH),
+        default=DEFAULT_RETURN_BASIS,
+        help="显式 NAV 收益口径；adjusted_nav 仅限已证明语义的研究候选",
+    )
     args = parser.parse_args()
 
     legacy_mode = args.top > 0
     mode_label = f"legacy_top{args.top}" if legacy_mode else f"diverse_{args.sample}"
+    run_id, output_dir = versioned_research_output_dir(
+        "weight_optimization",
+        root=RESULTS_DIR,
+    )
 
     print(f"{'=' * 60}")
     print(f"因子权重优化引擎 v3 | IC/ICIR + Regime + 分类型")
@@ -772,20 +896,45 @@ def main() -> None:
     # 2. 拉取 NAV 历史
     print(f"\n[2/9] 拉取 {args.years} 年 NAV 历史...")
     funds_data: dict[str, pd.DataFrame] = {}
+    nav_rejections: dict[str, dict[str, object]] = {}
     for code in codes:
-        nav = fetch_nav_history(code, args.years)
+        rejection: dict[str, object] = {}
+        nav = fetch_nav_history(
+            code,
+            args.years,
+            return_basis=args.return_basis,
+            rejection=rejection,
+        )
         if nav is not None:
             funds_data[code] = nav
+        elif rejection:
+            nav_rejections[str(code)] = rejection
     print(f"   有效基金: {len(funds_data)} 只")
 
     if len(funds_data) < 6:
         print("有效基金不足6只，无法优化")
+        path = save_results(
+            [],
+            mode=mode_label,
+            output_dir=output_dir,
+            run_id=run_id,
+            return_basis=args.return_basis,
+            exclusions={
+                "nav_contract_rejected": nav_rejections,
+                "accepted_codes": sorted(funds_data),
+                "calculation_rejected": "fewer_than_six_accepted_nav_series",
+            },
+        )
+        print(f"研究运行已拒绝，manifest/诊断已保存: {path.parent}")
         return
 
     # 3. 预计算所有窗口
     print(f"\n[3/9] 预计算因子矩阵...")
     start = time.time()
-    all_windows = precompute_windows(funds_data)
+    all_windows = precompute_windows(
+        funds_data,
+        return_basis=args.return_basis,
+    )
     elapsed = time.time() - start
     print(f"   全量: {len(all_windows)} 个窗口, 耗时 {elapsed:.1f}s")
 
@@ -925,7 +1074,22 @@ def main() -> None:
                                   "weights": {k: round(v, 4) for k, v in ws.weights.items() if v > 0.005}}
 
     # 保存
-    path = save_results(results, stability, type_out, synthesis, factor_diag, baseline, mode_label)
+    path = save_results(
+        results,
+        stability,
+        type_out,
+        synthesis,
+        factor_diag,
+        baseline,
+        mode_label,
+        output_dir=output_dir,
+        run_id=run_id,
+        return_basis=args.return_basis,
+        exclusions={
+            "nav_contract_rejected": nav_rejections,
+            "accepted_codes": sorted(funds_data),
+        },
+    )
     # 补充 regime 和 type_best 到 JSON
     import json as _json
     with open(path, encoding="utf-8") as f:

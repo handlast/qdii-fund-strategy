@@ -17,13 +17,12 @@ import sys
 import time
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
-from scipy.stats import spearmanr
-
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
+import numpy as np
+import pandas as pd
+from core.ic_engine import compute_ic
 from core.config import DATA_DIR
 from core.factor_utils import NAV_DIR, load_universe
 
@@ -41,23 +40,17 @@ IC_OUT_DIR = DATA_DIR / "factor" / "ic"
 def load_nav_long(min_nav: int = 252) -> tuple[pd.DataFrame, dict[str, str]]:
     """加载NAV数据为tsfresh长格式: (id, time, value)。
 
+    扫描NAV目录全部文件，不依赖 funds_universe.csv。
+
     Returns:
         (df_long, code_to_pool) — df_long有columns=[id, time, value]。
     """
-    universe = load_universe()
-    if not universe:
-        log.error("基金池为空")
-        return pd.DataFrame(), {}
-
     frames: list[pd.DataFrame] = []
     code_pool: dict[str, str] = {}
     skipped = 0
 
-    for code, pool in universe.items():
-        f = NAV_DIR / f"{code}.csv"
-        if not f.exists():
-            skipped += 1
-            continue
+    for f in sorted(NAV_DIR.glob("*.csv")):
+        code = f.stem
         try:
             df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
         except Exception as e:
@@ -78,7 +71,7 @@ def load_nav_long(min_nav: int = 252) -> tuple[pd.DataFrame, dict[str, str]]:
             "value": rets,
         })
         frames.append(chunk)
-        code_pool[code] = pool
+        code_pool[code] = "all"
 
     if skipped > 0:
         log.info("  跳过 %d 只基金（数据不足或缺失）", skipped)
@@ -92,13 +85,10 @@ def load_nav_long(min_nav: int = 252) -> tuple[pd.DataFrame, dict[str, str]]:
 
 
 def load_nav_wide(min_nav: int = 252) -> pd.DataFrame:
-    """加载NAV宽表: index=date, columns=code。"""
-    universe = load_universe()
+    """加载NAV宽表: index=date, columns=code。扫描NAV目录全部文件。"""
     frames: dict[str, pd.Series] = {}
-    for code in universe:
-        f = NAV_DIR / f"{code}.csv"
-        if not f.exists():
-            continue
+    for f in NAV_DIR.glob("*.csv"):
+        code = f.stem
         try:
             df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
         except Exception:
@@ -179,11 +169,12 @@ def compute_factor_ic(
     forward_days: int = 20,
     min_funds: int = 30,
 ) -> dict[str, dict[str, float]]:
-    """对提取的特征跑截面IC测试。
+    """对提取的特征跑截面IC测试（向量化版本）。
 
     Returns:
         {feature_name: {mean_ic, icir, positive_pct, n_months}}。
     """
+    # 月度截面日期
     monthly = nav_wide.index.to_period("M").unique()
     month_ends: list[pd.Timestamp] = []
     for period in monthly:
@@ -191,38 +182,63 @@ def compute_factor_ic(
         if mask.any():
             month_ends.append(nav_wide.index[mask][-1])
 
-    result: dict[str, dict[str, float]] = {}
+    # 对齐：只保留features和nav_wide共有基金
+    common_codes = features.index.intersection(nav_wide.columns)
+    feat_aligned = features.loc[common_codes].values  # (n_funds, n_features)
     feature_cols = list(features.columns)
+    n_features = len(feature_cols)
 
-    for col in feature_cols:
-        ics: list[float] = []
-        for dt in month_ends:
-            dt_idx = nav_wide.index.get_loc(dt)
-            if dt_idx + forward_days >= len(nav_wide):
+    # 预算每个月的前瞻收益向量
+    monthly_data: list[tuple[np.ndarray, np.ndarray]] = []
+    for dt in month_ends:
+        if dt not in nav_wide.index:
+            continue
+        cur = nav_wide.loc[dt, common_codes].values.astype(float)
+        future_dates = nav_wide.index[nav_wide.index > dt]
+        if len(future_dates) < forward_days:
+            continue
+        fwd = nav_wide.loc[future_dates[forward_days - 1], common_codes].values.astype(float)
+
+        # 有效mask：cur>0 且 fwd非NaN
+        valid = (~np.isnan(cur)) & (~np.isnan(fwd)) & (cur > 0)
+        if valid.sum() < min_funds:
+            continue
+        rets = np.where(valid, fwd / cur - 1, np.nan)
+        monthly_data.append((valid, rets))
+
+    # 批量计算IC：每个月一次性算所有特征 vs 收益的Spearman相关
+    result: dict[str, dict[str, float]] = {}
+    feature_ics: list[list[float]] = [[] for _ in range(n_features)]
+    n_months = len(monthly_data)
+    log.info("  IC计算: %d 特征 × %d 月", n_features, n_months)
+
+    from scipy.stats import spearmanr as _spearmanr
+
+    for mi, (valid, rets) in enumerate(monthly_data):
+        valid_rets = rets[valid]
+        feat_month = feat_aligned[valid]  # (n_valid, n_features)
+
+        # 逐特征去掉NaN（不同特征的NaN位置可能不同）
+        # 不用 any(axis=1)，改用逐列处理
+        ret_clean_mask = ~np.isnan(valid_rets)
+
+        for i in range(n_features):
+            fv = feat_month[:, i]
+            fv_mask = ~np.isnan(fv) & ret_clean_mask
+            if fv_mask.sum() < min_funds:
                 continue
-            fwd = nav_wide.iloc[dt_idx + forward_days]
-            cur = nav_wide.iloc[dt_idx]
+            fv_clean = fv[fv_mask]
+            ret_c = valid_rets[fv_mask]
+            # spearmanr with 2 arrays returns (correlation, pvalue)
+            ic, _ = _spearmanr(fv_clean, ret_c)
+            if np.isfinite(ic):
+                feature_ics[i].append(ic)
 
-            # 收集有因子值且有收益的基金
-            vals: list[float] = []
-            rets: list[float] = []
-            for code in features.index:
-                if code not in nav_wide.columns:
-                    continue
-                fv = features.loc[code, col]
-                if pd.isna(fv):
-                    continue
-                if pd.isna(fwd.get(code)) or pd.isna(cur.get(code)) or cur[code] <= 0:
-                    continue
-                vals.append(float(fv))
-                rets.append(float(fwd[code] / cur[code] - 1))
+        if (mi + 1) % 20 == 0 or mi == n_months - 1:
+            log.info("  IC进度: %d/%d 月", mi + 1, n_months)
 
-            if len(vals) < min_funds:
-                continue
-            ic, _ = spearmanr(vals, rets)
-            if not np.isnan(ic):
-                ics.append(ic)
-
+    for i, col in enumerate(feature_cols):
+        ics = feature_ics[i]
         if len(ics) >= 3:
             arr = np.array(ics)
             mean_ic = float(arr.mean())
@@ -370,6 +386,9 @@ def main() -> None:
     parser.add_argument("--top", type=int, default=20, help="保留top N因子")
     parser.add_argument("--min-ic", type=float, default=0.0, help="最低|IC|阈值（>0时按阈值筛选）")
     parser.add_argument("--chunk-size", type=int, default=50, help="分块大小")
+    parser.add_argument("--force", action="store_true", help="强制重新提取特征")
+    parser.add_argument("--allow-historical-ic", action="store_true",
+                        help="显式允许历史IC（仅在已有按月as-of特征快照时使用）")
     args = parser.parse_args()
 
     if args.min_nav < 60:
@@ -391,12 +410,24 @@ def main() -> None:
         log.error("无数据")
         sys.exit(1)
 
-    # 2. tsfresh特征提取
-    log.info("提取tsfresh特征...")
-    features = extract_features(long_df, chunk_size=args.chunk_size)
-    if features.empty:
-        log.error("特征提取失败")
-        sys.exit(1)
+    # 2. tsfresh特征提取（或加载已有）
+    feat_cache = OUT_DIR / "tsfresh_features_raw.csv"
+    if feat_cache.exists() and not args.force:
+        log.info("加载已有特征: %s", feat_cache)
+        features = pd.read_csv(feat_cache, index_col=0)
+        # 统一基金代码格式：6位字符串
+        features.index = features.index.astype(str).str.zfill(6)
+        log.info("  %d 基金, %d 特征", features.shape[0], features.shape[1])
+    else:
+        log.info("提取tsfresh特征...")
+        features = extract_features(long_df, chunk_size=args.chunk_size)
+        if features.empty:
+            log.error("特征提取失败")
+            sys.exit(1)
+        # 立刻保存，防止IC阶段出问题丢数据
+        feat_cache.parent.mkdir(parents=True, exist_ok=True)
+        features.to_csv(feat_cache)
+        log.info("特征已缓存: %s", feat_cache)
 
     # 3. 加载NAV宽表（用于IC测试）
     log.info("加载NAV宽表...")
@@ -404,6 +435,11 @@ def main() -> None:
     if nav_wide.empty:
         log.error("无NAV数据")
         sys.exit(1)
+
+    if not args.allow_historical_ic:
+        log.info("仅生成当前截面特征；跳过历史IC和因子注册（需要按月as-of快照）")
+        features.to_csv(OUT_DIR / "tsfresh_features_current.csv")
+        return
 
     # 4. IC测试
     log.info("计算因子IC (forward=%dd)...", args.forward)

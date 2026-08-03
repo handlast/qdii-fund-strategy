@@ -20,7 +20,8 @@ import json
 import logging
 import math
 import sys
-from datetime import date, timedelta
+import argparse
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -57,9 +58,12 @@ def load_stock_daily() -> dict[str, list[dict[str, object]]]:
     by_date: dict[str, list[dict[str, object]]] = {}
     for f in MARKET_STOCK_DIR.glob("*.json"):
         data = json.loads(f.read_text("utf-8"))
+        code = str(data.get("code") or f.stem)
         for k in data.get("klines", []):
             dt = k["date"]
-            by_date.setdefault(dt, []).append(k)
+            item = dict(k)
+            item["_code"] = code
+            by_date.setdefault(dt, []).append(item)
     return by_date
 
 
@@ -236,24 +240,84 @@ def build_market_factors() -> dict[str, MarketFactor]:
     return result
 
 
-def save_factors(factors: dict[str, MarketFactor], start: date, end: date) -> None:
-    """保存行情因子，补齐日历。"""
+def parse_date_arg(value: str) -> date:
+    text = value.strip()
+    if len(text) == 8 and text.isdigit():
+        return date.fromisoformat(f"{text[:4]}-{text[4:6]}-{text[6:8]}")
+    return date.fromisoformat(text)
+
+
+def resolve_save_range(
+    dates: list[str],
+    days: int | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> tuple[date, date]:
+    if not dates:
+        raise ValueError("没有可保存的行情因子日期")
+    last_date = date.fromisoformat(dates[-1])
+    end = parse_date_arg(end_date) if end_date else last_date
+    start = parse_date_arg(start_date) if start_date else date.fromisoformat(dates[0])
+    if days is not None and start_date is None:
+        start = end - timedelta(days=max(0, days))
+    if start > end:
+        raise ValueError(f"start date after end date: {start} > {end}")
+    return start, end
+
+
+def save_factors(factors: dict[str, MarketFactor], start: date, end: date) -> int:
+    """保存有真实输入日期的行情因子，不用空白日历补零冒充历史。"""
     MARKET_FACTOR_DIR.mkdir(parents=True, exist_ok=True)
 
-    d = start
-    while d <= end:
-        ds = d.isoformat()
-        f = factors.get(ds, MarketFactor(
-            date=ds,
-            momentum_5d=0.0, momentum_20d=0.0,
-            volatility_20d=0.0, volume_chg=0.0,
-            max_drawdown_20d=0.0,
-            advance_ratio=0.0, pct_chg_mean=0.0,
-            limit_up_count=0, limit_down_count=0, high_turnover_count=0,
-        ))
+    written = 0
+    for ds in sorted(factors):
+        d = date.fromisoformat(ds)
+        if d < start or d > end:
+            continue
+        f = factors[ds]
         out = MARKET_FACTOR_DIR / f"{ds}.json"
         out.write_text(json.dumps(f, ensure_ascii=False, indent=2), encoding="utf-8")
-        d += timedelta(days=1)
+        written += 1
+    return written
+
+
+def write_metadata(factors: dict[str, MarketFactor], start: date, end: date, written: int) -> None:
+    dates = sorted(factors)
+    meta = {
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "source": {
+            "index_dir": str(MARKET_INDEX_DIR),
+            "stock_dir": str(MARKET_STOCK_DIR),
+        },
+        "input_start_date": dates[0] if dates else "",
+        "input_end_date": dates[-1] if dates else "",
+        "output_start_date": start.isoformat(),
+        "output_end_date": end.isoformat(),
+        "output_file_count": written,
+        "calendar_fill": False,
+        "note": "仅为有指数或个股K线输入的日期生成市场因子；非交易日不补零。",
+    }
+    (MARKET_FACTOR_DIR / "_metadata.json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def prune_stale_factor_files(factors: dict[str, MarketFactor], start: date, end: date) -> int:
+    """删除本次范围内已无输入K线支撑的旧market因子文件。"""
+    valid_dates = set(factors)
+    removed = 0
+    for path in MARKET_FACTOR_DIR.glob("*.json"):
+        if path.name.startswith("_"):
+            continue
+        try:
+            file_date = date.fromisoformat(path.stem)
+        except ValueError:
+            continue
+        if start <= file_date <= end and path.stem not in valid_dates:
+            path.unlink()
+            removed += 1
+    return removed
 
 
 def print_stats(factors: dict[str, MarketFactor]) -> None:
@@ -288,7 +352,16 @@ def print_stats(factors: dict[str, MarketFactor]) -> None:
             log.info("  %s", k)
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="行情因子挖掘")
+    parser.add_argument("--days", type=int, default=None, help="只保存最近N天；不传则保存全部可计算日期")
+    parser.add_argument("--start-date", default=None, help="保存开始日期 YYYY-MM-DD 或 YYYYMMDD")
+    parser.add_argument("--end-date", default=None, help="保存结束日期 YYYY-MM-DD 或 YYYYMMDD，默认最后一个输入日期")
+    return parser.parse_args()
+
+
 def main() -> None:
+    args = parse_args()
     log.info("行情因子挖掘")
     log.info("=" * 50)
 
@@ -300,9 +373,15 @@ def main() -> None:
     log.info("计算完成: %d天", len(factors))
 
     dates = sorted(factors.keys())
-    start = date.fromisoformat(dates[0])
-    end = date.fromisoformat(dates[-1])
-    save_factors(factors, start, end)
+    start, end = resolve_save_range(dates, args.days, args.start_date, args.end_date)
+    written = save_factors(factors, start, end)
+    removed = prune_stale_factor_files(factors, start, end)
+    write_metadata(factors, start, end, written)
+    log.info("保存范围: %s ~ %s，写入 %d 个交易/有数据日", start, end, written)
+    if removed:
+        log.info("清理旧版无输入market因子文件: %d 个", removed)
+    if written == 0:
+        log.warning("保存范围内没有可计算行情因子，请检查 market_fetch 是否已补齐该日期段")
     log.info("保存 → %s", MARKET_FACTOR_DIR)
 
     print_stats(factors)

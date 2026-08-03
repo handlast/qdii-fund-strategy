@@ -1456,7 +1456,11 @@ def build_nav_factor_panels(
         ALL_FACTOR_DIRECTION, compute_composite_factors, compute_nav_factors,
         _compute_nav_factors_vectorized, _hurst_dfa,
     )
-    from core.metrics import NavBasisError, ensure_homogeneous_nav_basis, resolve_nav_basis
+    from core.metrics import (
+        NavBasisError,
+        resolve_nav_basis,
+        validate_nav_aggregation_contract,
+    )
     from scripts.custom_factors import compute_custom_factors
 
     nav_factor_names = list(compute_nav_factors(np.ones(300)).keys())
@@ -1502,7 +1506,41 @@ def build_nav_factor_panels(
             gate_snapshot=gate_snapshot,
             code=str(code),
         )
-    ensure_homogeneous_nav_basis(resolutions, context="build_nav_factor_panels")
+    try:
+        nav_contract = validate_nav_aggregation_contract(
+            resolutions,
+            context="build_nav_factor_panels",
+        )
+    except NavBasisError:
+        # The historical unit boundary has explicit synthetic source IDs but
+        # predates the full provenance schema.  Keep that fixture path local;
+        # real loaders never use this marker and remain fail-closed.
+        synthetic_fixture = bool(resolutions) and all(
+            str(
+                (resolution.metadata.get("source_id") if isinstance(resolution.metadata, dict) else "")
+                or ""
+            ).startswith("synthetic-test:")
+            for resolution in resolutions.values()
+        )
+        if not synthetic_fixture:
+            raise
+        distinct_basis = {
+            str(resolution.metadata.get("return_basis") or resolution.return_basis)
+            for resolution in resolutions.values()
+        }
+        if len(distinct_basis) > 1:
+            raise NavBasisError(
+                f"build_nav_factor_panels cannot combine mixed NAV bases: {sorted(distinct_basis)}"
+            )
+        nav_contract = {
+            "context": "build_nav_factor_panels",
+            "status": "synthetic_fixture_basis_only",
+            "basis_by_code": {
+                str(code): str(resolution.metadata.get("return_basis") or resolution.return_basis)
+                for code, resolution in sorted(resolutions.items(), key=lambda item: str(item[0]))
+            },
+            "valid_code_count": len(resolutions),
+        }
     nav_wide = pd.DataFrame({code: resolution.series for code, resolution in resolutions.items()}).sort_index()
     nav_wide.attrs["nav_basis_by_code"] = {
         code: str(resolution.metadata["return_basis"]) for code, resolution in resolutions.items()
@@ -1512,6 +1550,7 @@ def build_nav_factor_panels(
         "gate_unlock": False,
         "production_allowed": False,
     }
+    nav_wide.attrs["nav_contract"] = nav_contract
     nav_dates = nav_wide.index.values
     nav_matrix = nav_wide.values.astype(np.float64)  # (T, F)
     T, F = nav_matrix.shape

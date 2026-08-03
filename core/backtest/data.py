@@ -14,7 +14,14 @@ from pathlib import Path
 import pandas as pd
 
 from core.config import DATA_DIR
-from core.metrics import classify_nav_basis, select_nav_series, validate_nav_dataframe
+from core.data_fetcher import load_nav_csv_with_metadata
+from core.metrics import (
+    DEFAULT_RETURN_BASIS,
+    classify_nav_basis,
+    select_nav_series,
+    validate_real_nav_source_contract,
+    validate_nav_dataframe,
+)
 
 log = logging.getLogger(__name__)
 
@@ -361,6 +368,8 @@ class BacktestData:
     market_index: pd.Series = field(default_factory=pd.Series)
     _nav_loaded: bool = field(default=False, repr=False)
     factor_cache: object | None = field(default=None, repr=False)  # FactorPanelCache
+    return_basis: str = DEFAULT_RETURN_BASIS
+    nav_rejections: dict[str, dict[str, object]] = field(default_factory=dict, repr=False)
 
     def load_universe(self, include_historical: bool = True) -> dict[str, str]:
         """加载基金池。code → pool_name。
@@ -416,14 +425,35 @@ class BacktestData:
         if not f.exists():
             return None
         try:
-            df = validate_nav_dataframe(pd.read_csv(f), context=f"BacktestData.load_nav:{f}")
+            df = load_nav_csv_with_metadata(f, parse_dates=["date"])
+            df = validate_nav_dataframe(df, context=f"BacktestData.load_nav:{f}")
+            df.attrs["code"] = str(code)
+            if "source_metadata" not in df.attrs:
+                from core.metrics import load_nav_source_metadata
+
+                df.attrs["source_metadata"] = load_nav_source_metadata(str(code), f)
             selection = select_nav_series(
                 df,
                 usage="return_metric",
                 context=f"BacktestData.load_nav:{f}",
+                return_basis=self.return_basis,
             )
-            basis = classify_nav_basis(df, context=f"BacktestData.load_nav:{f}")
-        except Exception:
+            basis = classify_nav_basis(
+                df,
+                context=f"BacktestData.load_nav:{f}",
+                return_basis=self.return_basis,
+            )
+        except Exception as exc:
+            self.nav_rejections[code] = {
+                "status": "nav_contract_rejected",
+                "code": str(code),
+                "reason": str(exc),
+                "return_basis": self.return_basis,
+                "research_only": True,
+                "production_allowed": False,
+                "gate_unlock": False,
+            }
+            log.warning("nav_contract_rejected %s: %s", code, exc)
             return None
         if len(df) < 60:
             return None
@@ -451,6 +481,25 @@ class BacktestData:
         series.attrs["production_allowed"] = basis["production_allowed"]
         series.attrs["degraded"] = basis["degraded"]
         series.attrs["degraded_reason"] = basis["degraded_reason"]
+        series.attrs["source_metadata"] = dict(df.attrs.get("source_metadata") or {})
+        series.attrs["source_path"] = str(f)
+        try:
+            validate_real_nav_source_contract(
+                {str(code): series},
+                context=f"BacktestData.load_nav:{f}",
+            )
+        except Exception as exc:
+            self.nav_rejections[code] = {
+                "status": "nav_contract_rejected",
+                "code": str(code),
+                "reason": str(exc),
+                "return_basis": self.return_basis,
+                "research_only": True,
+                "production_allowed": False,
+                "gate_unlock": False,
+            }
+            log.warning("nav_contract_rejected %s: %s", code, exc)
+            return None
         self.nav_cache[code] = series
         return series
 
@@ -827,7 +876,14 @@ class BacktestData:
         return raw or None
 
     @classmethod
-    def load(cls, date_range: tuple[str, str], min_confidence: float = 0.3) -> BacktestData:
+    def load(
+        cls,
+        date_range_or_config: tuple[str, str] | object | None = None,
+        min_confidence: float | None = None,
+        *,
+        return_basis: str = DEFAULT_RETURN_BASIS,
+        date_range: tuple[str, str] | None = None,
+    ) -> BacktestData:
         """工厂方法：一次性加载所有数据。
 
         Args:
@@ -837,11 +893,32 @@ class BacktestData:
         Returns:
             已加载完所有数据的 BacktestData 实例。
         """
-        data = cls()
+        if date_range is not None:
+            if date_range_or_config is not None:
+                raise TypeError("provide either date_range or a positional/config argument, not both")
+            config: object = date_range
+        else:
+            config = date_range_or_config
+        if config is None:
+            raise TypeError("BacktestData.load requires a date range or BacktestConfig-like object")
+        if isinstance(config, tuple) and len(config) == 2:
+            selected_date_range = config
+            confidence = 0.3 if min_confidence is None else min_confidence
+        else:
+            selected_date_range = getattr(config, "date_range", None)
+            if not isinstance(selected_date_range, tuple) or len(selected_date_range) != 2:
+                raise TypeError(
+                    "BacktestData.load expects (start, end) or a BacktestConfig-like object"
+                )
+            config_confidence = getattr(config, "min_confidence", 0.3)
+            confidence = config_confidence if min_confidence is None else min_confidence
+            return_basis = str(getattr(config, "return_basis", return_basis) or return_basis)
+
+        data = cls(return_basis=return_basis)
         data.load_universe()
         data.load_all_nav()
         data.load_holdings()
-        data.load_signals(date_range, min_confidence)
+        data.load_signals(selected_date_range, float(confidence))
         data.load_market_index()
         data.load_factor_cache()
         return data

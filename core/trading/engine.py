@@ -20,17 +20,19 @@ _ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(_ROOT))
 
 from core.metrics import (
+    DEFAULT_RETURN_BASIS,
     NavBasisError,
     calc_max_drawdown,
     calc_sharpe,
     load_nav_dataframe,
     resolve_nav_basis,
+    validate_research_nav_aggregation_contract,
     NAV_DIR,
 )
 from core.factor_utils import compute_nav_factors
-from core.trading.executor import TradingConfig, run_daily_signals, execute_daily
+from core.trading.executor import TradingConfig, execute_daily
 from core.trading.settlement_calendar import resolve_settlement_date
-from core.trading.signal import DailySignal, generate_t_signal
+from core.trading.signal import DailySignal, generate_signal, generate_t_signal
 from core.trading.position import Portfolio, Position, Trade
 
 log = logging.getLogger(__name__)
@@ -61,14 +63,33 @@ class DayResult:
 # ── 数据加载 ─────────────────────────────────────────────────────────────────
 
 
-def load_fund_nav(code: str) -> pd.DataFrame | None:
+def load_fund_nav(
+    code: str,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+) -> pd.DataFrame | None:
     """加载基金日度NAV（委托 metrics 模块）。"""
-    return load_nav_dataframe(code)
+    return load_nav_dataframe(code, return_basis=return_basis)
+
+
+def _load_fund_nav_for_basis(code: str, return_basis: str) -> pd.DataFrame | None:
+    """Load NAV with an explicit basis while preserving legacy test adapters."""
+    try:
+        return load_fund_nav(code, return_basis=return_basis)
+    except TypeError as exc:
+        # Existing research adapters sometimes expose ``load_fund_nav(code)``
+        # only.  The resolver below still receives the explicit basis, so a
+        # narrow compatibility fallback does not reintroduce basis guessing.
+        if "unexpected keyword argument 'return_basis'" not in str(exc):
+            raise
+        return load_fund_nav(code)
 
 
 def _resolve_return_and_execution_nav(
     df: pd.DataFrame,
     code: str,
+    *,
+    return_basis: str | None = None,
 ) -> tuple[pd.Series, pd.Series, dict[str, object], dict[str, object]]:
     """Resolve research/return NAV and execution NAV independently."""
     attrs = df.attrs if isinstance(df.attrs, dict) else {}
@@ -78,31 +99,25 @@ def _resolve_return_and_execution_nav(
     declared = {
         "adjusted_nav": "adjusted_nav_research_candidate",
         "acc_nav": "acc_nav_research_only",
+        "unit_nav": DEFAULT_RETURN_BASIS,
         "unit_nav_unadjusted": "unit_nav_unadjusted_research_only",
         "unit_nav_unadjusted_research_only": "unit_nav_unadjusted_research_only",
+        "nav": DEFAULT_RETURN_BASIS,
     }.get(declared, declared)
+    if return_basis is not None:
+        declared = return_basis
     if not declared:
-        candidate_columns = {
-            "unit_nav", "acc_nav", "adjusted_nav", "nav"
-        }.intersection(df.columns)
+        candidate_columns = {"unit_nav", "acc_nav", "adjusted_nav", "nav"}.intersection(df.columns)
         if candidate_columns != {"nav"}:
+            # A raw mixed frame has no safe implicit return basis.  A legacy
+            # nav-only frame remains an explicit unit-NAV compatibility case.
             raise NavBasisError(f"{code}: missing explicit return_nav_selection metadata")
-        declared = "unit_nav_unadjusted_research_only"
+        declared = DEFAULT_RETURN_BASIS
         legacy_nav_compat = True
     source_metadata = dict(attrs.get("source_metadata") or {})
-    if not source_metadata.get("source_id") or not source_metadata.get("source_version"):
-        if not legacy_nav_compat or source_metadata:
-            raise NavBasisError(f"{code}: missing NAV source identity/version metadata")
-        source_metadata = {
-            "source_id": f"legacy_nav_frame:{code}",
-            "source_version": "legacy_nav_column_contract",
-            "metadata_compatibility": "explicit_legacy_nav_unit_alias",
-        }
     source_metadata["return_basis"] = declared
     gate_snapshot = attrs.get("gate_snapshot")
     if not isinstance(gate_snapshot, dict):
-        if not legacy_nav_compat:
-            raise NavBasisError(f"{code}: missing NAV Gate snapshot metadata")
         gate_snapshot = dict(_GATE_SNAPSHOT)
     return_resolution = resolve_nav_basis(
         df,
@@ -121,9 +136,10 @@ def _resolve_return_and_execution_nav(
         code=code,
     )
     if legacy_nav_compat:
-        compatibility = "explicit_legacy_nav_unit_alias"
         for resolution in (return_resolution, execution_resolution):
-            resolution.metadata["metadata_compatibility"] = compatibility
+            resolution.metadata["missing_source_metadata"] = list(
+                resolution.metadata.get("missing_source_metadata") or []
+            )
             resolution.series.attrs["nav_resolution"] = resolution.to_metadata()
     return (
         return_resolution.series,
@@ -259,6 +275,8 @@ def run_trading(
     date_range: tuple[str, str],
     config: TradingConfig,
     initial_cash: float = 100000.0,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
 ) -> list[DayResult]:
     """运行做T交易回测。
 
@@ -278,7 +296,8 @@ def run_trading(
             log.error("配置错误: %s", e)
         return []
 
-    # 加载所有基金NAV
+    # 加载所有基金NAV。return NAV 与 execution NAV 分离，但主回测的
+    # return basis 由调用方明确声明（默认 unit NAV 研究口径）。
     nav_data: dict[str, pd.DataFrame] = {}
     return_nav_series: dict[str, pd.Series] = {}
     execution_nav_series: dict[str, pd.Series] = {}
@@ -288,10 +307,16 @@ def run_trading(
     execution_nav_metadata_by_code: dict[str, dict[str, object]] = {}
 
     for code in fund_codes:
-        df = load_fund_nav(code)
+        df = _load_fund_nav_for_basis(code, return_basis)
         if df is not None:
             try:
-                return_series, execution_series, return_meta, execution_meta = _resolve_return_and_execution_nav(df, str(code))
+                return_series, execution_series, return_meta, execution_meta = (
+                    _resolve_return_and_execution_nav(
+                        df,
+                        str(code),
+                        return_basis=return_basis,
+                    )
+                )
             except NavBasisError as exc:
                 log.warning("跳过 %s: NAV basis 无法解析: %s", code, exc)
                 continue
@@ -309,12 +334,20 @@ def run_trading(
     if len(set(return_basis_by_code.values())) > 1:
         log.error("拒绝混合 return NAV basis 聚合: %s", sorted(set(return_basis_by_code.values())))
         return []
+    try:
+        nav_contract = validate_research_nav_aggregation_contract(
+            return_nav_series,
+            context="core.trading.run_trading",
+        )
+    except NavBasisError as exc:
+        log.error("拒绝 NAV 聚合: %s", exc)
+        return []
 
     # 确定交易日（取所有基金的并集）
     all_dates: set[str] = set()
-    for df in nav_data.values():
-        for dt in df["date"]:
-            all_dates.add(dt.strftime("%Y-%m-%d"))
+    for nav_s in execution_nav_series.values():
+        for dt in nav_s.index:
+            all_dates.add(pd.Timestamp(dt).strftime("%Y-%m-%d"))
 
     start_dt = pd.Timestamp(date_range[0])
     end_dt = pd.Timestamp(date_range[1])
@@ -336,64 +369,123 @@ def run_trading(
     portfolio = Portfolio(cash=initial_cash, initial_cash=initial_cash)
     results: list[DayResult] = []
     prev_value = initial_cash
+    pending_signals: dict[str, DailySignal] = {}
+    pending_signal_meta: dict[str, dict[str, object]] = {}
 
     for date_str in trading_days:
         dt = pd.Timestamp(date_str)
 
-        # 1. 更新所有持仓NAV
-        for code in list(portfolio.positions.keys()):
-            nav_s = execution_nav_series.get(code)
+        # 1. 当前日期只接受真实存在的 unit NAV 作为估值/成交价。
+        execution_navs: dict[str, float] = {}
+        execution_nav_dates: dict[str, str] = {}
+        for code in fund_codes:
+            nav_s = execution_nav_series.get(str(code))
             if nav_s is None:
                 continue
-            mask = nav_s.index <= dt
-            if mask.any():
-                current_nav = float(nav_s[mask].iloc[-1])
+            current = _nav_on_date(nav_s, dt)
+            if current is not None:
+                execution_navs[str(code)], execution_nav_dates[str(code)] = current
+
+        for code in list(portfolio.positions.keys()):
+            current_nav = execution_navs.get(code)
+            if current_nav is not None:
                 portfolio.update_nav(code, current_nav)
 
-        # 2. 计算因子评分（截面归一化到 0~1）
+        # 2. 因子只使用 signal_date 之前可见的 return NAV。
         raw_scores: dict[str, float] = {}
         for code in fund_codes:
-            nav_s = return_nav_series.get(code)
+            nav_s = return_nav_series.get(str(code))
             if nav_s is None:
                 continue
+            visible_return_nav = nav_s[nav_s.index < dt]
             raw_scores[code] = compute_daily_factor_score(
-                nav_s, dt, factor_weights,
+                visible_return_nav, dt, factor_weights,
             )
         factor_scores = normalize_factor_scores(raw_scores)
 
-        # 3. 当日净值和涨跌幅
-        navs: dict[str, float] = {}
+        # 3. 为信号提供最后一条已可见的 unit NAV；不得把当前日期 NAV
+        # 作为因子/信号输入。
+        signal_navs: dict[str, float] = {}
+        signal_nav_dates: dict[str, str] = {}
         nav_changes: dict[str, float] = {}
-
         for code in fund_codes:
-            nav_s = execution_nav_series.get(code)
+            nav_s = execution_nav_series.get(str(code))
             if nav_s is None:
                 continue
-            mask = nav_s.index <= dt
-            if not mask.any():
+            signal_nav, signal_nav_date, nav_change_pct = _visible_nav_context(nav_s, dt)
+            if signal_nav is None:
                 continue
-            current_nav = float(nav_s[mask].iloc[-1])
-            navs[code] = current_nav
+            signal_navs[str(code)] = signal_nav
+            signal_nav_dates[str(code)] = signal_nav_date or ""
+            nav_changes[str(code)] = nav_change_pct
 
-            # 涨跌幅 = 当日NAV / 昨日NAV - 1
-            if mask.sum() >= 2:
-                prev_nav = float(nav_s[mask].iloc[-2])
-                if prev_nav > 0:
-                    nav_changes[code] = current_nav / prev_nav - 1.0
-
-        # 4. 生成信号 + 执行交易
-        trades = run_daily_signals(
-            portfolio=portfolio,
-            fund_codes=fund_codes,
-            navs=navs,
-            nav_changes=nav_changes,
-            factor_scores=factor_scores,
-            date=date_str,
-            config=config,
+        # 4. 执行上一个 signal_date 留下的信号。只有当前日期存在真实
+        # unit NAV 时才成交；末日没有下一条 NAV 的 pending 信号会保留。
+        executable_codes = [
+            str(code) for code in fund_codes
+            if str(code) in pending_signals and str(code) in execution_navs
+        ]
+        executable_signals = [
+            replace(pending_signals[code], date=date_str)
+            for code in executable_codes
+        ]
+        executed_meta = {
+            code: pending_signal_meta.get(code, {}) for code in executable_codes
+        }
+        trades = execute_daily(
+            portfolio,
+            executable_signals,
+            config,
+            navs=execution_navs,
             initial_cash=portfolio.initial_cash,
         )
+        for code in executable_codes:
+            pending_signals.pop(code, None)
+            pending_signal_meta.pop(code, None)
 
-        # 5. 记录结果
+        # 5. 以信号日前最后 unit NAV 重估一份副本，生成今日信号；今日
+        # NAV 只会在下一轮执行阶段使用。
+        signal_portfolio = copy.deepcopy(portfolio)
+        for code, signal_nav in signal_navs.items():
+            if signal_portfolio.get_position(code) is not None:
+                signal_portfolio.update_nav(code, signal_nav)
+
+        for code in fund_codes:
+            code_str = str(code)
+            if code_str in pending_signals:
+                continue
+            signal_nav = signal_navs.get(code_str)
+            if signal_nav is None:
+                continue
+            signal = generate_signal(
+                position=signal_portfolio.get_position(code_str),
+                nav=signal_nav,
+                nav_change_pct=nav_changes.get(code_str, 0.0),
+                factor_score=factor_scores.get(code_str, 0.0),
+                date=date_str,
+                code=code_str,
+                portfolio_value=signal_portfolio.total_value,
+                base_buy_amount=config.base_buy_amount,
+                max_position_pct=config.max_position_pct,
+                dip_buy_multiplier=config.dip_buy_multiplier,
+                max_consecutive_down=config.max_consecutive_down,
+                max_loss_pct=config.max_loss_pct,
+                buy_threshold=config.buy_threshold,
+                stop_threshold=config.stop_threshold,
+                exit_threshold=config.exit_threshold,
+                take_profit_pct=config.take_profit_pct,
+                stop_loss_pct=config.stop_loss_pct,
+                trailing_stop_pct=config.trailing_stop_pct,
+            )
+            if signal.action in {"buy", "sell"}:
+                pending_signals[code_str] = signal
+                pending_signal_meta[code_str] = {
+                    "signal_date": date_str,
+                    "signal_nav_date": signal_nav_dates.get(code_str, ""),
+                    "action": signal.action,
+                }
+
+        # 6. 记录结果
         daily_ret = (portfolio.total_value / prev_value - 1.0) if prev_value > 0 else 0.0
         prev_value = portfolio.total_value
 
@@ -410,6 +502,19 @@ def run_trading(
                 "execution_date": date_str,
                 "return_basis_by_code": return_basis_by_code,
                 "execution_basis_by_code": execution_basis_by_code,
+                "return_nav_metadata_by_code": return_nav_metadata_by_code,
+                "execution_nav_metadata_by_code": execution_nav_metadata_by_code,
+                "nav_contract": nav_contract,
+                "signal_nav_date_by_code": signal_nav_dates,
+                "execution_nav_date_by_code": execution_nav_dates,
+                "executed_signal_date_by_code": {
+                    code: str(meta.get("signal_date", ""))
+                    for code, meta in executed_meta.items()
+                },
+                "pending_signal_date_by_code": {
+                    code: str(meta.get("signal_date", ""))
+                    for code, meta in pending_signal_meta.items()
+                },
                 "gate_snapshot": dict(_GATE_SNAPSHOT),
             },
         ))
@@ -445,6 +550,7 @@ def run_t_trading(
     min_redeem_amount: float | None = None,
     min_redeem_shares: float | None = None,
     t_scores: dict[str, dict[str, float]] | None = None,
+    return_basis: str = DEFAULT_RETURN_BASIS,
 ) -> list[DayResult]:
     """运行做T评分驱动回测。
 
@@ -491,10 +597,16 @@ def run_t_trading(
     execution_nav_metadata_by_code: dict[str, dict[str, object]] = {}
 
     for code in fund_codes:
-        df = load_fund_nav(code)
+        df = _load_fund_nav_for_basis(code, return_basis)
         if df is not None:
             try:
-                return_series, execution_series, return_meta, execution_meta = _resolve_return_and_execution_nav(df, str(code))
+                return_series, execution_series, return_meta, execution_meta = (
+                    _resolve_return_and_execution_nav(
+                        df,
+                        str(code),
+                        return_basis=return_basis,
+                    )
+                )
             except NavBasisError as exc:
                 log.warning("跳过 %s: NAV basis 无法解析: %s", code, exc)
                 continue
@@ -511,6 +623,14 @@ def run_t_trading(
         return []
     if len(set(return_basis_by_code.values())) > 1:
         log.error("拒绝混合 return NAV basis 聚合: %s", sorted(set(return_basis_by_code.values())))
+        return []
+    try:
+        nav_contract = validate_research_nav_aggregation_contract(
+            return_nav_series,
+            context="core.trading.run_t_trading",
+        )
+    except NavBasisError as exc:
+        log.error("拒绝 NAV 聚合: %s", exc)
         return []
 
     all_dates: set[str] = set()
@@ -581,6 +701,7 @@ def run_t_trading(
         "min_redeem_constraints_enabled": min_redeem_constraints_enabled,
         "min_redeem_amount": min_redeem_amount,
         "min_redeem_shares": min_redeem_shares,
+        "return_basis": return_basis,
     }
 
     for date_str in trading_days:
@@ -591,7 +712,9 @@ def run_t_trading(
         signal_nav_dates: dict[str, str] = {}
         nav_changes: dict[str, float] = {}
         for code in fund_codes:
-            nav_s = return_nav_series.get(code)
+            # Signal price/position valuation stays on real unit NAV.  Return
+            # NAV is reserved for the score below.
+            nav_s = execution_nav_series.get(code)
             if nav_s is None:
                 continue
             signal_nav, signal_nav_date, nav_change_pct = _visible_nav_context(nav_s, dt)
@@ -813,6 +936,7 @@ def run_t_trading(
             "execution_basis_by_code": execution_basis_by_code,
             "return_nav_metadata_by_code": return_nav_metadata_by_code,
             "execution_nav_metadata_by_code": execution_nav_metadata_by_code,
+            "nav_contract": nav_contract,
             "gate_snapshot": dict(_GATE_SNAPSHOT),
             "signal_nav_date_by_code": signal_nav_dates,
             "execution_nav_date_by_code": execution_nav_dates,

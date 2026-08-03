@@ -13,16 +13,25 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.stats import spearmanr
 
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
 from core.config import DATA_DIR
+from core.ic_engine import compute_ic
 from core.factor_utils import (
     FACTOR_DIRECTION,
     NAV_DIR,
     load_universe,
+)
+from scripts._backtest_common import (
+    DEFAULT_RETURN_BASIS,
+    get_period_return,
+    load_nav_frames_strict,
+    select_return_nav_frame,
+    build_research_run_manifest,
+    versioned_research_output_dir,
+    write_research_run_manifest,
 )
 
 
@@ -327,6 +336,8 @@ def test_pool_ic(
     pool_codes: list[str],
     segments: list[dict],
     pool_name: str,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
 ) -> dict[str, dict]:
     """对指定池子跑因子IC测试。"""
     # 预计算
@@ -337,18 +348,27 @@ def test_pool_ic(
         for code in pool_codes:
             if code not in nav_data:
                 continue
-            df = nav_data[code]
+            df = select_return_nav_frame(
+                nav_data[code],
+                return_basis=return_basis,
+                context="pool_ic_test.compute_factors",
+            )
             sub = df[df["date"] <= seg["start"]]
             if len(sub) < 60:
                 continue
             factors = compute_nav_factors(sub["nav"].values.astype(float))
             if not factors:
                 continue
-            fwd_df = df[(df["date"] >= seg["start"]) & (df["date"] <= seg["end"])]
-            if len(fwd_df) < 5:
+            ret = get_period_return(
+                df,
+                pd.Timestamp(seg["start"]) + pd.Timedelta(days=1),
+                pd.Timestamp(seg["end"]),
+                return_basis=return_basis,
+            )
+            if ret is None:
                 continue
             raw[code] = factors
-            fwd[code] = fwd_df["nav"].iloc[-1] / fwd_df["nav"].iloc[0] - 1
+            fwd[code] = ret
         if len(raw) >= 5:
             precomputed.append({"regime": seg["regime"], "raw": raw, "fwd": fwd})
 
@@ -365,8 +385,8 @@ def test_pool_ic(
                 continue
             vals = [direction * pc["raw"][c][fname] for c in codes_common]
             rets = [pc["fwd"][c] for c in codes_common]
-            ic, _ = spearmanr(vals, rets)
-            if np.isnan(ic):
+            ic = compute_ic(vals, rets)
+            if not np.isfinite(ic):
                 continue
             all_ics.append(ic)
             ics_by_r[pc["regime"]].append(ic)
@@ -441,12 +461,12 @@ def main() -> None:
         print(f"  QDII: {len(qdii_codes)}, 政策红利: {len(policy_codes)}")
 
     print("加载NAV数据...")
-    nav_data = {}
-    for f in NAV_DIR.glob("*.csv"):
-        code = f.stem
-        df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
-        if len(df) >= args.min_nav:
-            nav_data[code] = df
+    nav_data, rejected = load_nav_frames_strict(
+        nav_dir=NAV_DIR,
+        min_days=args.min_nav,
+        return_basis=DEFAULT_RETURN_BASIS,
+    )
+    print(f"  nav_contract_rejected: {len(rejected)}")
     print(f"  有效基金: {len(nav_data)}")
 
     # 2. 拉基准+计算regime
@@ -461,11 +481,23 @@ def main() -> None:
 
     # 3. 跑IC
     print("\n计算QDII池因子IC...")
-    ic_qdii = test_pool_ic(nav_data, qdii_codes, segs_qdii, "QDII")
+    ic_qdii = test_pool_ic(
+        nav_data,
+        qdii_codes,
+        segs_qdii,
+        "QDII",
+        return_basis=DEFAULT_RETURN_BASIS,
+    )
     print_ic_table(ic_qdii, "QDII")
 
     print("\n计算政策红利池因子IC...")
-    ic_policy = test_pool_ic(nav_data, policy_codes, segs_policy, "政策红利")
+    ic_policy = test_pool_ic(
+        nav_data,
+        policy_codes,
+        segs_policy,
+        "政策红利",
+        return_basis=DEFAULT_RETURN_BASIS,
+    )
     print_ic_table(ic_policy, "政策红利")
 
     # 4. 保存结果
@@ -474,8 +506,23 @@ def main() -> None:
         "qdii": {f: {k: v for k, v in d.items()} for f, d in ic_qdii.items()},
         "policy": {f: {k: v for k, v in d.items()} for f, d in ic_policy.items()},
     }
-    out_path = _ROOT / "results" / "pool_ic_results.json"
-    out_path.parent.mkdir(exist_ok=True)
+    run_id, out_dir = versioned_research_output_dir("pool_ic_test")
+    input_paths = [
+        Path(str(frame.attrs["source_path"]))
+        for frame in nav_data.values()
+        if frame.attrs.get("source_path")
+    ]
+    write_research_run_manifest(
+        out_dir,
+        build_research_run_manifest(
+            run_id=run_id,
+            return_basis=DEFAULT_RETURN_BASIS,
+            input_paths=input_paths,
+            sidecar_paths=[path.with_suffix(".metadata.json") for path in input_paths],
+            exclusions=rejected,
+        ),
+    )
+    out_path = out_dir / "pool_ic_results.json"
     out_path.write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"\n结果已保存: {out_path}")
 

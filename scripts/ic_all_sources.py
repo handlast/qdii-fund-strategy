@@ -33,8 +33,14 @@ from core.factor_utils import (
     load_nav_data as _load_nav_data,
     load_universe,
 )
-from core.metrics import NavBasisError, resolve_nav_basis
+from core.metrics import DEFAULT_RETURN_BASIS, NavBasisError, resolve_nav_basis
 from scripts.custom_factors import CUSTOM_FACTORS, compute_custom_factors
+from scripts._backtest_common import (
+    build_research_run_manifest,
+    versioned_research_output_dir,
+    write_research_rejection_artifact,
+    write_research_run_manifest,
+)
 
 # ── 路径 ─────────────────────────────────────────────────────────────────────
 
@@ -95,7 +101,7 @@ def _resolve_research_nav(df: pd.DataFrame, code: str):
     gate_snapshot = attrs.get("gate_snapshot")
     if not isinstance(gate_snapshot, dict):
         raise NavBasisError(f"{code}: missing NAV Gate snapshot metadata")
-    return resolve_nav_basis(
+    resolution = resolve_nav_basis(
         df,
         purpose="return_metric",
         mode="research_only",
@@ -103,6 +109,17 @@ def _resolve_research_nav(df: pd.DataFrame, code: str):
         gate_snapshot=dict(gate_snapshot),
         code=code,
     )
+    # Real files carry a source path; fixtures intentionally do not.  Keep
+    # fixture loading useful while making the real-data route fail closed on
+    # missing source fields, checksum verification, or raw-archive inputs.
+    if attrs.get("source_path"):
+        from core.metrics import validate_real_nav_source_contract
+
+        validate_real_nav_source_contract(
+            {str(code): resolution.series},
+            context=f"ic_all_sources:{code}",
+        )
+    return resolution
 
 
 # ── IC方法（委托 core.ic_engine）──────────────────────────────────────────────
@@ -149,8 +166,12 @@ def load_json_factors(source: str, path: Path) -> tuple[pd.DataFrame, int, int]:
     return df, loaded, skipped
 
 
-def load_nav_data(min_len: int = 60) -> dict[str, pd.DataFrame]:
-    return _load_nav_data(min_len=min_len)
+def load_nav_data(
+    min_len: int = 60,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+) -> dict[str, pd.DataFrame]:
+    return _load_nav_data(min_len=min_len, return_basis=return_basis)
 
 
 # ── IC计算核心 ───────────────────────────────────────────────────────────────
@@ -360,15 +381,43 @@ def main() -> None:
     if len(nav_data) > args.max_funds:
         sorted_codes = sorted(nav_data.keys(), key=lambda c: len(nav_data[c]), reverse=True)
         nav_data = {c: nav_data[c] for c in sorted_codes[:args.max_funds]}
+    input_paths = [
+        Path(str(frame.attrs["source_path"]))
+        for frame in nav_data.values()
+        if frame.attrs.get("source_path")
+    ]
+    nav_exclusions: dict[str, str] = {}
     log.info("  有效基金: %d", len(nav_data))
     if len(nav_data) < args.min_funds:
         log.error("基金数不足 (%d < %d)，退出", len(nav_data), args.min_funds)
+        reason = f"fewer_than_{args.min_funds}_loaded_nav_series:{len(nav_data)}"
+        nav_exclusions["__calculation__"] = reason
+        write_research_rejection_artifact(
+            IC_OUT_DIR,
+            "ic_all_sources",
+            return_basis=DEFAULT_RETURN_BASIS,
+            input_paths=input_paths,
+            sidecar_paths=[path.with_suffix(".metadata.json") for path in input_paths],
+            exclusions={
+                "nav_contract_rejected": nav_exclusions,
+                "calculation_rejected": reason,
+            },
+            payload={
+                "forward_days": args.forward,
+                "min_nav": args.min_nav,
+                "funds_tested": len(nav_data),
+                "nav_exclusion_reasons": {
+                    "nav_contract_rejected": nav_exclusions,
+                    "calculation_rejected": reason,
+                },
+                "results": {},
+            },
+        )
         return
 
     resolved_nav: dict[str, pd.Series] = {}
     basis_by_code: dict[str, str] = {}
     nav_resolution_by_code: dict[str, dict[str, object]] = {}
-    nav_exclusions: dict[str, str] = {}
     for code, df in nav_data.items():
         try:
             resolution = _resolve_research_nav(df, code)
@@ -380,10 +429,54 @@ def main() -> None:
         nav_resolution_by_code[code] = resolution.to_metadata()
     if len(set(basis_by_code.values())) > 1:
         log.error("拒绝混合 NAV basis 的 IC 汇总: %s", sorted(set(basis_by_code.values())))
+        reason = f"mixed_nav_basis:{sorted(set(basis_by_code.values()))}"
+        nav_exclusions["__aggregation__"] = reason
+        write_research_rejection_artifact(
+            IC_OUT_DIR,
+            "ic_all_sources",
+            return_basis=DEFAULT_RETURN_BASIS,
+            input_paths=input_paths,
+            sidecar_paths=[path.with_suffix(".metadata.json") for path in input_paths],
+            exclusions={"nav_contract_rejected": nav_exclusions},
+            payload={
+                "forward_days": args.forward,
+                "min_nav": args.min_nav,
+                "funds_tested": len(resolved_nav),
+                "nav_basis_by_code": basis_by_code,
+                "nav_resolution_by_code": nav_resolution_by_code,
+                "nav_exclusion_reasons": {"nav_contract_rejected": nav_exclusions},
+                "results": {},
+            },
+        )
         return
     nav_data = {code: nav_data[code] for code in resolved_nav}
     if len(nav_data) < args.min_funds:
         log.error("NAV resolver 后基金数不足 (%d < %d)，退出", len(nav_data), args.min_funds)
+        reason = f"fewer_than_{args.min_funds}_accepted_nav_series:{len(nav_data)}"
+        nav_exclusions["__calculation__"] = reason
+        write_research_rejection_artifact(
+            IC_OUT_DIR,
+            "ic_all_sources",
+            return_basis=DEFAULT_RETURN_BASIS,
+            input_paths=input_paths,
+            sidecar_paths=[path.with_suffix(".metadata.json") for path in input_paths],
+            exclusions={
+                "nav_contract_rejected": nav_exclusions,
+                "calculation_rejected": reason,
+            },
+            payload={
+                "forward_days": args.forward,
+                "min_nav": args.min_nav,
+                "funds_tested": len(nav_data),
+                "nav_basis_by_code": basis_by_code,
+                "nav_resolution_by_code": nav_resolution_by_code,
+                "nav_exclusion_reasons": {
+                    "nav_contract_rejected": nav_exclusions,
+                    "calculation_rejected": reason,
+                },
+                "results": {},
+            },
+        )
         return
     nav_wide = pd.DataFrame(resolved_nav).sort_index()
     nav_wide.attrs["nav_basis_by_code"] = basis_by_code
@@ -641,8 +734,13 @@ def main() -> None:
     # ── 7. 保存 ──
     IC_OUT_DIR.mkdir(parents=True, exist_ok=True)
     today = pd.Timestamp.now().strftime("%Y-%m-%d")
-    out_file = IC_OUT_DIR / f"ic_all_sources_{today}.json"
+    run_id, run_dir = versioned_research_output_dir(
+        "ic_all_sources",
+        root=IC_OUT_DIR,
+    )
+    out_file = IC_OUT_DIR / f"{run_id}.json"
     out_data = {
+        "run_id": run_id,
         "test_date": today,
         "forward_days": args.forward,
         "min_nav": args.min_nav,
@@ -653,10 +751,22 @@ def main() -> None:
         "gate_snapshot": dict(_GATE_SNAPSHOT),
         "research_only": True,
         "production_allowed": False,
+        "gate_unlock": False,
+        "status": "BACKTEST_CREDIBILITY_BLOCKED",
         "factors_tested": len(results),
         "libs_used": lib_names,
         "results": {r["factor"]: {k: v for k, v in r.items() if k != "factor"} for r in results},
     }
+    write_research_run_manifest(
+        run_dir,
+        build_research_run_manifest(
+            run_id=run_id,
+            return_basis=DEFAULT_RETURN_BASIS,
+            input_paths=input_paths,
+            sidecar_paths=[path.with_suffix(".metadata.json") for path in input_paths],
+            exclusions=nav_exclusions,
+        ),
+    )
     out_file.write_text(json.dumps(out_data, ensure_ascii=False, indent=2), encoding="utf-8")
     log.info("结果保存: %s", out_file)
 

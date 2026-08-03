@@ -275,6 +275,12 @@ class BacktestConfig:
     anti_smile_resume_trend: float = DEFAULT_ANTI_SMILE_RESUME_TREND
     anti_smile_action: str = DEFAULT_ANTI_SMILE_ACTION
     optimization_objective_mode: str = "balanced"
+    # Explicit opt-in for the personal short-holding contract.  ``object``
+    # avoids a config-layer import cycle; the strategy validates the value.
+    personal_research: bool = False
+    personal_research_contract: object | None = None
+    research_contract: object | None = None
+    fee_schedule: object | None = None
 
 
 @dataclass(frozen=True)

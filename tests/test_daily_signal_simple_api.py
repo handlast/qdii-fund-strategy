@@ -14,13 +14,21 @@ from api import server
 from core import config
 
 
-def _fund(code: str, name: str = "测试基金") -> dict[str, object]:
-    return {
+def _fund(
+    code: str,
+    name: str = "测试基金",
+    *,
+    contract_file: str | None = None,
+) -> dict[str, object]:
+    fund: dict[str, object] = {
         "priority": 1,
         "code": code,
         "name": name,
         "signal_args": ["--fixed", "10"],
     }
+    if contract_file is not None:
+        fund["contract_file"] = contract_file
+    return fund
 
 
 def _setup(tmp_path: Path, monkeypatch, funds: list[dict[str, object]]) -> tuple[TestClient, Path, Path]:
@@ -31,6 +39,8 @@ def _setup(tmp_path: Path, monkeypatch, funds: list[dict[str, object]]) -> tuple
     (data_dir / "fund_names.json").write_text(
         json.dumps(
             {
+                "012922": "易方达全球精选混合",
+                "021842": "国富全球科技互联混合",
                 "111111": "配置基金",
                 "222222": "缺输出基金",
                 "333333": "观察基金",
@@ -64,6 +74,34 @@ def _write_today(results_dir: Path, code: str, amount: float, day: str | None = 
     )
 
 
+def _write_contract(
+    results_dir: Path,
+    code: str,
+    amount: float,
+    *,
+    filename: str | None = None,
+    day: str | None = None,
+    eligible: bool = True,
+    code_ready: bool = True,
+    contract_ready: object = True,
+    nonzero_daily_amount_allowed: bool = True,
+    allowed_manual_execution: str = "是",
+    data_status: str = "complete",
+) -> Path:
+    day = day or dt_date.today().isoformat()
+    path = results_dir / (filename or f"test_{code}_contract_recommendation.csv")
+    path.write_text(
+        "\n".join(
+            [
+                "date,fund_code,fund_name,recommendation_amount,allowed_manual_execution,eligible,code_ready,contract_ready,nonzero_daily_amount_allowed,data_status,ledger_write_allowed",
+                f"{day},{code},合同测试基金,{amount},{allowed_manual_execution},{eligible},{code_ready},{contract_ready},{nonzero_daily_amount_allowed},{data_status},False",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
 def _write_a_share_state(state_dir: Path, regime: str) -> None:
     state_dir.mkdir()
     (state_dir / f"{dt_date.today().isoformat()}.json").write_text(
@@ -80,27 +118,36 @@ def _write_a_share_state(state_dir: Path, regime: str) -> None:
     )
 
 
-def test_daily_signal_simple_configured_output_returns_execute(tmp_path: Path, monkeypatch) -> None:
-    client, results_dir, _data_dir = _setup(tmp_path, monkeypatch, [_fund("111111", "配置基金")])
-    _write_today(results_dir, "111111", 10)
+def test_daily_signal_simple_explicit_contract_file_stays_unavailable_without_writer(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    contract_file = "configured_contract_source.csv"
+    client, results_dir, _data_dir = _setup(
+        tmp_path,
+        monkeypatch,
+        [_fund("012922", "易方达全球精选混合", contract_file=contract_file)],
+    )
+    _write_contract(results_dir, "012922", 10, filename=contract_file)
 
     response = client.get("/api/daily_signal/simple")
     data = response.json()
 
     assert response.status_code == 200
-    assert data["available"] is True
-    assert data["signal"] == "execute"
+    assert data["available"] is False
+    assert data["signal"] == "unavailable"
     assert data["scope"] == "configured_or_held_funds"
     assert data["actionable_funds"]
     fund = data["actionable_funds"][0]
-    assert fund["code"] == "111111"
+    assert fund["code"] == "012922"
     assert fund["source"] == "configured"
-    assert fund["action"] == "buy"
-    assert fund["buy_amount"] == 10
+    assert fund["action"] == "unavailable"
+    assert fund["buy_amount"] == 0
+    assert fund["source_file"].endswith(contract_file)
     assert data["context"]["a_share_market_state"]["affects_buy_amount"] is False
 
 
-def test_daily_signal_simple_held_fund_can_be_actionable_without_config(tmp_path: Path, monkeypatch) -> None:
+def test_daily_signal_simple_held_fund_contract_csv_stays_unavailable(tmp_path: Path, monkeypatch) -> None:
     client, results_dir, data_dir = _setup(tmp_path, monkeypatch, [])
     conn = sqlite3.connect(data_dir / "positions.db")
     try:
@@ -117,23 +164,24 @@ def test_daily_signal_simple_held_fund_can_be_actionable_without_config(tmp_path
         )
         conn.execute(
             "INSERT INTO daily_snapshots (fund_code, snapshot_date, total_shares, market_value) VALUES (?, ?, ?, ?)",
-            ("111111", dt_date.today().isoformat(), 2.0, 20.0),
+            ("012922", dt_date.today().isoformat(), 2.0, 20.0),
         )
         conn.commit()
     finally:
         conn.close()
-    _write_today(results_dir, "111111", 10)
+    _write_contract(results_dir, "012922", 10)
 
     data = client.get("/api/daily_signal/simple").json()
 
-    assert data["signal"] == "execute"
-    assert data["actionable_funds"][0]["code"] == "111111"
+    assert data["signal"] == "unavailable"
+    assert data["actionable_funds"][0]["code"] == "012922"
     assert data["actionable_funds"][0]["source"] == "held"
-    assert data["actionable_funds"][0]["buy_amount"] == 10
+    assert data["actionable_funds"][0]["buy_amount"] == 0
+    assert data["actionable_funds"][0]["action"] == "unavailable"
 
 
 def test_daily_signal_simple_missing_outputs_returns_unavailable(tmp_path: Path, monkeypatch) -> None:
-    client, _results_dir, _data_dir = _setup(tmp_path, monkeypatch, [_fund("222222", "缺输出基金")])
+    client, _results_dir, _data_dir = _setup(tmp_path, monkeypatch, [_fund("021842", "国富全球科技互联混合")])
 
     response = client.get("/api/daily_signal/simple")
     data = response.json()
@@ -141,8 +189,8 @@ def test_daily_signal_simple_missing_outputs_returns_unavailable(tmp_path: Path,
     assert response.status_code == 200
     assert data["signal"] in {"cautious", "unavailable"}
     assert data["actionable_funds"][0]["action"] == "unavailable"
-    assert data["actionable_funds"][0]["buy_amount"] is None
-    assert any("缺少信号输出" in warning for warning in data["warnings"])
+    assert data["actionable_funds"][0]["buy_amount"] == 0
+    assert any("缺少合同 recommendation row" in warning for warning in data["warnings"])
 
 
 def test_daily_signal_simple_watchlist_only_does_not_generate_buy_amount(tmp_path: Path, monkeypatch) -> None:
@@ -169,8 +217,8 @@ def test_daily_signal_simple_watchlist_only_does_not_generate_buy_amount(tmp_pat
 def test_daily_signal_simple_a_share_state_does_not_change_signal_or_amount(
     tmp_path: Path, monkeypatch
 ) -> None:
-    client, results_dir, _data_dir = _setup(tmp_path, monkeypatch, [_fund("111111", "配置基金")])
-    _write_today(results_dir, "111111", 10)
+    client, results_dir, _data_dir = _setup(tmp_path, monkeypatch, [_fund("012922", "易方达全球精选混合")])
+    _write_contract(results_dir, "012922", 10)
 
     baseline_amounts = None
     for regime in ("strong", "weak", "panic"):
@@ -183,15 +231,16 @@ def test_daily_signal_simple_a_share_state_does_not_change_signal_or_amount(
 
         if baseline_amounts is None:
             baseline_amounts = amounts
-        assert data["signal"] == "execute"
+        assert data["signal"] == "unavailable"
         assert amounts == baseline_amounts
+        assert amounts == {"012922": 0}
         assert data["context"]["a_share_market_state"]["regime"] == regime
         assert data["context"]["a_share_market_state"]["affects_buy_amount"] is False
 
 
 def test_daily_signal_simple_gp_research_failed_is_context_only(tmp_path: Path, monkeypatch) -> None:
-    client, results_dir, _data_dir = _setup(tmp_path, monkeypatch, [_fund("111111", "配置基金")])
-    _write_today(results_dir, "111111", 10)
+    client, results_dir, _data_dir = _setup(tmp_path, monkeypatch, [_fund("012922", "易方达全球精选混合")])
+    _write_contract(results_dir, "012922", 10)
     gp_path = tmp_path / "gp_failed.json"
     gp_path.write_text(
         json.dumps({"acceptance": {"reason": "no_gp_rule"}}, ensure_ascii=False),
@@ -201,8 +250,10 @@ def test_daily_signal_simple_gp_research_failed_is_context_only(tmp_path: Path, 
 
     data = client.get("/api/daily_signal/simple").json()
 
-    assert data["signal"] == "execute"
+    assert data["signal"] == "unavailable"
     assert len(data["actionable_funds"]) == 1
+    assert data["actionable_funds"][0]["buy_amount"] == 0
+    assert data["actionable_funds"][0]["action"] == "unavailable"
     assert data["context"]["gp_research"]["status"] == "failed"
     assert data["context"]["gp_research"]["reason"] == "no_gp_rule"
     assert data["context"]["gp_research"]["production_allowed"] is False

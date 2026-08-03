@@ -15,7 +15,6 @@ from core.db import (
 from core.utils import write_csv
 
 POSITIONS_DIR = DATA_DIR / "positions"
-POSITIONS_DIR.mkdir(parents=True, exist_ok=True)
 
 # QDII基金赎回费率（按持有天数）
 REDEMPTION_FEE_TABLE: list[tuple[int, float]] = [
@@ -34,6 +33,7 @@ def load_ledger(fund_code: str) -> pd.DataFrame:
 
 def save_ledger(fund_code: str, df: pd.DataFrame) -> None:
     # ponytail: DB 自动持久化，此函数仅用于 CSV 导出兼容
+    POSITIONS_DIR.mkdir(parents=True, exist_ok=True)
     export_ledger_to_csv(fund_code)
 
 
@@ -124,6 +124,7 @@ def _position_path(fund_code: str) -> Path:
 
 
 def save_position_snapshot(fund_code: str, signal: dict[str, object]) -> None:
+    POSITIONS_DIR.mkdir(parents=True, exist_ok=True)
     path = _position_path(fund_code)
     rows = [{k: v for k, v in signal.items()}]
     write_csv(path, rows)
@@ -141,7 +142,7 @@ def save_position_history(fund_code: str, ledger: pd.DataFrame) -> None:
         ledger.to_csv(path, index=False, encoding="utf-8-sig")
 
 
-# ── DCA 自动记账 ─────────────────────────────────────────────────────────────
+# ── Legacy DCA CSV cutoff ────────────────────────────────────────────────────
 
 def record_dca_from_csv(
     prefix: str | None = None,
@@ -149,78 +150,7 @@ def record_dca_from_csv(
     output_prefix: str | None = None,
     trade_date: date | None = None,
 ) -> dict[str, object] | None:
-    """读取 daily_strategy 输出的 today_buy_amount.csv，记录DCA买入到账本。"""
-    if prefix is None:
-        if output_prefix and fund_code:
-            prefix = f"{output_prefix}_{fund_code}"
-        elif fund_code:
-            matches = list(RESULTS_DIR.glob(f"*_{fund_code}_today_buy_amount.csv"))
-            if matches:
-                csv_path = matches[0]
-                prefix = csv_path.name.replace("_today_buy_amount.csv", "")
-            else:
-                print(f"未找到 fund_code={fund_code} 的 today_buy_amount CSV")
-                return None
-        else:
-            print("需要 --prefix 或 --fund 参数")
-            return None
-
-    if prefix is not None:
-        csv_path = RESULTS_DIR / f"{prefix}_today_buy_amount.csv"
-    if not csv_path.exists():
-        print(f"未找到 {csv_path}，请先运行 daily_strategy.py")
-        return None
-
-    df = pd.read_csv(csv_path)
-    if df.empty:
-        print("CSV 为空，跳过")
-        return None
-
-    row = df.iloc[-1]
-    fund_code = str(row["fund_code"]).strip().zfill(6)
-    buy_amount = float(row["buy_amount"])
-    nav = float(row["nav"])
-    execution_score = float(row["execution_score"])
-    csv_date = str(row["date"]).strip()
-
-    if trade_date is None:
-        trade_date = date.fromisoformat(csv_date)
-
-    ledger = load_ledger(fund_code)
-    if not ledger.empty:
-        same_day = ledger[
-            (ledger["date"].dt.date == trade_date) & (ledger["note"].str.contains("DCA定投"))
-        ]
-        if not same_day.empty:
-            print(f"{fund_code} {trade_date} 已有DCA记录，跳过")
-            return None
-
-    if buy_amount <= 0:
-        print(f"{fund_code} {trade_date} 买入金额为 {buy_amount}，跳过记录")
-        return None
-
-    shares = buy_amount / nav if nav > 0 else 0.0
-
-    record_trade(
-        fund_code=fund_code,
-        trade_date=trade_date,
-        action="买入",
-        amount=buy_amount,
-        nav=nav,
-        shares=shares,
-        fee=0.0,
-        note=f"DCA定投 评分{execution_score:.1f}",
+    """Fail closed: legacy daily_strategy CSV cannot authorize ledger writes."""
+    raise RuntimeError(
+        "legacy daily_strategy CSV ledger autowrite is disabled"
     )
-
-    print(f"已记录：{fund_code} {trade_date} DCA买入 {buy_amount:.0f}元 "
-          f"净值{nav:.4f} 份额{shares:.4f}")
-
-    return {
-        "fund_code": fund_code,
-        "trade_date": trade_date.isoformat(),
-        "action": "买入",
-        "amount": buy_amount,
-        "nav": nav,
-        "shares": shares,
-        "execution_score": execution_score,
-    }

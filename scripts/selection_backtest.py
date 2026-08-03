@@ -19,7 +19,16 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
 from core.utils import calc_risk_metrics
-from scripts._backtest_common import NAV_DIR
+from scripts._backtest_common import (
+    DEFAULT_RETURN_BASIS,
+    NAV_DIR,
+    get_period_return,
+    load_nav_frames_strict,
+    select_return_nav_frame,
+    build_research_run_manifest,
+    versioned_research_output_dir,
+    write_research_run_manifest,
+)
 
 # ── 因子体系（与 optimize_weights.py 一致）────────────────────────────────
 
@@ -55,12 +64,17 @@ BACKTEST_METADATA = {
     "production_allowed": False,
     "research_only": True,
 }
+LAST_NAV_REJECTIONS: dict[str, dict[str, object]] = {}
 
 
 # ── 数据加载（本地NAV，消除存活偏差）──────────────────────────────────────────
 
 
-def load_local_universe(min_nav_days: int = 252) -> dict[str, pd.DataFrame]:
+def load_local_universe(
+    min_nav_days: int = 252,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+) -> dict[str, pd.DataFrame]:
     """从本地NAV目录加载基金数据（消除存活偏差）。
 
     不依赖在线API，不随机抽样。所有有足够历史数据的基金都参与回测。
@@ -72,24 +86,34 @@ def load_local_universe(min_nav_days: int = 252) -> dict[str, pd.DataFrame]:
         {code: DataFrame(date, nav)} 字典。
     """
     print(f"[1/3] 加载本地NAV数据 (min_days={min_nav_days})...")
-    data: dict[str, pd.DataFrame] = {}
-    for f in NAV_DIR.glob("*.csv"):
-        code = f.stem
-        try:
-            df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
-            if len(df) >= min_nav_days:
-                data[code] = df[["date", "nav"]].reset_index(drop=True)
-        except Exception:
-            continue
+    data, rejected = load_nav_frames_strict(
+        nav_dir=NAV_DIR,
+        min_days=min_nav_days,
+        return_basis=return_basis,
+    )
+    LAST_NAV_REJECTIONS.clear()
+    LAST_NAV_REJECTIONS.update(rejected)
+    if rejected:
+        print(f"  nav_contract_rejected: {len(rejected)} 只")
     print(f"  有效基金: {len(data)}")
     return data
 
 
 # ── 因子计算 ──────────────────────────────────────────────────────────────
 
-def compute_factors(nav_df: pd.DataFrame, as_of: pd.Timestamp) -> dict[str, float]:
+def compute_factors(
+    nav_df: pd.DataFrame,
+    as_of: pd.Timestamp,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+) -> dict[str, float]:
     """计算单只基金在 as_of 日期的因子值。"""
-    sub = nav_df[nav_df["date"] <= as_of]
+    basis_frame = select_return_nav_frame(
+        nav_df,
+        return_basis=return_basis,
+        context="selection_backtest.compute_factors",
+    )
+    sub = basis_frame[basis_frame["date"] <= as_of]
     if len(sub) < 60:
         return {}
 
@@ -167,6 +191,8 @@ def run_selection_backtest(
     rebal_days: int = 21,
     lookback_days: int = 252,
     cost_bps: float = 20.0,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
 ) -> pd.DataFrame:
     """Walk-forward 选基回测。
 
@@ -210,14 +236,18 @@ def run_selection_backtest(
         raw_factors: dict[str, dict[str, float]] = {}
         forward_returns: dict[str, float] = {}
         for code, nav_df in funds_data.items():
-            factors = compute_factors(nav_df, eval_date)
+            factors = compute_factors(nav_df, eval_date, return_basis=return_basis)
             if factors:
-                raw_factors[code] = factors
-                # 计算未来收益
-                sub = nav_df[(nav_df["date"] >= eval_date) & (nav_df["date"] <= future_date)]
-                if len(sub) >= 2:
-                    ret = (sub["nav"].iloc[-1] / sub["nav"].iloc[0] - 1) * 100
-                    forward_returns[code] = ret
+                # 信号在 eval_date 收盘后形成；收益从下一条真实 NAV 开始。
+                ret = get_period_return(
+                    nav_df,
+                    eval_date + pd.Timedelta(days=1),
+                    future_date,
+                    return_basis=return_basis,
+                )
+                if ret is not None:
+                    raw_factors[code] = factors
+                    forward_returns[code] = ret * 100
 
         if len(raw_factors) < top_k + 2:
             continue
@@ -262,6 +292,7 @@ def run_selection_backtest(
             "n_trades": n_trades,
             "trade_cost": round(trade_cost, 3),
             "selected": ",".join(selected),
+            "return_basis": return_basis,
             **BACKTEST_METADATA,
         })
 
@@ -278,6 +309,8 @@ def run_random_baseline(
     rebal_days: int = 21,
     lookback_days: int = 252,
     n_trials: int = 100,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
 ) -> pd.DataFrame:
     """随机选基基线：随机选 Top-K，重复 n_trials 次。"""
     all_dates: set[pd.Timestamp] = set()
@@ -300,10 +333,14 @@ def run_random_baseline(
         forward_returns: dict[str, float] = {}
         valid_codes: list[str] = []
         for code, nav_df in funds_data.items():
-            sub = nav_df[(nav_df["date"] >= eval_date) & (nav_df["date"] <= future_date)]
-            if len(sub) >= 2:
-                ret = (sub["nav"].iloc[-1] / sub["nav"].iloc[0] - 1) * 100
-                forward_returns[code] = ret
+            ret = get_period_return(
+                nav_df,
+                eval_date + pd.Timedelta(days=1),
+                future_date,
+                return_basis=return_basis,
+            )
+            if ret is not None:
+                forward_returns[code] = ret * 100
                 valid_codes.append(code)
 
         if len(valid_codes) < top_k:
@@ -321,6 +358,7 @@ def run_random_baseline(
         results.append({
             "trial": trial,
             "cumulative_return": cum * 100,
+            "return_basis": return_basis,
             **BACKTEST_METADATA,
         })
     return pd.DataFrame(results)
@@ -413,26 +451,54 @@ def main() -> None:
     args = parser.parse_args()
 
     # 1. 加载本地NAV数据（消除存活偏差）
-    funds_data = load_local_universe(args.min_nav)
+    funds_data = load_local_universe(
+        args.min_nav,
+        return_basis=DEFAULT_RETURN_BASIS,
+    )
     if len(funds_data) < args.top + 5:
         print(f"有效基金太少 ({len(funds_data)})，无法回测")
         return
 
     # 2. 选基回测
-    bt = run_selection_backtest(funds_data, args.top, args.rebal)
+    bt = run_selection_backtest(
+        funds_data,
+        args.top,
+        args.rebal,
+        return_basis=DEFAULT_RETURN_BASIS,
+    )
 
     # 3. 随机基线
-    random_df = run_random_baseline(funds_data, args.top, args.rebal, n_trials=args.random_trials)
+    random_df = run_random_baseline(
+        funds_data,
+        args.top,
+        args.rebal,
+        n_trials=args.random_trials,
+        return_basis=DEFAULT_RETURN_BASIS,
+    )
 
     # 4. 报告
     print_report(bt, random_df)
 
     # 保存
-    out_dir = _ROOT / "results"
-    out_dir.mkdir(exist_ok=True)
+    run_id, out_dir = versioned_research_output_dir("selection_backtest")
+    input_paths = [
+        Path(str(frame.attrs["source_path"]))
+        for frame in funds_data.values()
+        if frame.attrs.get("source_path")
+    ]
+    sidecar_paths = [path.with_suffix(".metadata.json") for path in input_paths]
+    manifest = build_research_run_manifest(
+        run_id=run_id,
+        return_basis=DEFAULT_RETURN_BASIS,
+        input_paths=input_paths,
+        sidecar_paths=sidecar_paths,
+        fee_bps=20.0,
+        exclusions=LAST_NAV_REJECTIONS,
+    )
+    write_research_run_manifest(out_dir, manifest)
     bt.to_csv(out_dir / "selection_backtest.csv", index=False)
     random_df.to_csv(out_dir / "random_baseline.csv", index=False)
-    print(f"\n结果已保存到 results/")
+    print(f"\n结果已保存到 {out_dir}/")
 
 
 if __name__ == "__main__":

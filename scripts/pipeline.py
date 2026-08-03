@@ -29,14 +29,19 @@ from core.config import DATA_DIR
 from core.backtest.data import filter_holdings_as_of
 from core.backtest.position import clip_market_series_as_of, prepare_market_nav_series
 from scripts._backtest_common import (
+    DEFAULT_RETURN_BASIS,
     QDII_KEYWORDS,
     classify_market_regime,
     compute_quality_scores_normalized,
+    get_period_return,
+    build_research_run_manifest,
     load_holdings,
-    load_nav,
+    load_nav_strict,
     load_universe,
     map_sectors_to_thematic,
     month_end,
+    versioned_research_output_dir,
+    write_research_run_manifest,
 )
 from tools.dynamic_pool import (
     STOCK_SECTOR_MAP,
@@ -579,6 +584,7 @@ def run_pipeline_backtest(
     regime_window: int = 60,
     max_return_1m: float = 15.0,
     sector_map: dict[str, str] | None = None,
+    return_basis: str = DEFAULT_RETURN_BASIS,
 ) -> tuple[pd.DataFrame, list[FundDetail]]:
     """逐月端到端回测。
 
@@ -705,11 +711,16 @@ def run_pipeline_backtest(
             nav = nav_cache.get(p.code)
             if nav is None:
                 continue
-            mask = (nav.index.year == next_year) & (nav.index.month == next_month)
-            month_data = nav[mask]
-            if len(month_data) < 2:
+            period_start = pd.Timestamp(f"{next_year}-{next_month:02d}-01")
+            period_end = period_start + pd.offsets.MonthEnd(0)
+            ret = get_period_return(
+                nav,
+                period_start,
+                period_end,
+                return_basis=return_basis,
+            )
+            if ret is None:
                 continue
-            ret = float(month_data.iloc[-1] / month_data.iloc[0] - 1)
             raw_returns.append(ret)
             weighted_returns.append(ret * p.position_pct)
 
@@ -756,10 +767,16 @@ def run_pipeline_backtest(
                 continue
             if code not in code_name_map:
                 continue
-            mask = (nav.index.year == next_year) & (nav.index.month == next_month)
-            month_data = nav[mask]
-            if len(month_data) >= 2:
-                all_a_returns.append(float(month_data.iloc[-1] / month_data.iloc[0] - 1))
+            period_start = pd.Timestamp(f"{next_year}-{next_month:02d}-01")
+            period_end = period_start + pd.offsets.MonthEnd(0)
+            ret = get_period_return(
+                nav,
+                period_start,
+                period_end,
+                return_basis=return_basis,
+            )
+            if ret is not None:
+                all_a_returns.append(ret)
 
         all_benchmark_ret = float(np.mean(all_a_returns)) * 100 if all_a_returns else 0.0
 
@@ -777,6 +794,7 @@ def run_pipeline_backtest(
             "turnover": round(turnover, 2),
             "cost": round(trade_cost * 100, 3),
             "avg_quality": round(float(np.mean([p.quality_score for p in positioned])), 3),
+            "return_basis": return_basis,
             **BACKTEST_METADATA,
         })
 
@@ -924,9 +942,19 @@ def main() -> None:
         holdings = load_holdings()
 
         nav_cache: dict[str, pd.Series] = {}
+        nav_rejections: dict[str, dict[str, object]] = {}
         for _, row in universe.iterrows():
             code = str(row["code6"])
-            nav = load_nav(code)
+            try:
+                nav = load_nav_strict(code, return_basis=DEFAULT_RETURN_BASIS)
+            except Exception as exc:
+                print(f"nav_contract_rejected {code}: {exc}")
+                nav_rejections[code] = {
+                    "status": "nav_contract_rejected",
+                    "code": code,
+                    "reason": str(exc),
+                }
+                continue
             if nav is not None:
                 nav_cache[code] = nav
         logger.info("NAV 缓存: %d 只", len(nav_cache))
@@ -935,6 +963,7 @@ def main() -> None:
             signals, universe, holdings, nav_cache,
             top_k=args.top, cost_bps=args.cost_bps,
             regime_window=args.regime_window, max_return_1m=args.max_return_1m,
+            return_basis=DEFAULT_RETURN_BASIS,
         )
         print_report(df)
 
@@ -942,8 +971,21 @@ def main() -> None:
             print_fund_details(details)
 
         if not df.empty:
-            out_dir = _ROOT / "results"
-            out_dir.mkdir(exist_ok=True)
+            input_paths = [
+                Path(str(nav.attrs["source_path"]))
+                for nav in nav_cache.values()
+                if nav.attrs.get("source_path")
+            ]
+            run_id, out_dir = versioned_research_output_dir("pipeline_backtest")
+            manifest = build_research_run_manifest(
+                run_id=run_id,
+                return_basis=DEFAULT_RETURN_BASIS,
+                input_paths=input_paths,
+                sidecar_paths=[path.with_suffix(".metadata.json") for path in input_paths],
+                fee_bps=args.cost_bps,
+                exclusions=nav_rejections,
+            )
+            write_research_run_manifest(out_dir, manifest)
             df.to_csv(out_dir / "pipeline_backtest.csv", index=False)
             print(f"\n  保存: {out_dir / 'pipeline_backtest.csv'}")
             if details:
@@ -977,7 +1019,10 @@ def main() -> None:
         candidates: list[FundCandidate] = []
         for code in codes:
             code6 = code.zfill(6)
-            nav = load_nav(code6)
+            try:
+                nav = load_nav_strict(code6, return_basis=DEFAULT_RETURN_BASIS)
+            except Exception:
+                nav = None
             if nav is not None:
                 nav_cache[code6] = nav
             row = universe[universe["code6"] == code6]
@@ -995,7 +1040,10 @@ def main() -> None:
         candidates: list[FundCandidate] = []
         for code in codes:
             code6 = code.zfill(6)
-            nav = load_nav(code6)
+            try:
+                nav = load_nav_strict(code6, return_basis=DEFAULT_RETURN_BASIS)
+            except Exception:
+                nav = None
             if nav is not None:
                 nav_cache[code6] = nav
             row = universe[universe["code6"] == code6]
@@ -1011,7 +1059,10 @@ def main() -> None:
         nav_cache: dict[str, pd.Series] = {}
         for _, row in universe.iterrows():
             code = str(row["code6"])
-            nav = load_nav(code)
+            try:
+                nav = load_nav_strict(code, return_basis=DEFAULT_RETURN_BASIS)
+            except Exception:
+                nav = None
             if nav is not None:
                 nav_cache[code] = nav
         market_nav = _build_market_nav(nav_cache, args.regime_window)

@@ -9,10 +9,18 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 import inspect
+import sys
 from typing import Callable
 
 import numpy as np
 import pandas as pd
+
+_ROOT = Path(__file__).resolve().parents[2]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+while _SCRIPT_DIR in sys.path:
+    sys.path.remove(_SCRIPT_DIR)
 
 from core.backtest.data import (
     BacktestData,
@@ -24,6 +32,13 @@ from core.backtest.data import (
 from core.backtest.position import apply_regime
 from core.backtest.score import score_quality
 from core.backtest.select import select_by_sector
+from core.metrics import (
+    DEFAULT_RETURN_BASIS,
+    MAX_NAV_GAP_DAYS,
+    NavBasisError,
+    validate_research_nav_aggregation_contract,
+)
+from core.backtest.personal_research import DEFAULT_PERSONAL_RESEARCH_CONTRACT, PersonalResearchContract
 from scripts._backtest_common import classify_market_regime
 
 log = logging.getLogger(__name__)
@@ -59,6 +74,14 @@ class BacktestConfig:
 
     # 基准
     benchmark: str = "equal_weight"              # equal_weight | all_funds
+    return_basis: str = DEFAULT_RETURN_BASIS
+    # Optional metadata/profile for the personal research contract.  The
+    # monthly engine remains an auxiliary monthly path and does not replace
+    # the daily lot model.
+    personal_research: bool = False
+    personal_research_contract: PersonalResearchContract | None = None
+    research_contract: PersonalResearchContract | None = None
+    fee_schedule: object | None = None
 
 
 @dataclass
@@ -133,29 +156,48 @@ def _call_position_fn(
 
 
 
-def _get_monthly_return(nav: pd.Series, year: int, month: int) -> float | None:
-    """计算单月收益。
-
-    Args:
-        nav: NAV序列。
-        year: 年份。
-        月份: 1-12。
-
-    Returns:
-        月收益率，或None（数据不足）。
-    """
-    if nav.empty:
+def _get_monthly_return(
+    nav: pd.Series,
+    year: int,
+    month: int,
+    *,
+    max_gap_days: int = MAX_NAV_GAP_DAYS,
+) -> float | None:
+    """Compute decision-date-to-month-end return without stale/fabricated fills."""
+    if nav.empty or month < 1 or month > 12:
         return None
-    if month < 1 or month > 12:
+
+    month_start = pd.Timestamp(year=year, month=month, day=1)
+    month_end = month_start + pd.offsets.MonthEnd(0)
+    index = pd.DatetimeIndex(pd.to_datetime(nav.index, errors="coerce")).normalize()
+    if index.isna().any() or index.has_duplicates or not index.is_monotonic_increasing:
         return None
-    mask = (nav.index.year == year) & (nav.index.month == month)
-    month_data = nav[mask]
-    if len(month_data) < 2:
+    gaps = index.to_series().diff().dt.days.dropna()
+    if not gaps.empty and int(gaps.max()) > max_gap_days:
         return None
-    return float(month_data.iloc[-1] / month_data.iloc[0] - 1)
+    values = pd.to_numeric(nav, errors="coerce").to_numpy(dtype=float)
+    if not np.isfinite(values).all() or not (values > 0).all():
+        return None
+
+    normalized = pd.Series(values, index=index)
+    decision_date = month_start - pd.Timedelta(days=1)
+    prior = normalized[normalized.index <= decision_date]
+    ending = normalized[normalized.index <= month_end]
+    if prior.empty or ending.empty:
+        return None
+
+    start_date = prior.index[-1]
+    end_date = ending.index[-1]
+    if start_date >= end_date:
+        return None
+    if (decision_date - start_date).days > max_gap_days:
+        return None
+    if (month_end - end_date).days > max_gap_days:
+        return None
+    return float(ending.iloc[-1] / prior.iloc[-1] - 1)
 
 
-def _get_forward_return(nav_cache: dict[str, pd.Series], code: str, signal_month: str) -> float:
+def _get_forward_return(nav_cache: dict[str, pd.Series], code: str, signal_month: str) -> float | None:
     """计算下月收益。
 
     Args:
@@ -164,11 +206,11 @@ def _get_forward_return(nav_cache: dict[str, pd.Series], code: str, signal_month
         signal_month: 信号月 "YYYY-MM"。
 
     Returns:
-        下月收益率，无数据时返回 0.0。
+        下月收益率，无有效边界时返回 ``None``。
     """
     parts = signal_month.split("-")
     if len(parts) != 2:
-        return 0.0
+        return None
     year, month = int(parts[0]), int(parts[1])
     next_month = month + 1
     next_year = year
@@ -178,10 +220,9 @@ def _get_forward_return(nav_cache: dict[str, pd.Series], code: str, signal_month
 
     nav = nav_cache.get(code)
     if nav is None:
-        return 0.0
+        return None
 
-    ret = _get_monthly_return(nav, next_year, next_month)
-    return ret if ret is not None else 0.0
+    return _get_monthly_return(nav, next_year, next_month)
 
 
 def _get_top_holdings(holdings: pd.DataFrame, code: str, n: int = 5) -> str:
@@ -233,16 +274,60 @@ def run_backtest(
         log.error("cost_bps < 0: %f", config.cost_bps)
         return []
 
+    try:
+        nav_contract = validate_research_nav_aggregation_contract(
+            data.nav_cache,
+            context="unified_backtest",
+            max_gap_days=MAX_NAV_GAP_DAYS,
+        )
+    except NavBasisError as exc:
+        log.error("NAV aggregation contract rejected unified backtest: %s", exc)
+        return []
+
+    expected_basis = str(config.return_basis or DEFAULT_RETURN_BASIS)
+    expected_basis = {
+        "unit_nav": DEFAULT_RETURN_BASIS,
+        "nav": DEFAULT_RETURN_BASIS,
+        "unit_nav_unadjusted": DEFAULT_RETURN_BASIS,
+        "acc_nav": "acc_nav_research_only",
+        "adjusted_nav": "adjusted_nav_research_candidate",
+    }.get(expected_basis, expected_basis)
+    personal_contract = (
+        config.personal_research_contract
+        or config.research_contract
+        or (DEFAULT_PERSONAL_RESEARCH_CONTRACT if config.personal_research else None)
+    )
+    if personal_contract is not None and not isinstance(personal_contract, PersonalResearchContract):
+        log.error("invalid personal research contract: %r", personal_contract)
+        return []
+    contract_metadata: dict[str, object] = {
+        "model_profile": "monthly_auxiliary",
+        "personal_research": personal_contract is not None,
+        "gross_return_basis": "unit_nav_price_return",
+        "net_return": None,
+        "net_return_status": "blocked_missing_fee_schedule",
+    }
+    if personal_contract is not None:
+        contract_metadata["personal_research_contract"] = personal_contract.to_dict()
+    observed_bases = {
+        str(value)
+        for value in (nav_contract.get("basis_by_code") or {}).values()
+        if str(value)
+    }
+    if observed_bases and observed_bases != {expected_basis}:
+        log.error(
+            "NAV return basis does not match BacktestConfig: expected=%s observed=%s",
+            expected_basis,
+            sorted(observed_bases),
+        )
+        return []
+
     signals = data.load_signals(config.date_range, config.min_confidence)
 
-    # 月份范围
+    # 月份范围：即使信号字典非空，也要保留范围内的空月。
+    # 稀疏信号月不能跳过空周期，否则上一期持仓会错误地跨越未决策月份。
     start_str, end_str = config.date_range
-    if signals:
-        months = sorted(signals.keys())
-        months = [m for m in months if start_str[:7] <= m <= end_str[:7]]
-    else:
-        # 无信号时从日期范围生成月份（用于 select_universe 等不依赖信号的模式）
-        months = _generate_months(start_str[:7], end_str[:7])
+    months = _generate_months(start_str[:7], end_str[:7])
 
     if not months:
         log.warning("月份范围内无数据")
@@ -261,6 +346,63 @@ def run_backtest(
                 counts[value] = counts.get(value, 0) + 1
         return counts
 
+    def _append_cash_month(
+        month_str: str,
+        reason: str,
+        n_candidates: int = 0,
+        *,
+        excluded_codes: dict[str, str] | None = None,
+        previous_holdings: set[str] | None = None,
+    ) -> None:
+        benchmark_ret, benchmark_diagnostics = _compute_benchmark_details(data, month_str)
+        prior_codes = sorted(str(code) for code in (previous_holdings or set()))
+        metadata: dict[str, object] = {
+            "backtest_credibility": "blocked",
+            "gate_unlock": False,
+            "source_approval_status": "not_approved",
+            "production_allowed": False,
+            "research_only": True,
+            "cycle_status": "cash",
+            "cash_reason": reason,
+            "decision_date": (pd.Timestamp(f"{month_str}-01") - pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
+            "holding_month": _next_month(month_str),
+            "holding_start": f"{_next_month(month_str)}-01",
+            "holding_end": str(_month_end(_next_month(month_str)).date()),
+            "n_valid_members": 0,
+            "excluded_funds": excluded_codes or {},
+            "previous_holdings": prior_codes,
+            "current_holdings": [],
+            "new_holdings": [],
+            "cost_basis": {
+                "method": "no_investment_cash_cycle",
+                "cost_bps": float(config.cost_bps),
+                "new_weight": 0.0,
+                "cost_return": 0.0,
+            },
+            "benchmark": benchmark_diagnostics,
+            "nav_contract": nav_contract,
+            "return_basis": expected_basis,
+            "return_basis_counts": {},
+            "nav_basis_used_counts": {},
+            "degraded_reason_counts": {},
+            "basis_metadata_missing_codes": [],
+        }
+        metadata.update(contract_metadata)
+        results.append(MonthResult(
+            month=month_str,
+            strategy_return=0.0,
+            benchmark_return=benchmark_ret,
+            selected_funds=[],
+            regime="cash",
+            n_candidates=n_candidates,
+            metadata=metadata,
+            backtest_credibility="blocked",
+            gate_unlock=False,
+            source_approval_status="not_approved",
+            production_allowed=False,
+            research_only=True,
+        ))
+
     for month_str in months:
         signal = signals.get(month_str)
         sectors = signal.sectors if signal else ()
@@ -277,6 +419,9 @@ def run_backtest(
 
         if not candidates:
             log.info("%s: 无候选基金", month_str)
+            previous_holdings = set(prev_codes)
+            prev_codes = set()
+            _append_cash_month(month_str, "no_candidates", previous_holdings=previous_holdings)
             continue
 
         # Step 2: 评分（信号月初触发，只能用上月末数据，避免前视偏差）
@@ -285,11 +430,21 @@ def run_backtest(
 
         # 取 Top-K
         valid_scored = [f for f in scored if f.quality_score >= 0]
-        valid_scored.sort(key=lambda f: f.quality_score, reverse=True)
+        valid_scored.sort(
+            key=lambda f: (-float(f.quality_score), str(f.code)),
+        )
         top_funds = valid_scored[:config.top_k]
 
         if not top_funds:
             log.info("%s: 无有效评分基金", month_str)
+            previous_holdings = set(prev_codes)
+            prev_codes = set()
+            _append_cash_month(
+                month_str,
+                "no_valid_scores",
+                len(candidates),
+                previous_holdings=previous_holdings,
+            )
             continue
 
         # Step 3: 仓位
@@ -298,32 +453,55 @@ def run_backtest(
         )
 
         if not positioned:
+            previous_holdings = set(prev_codes)
+            prev_codes = set()
+            _append_cash_month(
+                month_str,
+                "no_positions",
+                len(candidates),
+                previous_holdings=previous_holdings,
+            )
             continue
 
-        # Step 4: 计算收益
+        # Step 4: 计算收益。没有有效的两端 NAV 时，该基金是现金，不是
+        # “收益为 0 的基金”；同时保留排除原因供审计。
         fund_details: list[FundDetail] = []
         strategy_returns: list[float] = []
         selected_nav_basis: list[dict[str, object]] = []
+        excluded_funds: dict[str, str] = {}
 
-        cur_codes = {p.code for p in positioned}
-        new_codes = cur_codes - prev_codes  # 本月新买入，需扣成本
-        prev_codes = cur_codes
-
-        for p in positioned:
+        valid_positioned: list[PositionedFund] = []
+        for p in sorted(positioned, key=lambda item: str(item.code)):
+            ret = _get_forward_return(data.nav_cache, p.code, month_str)
+            if ret is None or not np.isfinite(ret):
+                excluded_funds[str(p.code)] = "missing_or_stale_decision_or_month_end_nav"
+                continue
+            valid_positioned.append(p)
             nav = data.nav_cache.get(p.code)
             nav_attrs = getattr(nav, "attrs", {}) if nav is not None else {}
             research_only = False if nav_attrs.get("research_only") is False else True
             production_allowed = nav_attrs.get("production_allowed") is True
+            resolution = nav_attrs.get("nav_resolution") if isinstance(nav_attrs, dict) else None
             selected_nav_basis.append({
                 "code": p.code,
-                "return_basis": str(nav_attrs.get("return_basis") or ""),
-                "nav_basis_used": str(nav_attrs.get("nav_basis_used") or ""),
+                "return_basis": str(
+                    (resolution or {}).get("return_basis")
+                    if isinstance(resolution, dict)
+                    else nav_attrs.get("return_basis") or ""
+                ),
+                "nav_basis_used": str(
+                    (resolution or {}).get("nav_basis_used")
+                    if isinstance(resolution, dict)
+                    else nav_attrs.get("nav_basis_used") or ""
+                ),
                 "research_only": research_only,
                 "production_allowed": production_allowed,
-                "degraded_reason": str(nav_attrs.get("degraded_reason") or ""),
+                "degraded_reason": str(
+                    (resolution or {}).get("degraded_reason")
+                    if isinstance(resolution, dict)
+                    else nav_attrs.get("degraded_reason") or ""
+                ),
             })
-            ret = _get_forward_return(data.nav_cache, p.code, month_str)
-
             fund_details.append(FundDetail(
                 signal_month=month_str,
                 return_month=_next_month(month_str),
@@ -337,18 +515,40 @@ def run_backtest(
             ))
             strategy_returns.append(ret * p.position_pct)
 
-        # 策略收益：加权平均，归一化后扣成本
-        if strategy_returns:
-            total_weight = sum(p.position_pct for p in positioned)
-            strategy_ret = sum(strategy_returns) / max(total_weight, 0.01)
-            # 成本按持有只数均摊，不受 position_pct 缩放影响
-            n_new = len(new_codes)
-            strategy_ret -= (config.cost_bps / 10000) * n_new / max(len(positioned), 1)
-        else:
-            strategy_ret = 0.0
+        if not valid_positioned:
+            previous_holdings = set(prev_codes)
+            prev_codes = set()
+            _append_cash_month(
+                month_str,
+                "no_valid_position_returns",
+                len(candidates),
+                excluded_codes=excluded_funds,
+                previous_holdings=previous_holdings,
+            )
+            log.info("%s: 无有效持仓收益，现金周期 (%s)", month_str, list(excluded_funds))
+            continue
 
-        # 基准收益：全池等权
-        benchmark_ret = _compute_benchmark(data, month_str)
+        cur_codes = {p.code for p in valid_positioned}
+        new_codes = cur_codes - prev_codes  # 本月新买入，需扣成本
+        previous_holdings = sorted(str(code) for code in prev_codes)
+        prev_codes = cur_codes
+
+        # 策略收益：加权平均，归一化后扣成本
+        gross_strategy_return = 0.0
+        new_weight = 0.0
+        cost_return = 0.0
+        if strategy_returns:
+            total_weight = sum(p.position_pct for p in valid_positioned)
+            gross_strategy_return = sum(strategy_returns) / max(total_weight, 0.01)
+            # 成本只计新增持仓，并按新增仓位权重计费。
+            new_weight = sum(
+                p.position_pct for p in valid_positioned if p.code in new_codes
+            ) / max(total_weight, 0.01)
+            cost_return = -(config.cost_bps / 10000) * new_weight
+        strategy_ret = gross_strategy_return + cost_return
+
+        # 基准收益：使用相同的决策日前→持有月末区间，只纳入有效成员。
+        benchmark_ret, benchmark_diagnostics = _compute_benchmark_details(data, month_str)
 
         month_metadata: dict[str, object] = {
             "backtest_credibility": "blocked",
@@ -356,6 +556,26 @@ def run_backtest(
             "source_approval_status": "not_approved",
             "production_allowed": False,
             "research_only": True,
+            "cycle_status": "invested",
+            "decision_date": prev_month_end,
+            "holding_month": _next_month(month_str),
+            "holding_start": f"{_next_month(month_str)}-01",
+            "holding_end": str(_month_end(_next_month(month_str)).date()),
+            "n_valid_members": len(valid_positioned),
+            "excluded_funds": excluded_funds,
+            "previous_holdings": previous_holdings,
+            "current_holdings": sorted(str(code) for code in cur_codes),
+            "new_holdings": sorted(str(code) for code in new_codes),
+            "gross_strategy_return": round(gross_strategy_return, 12),
+            "cost_basis": {
+                "method": "new_holdings_position_weight",
+                "cost_bps": float(config.cost_bps),
+                "new_weight": round(float(new_weight), 12),
+                "cost_return": round(float(cost_return), 12),
+            },
+            "benchmark": benchmark_diagnostics,
+            "nav_contract": nav_contract,
+            "return_basis": expected_basis,
             "selected_fund_nav_basis": selected_nav_basis,
             "return_basis_by_code": {
                 str(row["code"]): str(row.get("return_basis") or "")
@@ -378,11 +598,12 @@ def run_backtest(
                 if not row.get("return_basis") or not row.get("nav_basis_used")
             ],
         }
+        month_metadata.update(contract_metadata)
 
         results.append(MonthResult(
             month=month_str,
             strategy_return=round(strategy_ret, 6),
-            benchmark_return=round(benchmark_ret, 6),
+            benchmark_return=round(benchmark_ret, 6) if np.isfinite(benchmark_ret) else float("nan"),
             selected_funds=fund_details,
             regime=regime,
             n_candidates=len(candidates),
@@ -397,9 +618,9 @@ def run_backtest(
         log.info("%s: 策略=%+.2f%%, 基准=%+.2f%%, 超额=%+.2f%% (%d只)",
                  month_str,
                  strategy_ret * 100,
-                 benchmark_ret * 100,
-                 (strategy_ret - benchmark_ret) * 100,
-                 len(positioned))
+                 benchmark_ret * 100 if np.isfinite(benchmark_ret) else float("nan"),
+                 (strategy_ret - benchmark_ret) * 100 if np.isfinite(benchmark_ret) else float("nan"),
+                 len(valid_positioned))
 
     return results
 
@@ -430,8 +651,54 @@ def _next_month(month_str: str) -> str:
     return f"{next_year}-{next_month:02d}"
 
 
+def _month_end(month_str: str) -> pd.Timestamp:
+    return pd.Timestamp(f"{month_str}-01") + pd.offsets.MonthEnd(0)
+
+
+def _compute_benchmark_details(
+    data: BacktestData,
+    month_str: str,
+) -> tuple[float, dict[str, object]]:
+    """Return benchmark and diagnostics for the exact strategy holding interval."""
+    universe = data.load_universe()
+    nav_cache = data.nav_cache
+    valid_returns: list[float] = []
+    included_codes: list[str] = []
+    excluded_codes: dict[str, str] = {}
+    holding_month = _next_month(month_str)
+    parts = holding_month.split("-")
+    holding_year, holding_month_num = int(parts[0]), int(parts[1])
+    for code in sorted(universe, key=str):
+        nav = nav_cache.get(code)
+        if nav is None:
+            excluded_codes[str(code)] = "missing_nav"
+            continue
+        ret = _get_monthly_return(nav, holding_year, holding_month_num)
+        if ret is None or not np.isfinite(ret):
+            excluded_codes[str(code)] = "missing_or_stale_decision_or_month_end_nav"
+            continue
+        included_codes.append(str(code))
+        valid_returns.append(float(ret))
+
+    diagnostics: dict[str, object] = {
+        "holding_month": holding_month,
+        "decision_date": (
+            pd.Timestamp(f"{holding_month}-01") - pd.Timedelta(days=1)
+        ).strftime("%Y-%m-%d"),
+        "holding_start": f"{holding_month}-01",
+        "holding_end": str(_month_end(holding_month).date()),
+        "included_codes": included_codes,
+        "excluded_codes": excluded_codes,
+        "n_valid_members": len(included_codes),
+    }
+    if not valid_returns:
+        diagnostics["exclusion_reason"] = "no_valid_benchmark_members"
+        return float("nan"), diagnostics
+    return float(np.mean(valid_returns)), diagnostics
+
+
 def _compute_benchmark(data: BacktestData, month_str: str) -> float:
-    """计算基准收益（全池等权）。
+    """计算基准收益（全池有效成员等权）。
 
     Args:
         data: 回测数据容器。
@@ -440,23 +707,7 @@ def _compute_benchmark(data: BacktestData, month_str: str) -> float:
     Returns:
         基准收益率。
     """
-    universe = data.load_universe()
-    nav_cache = data.nav_cache
-
-    next_m = _next_month(month_str)
-    parts = next_m.split("-")
-    next_year, next_month = int(parts[0]), int(parts[1])
-
-    returns: list[float] = []
-    for code in universe:
-        nav = nav_cache.get(code)
-        if nav is None:
-            continue
-        ret = _get_monthly_return(nav, next_year, next_month)
-        if ret is not None:
-            returns.append(ret)
-
-    return float(np.mean(returns)) if returns else 0.0
+    return _compute_benchmark_details(data, month_str)[0]
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
@@ -542,7 +793,7 @@ def main() -> None:
         parser.error(f"未知模式: {args.mode}")
 
     # 加载数据
-    data = BacktestData.load(config.date_range, config.min_confidence)
+    data = BacktestData.load(config)
 
     # 运行回测
     results = run_backtest(config, data)

@@ -12,7 +12,12 @@ import numpy as np
 import pandas as pd
 
 from core.config import DATA_DIR
-from core.metrics import NAV_CANDIDATE_COLUMNS, select_nav_series, validate_nav_dataframe
+from core.metrics import (
+    NAV_CANDIDATE_COLUMNS,
+    load_nav_source_metadata,
+    select_nav_series,
+    validate_nav_dataframe,
+)
 
 log = logging.getLogger(__name__)
 
@@ -23,7 +28,10 @@ NAV_DIR = HISTORICAL_DIR / "nav"
 
 
 def load_nav_data(
-    min_len: int = 60, max_funds: int = 0,
+    min_len: int = 60,
+    max_funds: int = 0,
+    *,
+    return_basis: str | None = None,
 ) -> dict[str, pd.DataFrame]:
     """加载NAV数据。max_funds > 0 时只加载行数最多的 N 只基金（先扫描行数再加载）。"""
     if max_funds > 0:
@@ -36,26 +44,32 @@ def load_nav_data(
                     file_lens.append((f, n))
             except Exception:
                 continue
-        file_lens.sort(key=lambda x: x[1], reverse=True)
+        file_lens.sort(key=lambda x: (-x[1], x[0].name))
         selected = file_lens[:max_funds]
     else:
-        selected = [(f, 0) for f in NAV_DIR.glob("*.csv")]
+        selected = [(f, 0) for f in sorted(NAV_DIR.glob("*.csv"), key=lambda path: path.name)]
 
     nav_data: dict[str, pd.DataFrame] = {}
     for f, _ in selected:
         try:
             df = validate_nav_dataframe(pd.read_csv(f), context=f"load_nav_data:{f}")
             df.attrs["code"] = f.stem
-            df.attrs["source_metadata"] = {
-                "source_id": f"local_historical_nav:{f.stem}",
-                "source_version": f.name,
-            }
+            df.attrs["source_path"] = str(f)
+            # A filename is not a source identity or version.  Keep the
+            # manifest/sidecar result exactly as supplied; an incomplete
+            # mapping is intentionally rejected later by aggregation paths.
+            df.attrs["source_metadata"] = load_nav_source_metadata(f.stem, f)
             df.attrs["gate_snapshot"] = {
                 "gate_status": "BACKTEST_CREDIBILITY_BLOCKED",
                 "gate_unlock": False,
             }
             if len(df) >= min_len:
-                selection = select_nav_series(df, usage="return_metric", context=f"load_nav_data:{f}")
+                selection = select_nav_series(
+                    df,
+                    usage="return_metric",
+                    context=f"load_nav_data:{f}",
+                    return_basis=return_basis,
+                )
                 df.attrs["return_nav_selection"] = selection.to_metadata()
                 df.attrs["return_basis"] = selection.return_basis
                 df.attrs["dividend_adjusted"] = selection.dividend_adjusted

@@ -73,3 +73,23 @@ def test_prepare_scored_for_config_merges_daily_factor_resonance_and_lags_execut
         out["score"].shift(1).fillna(50.0),
         check_names=False,
     )
+
+
+def test_prepare_scored_for_config_rejects_unverifiable_execution_score(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dates = pd.date_range("2026-01-01", periods=3)
+
+    def fake_compute_indicators(*_args: object, **_kwargs: object) -> pd.DataFrame:
+        out = _neutral_component_frame(dates)
+        out["execution_score"] = [50.0, 49.0, 50.0]
+        return out
+
+    monkeypatch.setattr(daily_strategy, "compute_indicators", fake_compute_indicators)
+
+    cfg = BacktestConfig(signal_lag_days=0, fund_nav_signal_lag_days=0)
+    with pytest.raises(ValueError, match="execution_score"):
+        daily_strategy.prepare_scored_for_config(
+            pd.DataFrame({"date": dates, "nav": [1.0, 1.0, 1.0]}),
+            cfg,
+        )

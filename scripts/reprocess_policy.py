@@ -76,15 +76,13 @@ def patch_sectors(start: str, end: str) -> int:
     return patched
 
 
-def run_llm_batch(start: str, end: str) -> int:
+def run_llm_batch(start: str, end: str, force: bool = False) -> int:
     """批量运行 policy_mine LLM 分析。"""
     from tools.policy_mine import (
         fetch_policy_items,
         fetch_report_policy_signals,
         fetch_macro_context,
         llm_analyze_with_votes,
-        llm_analyze_sector_impact,
-        llm_analyze_duration,
         aggregate_daily,
     )
 
@@ -101,8 +99,8 @@ def run_llm_batch(start: str, end: str) -> int:
             continue
 
         out_path = FACTOR_DIR / f"{file_date.isoformat()}.json"
-        # 跳过已有 items 的文件
-        if out_path.exists():
+        # 跳过已有 items 的文件（--force 可绕过）
+        if out_path.exists() and not force:
             existing = json.loads(out_path.read_text(encoding="utf-8"))
             if existing.get("items"):
                 continue
@@ -132,12 +130,6 @@ def run_llm_batch(start: str, end: str) -> int:
             continue
 
         real_count = sum(1 for it in analyzed if it.get("classification") == "confirmed_real")
-        if real_count > 0:
-            try:
-                analyzed = llm_analyze_sector_impact(analyzed)
-                analyzed = llm_analyze_duration(analyzed)
-            except Exception as e:
-                log.warning("  LLM-2/3失败: %s", e)
 
         all_items = analyzed + report_items
         agg = aggregate_daily(all_items)
@@ -145,18 +137,19 @@ def run_llm_batch(start: str, end: str) -> int:
         result: dict[str, object] = {"date": file_date.isoformat()}
         result.update(agg)
         result["item_count"] = len(all_items)
-        real_items = [it for it in all_items if it.get("classification") == "confirmed_real"]
         result["items"] = [
             {
                 "title": it.get("title", ""),
-                "sectors": it.get("sectors", []),
+                "source": it.get("source", ""),
+                "classification": it.get("classification", "unknown"),
                 "adjusted_score": it.get("adjusted_score", 0),
                 "direction": it.get("direction", "positive"),
-                "duration_weight": it.get("duration_weight", 0.7),
-                "speed_weight": it.get("speed_weight", 0.7),
-                "source": it.get("source", ""),
+                "sectors": it.get("sectors", []),
+                "dimensions": it.get("dimensions"),
+                "sector_details": it.get("sector_details", {}),
+                "classify_reason": it.get("classify_reason", ""),
             }
-            for it in real_items
+            for it in all_items
         ]
 
         out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -172,6 +165,7 @@ def main() -> None:
     parser.add_argument("--start", type=str, default="2025-12-31")
     parser.add_argument("--end", type=str, default="2026-06-30")
     parser.add_argument("--dates-only", action="store_true", help="只补sectors，不跑LLM")
+    parser.add_argument("--force", action="store_true", help="强制重跑已有items的文件")
     args = parser.parse_args()
 
     log.info("=== 补sectors: %s ~ %s ===", args.start, args.end)
@@ -179,7 +173,13 @@ def main() -> None:
 
     if not args.dates_only:
         log.info("=== LLM分析: %s ~ %s ===", args.start, args.end)
-        run_llm_batch(args.start, args.end)
+        run_llm_batch(args.start, args.end, force=args.force)
+
+    # 补滚动因子
+    from tools.policy_mine import compute_rolling_policy_factors
+    log.info("=== 滚动因子 ===")
+    n = compute_rolling_policy_factors()
+    log.info("滚动因子更新: %d 个文件", n)
 
     log.info("完成")
 

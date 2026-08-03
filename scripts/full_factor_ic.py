@@ -1,15 +1,26 @@
 """全量因子IC测试：NAV因子 + 雪球API因子。"""
 
+import argparse
+import logging
 import sys
 import time
 from pathlib import Path
 
+log = logging.getLogger(__name__)
+
 import numpy as np
 import pandas as pd
-from scipy.stats import spearmanr
 
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
+
+from core.ic_engine import compute_ic
+from scripts._backtest_common import (
+    DEFAULT_RETURN_BASIS,
+    get_period_return,
+    load_nav_frames_strict,
+    select_return_nav_frame,
+)
 
 DATA_DIR = _ROOT / "data" / "historical"
 NAV_DIR = DATA_DIR / "nav"
@@ -25,13 +36,17 @@ FACTOR_DIR = {
 }
 
 
-def load_nav_data() -> dict[str, pd.DataFrame]:
-    data = {}
-    for f in NAV_DIR.glob("*.csv"):
-        code = f.stem
-        df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
-        if len(df) >= 252:
-            data[code] = df
+def load_nav_data(
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+) -> dict[str, pd.DataFrame]:
+    data, rejected = load_nav_frames_strict(
+        nav_dir=NAV_DIR,
+        min_days=252,
+        return_basis=return_basis,
+    )
+    if rejected:
+        log.warning("nav_contract_rejected: %d NAV files excluded", len(rejected))
     return data
 
 
@@ -52,8 +67,18 @@ def build_segments() -> list[dict]:
     return segments
 
 
-def compute_nav_factors(nav_df: pd.DataFrame, as_of: pd.Timestamp) -> dict:
-    sub = nav_df[nav_df["date"] <= as_of]
+def compute_nav_factors(
+    nav_df: pd.DataFrame,
+    as_of: pd.Timestamp,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+) -> dict:
+    frame = select_return_nav_frame(
+        nav_df,
+        return_basis=return_basis,
+        context="full_factor_ic.compute_nav_factors",
+    )
+    sub = frame[frame["date"] <= as_of]
     if len(sub) < 60:
         return {}
     nav = sub["nav"].values
@@ -102,8 +127,8 @@ def fetch_xq_factors(codes: list[str]) -> dict[str, dict]:
                         ef["sharpe_xq_1y"] = float(row["年化夏普比率"]) if pd.notna(row["年化夏普比率"]) else 0
                     elif period == "近3年":
                         ef["risk_reward_peer_3y"] = float(row["较同类风险收益比"]) if pd.notna(row["较同类风险收益比"]) else 50
-        except Exception:
-            pass
+        except Exception as e:
+            log.debug("基金评价数据获取失败 %s: %s", code, e)
 
         try:
             df = ak.fund_individual_achievement_xq(symbol=code)
@@ -121,8 +146,8 @@ def fetch_xq_factors(codes: list[str]) -> dict[str, dict]:
                         ef["rank_pct_1y"] = rank_pct
                     elif period == "近3月":
                         ef["rank_pct_3m"] = rank_pct
-        except Exception:
-            pass
+        except Exception as e:
+            log.debug("基金排名数据获取失败 %s: %s", code, e)
 
         try:
             df = ak.fund_individual_profit_probability_xq(symbol=code)
@@ -133,8 +158,8 @@ def fetch_xq_factors(codes: list[str]) -> dict[str, dict]:
                         ef["profit_prob_1y"] = float(row["盈利概率"]) if pd.notna(row["盈利概率"]) else 50
                     elif hold == "满3年":
                         ef["profit_prob_3y"] = float(row["盈利概率"]) if pd.notna(row["盈利概率"]) else 50
-        except Exception:
-            pass
+        except Exception as e:
+            log.debug("盈利概率数据获取失败: %s", e)
 
         if ef:
             extra[code] = ef
@@ -147,8 +172,9 @@ def fetch_xq_factors(codes: list[str]) -> dict[str, dict]:
 
 
 def main() -> None:
+    argparse.ArgumentParser(description="全量因子 IC 测试").parse_args()
     print("加载数据...")
-    nav_data = load_nav_data()
+    nav_data = load_nav_data(return_basis=DEFAULT_RETURN_BASIS)
     segments = build_segments()
     codes = list(nav_data.keys())
     print(f"  基金: {len(codes)}, 段: {len(segments)}")
@@ -184,16 +210,25 @@ def main() -> None:
         raw = {}
         fwd = {}
         for code, df in nav_data.items():
-            f = compute_nav_factors(df, seg["start"])
+            f = compute_nav_factors(
+                df,
+                seg["start"],
+                return_basis=DEFAULT_RETURN_BASIS,
+            )
             if not f:
                 continue
             if code in extra_factors:
                 f.update(extra_factors[code])
-            sub = df[(df["date"] >= seg["start"]) & (df["date"] <= seg["end"])]
-            if len(sub) < 5:
+            ret = get_period_return(
+                df,
+                pd.Timestamp(seg["start"]) + pd.Timedelta(days=1),
+                pd.Timestamp(seg["end"]),
+                return_basis=DEFAULT_RETURN_BASIS,
+            )
+            if ret is None:
                 continue
             raw[code] = f
-            fwd[code] = sub["nav"].iloc[-1] / sub["nav"].iloc[0] - 1
+            fwd[code] = ret
         if len(raw) < 10:
             continue
         precomputed.append({"regime": seg["regime"], "raw": raw, "fwd": fwd, "n": len(raw)})
@@ -220,8 +255,8 @@ def main() -> None:
                 continue
             vals = [direction * pc["raw"][c].get(fname, 0) for c in codes_common]
             rets = [pc["fwd"][c] for c in codes_common]
-            ic, _ = spearmanr(vals, rets)
-            if np.isnan(ic):
+            ic = compute_ic(vals, rets)
+            if not np.isfinite(ic):
                 continue
             all_ics.append(ic)
             ics_by_r[pc["regime"]].append(ic)

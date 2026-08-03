@@ -34,9 +34,13 @@ sys.path.insert(0, str(_ROOT))
 
 from core.config import DATA_DIR
 from scripts._backtest_common import (
+    DEFAULT_RETURN_BASIS,
     QDII_KEYWORDS, FUND_SECTOR_KEYWORDS,
-    load_universe, load_nav, classify_fund_sector, get_monthly_return,
+    load_universe, load_nav_strict, classify_fund_sector, get_monthly_return,
     month_end, compute_quality_score_raw, compute_quality_scores_normalized,
+    build_research_run_manifest,
+    versioned_research_output_dir,
+    write_research_run_manifest,
 )
 
 DAILY_FACTOR_DIR = DATA_DIR / "factor" / "daily"
@@ -223,7 +227,13 @@ def build_dynamic_pool_for_month(
     return candidates
 
 
-def run_backtest(min_months: int = 1, top_pct: float = 1.0, cost_bps: float = 20.0) -> None:
+def run_backtest(
+    min_months: int = 1,
+    top_pct: float = 1.0,
+    cost_bps: float = 20.0,
+    *,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+) -> None:
     """运行政策池回测（增强版）。
 
     Args:
@@ -238,9 +248,19 @@ def run_backtest(min_months: int = 1, top_pct: float = 1.0, cost_bps: float = 20
 
     # 加载所有NAV
     nav_cache: dict[str, pd.Series] = {}
+    nav_rejections: dict[str, dict[str, object]] = {}
     for _, row in universe.iterrows():
         code = str(row["code6"])
-        nav = load_nav(code)
+        try:
+            nav = load_nav_strict(code, return_basis=return_basis)
+        except Exception as exc:
+            print(f"nav_contract_rejected {code}: {exc}")
+            nav_rejections[code] = {
+                "status": "nav_contract_rejected",
+                "code": code,
+                "reason": str(exc),
+            }
+            continue
         if nav is not None:
             nav_cache[code] = nav
     print(f"基金池: {len(universe)} 只, 有NAV: {len(nav_cache)} 只")
@@ -317,7 +337,12 @@ def run_backtest(min_months: int = 1, top_pct: float = 1.0, cost_bps: float = 20
             nav = nav_cache.get(code)
             if nav is None:
                 continue
-            ret = get_monthly_return(nav, next_year, next_month)
+            ret = get_monthly_return(
+                nav,
+                next_year,
+                next_month,
+                return_basis=return_basis,
+            )
             if ret is not None:
                 dynamic_returns.append(ret)
                 dynamic_quality_avg += quality_scores.get(code, 0)
@@ -328,7 +353,12 @@ def run_backtest(min_months: int = 1, top_pct: float = 1.0, cost_bps: float = 20
             nav = nav_cache.get(code)
             if nav is None:
                 continue
-            ret = get_monthly_return(nav, next_year, next_month)
+            ret = get_monthly_return(
+                nav,
+                next_year,
+                next_month,
+                return_basis=return_basis,
+            )
             if ret is not None:
                 static_returns.append(ret)
 
@@ -400,8 +430,22 @@ def run_backtest(min_months: int = 1, top_pct: float = 1.0, cost_bps: float = 20
 
     if len(results) >= min_months:
         # 保存结果
-        out_file = _ROOT / "results" / "policy_pool_backtest.csv"
-        out_file.parent.mkdir(exist_ok=True)
+        input_paths = [
+            Path(str(nav.attrs["source_path"]))
+            for nav in nav_cache.values()
+            if nav.attrs.get("source_path")
+        ]
+        run_id, out_dir = versioned_research_output_dir("policy_pool_backtest")
+        out_file = out_dir / "policy_pool_backtest.csv"
+        manifest = build_research_run_manifest(
+            run_id=run_id,
+            return_basis=return_basis,
+            input_paths=input_paths,
+            sidecar_paths=[path.with_suffix(".metadata.json") for path in input_paths],
+            fee_bps=cost_bps,
+            exclusions=nav_rejections,
+        )
+        write_research_run_manifest(out_dir, manifest)
         pd.DataFrame(results).to_csv(out_file, index=False)
         print(f"\n  保存: {out_file}")
 

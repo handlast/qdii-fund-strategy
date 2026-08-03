@@ -41,7 +41,7 @@ def _ordered(date: str, **fields: object) -> dict[str, object]:
 
 
 def normalize_policy_daily() -> int:
-    """政策日频：提取aggregate，去除items/metadata。"""
+    """政策日频：提取因子字段，去除items/metadata。"""
     skip = {"dynamic_pool.json"}
     count = 0
 
@@ -49,19 +49,32 @@ def normalize_policy_daily() -> int:
         if f.name in skip:
             continue
         raw = json.loads(f.read_text("utf-8"))
-        agg = raw.get("aggregate", {})
-        if not agg:
-            continue
+        p = raw.get("policy", {})
 
-        clean = _ordered(
-            date=raw["date"],
-            policy_total_score=agg.get("policy_total_score", 0.0),
-            policy_composite_score=agg.get("policy_composite_score", 0.0),
-            policy_real_count=agg.get("policy_real_count", 0),
-            policy_fake_count=agg.get("policy_fake_count", 0),
-            policy_report_count=agg.get("policy_report_count", 0),
-            active_sectors=agg.get("active_sectors", ""),
-        )
+        if p:
+            # 新格式
+            clean = _ordered(
+                date=raw["date"],
+                policy_composite=p.get("composite", 0.0),
+                policy_count=p.get("count", 0),
+                policy_positive=p.get("positive", 0),
+                policy_negative=p.get("negative", 0),
+                policy_sectors="|".join(p.get("sectors", {}).keys()),
+            )
+        else:
+            # 旧格式兜底
+            agg = raw.get("aggregate", {})
+            if not agg:
+                continue
+            clean = _ordered(
+                date=raw["date"],
+                policy_total_score=agg.get("policy_total_score", 0.0),
+                policy_composite_score=agg.get("policy_composite_score", 0.0),
+                policy_real_count=agg.get("policy_real_count", 0),
+                policy_fake_count=agg.get("policy_fake_count", 0),
+                policy_report_count=agg.get("policy_report_count", 0),
+                active_sectors=agg.get("active_sectors", ""),
+            )
         f.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
         count += 1
 

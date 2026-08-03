@@ -48,8 +48,8 @@ def process_day(target: date, skip_existing: bool = False) -> dict | None:
             data = json.loads(out_path.read_text("utf-8"))
             if "policy_total_score" in data:
                 return None  # 已有
-        except Exception:
-            pass
+        except Exception as e:
+            log.debug("已有政策数据读取失败: %s", e)
 
     signal_path = SIGNAL_POLICY_DIR / f"{target.isoformat()}.json"
     if not signal_path.exists():

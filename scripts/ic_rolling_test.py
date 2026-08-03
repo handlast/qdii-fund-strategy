@@ -19,7 +19,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.stats import spearmanr
+
+from core.ic_engine import compute_ic
 
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
@@ -185,8 +186,8 @@ def compute_cross_section_ic(
                 continue
 
             rets = [fwd_ret[c] for c in valid_codes]
-            ic, _ = spearmanr(vals, rets)
-            if not np.isnan(ic):
+            ic = compute_ic(vals, rets)
+            if np.isfinite(ic):
                 result[col].append(ic)
 
     return result
@@ -249,8 +250,8 @@ def compute_time_series_ic(
         # 每月只有一个(因子值, 收益)对，直接相关
         if len(set(factors)) < 2:
             continue
-        ic, _ = spearmanr(factors, returns)
-        if not np.isnan(ic):
+        ic = compute_ic(factors, returns)
+        if np.isfinite(ic):
             result[col] = [ic]  # 单个IC值（跨月相关）
     return result
 
@@ -306,8 +307,8 @@ def compute_cross_section_ic_fund_level(
 
             if len(vals) < min_funds:
                 continue
-            ic, _ = spearmanr(vals, rets)
-            if not np.isnan(ic):
+            ic = compute_ic(vals, rets)
+            if np.isfinite(ic):
                 result[col].append(ic)
 
     return result

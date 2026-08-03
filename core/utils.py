@@ -13,6 +13,7 @@ import hashlib
 import math
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -26,6 +27,11 @@ from core.config import (
     DATA_DIR,
     LOCAL_LIBS,
     API_CALL_DELAY_SEC,
+)
+from core.data_fetcher import (
+    fetch_fund_nav_from_akshare,
+    load_nav_csv_with_metadata,
+    write_nav_csv_with_metadata,
 )
 
 
@@ -68,6 +74,8 @@ def cached_df(
         age_hours = (time.time() - cache_file.stat().st_mtime) / 3600
         if age_hours < ttl_hours:
             try:
+                if cache_file.with_suffix(".metadata.json").exists():
+                    return load_nav_csv_with_metadata(cache_file)
                 return pd.read_csv(cache_file)
             except Exception as exc:
                 print(f"[cache] {name} 缓存读取失败: {exc}")
@@ -76,13 +84,18 @@ def cached_df(
     try:
         df = fetcher()
         if df is not None and not df.empty:
-            df.to_csv(cache_file, index=False, encoding="utf-8-sig")
+            if "source_metadata" in (df.attrs if isinstance(df.attrs, dict) else {}):
+                write_nav_csv_with_metadata(df, cache_file, encoding="utf-8-sig")
+            else:
+                df.to_csv(cache_file, index=False, encoding="utf-8-sig")
         return df
     except Exception as exc:
         print(f"[cache] {name} 获取失败: {exc}")
         # 命中过期缓存也算降级
         if cache_file.exists():
             try:
+                if cache_file.with_suffix(".metadata.json").exists():
+                    return load_nav_csv_with_metadata(cache_file)
                 return pd.read_csv(cache_file)
             except Exception as exc2:
                 print(f"[cache] {name} 降级缓存也失败: {exc2}")
@@ -284,22 +297,38 @@ def write_csv(path: Path, rows: list[dict[str, object]]) -> None:
 
 # ── AkShare 带缓存封装 ───────────────────────────────────────────────────────
 
-def fetch_fund_nav(fund_code: str, years: float = 5.0) -> pd.DataFrame | None:
+def fetch_fund_nav(
+    fund_code: str,
+    years: float = 5.0,
+    *,
+    source_metadata: Mapping[str, object] | None = None,
+) -> pd.DataFrame | None:
     """获取基金历史净值（带缓存+限流）。"""
     def _fetch() -> pd.DataFrame:
-        import akshare as ak
-        raw = ak.fund_open_fund_info_em(symbol=fund_code, indicator="单位净值走势", period="成立来")
-        if raw is None or raw.empty:
-            return pd.DataFrame()
-        df = raw.rename(columns={"净值日期": "date", "单位净值": "nav"}).copy()
-        df["date"] = pd.to_datetime(df["date"])
-        df["nav"] = pd.to_numeric(df["nav"], errors="coerce")
-        df = df[["date", "nav"]].dropna().drop_duplicates("date").sort_values("date")
+        df = fetch_fund_nav_from_akshare(fund_code, source_metadata=source_metadata)
         cutoff = pd.Timestamp.now() - pd.DateOffset(years=int(years))
         df = df[df["date"] >= cutoff]
         return df.reset_index(drop=True)
 
-    df = cached_df("fund_nav", _fetch, ttl_hours=CACHE_TTL_NAV_HOURS, code=fund_code, years=years)
+    metadata_key = "|".join(
+        str((source_metadata or {}).get(field) or "")
+        for field in (
+            "source_id",
+            "source_family",
+            "source_version",
+            "currency",
+            "timezone",
+            "date_semantics",
+        )
+    )
+    df = cached_df(
+        "fund_nav",
+        _fetch,
+        ttl_hours=CACHE_TTL_NAV_HOURS,
+        code=fund_code,
+        years=years,
+        metadata=metadata_key,
+    )
     if df is None or df.empty or len(df) < 60:
         return None
     # cached_df 存的是 CSV，date 列会变成字符串，转回来
