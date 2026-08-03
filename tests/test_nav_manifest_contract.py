@@ -79,3 +79,28 @@ def test_tracked_manifest_file_uses_current_contract_schema() -> None:
     assert rows
     assert all(row["return_basis"] == "acc_nav_research_only" for row in rows)
     assert all(row["production_allowed"] == "false" for row in rows)
+
+
+def test_nav_integrity_audit_reports_chronological_gap_without_reordering_rows(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    path = tmp_path / "fixture.csv"
+    path.write_text(
+        "date,unit_nav\n"
+        "2024-03-01,1.2\n"
+        "2024-01-01,1.0\n"
+        "2024-01-02,1.1\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(build_nav_manifest, "_rel_path", lambda value: Path(value).name)
+
+    report = build_nav_manifest.audit_nav_integrity((path,))
+    row = report["funds"]["fixture"]
+
+    assert row["date_monotonic"] is False
+    assert row["non_increasing_steps"] == 1
+    assert row["max_gap_days"] == 59
+    assert row["coverage_start"] == "2024-01-01"
+    assert row["coverage_end"] == "2024-03-01"
+    assert report["valid_fund_count"] == 0

@@ -3,6 +3,7 @@
 import re
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 import akshare as ak
@@ -11,6 +12,8 @@ import pandas as pd
 
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
+
+from core.data_fetcher import fetch_fund_nav_from_akshare, write_nav_csv_with_metadata
 
 DATA_DIR = _ROOT / "data" / "historical"
 NAV_DIR = DATA_DIR / "nav"
@@ -74,33 +77,35 @@ def build_policy_universe(top_per_industry: int = 5) -> list[str]:
     return selected
 
 
-def fetch_nav(code: str) -> bool:
+def fetch_nav(
+    code: str,
+    *,
+    source_metadata: Mapping[str, object] | None = None,
+) -> bool:
     """拉取单只基金净值，存CSV。返回是否成功。"""
     cache = NAV_DIR / f"{code}.csv"
     if cache.exists():
         return True
     try:
-        df = ak.fund_open_fund_info_em(symbol=code, indicator="单位净值走势", period="成立来")
-        if df is None or df.empty:
-            return False
-        df.columns = ["date", "nav", "daily_return_pct"]
-        df["date"] = pd.to_datetime(df["date"])
-        df["nav"] = pd.to_numeric(df["nav"], errors="coerce")
-        df = df.dropna(subset=["nav"]).sort_values("date").reset_index(drop=True)
+        df = fetch_fund_nav_from_akshare(code, source_metadata=source_metadata)
         if len(df) >= 120:
-            df.to_csv(cache, index=False)
+            write_nav_csv_with_metadata(df, cache, source_metadata=source_metadata)
             return True
     except Exception:
         pass
     return False
 
 
-def fetch_all_nav(codes: list[str]) -> int:
+def fetch_all_nav(
+    codes: list[str],
+    *,
+    source_metadata: Mapping[str, object] | None = None,
+) -> int:
     """批量拉取净值。返回新增数量。"""
     print(f"[2/3] 拉取 {len(codes)} 只基金净值...")
     new_count = 0
     for i, code in enumerate(codes):
-        if fetch_nav(code):
+        if fetch_nav(code, source_metadata=source_metadata):
             new_count += 1
         if (i + 1) % 10 == 0:
             print(f"  {i+1}/{len(codes)} (新增{new_count})")

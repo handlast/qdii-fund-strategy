@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 import ssl
 import shutil
 import sys
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections.abc import Mapping
+from dataclasses import dataclass
 import logging
 from pathlib import Path
 from queue import Empty, Queue
-from threading import Thread
+from threading import Thread, local
 from typing import Callable, Iterable, TypeVar
 
 import numpy as np
@@ -27,11 +33,375 @@ from core.config import (
     DEFAULT_SHILLER_DATA_LAG_DAYS,
     VIX_HISTORY_URL, VIX_CACHE_FILE, SHILLER_VALUATION_URL, SHILLER_CACHE_FILE,
 )
+from core.interface_observations import (
+    INTERFACE_EXPLICIT_OBSERVED,
+    UNKNOWN as INTERFACE_UNKNOWN,
+    extract_observation_records,
+    parse_observation_date,
+    valid_sha256,
+)
 
 if LOCAL_LIBS.exists():
     sys.path.insert(0, str(LOCAL_LIBS))
 
 log = logging.getLogger(__name__)
+
+NAV_SOURCE_METADATA_FIELDS = (
+    "source_id",
+    "source_family",
+    "source_version",
+    "currency",
+    "timezone",
+    "date_semantics",
+    "sha256",
+)
+NAV_SOURCE_IDENTITY_FIELDS = NAV_SOURCE_METADATA_FIELDS[:-1]
+_UNKNOWN_METADATA_VALUES = frozenset({"", "NA", "N/A", "NONE", "NULL", "UNKNOWN"})
+
+_NAV_SOURCE_DISCOVERY_ROUTE = (
+    "official_manager_or_csrc_identity",
+    "licensed_vendor_field_dictionary",
+)
+_NAV_SOURCE_FIELD_LABELS = {
+    "date": "NAV date; date semantics require source evidence",
+    "nav": "compatibility execution-price column corresponding to unit_nav",
+    "unit_nav": "unit NAV",
+    "daily_return_pct": "optional daily return percentage",
+    "acc_nav": "accumulated NAV; never adjusted_nav",
+    "adjusted_nav": "adjusted NAV only when explicitly proven",
+}
+
+
+@dataclass(frozen=True)
+class NavFetchOutcome:
+    """One fetch attempt with an explicit retry classification."""
+
+    value: object | None = None
+    temporary: bool = False
+    error: BaseException | None = None
+
+    @property
+    def succeeded(self) -> bool:
+        return self.error is None and self.value is not None and self.value is not False
+
+
+def _metadata_value_present(value: object) -> bool:
+    if value is None:
+        return False
+    try:
+        if bool(pd.isna(value)):
+            return False
+    except (TypeError, ValueError):
+        pass
+    if isinstance(value, str):
+        return value.strip().upper() not in _UNKNOWN_METADATA_VALUES
+    return True
+
+
+def _adjusted_nav_semantics_proven(metadata: Mapping[str, object]) -> bool:
+    if metadata.get("adjusted_nav_semantics_proven") is True:
+        return True
+    proof = metadata.get("adjusted_nav_proof")
+    return isinstance(proof, Mapping) and (
+        proof.get("explicit") is True
+        or str(proof.get("status", "")).strip().lower() == "proven"
+    )
+
+
+def _declares_adjusted_nav(metadata: Mapping[str, object]) -> bool:
+    for key in ("return_basis", "selected_basis", "nav_basis_used", "nav_basis", "basis"):
+        value = str(metadata.get(key) or "").strip().lower()
+        if value in {"adjusted_nav", "adjusted_nav_research_candidate"}:
+            return True
+    return False
+
+
+def is_temporary_nav_error(exc: BaseException) -> bool:
+    """Return whether an error is safe to retry at the batch layer."""
+    status = getattr(exc, "status", None)
+    response = getattr(exc, "response", None)
+    if status is None and response is not None:
+        status = getattr(response, "status_code", None)
+    try:
+        status_code = int(status) if status is not None else None
+    except (TypeError, ValueError):
+        status_code = None
+    if status_code in {408, 429} or (status_code is not None and 500 <= status_code <= 599):
+        return True
+
+    text = f"{type(exc).__name__} {exc}".lower()
+    temporary_markers = (
+        "timeout",
+        "timed out",
+        "connection",
+        "temporarily unavailable",
+        "remote end closed",
+        "reset by peer",
+        "http 408",
+        "http 429",
+        "http 5",
+        "status code 429",
+        "status code 5",
+    )
+    if any(marker in text for marker in temporary_markers):
+        return True
+    return re.search(r"(?<!\d)(?:408|429|5\d{2})(?!\d)", text) is not None
+
+
+def _merge_nav_source_metadata(
+    df: pd.DataFrame,
+    source_metadata: Mapping[str, object] | None,
+) -> dict[str, object]:
+    attrs = df.attrs if isinstance(df.attrs, dict) else {}
+    inherited = attrs.get("source_metadata")
+    metadata: dict[str, object] = {field: None for field in NAV_SOURCE_METADATA_FIELDS}
+    if isinstance(inherited, Mapping):
+        metadata.update(dict(inherited))
+    if source_metadata is not None:
+        metadata.update(dict(source_metadata))
+    for field in NAV_SOURCE_METADATA_FIELDS:
+        value = metadata.get(field)
+        try:
+            if bool(pd.isna(value)):
+                metadata[field] = None
+        except (TypeError, ValueError):
+            pass
+    return metadata
+
+
+def attach_nav_source_metadata(
+    df: pd.DataFrame,
+    source_metadata: Mapping[str, object] | None = None,
+) -> pd.DataFrame:
+    """Attach an explicit, non-inferred source contract to a NAV frame.
+
+    Missing fields remain ``None``.  In particular, an ``acc_nav`` column is
+    never relabeled as ``adjusted_nav``.  A caller may provide adjusted NAV
+    only together with an explicit field-semantics proof.
+    """
+    if not isinstance(df, pd.DataFrame):
+        raise TypeError("NAV source metadata requires a pandas DataFrame")
+
+    metadata = _merge_nav_source_metadata(df, source_metadata)
+    adjusted_proven = _adjusted_nav_semantics_proven(metadata)
+    adjusted_complete = False
+    if "adjusted_nav" in df.columns:
+        values = pd.to_numeric(df["adjusted_nav"], errors="coerce")
+        adjusted_complete = bool(values.notna().all() and (values > 0).all())
+
+    if _declares_adjusted_nav(metadata) and not adjusted_proven:
+        raise ValueError("adjusted_nav requires explicit source field semantics proof")
+    if _declares_adjusted_nav(metadata) and not adjusted_complete:
+        raise ValueError("adjusted_nav declaration requires a complete positive adjusted_nav column")
+    if adjusted_complete and not adjusted_proven:
+        raise ValueError("adjusted_nav column requires explicit source field semantics proof")
+
+    df.attrs["source_metadata"] = metadata
+    return df
+
+
+def _nav_metadata_path(path: Path) -> Path:
+    return path.with_suffix(".metadata.json")
+
+
+def _read_nav_sidecar(path: Path) -> dict[str, object]:
+    metadata_path = _nav_metadata_path(path)
+    if not metadata_path.exists():
+        return {}
+    try:
+        payload = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return dict(payload) if isinstance(payload, Mapping) else {}
+
+
+def _nav_coverage(frame: pd.DataFrame) -> tuple[str, str]:
+    if "date" not in frame.columns or frame.empty:
+        return "", ""
+    dates = pd.to_datetime(frame["date"], errors="coerce").dropna()
+    if dates.empty:
+        return "", ""
+    return dates.min().strftime("%Y-%m-%d"), dates.max().strftime("%Y-%m-%d")
+
+
+def _build_nav_sidecar_metadata(
+    frame: pd.DataFrame,
+    path: Path,
+    *,
+    source_metadata: Mapping[str, object] | None,
+    basis: Mapping[str, object],
+) -> dict[str, object]:
+    metadata = _read_nav_sidecar(path)
+    if source_metadata is not None:
+        metadata.update(dict(source_metadata))
+
+    for field in NAV_SOURCE_IDENTITY_FIELDS:
+        if not _metadata_value_present(metadata.get(field)):
+            metadata[field] = None
+
+    coverage_start, coverage_end = _nav_coverage(frame)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    columns = [str(column) for column in frame.columns]
+    acc_present = "acc_nav" in frame.columns
+    gate_snapshot = metadata.get("gate_snapshot")
+    gate = dict(gate_snapshot) if isinstance(gate_snapshot, Mapping) else {}
+    gate.update(
+        {
+            "gate_status": "BACKTEST_CREDIBILITY_BLOCKED",
+            "gate_unlock": False,
+            "production_allowed": False,
+        }
+    )
+    field_labels = dict(_NAV_SOURCE_FIELD_LABELS)
+    observation_records = extract_observation_records(metadata)
+    observation_dates = sorted(
+        {
+            parsed
+            for record in observation_records
+            if (parsed := parse_observation_date(record.get("date") or record.get("nav_date")))
+        }
+    )
+    response_hashes = sorted(
+        {
+            str(record.get("response_sha256") or record.get("raw_response_sha256") or "")
+            .strip()
+            .lower()
+            for record in observation_records
+            if valid_sha256(record.get("response_sha256") or record.get("raw_response_sha256"))
+        }
+    )
+    # Newly written sidecars advertise the isolated lane explicitly as
+    # disabled unless the caller supplies a complete, separately validated
+    # observation packet.  Existing sidecars remain readable and are never
+    # promoted merely because these compatibility fields are absent.
+    interface_status = str(
+        metadata.get("interface_observation_status") or INTERFACE_UNKNOWN
+    ).strip().upper()
+    interface_observed = bool(
+        metadata.get("interface_observed_research_only") is True
+        and interface_status == INTERFACE_EXPLICIT_OBSERVED
+    )
+
+    metadata.update(
+        {
+            "sha256": digest,
+            "sha256_verified": True,
+            "row_count": int(len(frame)),
+            "columns": columns,
+            "coverage_start": coverage_start,
+            "coverage_end": coverage_end,
+            "nav_basis_used": str(basis["nav_basis_used"]),
+            "return_basis": str(basis["return_basis"]),
+            "research_only": True,
+            "production_allowed": False,
+            "adjusted_nav_semantics_proven": False,
+            "acc_nav_research_only": acc_present,
+            "acc_nav_basis": "acc_nav_research_only" if acc_present else None,
+            "source_discovery_route": list(_NAV_SOURCE_DISCOVERY_ROUTE),
+            "source_retrieval_route": list(_NAV_SOURCE_DISCOVERY_ROUTE),
+            "source_field_labels": field_labels,
+            "field_labels": field_labels,
+            "source_evidence_status": "not_proven",
+            "source_approval_status": "not_approved",
+            "gate_snapshot": gate,
+            "gate_status": gate["gate_status"],
+            "gate_unlock": False,
+            "backtest_credibility": "BACKTEST_CREDIBILITY_BLOCKED",
+            "eligible_for_production_backtest": False,
+            "interface_observation_status": interface_status,
+            "interface_observed_research_only": interface_observed,
+            "interface_observation_count": len(observation_records),
+            "interface_unique_date_count": len(observation_dates),
+            "interface_date_start": observation_dates[0] if observation_dates else None,
+            "interface_date_end": observation_dates[-1] if observation_dates else None,
+            "interface_response_sha256": response_hashes,
+        }
+    )
+    metadata["missing_source_metadata"] = [
+        field
+        for field in NAV_SOURCE_IDENTITY_FIELDS
+        if not _metadata_value_present(metadata.get(field))
+    ]
+    metadata["source_metadata_complete"] = not metadata["missing_source_metadata"]
+    return metadata
+
+
+def write_nav_metadata_sidecar(
+    path: str | Path,
+    *,
+    source_metadata: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    """Write metadata for an existing NAV CSV without changing its bytes."""
+    nav_path = Path(path)
+    if not nav_path.is_file():
+        raise FileNotFoundError(nav_path)
+    if source_metadata is not None and not isinstance(source_metadata, Mapping):
+        raise TypeError("source_metadata must be a mapping or None")
+
+    frame = pd.read_csv(nav_path)
+    attach_nav_source_metadata(frame, source_metadata)
+    from core.metrics import classify_nav_basis
+
+    basis = classify_nav_basis(frame, context=f"write_nav_metadata_sidecar:{nav_path}")
+    metadata = _build_nav_sidecar_metadata(
+        frame,
+        nav_path,
+        source_metadata=source_metadata,
+        basis=basis,
+    )
+    _nav_metadata_path(nav_path).write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return metadata
+
+
+def load_nav_csv_with_metadata(path: str | Path, **read_csv_kwargs: object) -> pd.DataFrame:
+    """Load a NAV CSV and attach its adjacent source sidecar, if present."""
+    nav_path = Path(path)
+    df = pd.read_csv(nav_path, **read_csv_kwargs)
+    metadata_path = _nav_metadata_path(nav_path)
+    if not metadata_path.exists():
+        return df
+    try:
+        payload = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return df
+    if not isinstance(payload, Mapping):
+        return df
+    metadata = dict(payload)
+    declared_sha256 = metadata.get("sha256")
+    if declared_sha256:
+        digest = hashlib.sha256(nav_path.read_bytes()).hexdigest()
+        metadata["sha256_verified"] = digest == str(declared_sha256).strip().lower()
+    df.attrs["source_metadata"] = metadata
+    return df
+
+
+def write_nav_csv_with_metadata(
+    df: pd.DataFrame,
+    path: str | Path,
+    *,
+    source_metadata: Mapping[str, object] | None = None,
+    encoding: str = "utf-8",
+) -> dict[str, object]:
+    """Write a NAV CSV and deterministic ``.metadata.json`` sidecar.
+
+    The SHA-256 is always calculated from the bytes actually written.  Any
+    caller-supplied SHA-256 is therefore treated as an input claim and is
+    replaced by the verified file digest.
+    """
+    nav_path = Path(path)
+    nav_path.parent.mkdir(parents=True, exist_ok=True)
+    attach_nav_source_metadata(df, source_metadata)
+
+    df.to_csv(nav_path, index=False, encoding=encoding)
+    metadata_source = dict(df.attrs.get("source_metadata") or {})
+    if source_metadata is not None:
+        metadata_source.update(dict(source_metadata))
+    metadata = write_nav_metadata_sidecar(nav_path, source_metadata=metadata_source)
+    df.attrs["source_metadata"] = metadata
+    return metadata
 
 
 # ── 重试与超时 ──────────────────────────────────────────────────────────────
@@ -103,6 +473,108 @@ def _with_retry(
     raise last_exc  # type: ignore[misc]
 
 
+_Item = TypeVar("_Item")
+
+
+def _next_nav_worker_count(current: int, cap: int) -> int:
+    for target in (8, 12, 16):
+        if target > current:
+            return min(target, cap)
+    return min(current, cap)
+
+
+def run_adaptive_nav_fetch(
+    items: Iterable[_Item],
+    fetch_one: Callable[[_Item], NavFetchOutcome | object],
+    *,
+    on_success: Callable[[_Item, object], None] | None = None,
+    item_label: Callable[[_Item], str] = str,
+    max_workers: int = 8,
+    max_workers_cap: int = 16,
+    retry_rounds: int = 1,
+) -> tuple[list[_Item], list[_Item]]:
+    """Run NAV fetches in adaptive batches and retry temporary failures only."""
+    if max_workers < 1:
+        raise ValueError("max_workers must be greater than 0")
+    if max_workers_cap < 2:
+        raise ValueError("max_workers_cap must be at least 2")
+    if retry_rounds < 0:
+        raise ValueError("retry_rounds must be non-negative")
+
+    pending = list(items)
+    workers = min(max_workers, max_workers_cap)
+    successful: list[_Item] = []
+    terminal_failed: list[_Item] = []
+    clean_batches = 0
+    round_no = 0
+
+    while pending:
+        temporary_failed: list[_Item] = []
+        cursor = 0
+        while cursor < len(pending):
+            batch = pending[cursor:cursor + workers]
+            cursor += len(batch)
+            batch_temporary_failed: list[_Item] = []
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="fund-nav") as pool:
+                future_to_item = {pool.submit(fetch_one, item): item for item in batch}
+                for future in as_completed(future_to_item):
+                    item = future_to_item[future]
+                    try:
+                        raw_outcome = future.result()
+                        outcome = (
+                            raw_outcome
+                            if isinstance(raw_outcome, NavFetchOutcome)
+                            else NavFetchOutcome(value=raw_outcome)
+                        )
+                    except Exception as exc:
+                        outcome = NavFetchOutcome(
+                            temporary=is_temporary_nav_error(exc),
+                            error=exc,
+                        )
+
+                    if outcome.succeeded:
+                        try:
+                            if on_success is not None:
+                                on_success(item, outcome.value)
+                        except Exception as exc:
+                            outcome = NavFetchOutcome(
+                                temporary=is_temporary_nav_error(exc),
+                                error=exc,
+                            )
+
+                    if outcome.succeeded:
+                        successful.append(item)
+                    elif outcome.temporary:
+                        batch_temporary_failed.append(item)
+                    else:
+                        terminal_failed.append(item)
+
+            if batch_temporary_failed:
+                temporary_failed.extend(batch_temporary_failed)
+                workers = max(2, workers // 2)
+                clean_batches = 0
+            else:
+                clean_batches += 1
+                if clean_batches >= 2:
+                    workers = _next_nav_worker_count(workers, max_workers_cap)
+                    clean_batches = 0
+
+        if not temporary_failed:
+            break
+        if round_no >= retry_rounds:
+            terminal_failed.extend(temporary_failed)
+            break
+
+        time.sleep(2 ** round_no)
+        pending = temporary_failed
+        round_no += 1
+
+    if terminal_failed:
+        labels = ", ".join(item_label(item) for item in terminal_failed)
+        log.info("NAV terminal failures: %d (%s)", len(terminal_failed), labels)
+    return successful, terminal_failed
+
+
 # ── 基金净值 ─────────────────────────────────────────────────────────────────
 
 def _parse_open_fund_nav_history(raw: pd.DataFrame, value_col: str, output_col: str) -> pd.DataFrame:
@@ -116,7 +588,11 @@ def _parse_open_fund_nav_history(raw: pd.DataFrame, value_col: str, output_col: 
     return df.drop_duplicates("date").sort_values("date").reset_index(drop=True)
 
 
-def fetch_fund_nav_from_akshare(fund_code: str) -> pd.DataFrame:
+def fetch_fund_nav_from_akshare(
+    fund_code: str,
+    *,
+    source_metadata: Mapping[str, object] | None = None,
+) -> pd.DataFrame:
     try:
         import akshare as ak
     except Exception as exc:
@@ -171,13 +647,19 @@ def fetch_fund_nav_from_akshare(fund_code: str) -> pd.DataFrame:
     result = df.reset_index(drop=True)
     result.attrs.update({
         "nav_type": "unit_nav",
+        "execution_nav_basis": "unit_nav",
+        "execution_nav_selection": {
+            "selected_column": "unit_nav",
+            "return_basis": "execution_price_unit_nav",
+            "purpose": "execution_price",
+        },
         "return_basis": "acc_nav" if acc_nav_available else "unit_nav_unadjusted",
         "source_indicator": "单位净值走势",
         "unit_nav_source_indicator": "单位净值走势",
         "acc_nav_source_indicator": "累计净值走势" if acc_nav_available else "",
         "acc_nav_available": acc_nav_available,
     })
-    return result
+    return attach_nav_source_metadata(result, source_metadata)
 
 
 # ── 基金申购状态 ─────────────────────────────────────────────────────────────

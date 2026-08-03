@@ -240,6 +240,18 @@ Allowed degraded meanings:
 - `adjusted_nav`: can support credible return claims only after explicit source
   approval, not merely because a column exists.
 
+Personal gross unit-NAV exception path:
+
+- [`personal_research_unit_nav_return_contract.md`](personal_research_unit_nav_return_contract.md)
+  defines the narrow personal-research exception when the intended metric is
+  gross unit-NAV price movement rather than net or total return.
+- That contract accepts only `unit_nav_unadjusted_research_only`, applies
+  next-available/as-of timing rules, and keeps fee-sensitive net/XIRR/TWR
+  outputs blocked or unavailable when fee evidence is missing.
+- It does not promote `unit_nav` to `adjusted_nav`, does not relax source,
+  timing, currency, or license evidence, and does not change the
+  `BACKTEST_CREDIBILITY_BLOCKED`/Gate/production boundary in this document.
+
 Required output fields:
 
 - `nav_basis_used`

@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 
 import pandas as pd
 
-from core.metrics import classify_nav_basis
+from core.metrics import NAV_SOURCE_METADATA_FIELDS, classify_nav_basis, load_nav_source_metadata
 
 DEFAULT_MANIFEST_PATH = ROOT / "docs" / "nav_historical_manifest.csv"
 PILOT_NAV_PATHS = (
@@ -150,8 +150,46 @@ def _date_flags(rows: list[dict[str, str]]) -> tuple[str, str, bool, bool]:
     return parsed[0].isoformat(), parsed[-1].isoformat(), unique, monotonic
 
 
+def _date_integrity(rows: list[dict[str, str]]) -> dict[str, object]:
+    """Return audit facts without normalizing, sorting, or filling NAV rows."""
+    parsed: list[date] = []
+    invalid_dates = 0
+    for row in rows:
+        raw = (row.get("date") or "").strip()
+        try:
+            parsed.append(date.fromisoformat(raw))
+        except ValueError:
+            invalid_dates += 1
+
+    duplicate_date_rows = len(parsed) - len(set(parsed))
+    non_increasing_steps = sum(
+        left >= right for left, right in zip(parsed, parsed[1:])
+    )
+    chronological = sorted(set(parsed))
+    max_gap_days = max(
+        (right - left).days for left, right in zip(chronological, chronological[1:])
+    ) if len(chronological) > 1 else 0
+    return {
+        "duplicate_date_rows": int(max(duplicate_date_rows, 0)),
+        "non_increasing_steps": int(non_increasing_steps),
+        "invalid_date_rows": int(invalid_dates),
+        "max_gap_days": int(max_gap_days),
+        "coverage_start": min(parsed).isoformat() if parsed else "",
+        "coverage_end": max(parsed).isoformat() if parsed else "",
+        "date_valid": not invalid_dates,
+        "date_unique": duplicate_date_rows == 0,
+        "date_monotonic": non_increasing_steps == 0,
+    }
+
+
 def _bool(value: bool) -> str:
     return "true" if value else "false"
+
+
+def _metadata_field_present(value: object) -> bool:
+    if value in (None, ""):
+        return False
+    return str(value).strip().upper() not in {"NA", "N/A", "NONE", "NULL", "UNKNOWN"}
 
 
 def build_manifest_rows() -> list[dict[str, str]]:
@@ -200,6 +238,68 @@ def build_manifest_rows() -> list[dict[str, str]]:
         )
 
     return manifest_rows
+
+
+def audit_nav_integrity(paths: tuple[Path, ...] = PILOT_NAV_PATHS) -> dict[str, object]:
+    """Audit NAV completeness, gaps, and basis strata for the pilot pool.
+
+    This is deliberately an in-memory audit report.  It does not rewrite CSVs
+    or promote ``acc_nav`` to adjusted NAV, and it keeps the manifest writer's
+    backward-compatible schema separate from the richer diagnostics.
+    """
+    funds: dict[str, dict[str, object]] = {}
+    basis_strata: dict[str, int] = {}
+    valid_fund_count = 0
+    for path in sorted(paths, key=lambda item: item.name):
+        if not path.exists():
+            funds[path.stem] = {"status": "missing", "path": _rel_path(path)}
+            continue
+        columns, rows = _read_csv(path)
+        basis = classify_nav_basis(
+            pd.DataFrame(rows, columns=columns),
+            context=f"integrity:{_rel_path(path)}",
+        )
+        date_audit = _date_integrity(rows)
+        source_metadata = load_nav_source_metadata(path.stem, path)
+        source_metadata_fields = {
+            field: source_metadata.get(field) for field in NAV_SOURCE_METADATA_FIELDS
+        }
+        missing_source_metadata = [
+            field
+            for field, value in source_metadata_fields.items()
+            if not _metadata_field_present(value)
+        ]
+        return_basis = str(basis["return_basis"])
+        basis_strata[return_basis] = basis_strata.get(return_basis, 0) + 1
+        valid = bool(
+            rows
+            and date_audit["date_valid"]
+            and date_audit["date_unique"]
+            and date_audit["date_monotonic"]
+            and return_basis != "no_usable_nav_research_only"
+        )
+        valid_fund_count += int(valid)
+        funds[path.stem] = {
+            "path": _rel_path(path),
+            "rows": len(rows),
+            "sha256": _sha256(path),
+            "return_basis": return_basis,
+            "nav_basis_used": str(basis["nav_basis_used"]),
+            "research_only": bool(basis["research_only"]),
+            "production_allowed": bool(basis["production_allowed"]),
+            "source_metadata": source_metadata_fields,
+            "source_metadata_missing": missing_source_metadata,
+            "sha256_verified": source_metadata.get("sha256_verified"),
+            "valid": valid,
+            **date_audit,
+        }
+
+    return {
+        "fund_count": len(funds),
+        "valid_fund_count": valid_fund_count,
+        "basis_strata": {key: basis_strata[key] for key in sorted(basis_strata)},
+        "funds": {key: funds[key] for key in sorted(funds)},
+    }
 
 
 def read_manifest(path: Path = DEFAULT_MANIFEST_PATH) -> list[dict[str, str]]:

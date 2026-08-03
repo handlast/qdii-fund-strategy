@@ -58,6 +58,8 @@ SYNTHETIC_VISIBILITY_LAG_BUSINESS_DAYS = 2
 REQUIRED_RETURN_BASIS = "acc_nav_research_only"
 REQUIRED_ELIGIBILITY_STATUS = "RESEARCH_BACKTEST_ELIGIBLE"
 REQUIRED_GATE_STATUS = "BACKTEST_CREDIBILITY_BLOCKED"
+QUALITY_SCORE_MIN_OBSERVATIONS = 120
+QUALITY_SCORE_LOOKBACK_OBSERVATIONS = 504
 TITLE = "DEGRADED RESEARCH ONLY — acc_nav_research_only monthly selection baseline"
 
 DEFAULT_MANIFEST_PATH = _ROOT / "docs" / "nav_historical_manifest.csv"
@@ -447,6 +449,56 @@ def require_research_eligibility(
     return summary
 
 
+def _score_observation_window(
+    nav: pd.Series,
+    score_cutoff: pd.Timestamp,
+) -> pd.Series | None:
+    """Prepare the exact fixed observation window used by the quality scorer."""
+    visible = nav[nav.index <= score_cutoff]
+    if len(visible) < QUALITY_SCORE_MIN_OBSERVATIONS:
+        return None
+    if len(visible) > QUALITY_SCORE_LOOKBACK_OBSERVATIONS:
+        return visible.iloc[-QUALITY_SCORE_LOOKBACK_OBSERVATIONS:]
+    return visible
+
+
+def score_window_metadata_as_of(
+    nav_cache: Mapping[str, pd.Series],
+    codes: Sequence[str],
+    score_cutoff: pd.Timestamp,
+) -> dict[str, dict[str, object]]:
+    """Describe actual score windows without affecting score or selection logic."""
+    windows: dict[str, pd.Series] = {}
+    for code in codes:
+        nav = nav_cache.get(code)
+        if nav is None:
+            continue
+        window = _score_observation_window(nav, score_cutoff)
+        if window is not None and not window.empty:
+            windows[code] = window
+
+    return {
+        "score_observation_counts": {
+            code: int(len(window)) for code, window in windows.items()
+        },
+        "score_window_start_dates": {
+            code: window.index[0].strftime("%Y-%m-%d")
+            for code, window in windows.items()
+        },
+        "score_window_end_dates": {
+            code: window.index[-1].strftime("%Y-%m-%d")
+            for code, window in windows.items()
+        },
+        "score_window_truncated_at_504": {
+            code: bool(
+                len(nav_cache[code][nav_cache[code].index <= score_cutoff])
+                > QUALITY_SCORE_LOOKBACK_OBSERVATIONS
+            )
+            for code in windows
+        },
+    }
+
+
 def score_funds_as_of(
     nav_cache: Mapping[str, pd.Series],
     codes: Sequence[str],
@@ -458,11 +510,14 @@ def score_funds_as_of(
         nav = nav_cache.get(code)
         if nav is None:
             continue
-        # Hard cutoff: never pass post-cutoff points into scorer.
-        visible = nav[nav.index <= score_cutoff]
-        if visible.empty:
+        # Hard cutoff and fixed observation window: never pass post-cutoff data.
+        score_window = _score_observation_window(nav, score_cutoff)
+        if score_window is None:
             continue
-        raw = compute_quality_score_raw(visible, score_cutoff)
+        raw = compute_quality_score_raw(
+            score_window,
+            score_cutoff,
+        )
         if raw is None or not _is_finite_number(raw):
             continue
         scores[code] = float(raw)
@@ -484,7 +539,12 @@ def select_top_k(
 
 def monthly_return_proxy(nav: pd.Series, year: int, month: int) -> float | None:
     """Research monthly return proxy from acc_nav; not an executable fill price."""
-    ret = get_monthly_return(nav, year, month)
+    ret = get_monthly_return(
+        nav,
+        year,
+        month,
+        return_basis=REQUIRED_RETURN_BASIS,
+    )
     if ret is None or not _is_finite_number(ret):
         return None
     return float(ret)
@@ -650,6 +710,11 @@ def run_acc_nav_selection_baseline(
             prev_selected = set()
             continue
 
+        score_window_metadata = score_window_metadata_as_of(
+            nav_cache,
+            codes,
+            score_cutoff,
+        )
         month_returns: dict[str, float] = {}
         missing_return_codes: list[str] = []
         for code in codes:
@@ -713,6 +778,7 @@ def run_acc_nav_selection_baseline(
                 "scoped_funds": list(codes),
                 "selected_funds": list(selected),
                 "scores": {code: scores[code] for code in codes},
+                **score_window_metadata,
                 "selected_month_returns": sleeve_returns,
                 "universe_month_returns": dict(month_returns),
                 "strategy_return_gross": gross,
@@ -770,6 +836,11 @@ def run_acc_nav_selection_baseline(
         "cost_bps": float(cost_bps),
         "rebalance": "monthly",
         "score_formula": "scripts._backtest_common.compute_quality_score_raw",
+        "score_window_comparability_status": "STRUCTURAL_COMPARABILITY_RISK",
+        "score_window_comparability_established": False,
+        "score_window_comparability_reason": (
+            "unequal scoring history lengths and coverage intervals"
+        ),
         "execution_model": "monthly_return_proxy_not_share_ledger",
         "acc_nav_not_execution_price": True,
         "limited_two_fund_pilot": limited_two_fund_pilot,
@@ -790,6 +861,9 @@ def run_acc_nav_selection_baseline(
             "not_production",
             "gate_remains_blocked",
             "full_scoped_universe_required_each_month",
+            "selection_frequency_score_margin_and_returns_not_stable_alpha",
+            "score_window_risk_not_proof_of_alternative_ranking",
+            "no_automatic_tuning_or_optimization_from_score_window_risk",
         ],
         "non_claims": [
             "no_valid_alpha_claim",
@@ -799,6 +873,9 @@ def run_acc_nav_selection_baseline(
             "no_shadow",
             "no_production",
             "no_gate_unlock",
+            "no_stable_alpha_claim_from_selection_frequency_score_margin_or_returns",
+            "no_alternative_ranking_proven_by_score_window_risk",
+            "no_automatic_tuning_or_optimization_from_score_window_risk",
         ],
     }
     if limited_two_fund_pilot:
@@ -863,6 +940,199 @@ def format_table(result: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _personal_report_coverage(
+    result: Mapping[str, Any],
+    manifest_path: Path | None,
+) -> tuple[str, list[str]]:
+    """Return declared source coverage, with result-derived fallback."""
+    funds = [str(code) for code in (result.get("funds") or [])]
+    manifest: Mapping[str, Mapping[str, str]] = {}
+    if manifest_path is not None:
+        try:
+            manifest = load_manifest_rows(manifest_path)
+        except ResearchBaselineError:
+            # The baseline has already validated this path before reporting.
+            manifest = {}
+
+    coverage_lines: list[str] = []
+    for code in funds:
+        row = manifest.get(code, {})
+        start = str(row.get("start_date") or "").strip()
+        end = str(row.get("end_date") or "").strip()
+        if start and end:
+            coverage_lines.append(f"  {code}：{start} 至 {end}（来源清单声明）")
+            continue
+
+        starts: list[str] = []
+        ends: list[str] = []
+        for monthly in result.get("monthly") or []:
+            if not isinstance(monthly, Mapping):
+                continue
+            window_starts = monthly.get("score_window_start_dates") or {}
+            window_ends = monthly.get("score_window_end_dates") or {}
+            if code in window_starts:
+                starts.append(str(window_starts[code]))
+            if code in window_ends:
+                ends.append(str(window_ends[code]))
+        if starts and ends:
+            coverage_lines.append(
+                f"  {code}：{min(starts)} 至 {max(ends)}"
+                "（从实际评分窗口可见范围推导）"
+            )
+        else:
+            coverage_lines.append(f"  {code}：没有可报告的实际评分窗口覆盖期")
+
+    if manifest:
+        source_label = "数据覆盖期（来源清单声明）："
+    else:
+        source_label = "数据覆盖期（从实际评分窗口可见范围推导）："
+    return source_label, coverage_lines
+
+
+def _personal_report_missing_months(result: Mapping[str, Any]) -> str:
+    """Render skipped decision months without exposing internal reason codes."""
+    reason_labels = {
+        "missing_score_codes": "评分数据不足或无有效分数",
+        "missing_month_return_codes": "月度收益数据缺失",
+        "selection_incomplete_after_full_universe_check": "固定基金池结果不完整",
+        "non_finite_portfolio_or_benchmark": "组合或基准收益不是有限数值",
+        "non_finite_net_return": "扣除费用后的收益不是有限数值",
+    }
+    details: list[str] = []
+    for item in result.get("empty_month_reasons") or []:
+        if not isinstance(item, Mapping):
+            continue
+        month = str(item.get("month") or "未知月份")
+        reason = reason_labels.get(str(item.get("reason") or ""), "该月未形成有效结果")
+        missing_score = ",".join(str(code) for code in item.get("missing_score_codes") or [])
+        missing_return = ",".join(
+            str(code) for code in item.get("missing_month_return_codes") or []
+        )
+        if missing_score:
+            reason += f"（缺少分数：{missing_score}）"
+        if missing_return:
+            reason += f"（缺少月度收益：{missing_return}）"
+        details.append(f"{month}：{reason}")
+    return "；".join(details) if details else "无"
+
+
+def _personal_report_window_lines(result: Mapping[str, Any]) -> list[str]:
+    """Summarize actual score-window lengths and 504-point truncation."""
+    funds = [str(code) for code in (result.get("funds") or [])]
+    rows = [
+        monthly
+        for monthly in result.get("monthly") or []
+        if isinstance(monthly, Mapping)
+    ]
+    lines: list[str] = []
+    for code in funds:
+        counts: list[int] = []
+        truncated_count = 0
+        for monthly in rows:
+            observations = monthly.get("score_observation_counts") or {}
+            if code not in observations:
+                continue
+            counts.append(int(observations[code]))
+            truncated = monthly.get("score_window_truncated_at_504") or {}
+            if bool(truncated.get(code)):
+                truncated_count += 1
+        if not counts:
+            lines.append(f"  {code}：没有有效评分窗口")
+            continue
+        lines.append(
+            f"  {code}：实际评分窗口 {min(counts)} 至 {max(counts)} 点；"
+            f"达到 504 点上限 {truncated_count}/{len(counts)} 个有效月份"
+        )
+
+    example = next(
+        (
+            monthly
+            for monthly in rows
+            if str(monthly.get("decision_month") or "") == "2025-02"
+        ),
+        None,
+    )
+    if example is None:
+        lines.append("  2025-02 示例：该月份没有有效结果，未展示窗口点数")
+    else:
+        observations = example.get("score_observation_counts") or {}
+        truncated = example.get("score_window_truncated_at_504") or {}
+        example_parts: list[str] = []
+        for code in funds:
+            if code not in observations:
+                continue
+            cap_text = "达到 504 点上限" if bool(truncated.get(code)) else "未达到 504 点上限"
+            example_parts.append(f"{code}={int(observations[code])} 点（{cap_text}）")
+        if example_parts:
+            lines.append(f"  2025-02 示例：{'，'.join(example_parts)}")
+        else:
+            lines.append("  2025-02 示例：该月份没有可报告的窗口点数")
+    return lines
+
+
+def format_personal_report(
+    result: Mapping[str, Any],
+    *,
+    manifest_path: Path | None = None,
+) -> str:
+    """Render a deterministic, novice-readable anti-misleading report."""
+    coverage_label, coverage_lines = _personal_report_coverage(result, manifest_path)
+    decision_count = result.get("decision_month_count")
+    effective_count = result.get("effective_month_count")
+    comparability_established = result.get("score_window_comparability_established")
+    status = result.get("score_window_comparability_status")
+
+    lines = [
+        "个人使用防误导报告",
+        "固定基线：acc_nav_research_only 月度选择诊断",
+        "",
+        "先看结论：",
+        "本报告不能证明哪只基金更值得买。",
+        "这是一份固定公式的研究诊断，不是可靠排名、稳定 alpha、未来收益预测或买卖依据。",
+        f"数据口径：{result.get('return_basis')}；不是 adjusted_nav。",
+        "adjusted_nav 是一种复权净值数据口径，不是会员本身；但目前找到的可验证获取路径可能需要申请或购买持牌终端权限。",
+        "因为个人使用不准备开通这类权限，本报告没有使用 adjusted_nav，而是降级使用 acc_nav_research_only。",
+        "当前仅有 acc_nav_research_only；因此本报告不能据此证明可靠排名、稳定 alpha 或未来收益。",
+        f"研究决策期：{result.get('start')} 至 {result.get('final_decision_month')}，"
+        f"共 {decision_count} 个月；有效结果 {effective_count} 个月。",
+        f"缺失/跳过月份：{_personal_report_missing_months(result)}",
+        coverage_label,
+        *coverage_lines,
+        "",
+        "评分窗口与可比性：",
+        f"当前状态：{status}。",
+        "固定窗口规则：至少需要 120 个观测点，最多使用 504 个观测点。下面的点数是实际评分输入。",
+        *_personal_report_window_lines(result),
+        "504 点与 125 点首先表示两只基金实际用于评分的历史长度不同；窗口长度不同不自动等于中间月份存在数据缺失。",
+        "不同窗口长度或覆盖期间会使综合分数不能直接比较基金优劣。",
+        "不同窗口下的综合分数不能直接证明哪只基金更优秀。",
+    ]
+    if comparability_established is False:
+        lines.append("现有证据不足以直接判断哪只基金更优")
+    lines.extend(
+        [
+            "",
+            "指标怎么理解：",
+            "最大回撤：从历史高点到之后低点的最大跌幅，表示过程中可能经历的最深回落，不是最终收益。",
+            "波动率：收益上下起伏的程度，数值越大表示路径更不平稳，不代表未来涨跌方向。",
+            "综合分数：把固定公式中的收益、风险和一致性等数值按既定权重合成的机械结果；它不是单独的基金质量证明。",
+            "历史较短时，可能还没有经历较大的回撤，最大回撤分母偏小，会让 Calmar 等指标显得更好；这不等于长期风险更低或未来表现更好。",
+            "",
+            "收益与执行边界：",
+            "月度收益是 acc_nav_research_only 下的研究代理，不是按真实申购、赎回、到账时间和成交价格得到的可执行成交结果。",
+            "本基线使用 2 个工作日的合成可见性滞后；真实首个可见时间尚未建立，acc_nav 也不是执行成交价。",
+            "报告展示的是固定公式的机械输出；它没有改变评分函数、权重、120/504 参数、基金池或收益计算。",
+            "",
+            "明确边界：",
+            "这不是投资建议。",
+            "它不证明稳定 alpha，也不证明未来收益。",
+            "本报告不授权自动买入、卖出、调仓或做 T；调用另一个脚本也不能继承或产生这种授权。",
+            "它不授权自动交易、shadow、production 或 Gate unlock。",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -881,10 +1151,16 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_MANIFEST_PATH,
         help="Path to nav_historical_manifest.csv",
     )
-    parser.add_argument(
+    output_group = parser.add_mutually_exclusive_group()
+    output_group.add_argument(
         "--json",
         action="store_true",
         help="Emit JSON on stdout instead of a text table",
+    )
+    output_group.add_argument(
+        "--personal-report",
+        action="store_true",
+        help="Emit a Chinese novice-readable personal-use diagnostic on stdout",
     )
     return parser
 
@@ -901,7 +1177,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    if args.json:
+    if args.personal_report:
+        print(format_personal_report(result, manifest_path=Path(args.manifest)))
+    elif args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
     else:
         print(format_table(result))

@@ -19,6 +19,13 @@ sys.path.insert(0, str(ROOT))
 
 import pandas as pd
 
+from core.interface_observations import (
+    INTERFACE_EXPLICIT_OBSERVED,
+    INTERFACE_NOT_OBSERVED,
+    UNKNOWN as INTERFACE_UNKNOWN,
+    audit_interface_observations,
+    extract_observation_records,
+)
 from core.metrics import classify_nav_basis
 
 
@@ -48,6 +55,14 @@ OUTPUT_FIELDS = (
     "has_nav_file",
     "in_universe",
     "fund_name",
+    "interface_observation_status",
+    "interface_observed_research_only",
+    "interface_observation_count",
+    "interface_unique_date_count",
+    "interface_date_start",
+    "interface_date_end",
+    "interface_response_sha256",
+    "interface_provenance",
 )
 
 
@@ -228,6 +243,14 @@ def _row_from_missing_file(
         "has_nav_file": False,
         "in_universe": in_universe,
         "fund_name": fund_name,
+        "interface_observation_status": INTERFACE_UNKNOWN,
+        "interface_observed_research_only": False,
+        "interface_observation_count": 0,
+        "interface_unique_date_count": 0,
+        "interface_date_start": "",
+        "interface_date_end": "",
+        "interface_response_sha256": [],
+        "interface_provenance": [],
     }
 
 
@@ -242,6 +265,52 @@ def _row_from_nav_file(
     df = _read_nav_frame(path)
     date_start, date_end = _date_range(df)
     basis = classify_nav_basis(df, context=f"nav_coverage:{path}")
+    sidecar: dict[str, object] = {}
+    sidecar_path = path.with_suffix(".metadata.json")
+    if sidecar_path.is_file():
+        try:
+            payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
+            if isinstance(payload, dict):
+                sidecar = payload
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            sidecar = {}
+    lane_specs = (
+        ("unit_nav", "unit_nav" if "unit_nav" in df.columns else "nav"),
+        ("acc_nav", "acc_nav"),
+        ("adjusted_nav", "adjusted_nav"),
+    )
+    interface_audits: dict[str, dict[str, object]] = {}
+    for canonical, column in lane_specs:
+        if column not in df.columns:
+            continue
+        rows = []
+        for row in df.to_dict(orient="records"):
+            normalized = dict(row)
+            normalized[canonical] = row.get(column)
+            rows.append(normalized)
+        interface_audits[canonical] = audit_interface_observations(
+            code,
+            rows,
+            extract_observation_records(sidecar),
+            expected_field=canonical,
+            response_status=str(
+                sidecar.get("interface_observation_status") or INTERFACE_UNKNOWN
+            ),
+            minimum_observations=252,
+            adjusted_nav_semantics_proven=bool(
+                sidecar.get("adjusted_nav_semantics_proven") is True
+            ),
+        )
+    selected_interface = interface_audits.get(str(basis.get("nav_basis_used") or ""), {})
+    if not selected_interface:
+        selected_interface = next(iter(interface_audits.values()), {})
+    audit_statuses = [str(item.get("status") or INTERFACE_UNKNOWN) for item in interface_audits.values()]
+    if INTERFACE_EXPLICIT_OBSERVED in audit_statuses:
+        interface_status = INTERFACE_EXPLICIT_OBSERVED
+    elif INTERFACE_NOT_OBSERVED in audit_statuses:
+        interface_status = INTERFACE_NOT_OBSERVED
+    else:
+        interface_status = INTERFACE_UNKNOWN
     return {
         "code": code,
         "source": source,
@@ -263,6 +332,16 @@ def _row_from_nav_file(
         "has_nav_file": True,
         "in_universe": in_universe,
         "fund_name": fund_name,
+        "interface_observation_status": interface_status,
+        "interface_observed_research_only": bool(
+            any(bool(item.get("valid")) for item in interface_audits.values())
+        ),
+        "interface_observation_count": int(selected_interface.get("observed_row_count") or 0),
+        "interface_unique_date_count": int(selected_interface.get("unique_date_count") or 0),
+        "interface_date_start": selected_interface.get("date_start") or "",
+        "interface_date_end": selected_interface.get("date_end") or "",
+        "interface_response_sha256": list(selected_interface.get("response_sha256") or []),
+        "interface_provenance": list(selected_interface.get("observations") or []),
     }
 
 

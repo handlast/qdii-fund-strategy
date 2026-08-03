@@ -1,0 +1,6 @@
+interface:
+  display_name: "Research Transport Recovery"
+  short_description: "Recover proxy and Browser transport failures"
+  default_prompt: "Use $research-transport-recovery to diagnose a failed research fetch and produce a reproducible retry record."
+policy:
+  allow_implicit_invocation: true

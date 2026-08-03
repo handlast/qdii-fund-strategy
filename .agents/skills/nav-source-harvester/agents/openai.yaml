@@ -1,0 +1,6 @@
+interface:
+  display_name: "NAV Source Harvester"
+  short_description: "Batch-audit NAV sources safely"
+  default_prompt: "Use $nav-source-harvester to batch-audit and freeze reproducible NAV source evidence."
+policy:
+  allow_implicit_invocation: true

@@ -2,7 +2,9 @@
 
 import sys
 import time
+from collections.abc import Mapping
 from pathlib import Path
+from threading import local
 
 import akshare as ak
 import numpy as np
@@ -10,6 +12,16 @@ import pandas as pd
 
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
+
+from core.data_fetcher import (
+    NavFetchOutcome,
+    fetch_fund_nav_from_akshare,
+    is_temporary_nav_error,
+    load_nav_csv_with_metadata,
+    run_adaptive_nav_fetch,
+    write_nav_csv_with_metadata,
+)
+from core.metrics import validate_nav_dataframe
 
 DATA_DIR = _ROOT / "data" / "historical"
 NAV_DIR = DATA_DIR / "nav"
@@ -20,6 +32,7 @@ EXCLUDE_KW = "货币|短期理财|同业存单|净值型理财|活期|宝类"
 
 # 最少交易天数（约2年）
 MIN_DAYS = 480
+_FETCH_STATUS = local()
 
 
 def fetch_fund_list() -> pd.DataFrame:
@@ -73,52 +86,124 @@ def filter_candidates(df: pd.DataFrame, top_n: int = 2000) -> list[str]:
     return selected
 
 
-def fetch_nav(code: str) -> bool:
-    """拉取单只基金NAV，存CSV。"""
-    cache = NAV_DIR / f"{code}.csv"
-    if cache.exists():
-        return True
+def _cached_nav_is_valid(cache: Path) -> bool:
+    if not cache.exists():
+        return False
     try:
-        df = ak.fund_open_fund_info_em(symbol=code, indicator="单位净值走势", period="成立来")
-        if df is None or df.empty:
-            return False
-        df.columns = ["date", "nav", "daily_return_pct"]
-        df["date"] = pd.to_datetime(df["date"])
-        df["nav"] = pd.to_numeric(df["nav"], errors="coerce")
-        df = df.dropna(subset=["nav"]).sort_values("date").reset_index(drop=True)
-        if len(df) >= MIN_DAYS:
-            df.to_csv(cache, index=False)
-            return True
+        frame = load_nav_csv_with_metadata(cache)
+        validate_nav_dataframe(frame, context=f"build_universe.cache:{cache}")
+        return len(frame) >= MIN_DAYS
     except Exception:
-        pass
-    return False
+        return False
 
 
-def bulk_fetch_nav(codes: list[str]) -> int:
-    """批量拉取NAV。"""
-    # 先统计已有
-    existing = sum(1 for c in codes if (NAV_DIR / f"{c}.csv").exists())
-    to_fetch = [c for c in codes if not (NAV_DIR / f"{c}.csv").exists()]
-    print(f"[3/3] 拉取NAV: 已有{existing}, 需拉{len(to_fetch)}")
+def _fetch_nav_uncaught(
+    code: str,
+    *,
+    source_metadata: Mapping[str, object] | None = None,
+) -> NavFetchOutcome:
+    cache = NAV_DIR / f"{code}.csv"
+    if _cached_nav_is_valid(cache):
+        return NavFetchOutcome(value=True)
+    try:
+        df = fetch_fund_nav_from_akshare(code, source_metadata=source_metadata)
+        if len(df) < MIN_DAYS:
+            return NavFetchOutcome(
+                error=ValueError(f"NAV history shorter than {MIN_DAYS} days"),
+            )
+        write_nav_csv_with_metadata(df, cache, source_metadata=source_metadata)
+        return NavFetchOutcome(value=True)
+    except Exception as exc:
+        return NavFetchOutcome(
+            temporary=is_temporary_nav_error(exc),
+            error=exc,
+        )
 
-    success = 0
-    for i, code in enumerate(to_fetch):
-        if fetch_nav(code):
-            success += 1
-        if (i + 1) % 50 == 0:
-            print(f"  {i+1}/{len(to_fetch)} (成功{success})")
-        time.sleep(0.3)
 
-    total = existing + success
+def fetch_nav(
+    code: str,
+    *,
+    source_metadata: Mapping[str, object] | None = None,
+) -> bool:
+    """拉取单只基金NAV，存CSV；保持旧的 bool 返回值。"""
+    outcome = _fetch_nav_uncaught(code, source_metadata=source_metadata)
+    _FETCH_STATUS.last = outcome
+    if outcome.error is not None:
+        print(f"  NAV获取失败 {code}: {type(outcome.error).__name__}: {outcome.error}")
+    return outcome.succeeded
+
+
+def _fetch_nav_attempt(
+    code: str,
+    *,
+    source_metadata: Mapping[str, object] | None = None,
+) -> NavFetchOutcome:
+    """Call the compatibility wrapper while retaining retry classification."""
+    _FETCH_STATUS.last = None
+    try:
+        result = fetch_nav(code, source_metadata=source_metadata)
+    except Exception as exc:
+        return NavFetchOutcome(
+            temporary=is_temporary_nav_error(exc),
+            error=exc,
+        )
+    status = getattr(_FETCH_STATUS, "last", None)
+    if isinstance(status, NavFetchOutcome):
+        return status
+    return NavFetchOutcome(value=result)
+
+
+def bulk_fetch_nav(
+    codes: list[str],
+    *,
+    source_metadata: Mapping[str, object] | None = None,
+    max_workers: int = 8,
+    max_workers_cap: int = 16,
+    retry_rounds: int = 1,
+) -> int:
+    """批量拉取NAV；并发按批次升降档，临时失败才重试。"""
+    codes = list(dict.fromkeys(str(code).zfill(6) for code in codes))
+    existing = sum(1 for c in codes if _cached_nav_is_valid(NAV_DIR / f"{c}.csv"))
+    to_fetch = [c for c in codes if not _cached_nav_is_valid(NAV_DIR / f"{c}.csv")]
+    print(
+        f"[3/3] 拉取NAV: 已有{existing}, 需拉{len(to_fetch)}, "
+        f"并发{max_workers}→{max_workers_cap}, 失败重试{retry_rounds}轮"
+    )
+    successful, failed = run_adaptive_nav_fetch(
+        to_fetch,
+        lambda code: _fetch_nav_attempt(code, source_metadata=source_metadata),
+        item_label=str,
+        max_workers=max_workers,
+        max_workers_cap=max_workers_cap,
+        retry_rounds=retry_rounds,
+    )
+    if failed:
+        print(f"  最终失败: {len(failed)} 只: {', '.join(failed)}")
+
+    total = existing + len(successful)
     print(f"  完成: 总计{total} 只基金有NAV数据")
     return total
 
 
 def main() -> None:
+    import argparse
+
     t0 = time.time()
+    parser = argparse.ArgumentParser(description="扩展基金宇宙并批量拉取 NAV")
+    parser.add_argument("--top-n", type=int, default=2000, help="候选基金数量")
+    parser.add_argument("--workers", type=int, default=8, help="并发抓取数")
+    parser.add_argument("--max-workers", type=int, default=16, help="并发上限")
+    parser.add_argument("--retry-rounds", type=int, default=1, help="批量失败重试轮数")
+    args = parser.parse_args()
+
     df = fetch_fund_list()
-    codes = filter_candidates(df, top_n=2000)
-    total = bulk_fetch_nav(codes)
+    codes = filter_candidates(df, top_n=args.top_n)
+    total = bulk_fetch_nav(
+        codes,
+        max_workers=args.workers,
+        max_workers_cap=args.max_workers,
+        retry_rounds=args.retry_rounds,
+    )
     elapsed = time.time() - t0
     print(f"\n总计: {total} 只基金NAV, 耗时 {elapsed/60:.1f} 分钟")
     print(f"NAV目录: {NAV_DIR}")

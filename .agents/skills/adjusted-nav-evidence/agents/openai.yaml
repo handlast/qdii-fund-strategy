@@ -1,0 +1,6 @@
+interface:
+  display_name: "Adjusted NAV Evidence Discovery"
+  short_description: "Freeze and classify adjusted-NAV evidence gaps"
+  default_prompt: "Use $adjusted-nav-evidence to audit official fields, event coverage, and supplier semantics for a frozen fund universe without unlocking Gate."
+policy:
+  allow_implicit_invocation: false
