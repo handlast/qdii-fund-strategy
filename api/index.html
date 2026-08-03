@@ -147,6 +147,7 @@
     <div class="tab" data-tab="backtest">回测</div>
     <div class="tab" data-tab="portfolio">组合验证</div>
     <div class="tab" data-tab="policy">政策因子</div>
+    <div class="tab" data-tab="candidates">候选基金</div>
     <div class="tab" data-tab="ga">GA 因子挖掘</div>
     <div class="tab" data-tab="wf">Walk-Forward</div>
     <div class="tab" data-tab="unified">统一回测</div>
@@ -281,6 +282,26 @@
     <div class="card"><h3>交易流水 <span id="portfolioTradeCount" style="color:var(--text2)"></span></h3>
       <div style="max-height:420px;overflow:auto"><table id="portfolioTrades"><thead><tr>
         <th>日期</th><th>代码</th><th>名称</th><th>操作</th><th>金额</th><th>份额</th><th>NAV</th><th>成本</th><th>原因</th>
+      </tr></thead><tbody></tbody></table></div>
+    </div>
+  </div>
+
+  <!-- 候选基金 -->
+  <div class="section" id="sec-candidates">
+    <div class="card" style="margin-bottom:16px">
+      <h3>基金研究候选 <span id="candidateMeta" style="color:var(--text2);font-size:12px;margin-left:8px"></span><button class="btn btn-sm" onclick="loadResearchCandidates()" style="margin-left:8px;font-size:11px">刷新</button></h3>
+      <div id="candidateIssues" style="font-size:12px;line-height:1.7;color:var(--text2)"></div>
+    </div>
+    <div class="card" style="margin-bottom:16px">
+      <h3>政策行业红利候选 <span id="policyCandidateCount" style="color:var(--text2);font-size:12px"></span></h3>
+      <div style="overflow:auto"><table id="policyCandidateTable" class="sticky-table"><thead><tr>
+        <th>代码</th><th>基金</th><th>入选依据</th><th>申购状态</th><th>日限额</th><th>数据日期</th><th>状态</th>
+      </tr></thead><tbody></tbody></table></div>
+    </div>
+    <div class="card">
+      <h3>美国 QDII 固定池 <span id="qdiiCandidateCount" style="color:var(--text2);font-size:12px"></span></h3>
+      <div style="overflow:auto"><table id="qdiiCandidateTable" class="sticky-table"><thead><tr>
+        <th>代码</th><th>基金</th><th>入选依据</th><th>申购状态</th><th>日限额</th><th>数据日期</th><th>状态</th>
       </tr></thead><tbody></tbody></table></div>
     </div>
   </div>

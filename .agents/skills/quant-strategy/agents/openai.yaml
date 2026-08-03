@@ -1,0 +1,6 @@
+interface:
+  display_name: "Quant Strategy"
+  short_description: "Research-only Python quant strategies"
+  default_prompt: "Use $quant-strategy for research-only Python strategy work that follows the project data contract and current Gate, data-write, and real-backtest restrictions."
+policy:
+  allow_implicit_invocation: false

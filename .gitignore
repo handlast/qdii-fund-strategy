@@ -4,6 +4,12 @@ data/cache/
 data/market/
 data/docs/
 data/positions/
+data/factor/
+data/fetch_runs/
+data/news/
+data/raw/
+data/reports/
+data/staging/
 
 # Local libraries
 _libs/
@@ -37,6 +43,35 @@ Thumbs.db
 .pytest*.log
 _temp_*.txt
 
+# Local generated research outputs
+results/
+reports/
+
+# Local Codex/test runtime state
+.codex/
+_codex_pytest_tmp/
+_resume_qa/
+_resume_qa_word/
+
 # Local generated API test artifacts
 api/test_e2e.html
 api/test_result.png
+
+# Codex option popup runtime
+tools/codex_option_popup/last_capture.png
+tools/codex_option_popup/__pycache__/
+tools/codex_option_popup/vendor/
+
+# One-off research scratch scripts
+scripts/_check_ic.py
+scripts/_investigate_high_ic.py
+scripts/_rerun_tsfresh_ic.py
+scripts/_reverify_factors.py
+scripts/_update_tsfresh_registry.py
+scripts/_w1.py
+
+# Resume rendering artifacts
+_build_resume_docx.py
+resume_zhang.html
+张某某_行政文职简历.docx
+张某某_行政文职简历.pdf

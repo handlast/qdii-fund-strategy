@@ -90,6 +90,14 @@ remains an orchestrator-only state.
 - Inspect the worktree before editing and preserve all existing user changes.
   Never overwrite, revert, reset, or check out unrelated work. Modify only
   files within the requested scope.
+- Before understanding, reviewing, or editing code, use the `codegraph` MCP
+  as the primary navigation tool: use `codegraph_explore` for architecture or
+  behavior, `codegraph_search` for symbols, and callers/callees/impact for
+  change scope. Use `rtk rg` only for literal searches or details not returned
+  by CodeGraph.
+- Do not use `imagegen` or any image-generation/editing tool in this repository
+  unless the user explicitly requests image generation or image editing in the
+  current task.
 - Commit, ordinary push, force push, deployment, Gate unlock, and production
   actions require explicit, scoped authorization for that action. Authorization
   to implement or test does not imply any of them.

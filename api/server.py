@@ -49,10 +49,16 @@ from core.daily_fetch import (
     STEP_REGISTRY,
     load_factor_snapshot,
 )
+from portfolio import (
+    CONTRACT_FUND_CODES,
+    evaluate_contract_recommendation_row,
+    find_contract_recommendation_file,
+)
 
 _ROOT = Path(__file__).resolve().parent.parent
 DATA = _ROOT / "data"
 RESULTS_DIR = _ROOT / "results"
+RESEARCH_RESULTS_DIR = RESULTS_DIR / "research"
 A_SHARE_MARKET_STATE_DIR = DATA / "factor" / "daily" / "a_share_market_state"
 A_SHARE_GP_REPORT_JSON = _ROOT / "results" / "research" / "a_share_market_state_gp_report.json"
 A_SHARE_GP_REPORT_MD = _ROOT / "results" / "research" / "a_share_market_state_gp_report.md"
@@ -352,7 +358,7 @@ def _append_target(targets: list[dict[str, Any]], by_code: dict[str, dict[str, A
         return
     if not existing.get("name") and item.get("name"):
         existing["name"] = item["name"]
-    for key in ("latest_file", "detail_file"):
+    for key in ("latest_file", "detail_file", "contract_file"):
         if not existing.get(key) and item.get(key):
             existing[key] = item[key]
 
@@ -376,6 +382,7 @@ def _configured_daily_fund_targets(fund_names: dict[str, Any]) -> list[dict[str,
             fund.get("signal_args")
             or fund.get("latest_file")
             or fund.get("detail_file")
+            or fund.get("contract_file")
             or fund.get("daily_purchase_limit") is not None
         )
         if not has_daily_signal_config:
@@ -390,6 +397,7 @@ def _configured_daily_fund_targets(fund_names: dict[str, Any]) -> list[dict[str,
                 "priority": _target_priority(fund.get("priority")),
                 "latest_file": fund.get("latest_file"),
                 "detail_file": fund.get("detail_file"),
+                "contract_file": fund.get("contract_file"),
             },
         )
     return sorted(targets, key=lambda item: (item.get("priority", 999), item["code"]))
@@ -558,7 +566,10 @@ def _actionable_daily_targets(fund_names: dict[str, Any]) -> list[dict[str, Any]
         _append_target(targets, by_code, item)
     for item in _configured_daily_fund_targets(fund_names):
         _append_target(targets, by_code, item)
-    return sorted(targets, key=lambda item: (item.get("priority", 999), item["code"]))
+    return sorted(
+        [item for item in targets if item["code"] in CONTRACT_FUND_CODES],
+        key=lambda item: (item.get("priority", 999), item["code"]),
+    )
 
 
 def _dynamic_pool_codes(payload: Any) -> list[Any]:
@@ -607,33 +618,10 @@ def _watchlist_funds(fund_names: dict[str, Any], actionable_codes: set[str]) -> 
     return watchlist
 
 
-def _latest_output_file(results_dir: Path, code: str, suffix: str) -> Path | None:
-    if not results_dir.exists():
-        return None
-    try:
-        files = [p for p in results_dir.glob(f"*_{code}{suffix}") if p.is_file()]
-    except OSError:
-        return None
-    if not files:
-        return None
+def _contract_output_file(target: dict[str, Any], results_dir: Path) -> Path | None:
+    """Locate only the shared contract recommendation source."""
 
-    def sort_key(path: Path) -> tuple[float, str]:
-        try:
-            return (path.stat().st_mtime, path.name)
-        except OSError:
-            return (0.0, path.name)
-
-    return max(files, key=sort_key)
-
-
-def _target_output_file(target: dict[str, Any], results_dir: Path, suffix: str) -> Path | None:
-    config_key = "latest_file" if suffix == "_today_buy_amount.csv" else "detail_file"
-    configured = str(target.get(config_key) or "").strip()
-    if configured:
-        configured_path = results_dir / configured
-        if configured_path.exists() and configured_path.is_file():
-            return configured_path
-    return _latest_output_file(results_dir, str(target["code"]), suffix)
+    return find_contract_recommendation_file(target, results_dir)
 
 
 def _last_csv_row(path: Path) -> tuple[dict[str, str] | None, str | None]:
@@ -651,20 +639,6 @@ def _last_csv_row(path: Path) -> tuple[dict[str, str] | None, str | None]:
     return rows[-1], None
 
 
-def _simple_action(row: dict[str, Any], amount: float | None) -> str:
-    if amount is None:
-        return "unavailable"
-    if amount > 0:
-        return "buy"
-    text = " ".join(
-        str(row.get(key) or "")
-        for key in ("action", "pause_state", "reason", "execution_reason", "pause_reason")
-    )
-    if "暂停" in text or "pause" in text.lower():
-        return "pause"
-    return "hold"
-
-
 def _simple_fund_signal(
     target: dict[str, Any],
     fund_names: dict[str, Any],
@@ -677,68 +651,67 @@ def _simple_fund_signal(
     code = str(target["code"])
     name = _target_name(code, fund_names, target.get("name"))
     target_source = str(target.get("source") or "configured")
-    signal_source = "today_buy_amount"
-    path = _target_output_file(target, results_dir, "_today_buy_amount.csv")
+    signal_source = "contract_recommendation"
+    path = _contract_output_file(target, results_dir)
     if path is None:
-        signal_source = "latest_recommendation"
-        path = _target_output_file(target, results_dir, "_latest_recommendation.csv")
-        if path is None:
-            return (
-                {
-                    "code": code,
-                    "name": name,
-                    "source": target_source,
-                    "buy_amount": None,
-                    "action": "unavailable",
-                    "latest_nav_date": None,
-                    "data_lag_days": None,
-                    "available": False,
-                    "reason": "缺少信号输出",
-                    "signal_source": None,
-                },
-                [f"{code} 缺少信号输出"],
-                True,
-                False,
-            )
-        warnings.append(f"{code} 缺少 today_buy_amount 输出，使用 latest_recommendation 只读推导")
-        has_issue = True
-
-    row, error = _last_csv_row(path)
-    if row is None:
+        reason = "缺少合同 recommendation row；旧 raw amount 仅作诊断"
         return (
             {
                 "code": code,
                 "name": name,
                 "source": target_source,
-                "buy_amount": None,
+                "buy_amount": 0.0,
                 "action": "unavailable",
                 "latest_nav_date": None,
                 "data_lag_days": None,
                 "available": False,
-                "reason": f"信号文件{error}",
-                "signal_source": signal_source,
-                "source_file": _relative_path(path),
+                "reason": reason,
+                "signal_source": None,
+                "source_file": None,
             },
-            [f"{code} 信号文件{error}：{_relative_path(path)}"],
+            [f"{code} {reason}"],
             True,
             False,
         )
 
-    amount = None
-    for key in ("buy_amount", "primary_buy_amount", "recommended_amount"):
-        amount = _float_value(row.get(key))
-        if amount is not None:
-            break
-    if amount is None:
-        warnings.append(f"{code} buy_amount 解析失败：{_relative_path(path)}")
+    row, error = _last_csv_row(path)
+    if row is None:
+        reason = f"合同 recommendation row {error}；旧 raw amount 仅作诊断"
+        return (
+            {
+                "code": code,
+                "name": name,
+                "source": target_source,
+                "buy_amount": 0.0,
+                "action": "unavailable",
+                "latest_nav_date": None,
+                "data_lag_days": None,
+                "available": False,
+                "reason": reason,
+                "signal_source": signal_source,
+                "source_file": _relative_path(path),
+            },
+            [f"{code} {reason}：{_relative_path(path)}"],
+            True,
+            False,
+        )
+
+    contract = evaluate_contract_recommendation_row(row, expected_code=code)
+    amount = float(contract["amount"])
+    if not bool(contract["valid"]):
+        reason = str(contract["reason"])
+        warnings.append(
+            f"{code} {reason}；旧 raw amount 仅作诊断：{_relative_path(path)}"
+        )
         has_issue = True
 
-    date_text = str(row.get("latest_nav_date") or row.get("nav_date") or row.get("date") or "").strip()
+    date_text = str(contract.get("date") or "").strip()
     nav_date = _parse_date_value(date_text)
     lag_days = (today - nav_date).days if nav_date else None
     if nav_date is None:
-        warnings.append(f"{code} 数据日期解析失败：{_relative_path(path)}")
-        has_issue = True
+        if bool(contract["valid"]):
+            warnings.append(f"{code} 合同日期解析失败：{_relative_path(path)}")
+            has_issue = True
     elif lag_days < 0:
         warnings.append(f"{code} 数据日期晚于今天：{date_text}")
         has_issue = True
@@ -751,24 +724,21 @@ def _simple_fund_signal(
         warnings.append(f"{code} 数据滞后 {lag_days} 天")
         has_issue = True
 
-    reason = (
-        row.get("reason")
-        or row.get("execution_reason")
-        or row.get("pause_reason")
-        or row.get("action")
-        or ""
-    )
-    reason_text = str(reason).strip() or "最新可得净值下的信号刷新"
+    reason_text = str(contract["reason"])
     return (
         {
             "code": code,
-            "name": _target_name(code, fund_names, name or row.get("fund_name")),
+            "name": _target_name(
+                code,
+                fund_names,
+                str(contract.get("fund_name") or name),
+            ),
             "source": target_source,
             "buy_amount": _display_amount(amount),
-            "action": _simple_action(row, amount),
+            "action": contract["action"],
             "latest_nav_date": date_text or None,
             "data_lag_days": lag_days,
-            "available": amount is not None,
+            "available": bool(contract["available"]),
             "reason": reason_text,
             "signal_source": signal_source,
             "source_file": _relative_path(path),
@@ -3832,7 +3802,7 @@ def api_daily_signal_simple():
 
 @app.get("/api/daily_signals")
 def api_daily_signals():
-    """所有基金最新每日信号（today_buy_amount.csv 汇总）。"""
+    """Legacy daily outputs exposed as diagnostics, never as executable signals."""
     results_dir = RESULTS_DIR
     if not results_dir.exists():
         return {"count": 0, "items": []}
@@ -3841,7 +3811,22 @@ def api_daily_signals():
         try:
             with open(p, encoding="utf-8-sig") as f:
                 for row in csv.DictReader(f):
-                    items.append(row)
+                    code = _normalize_fund_code(row.get("fund_code") or p.name)
+                    if code not in CONTRACT_FUND_CODES:
+                        continue
+                    diagnostic = dict(row)
+                    diagnostic["fund_code"] = code
+                    diagnostic["diagnostic_buy_amount"] = (
+                        row.get("buy_amount")
+                        or row.get("primary_buy_amount")
+                        or row.get("recommended_amount")
+                    )
+                    diagnostic["diagnostic_action"] = row.get("action")
+                    diagnostic["buy_amount"] = 0
+                    diagnostic["action"] = "unavailable"
+                    diagnostic["actionable"] = False
+                    diagnostic["signal_source"] = "legacy_diagnostic"
+                    items.append(diagnostic)
         except Exception:
             log.warning("failed to read %s", p.name)
     # fund_names
@@ -5711,3 +5696,93 @@ def test_e2e():
     if not html_path.exists():
         return HTMLResponse("<h1>test_e2e.html not found</h1>", status_code=500)
     return html_path.read_text("utf-8")
+
+
+def _candidate_result_path(target_date: str | None = None) -> Path | None:
+    if target_date:
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", target_date):
+            return None
+        path = RESEARCH_RESULTS_DIR / f"research_candidates_{target_date}.json"
+        return path if path.is_file() else None
+    paths = sorted(
+        RESEARCH_RESULTS_DIR.glob("research_candidates_*.json"),
+        key=lambda item: item.stat().st_mtime,
+        reverse=True,
+    )
+    return paths[0] if paths else None
+
+
+@app.get("/api/research/candidates")
+def api_research_candidates(target_date: str | None = Query(default=None, alias="date")):
+    """Read-only research candidates and data-quality state."""
+    path = _candidate_result_path(target_date)
+    if path is None:
+        return {
+            "status": "unavailable",
+            "research_only": True,
+            "policy_candidates": [],
+            "us_qdii_candidates": [],
+            "issues": ["candidate scan result missing"],
+            "issue_records": [
+                {
+                    "code": "SOURCE_MISSING",
+                    "severity": "error",
+                    "stage": "candidate_scan",
+                    "message": "候选扫描结果不存在，请先运行 research_candidate_scan.py",
+                    "recoverable": True,
+                }
+            ],
+        }
+    payload = _read_json(path)
+    if not isinstance(payload, dict):
+        return _error("candidate result is malformed", 500)
+    payload["result_path"] = _relative_path(path)
+    return payload
+
+
+@app.get("/api/research/candidates/runs")
+def api_research_candidate_runs(limit: int = Query(default=20, ge=1, le=100)):
+    run_dir = RESEARCH_RESULTS_DIR / "runs"
+    if not run_dir.exists():
+        return {"count": 0, "items": []}
+    items: list[dict[str, Any]] = []
+    for path in sorted(run_dir.glob("research_candidates_*.json"), key=lambda item: item.stat().st_mtime, reverse=True)[:limit]:
+        payload = _read_json(path)
+        if not isinstance(payload, dict):
+            continue
+        items.append(
+            {
+                "run_id": path.stem,
+                "date": payload.get("date"),
+                "status": payload.get("status"),
+                "issues": payload.get("issues") or [],
+                "issue_records": payload.get("issue_records") or [],
+                "mtime": path.stat().st_mtime,
+            }
+        )
+    return {"count": len(items), "items": items}
+
+
+@app.get("/api/research/candidates/runs/{run_id}")
+def api_research_candidate_run(run_id: str):
+    if not _safe_segment(run_id):
+        return _error("invalid run id", 400)
+    summary_path = RESEARCH_RESULTS_DIR / "runs" / f"{run_id}.json"
+    if not summary_path.is_file():
+        return _error("candidate run not found", 404)
+    payload = _read_json(summary_path)
+    if not isinstance(payload, dict):
+        return _error("candidate run is malformed", 500)
+    events_path = RESEARCH_RESULTS_DIR / "runs" / "logs" / f"{run_id}.jsonl"
+    events: list[dict[str, Any]] = []
+    if events_path.is_file():
+        for line in events_path.read_text(encoding="utf-8").splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict):
+                events.append(event)
+    payload["events"] = events
+    payload["events_path"] = _relative_path(events_path) if events_path.exists() else None
+    return payload

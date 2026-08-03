@@ -90,7 +90,8 @@ def fetch_xly_holdings_live() -> list[str] | None:
         if name_col is None:
             return None
         return df[name_col].dropna().tolist()[:20]
-    except Exception:
+    except Exception as e:
+        log.debug("XLY持仓名称获取失败: %s", e)
         return None
 
 
@@ -577,7 +578,8 @@ def build_golden_stock_pool() -> dict[str, object]:
     try:
         ssf_df = fetch_ssf_stock_list()
         ssf_top = set(ssf_df.nlargest(50, "持股市值")["股票简称"].tolist()) if not ssf_df.empty else set()
-    except Exception:
+    except Exception as e:
+        log.debug("社保持股数据获取失败: %s", e)
         ssf_top = set()
 
     # XLY 侧（硬编码 + 实时尝试）
@@ -586,8 +588,8 @@ def build_golden_stock_pool() -> dict[str, object]:
         live = _get_xly_live_names()
         if live:
             xly_names |= live
-    except Exception:
-        pass
+    except Exception as e:
+        log.debug("XLY实时持仓获取失败: %s", e)
 
     intersection = ssf_top & xly_names  # ponytail: A股社保与美股XLY天然不重叠，共振通过基金持仓间接发生
     resonance_mode = len(intersection) > 0 or (len(ssf_top) > 0 and len(xly_names) > 0)

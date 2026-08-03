@@ -14,6 +14,10 @@
 
 from __future__ import annotations
 
+import logging
+
+log = logging.getLogger(__name__)
+
 import io
 import json
 import sys
@@ -57,7 +61,8 @@ def load_dynamic_pool() -> list[str]:
     try:
         data = json.loads(DYNAMIC_POOL_FILE.read_text(encoding="utf-8"))
         return data.get("codes", [])
-    except Exception:
+    except Exception as e:
+        log.debug("动态池加载失败: %s", e)
         return []
 
 
@@ -101,13 +106,11 @@ def generate_report(target_date: str | None = None, save: bool = False) -> str:
         f"| 指标 | 值 |",
         f"|---|---|",
         f"| 总分 | {data.get('policy_total_score', 0):.1f} |",
+        f"| 综合分 | {data.get('policy_composite_score', 0):.1f} |",
         f"| 真政策 | {data.get('policy_real_count', 0)} 条 |",
         f"| 假政策 | {data.get('policy_fake_count', 0)} 条 |",
-        f"| 补贴命中 | {data.get('policy_subsidy_hits', 0)} |",
-        f"| 税收命中 | {data.get('policy_tax_hits', 0)} |",
-        f"| 专项债命中 | {data.get('policy_bond_hits', 0)} |",
-        f"| 国资命中 | {data.get('policy_soe_hits', 0)} |",
-        f"| 政治信号 | {data.get('policy_political_hits', 0)} |",
+        f"| 研报聚合 | {data.get('policy_report_count', 0)} 条 |",
+        f"| 活跃行业 | {data.get('active_sectors', '')} |",
         "",
     ]
 
@@ -124,22 +127,14 @@ def generate_report(target_date: str | None = None, save: bool = False) -> str:
             lines.append("")
             lines.append(f"- **来源**: {item.get('source', 'N/A')}")
             lines.append(f"- **分类**: {cls}")
-            lines.append(f"- **总分**: {item.get('total_score', 0):.1f}")
+            lines.append(f"- **总分**: {item.get('adjusted_score', 0):.1f}")
 
-            # 五维评分
-            dims = []
-            if item.get("subsidy_score", 0) > 0:
-                dims.append(f"补贴:{item['subsidy_score']}")
-            if item.get("tax_score", 0) > 0:
-                dims.append(f"税收:{item['tax_score']}")
-            if item.get("bond_score", 0) > 0:
-                dims.append(f"专项债:{item['bond_score']}")
-            if item.get("soe_score", 0) > 0:
-                dims.append(f"国资:{item['soe_score']}")
-            if item.get("political_score", 0) > 0:
-                dims.append(f"政治:{item['political_score']}")
-            if dims:
-                lines.append(f"- **维度**: {', '.join(dims)}")
+            # 方向
+            direction = item.get("direction", "positive")
+            if direction == "negative":
+                lines.append(f"- **方向**: ⚠利空")
+            elif direction == "neutral":
+                lines.append(f"- **方向**: 中性")
 
             sectors = item.get("sectors", [])
             if sectors:
@@ -148,10 +143,6 @@ def generate_report(target_date: str | None = None, save: bool = False) -> str:
             reason = item.get("classify_reason", "")
             if reason:
                 lines.append(f"- **判定理由**: {reason}")
-
-            llm_v = item.get("llm_verdict")
-            if llm_v:
-                lines.append(f"- **LLM判定**: {llm_v} — {item.get('llm_reason', '')[:80]}")
 
             lines.append("")
 

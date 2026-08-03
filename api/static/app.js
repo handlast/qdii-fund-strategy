@@ -479,6 +479,7 @@ const _tabLoaders = {
   overview: () => { ensureTabEmptyCharts('overview'); loadOverview(); },
   factors: () => { loadCombineFactors(); },
   policy: () => { loadFactorCoverage(); loadPolicyBatch(); loadLlmScores(); loadCorrelation(); loadPolicyRadar(); },
+  candidates: () => { loadResearchCandidates(); },
   backtest: () => { ensureTabEmptyCharts('backtest'); loadBacktestFactors(); },
   ga: () => { ensureTabEmptyCharts('ga'); loadGaResult(); loadGaFactors(); },
   wf: () => { ensureTabEmptyCharts('wf'); loadWfResult(); },
@@ -508,6 +509,76 @@ document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () =>
     _tabLoaders[tabName]();
   }
 }));
+
+// ── 候选基金 ────────────────────────────────────────────────────────────────
+
+function candidateLimit(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toLocaleString('zh-CN') : '-';
+}
+
+function candidateRows(tableId, countId, rows) {
+  const tbody = document.querySelector(`#${tableId} tbody`);
+  const count = document.getElementById(countId);
+  if (count) count.textContent = `(${rows.length})`;
+  if (!tbody) return;
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="7" style="color:var(--text2)">暂无候选</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(row => {
+    const reasons = (row.reasons || []).map(htmlEscape).join('<br>');
+    const warning = (row.warnings || []).map(htmlEscape).join('；');
+    const state = htmlEscape(row.purchase_status || 'UNKNOWN');
+    const status = row.research_candidate_allowed ? '可研究' : (warning || '待补数据');
+    const color = row.research_candidate_allowed ? 'var(--green)' : 'var(--yellow)';
+    return `<tr>
+      <td>${htmlEscape(row.fund_code)}</td>
+      <td style="min-width:170px">${htmlEscape(row.fund_name)}</td>
+      <td style="min-width:210px;font-size:12px;color:var(--text2)">${reasons || '-'}</td>
+      <td>${state}</td>
+      <td>${candidateLimit(row.daily_purchase_limit)}</td>
+      <td>${htmlEscape(row.purchase_as_of || row.data_as_of || '-')}</td>
+      <td style="color:${color};min-width:130px">${status}</td>
+    </tr>`;
+  }).join('');
+}
+
+function candidateIssues(records) {
+  const element = document.getElementById('candidateIssues');
+  if (!element) return;
+  if (!records.length) {
+    element.textContent = '';
+    return;
+  }
+  element.innerHTML = records.map(record => {
+    const color = record.severity === 'error' ? 'var(--red)' : 'var(--yellow)';
+    const code = htmlEscape(record.code || 'UNKNOWN');
+    const message = htmlEscape(record.message || '');
+    const fundCode = record.fund_code ? ` (${htmlEscape(record.fund_code)})` : '';
+    return `<div style="color:${color}">${code}${fundCode}: ${message}</div>`;
+  }).join('');
+}
+
+async function loadResearchCandidates() {
+  const data = await fetchJson(API + '/api/research/candidates');
+  const meta = document.getElementById('candidateMeta');
+  if (!data) {
+    if (meta) meta.textContent = '读取失败';
+    candidateIssues([{ code: 'FETCH_FAILED', severity: 'error', message: '候选结果读取失败' }]);
+    candidateRows('policyCandidateTable', 'policyCandidateCount', []);
+    candidateRows('qdiiCandidateTable', 'qdiiCandidateCount', []);
+    return;
+  }
+  if (meta) {
+    const date = data.date || '-';
+    const status = data.status || 'unavailable';
+    meta.textContent = `${date} · ${status}`;
+  }
+  candidateIssues(data.issue_records || []);
+  candidateRows('policyCandidateTable', 'policyCandidateCount', data.policy_candidates || []);
+  candidateRows('qdiiCandidateTable', 'qdiiCandidateCount', data.us_qdii_candidates || []);
+}
 
 // ── 降采样 ──────────────────────────────────────────────────────────────────
 

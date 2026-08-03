@@ -1,35 +1,870 @@
 # Project Memory
 
-Last updated: 2026-07-16
+Last updated: 2026-08-03
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
 ## Current Snapshot
 
-Snapshot time: `2026-07-16 +08:00` (degraded `acc_nav_research_only` selection
-baseline includes the accepted+pushed gate_unlock fail-closed fix on top of
-the accepted+pushed `c8f87fe` / docs `9216ecf` chain; not deployed; Gate
-unchanged)
+Snapshot time: `2026-08-03` (personal daily buy-amount strategy stage 2
+contract remains scheduler accepted and frozen; the stage-3 pure-core freshness
+remediation, downstream source cutover, legacy ledger-autowrite cutoff,
+docs-only 03d3 confirmed-buy verified-snapshot/confirmation-binding design, 03e
+implementation-readiness review, 03f offline evidence-admission design, and
+the isolated 04a/04b/04c self-attested personal-log contract, validator, and
+local JSON store are scheduler accepted; 04d is independently ACCEPTED as a
+design-only handoff to restricted 04e; 04e is implemented and verified, with
+independent acceptance **`ACCEPTED`** for the isolated CLI only; the new 05a
+personal-research frontend/manual-confirmation contract and 05b review are
+independently **`ACCEPTED`** as a design-only handoff; restricted 05c is now
+implemented, independently reviewed, and scheduler **`ACCEPTED`** within its
+single-file whitelist; the high-assurance confirmed-buy path remains
+`REJECTED` / blocked; all nonzero executable suggestions remain blocked;
+product Gate surface **unchanged**; not deployed)
 
+- **Research reliability track (user-authorized 2026-07-31, lightweight mode):**
+  reproducible research and reliability assessment are now the immediate
+  priority; optimization remains deferred until the current algorithm passes
+  control and time-split checks. Local read-only research and focused tests are
+  allowed, but this does not authorize trading, Gate changes, deployment, or
+  production behavior.
+- **Global credibility state:** `BACKTEST_CREDIBILITY_BLOCKED` remains active;
+  adjusted-NAV evidence is still incomplete, and no optimization, shadow, or
+  production permission follows from the current research track.
+- **Active research mainline (user-authorized 2026-07-31):** the mechanism
+  audit of the unified monthly engine, factor walk-forward path, and daily DCA
+  path is now complete. Further work remains research-only input and source
+  reliability work; no optimization result is trusted, and no real-data
+  return, alpha, IC, or total-return claim is authorized.
+
+- **User return-metric clarification (2026-08-02):** for personal research,
+  the primary interest is gross unit-NAV price return / observed NAV movement;
+  a fee-related return difference of roughly 1–3% is acceptable. Fee evidence
+  is therefore secondary sensitivity analysis rather than a blocker for gross
+  unit-NAV research. This does not turn gross unit-NAV change into net or total
+  return, relax basis/field-semantics/as-of/timing requirements, or change the
+  `BACKTEST_CREDIBILITY_BLOCKED`, source-approval, Gate, or production states.
+
+- **Personal short-holding replay contract (implemented and verified 2026-08-02):**
+  `core/backtest/personal_research.py` now provides the shared
+  `PersonalResearchContract`, explicit `FeeSchedule`, independent lot replay,
+  next-observation NAV execution, a 31-calendar-day maximum holding period,
+  gross unit-NAV price return, cash-flow-neutral TWR, fee scenarios, and
+  fail-closed `net_return_status` values. Missing fee schedules keep gross
+  results available but set net return/XIRR/TWR to blocked or unavailable;
+  missing sell NAVs are marked `data_insufficient` rather than silently held.
+  Unit-NAV input requires explicit basis metadata; `acc_nav`, `adjusted_nav`,
+  mixed basis, invalid dates, and invalid NAV values are rejected.
+
+- **Replay/freeze contract (implemented and verified 2026-08-02):**
+  `core/backtest/replay.py` and the walk-forward CLI record CSV/sidecar/code
+  SHA-256 values, configuration, factor/window settings, fee/timing policy,
+  timezone, currency, and date semantics. Manifest changes raise
+  `INPUT_MANIFEST_MISMATCH`; canonical results exclude runtime identity and
+  absolute-path fields. The daily strategy uses the personal contract only by
+  explicit opt-in; walk-forward defaults to a one-month test window; the
+  monthly engine remains an explicitly marked auxiliary path.
+
+- **Personal unit-NAV return contract (implemented and verified 2026-08-02):**
+  [`docs/personal_research_unit_nav_return_contract.md`](personal_research_unit_nav_return_contract.md)
+  fixes the personal primary metric as gross unit-NAV price return under
+  `unit_nav_unadjusted_research_only`. It requires next-available/as-of
+  labeling, rejects `acc_nav`/`adjusted_nav`/mixed basis, keeps missing-fee
+  net/XIRR/TWR outputs blocked or unavailable, and retains
+  `external_research_pending`; it does not change the credibility Gate.
+
+- **Fixed control and local replay diagnostic (implemented and verified
+  2026-08-02):** `scripts/factor_walkforward.py` now supports `scheme=fixed`
+  in both the function API and CLI. The fixed control equal-weights every
+  valid test-window member without factors, training weights, or ranking, so
+  its benchmark-relative alpha is zero and `n_factors=0`; `--scheme all` has
+  deterministic order `fixed, equal, ic, icir, dynamic`. Synthetic, CLI, and
+  related walk-forward checks passed. The read-only local scan accepted **0**
+  files into the strict homogeneous unit-NAV/source-metadata cohort out of
+  **2,316** rejection records, so the required 50-fund replay is
+  `BLOCKED_INSUFFICIENT_ACCEPTED_COHORT`; the threshold was not lowered. The
+  two explicit unit-NAV smoke replays are deterministic, but remain
+  `SMOKE_ONLY_NOT_ADMITTED` with missing-fee net results blocked. External
+  practice research remains `external_research_pending`.
+
+- **Verification boundary (2026-08-02):** the final shared-path suite passed
+  **200 tests, 11 warnings**; task modules passed `py_compile`, tracked-file
+  `git diff --check`, and the new-file trailing-whitespace check. Read-only
+  mechanical smoke replay passed for local `012922` and `021842` unit-NAV CSVs;
+  `017641` remains outside the approved personal scope and is not admitted. No `data/**` or
+  `results/**` file was written, and no adjusted-NAV approval, optimization,
+  Gate unlock, production action, commit, or push occurred.
+
+- **Backtest framework mechanism audit (implemented and verified 2026-08-01):**
+  independent synthetic-oracle coverage now checks monthly decision/holding
+  timing, empty-month clearing, incremental-position costs and matched
+  benchmarks; walk-forward split isolation, future-data perturbation,
+  registry isolation, and non-finite return handling; daily DCA cash-flow,
+  budget, TWR/total-return, date-order, and fee contracts; and fail-closed NAV
+  basis metadata. The focused audit/determinism/contract boundary reported
+  **242 passed, 3 warnings**; related `py_compile` and `git diff --check` checks
+  also passed. This validates code mechanics and reproducibility only, not the
+  credibility of the underlying NAV sources.
+
+- **Canonical result contract (implemented and verified 2026-08-01):**
+  `core/backtest/canonical.py` defines stable UTF-8 JSON serialization and
+  SHA-256 rules (sorted keys, fixed separators, finite numbers only), and
+  `scripts/factor_walkforward.py --stdout-json` emits only the canonical
+  result on stdout while keeping logs on stderr and avoiding `results/**`
+  writes. `walkforward_results.json`, `walkforward_run_record.json`, and
+  `run_manifest.json` carry the canonical result hash; run metadata may vary,
+  while the canonical result hash must not. Stream output is not an audit
+  artifact, and Python return structures remain backward-compatible.
+
+- **Adjusted-NAV evidence boundary (2026-08-01):** the current narrow
+  authorization covers read-only official metadata discovery for `012922` and
+  `021842` only. It does not cover `017641`, candidate-packet assembly, source
+  approval, Gate unlock, or production use. Any candidate packet remains an
+  unapproved discovery artifact until a separately authorized review.
+
+- **Local NAV catalog/screening track (implemented and verified 2026-08-01):**
+  `core/nav_research_catalog.py` and
+  `scripts/screen_nav_research.py` scan local NAV CSV/sidecar files only and
+  produce a deterministic catalog plus a capped advanced-audit queue. The
+  scanner keeps `unit_nav_unadjusted_research_only`, legacy `nav`, and
+  `acc_nav_research_only` separate; it never promotes `acc_nav` to
+  `adjusted_nav`, repairs sidecars, fills calendar gaps, fetches data, or
+  changes Gate/production state. Focused tests report **12 passed**.
+
+- **Latest local NAV screening evidence (2026-08-01):** run
+  `D:\tmp\nav_research_screening\20260801T121227Z` contains the five
+  research-screening outputs. It cataloged **2,338** code rows from **2,332**
+  local CSVs, **2,332** sidecars, and **6** local-universe missing-CSV
+  diagnostics; **2,316** rows passed a selected local NAV lane, **22** were
+  `BLOCKED`, and the queue contains **10** rows. `012922`, `017641`, and
+  `021842` are all in the queue. The scan found **0** actual `adjusted_nav`
+  columns and **0** proven adjusted-NAV semantics; all rows remain
+  `source_credibility_status=UNVERIFIED`, `research_only=true`,
+  `backtest_credibility=BACKTEST_CREDIBILITY_BLOCKED`,
+  `gate_unlock=false`, and `production_allowed=false`. The run manifest
+  recorded **4,667** input hashes; the final read-only hash recheck passed.
+
+- **Latest read-only credibility inventory (2026-08-01):** across the same
+  2,338-code union there are **0** proven adjusted-NAV rows, **350**
+  `acc_nav_research_only` rows, **1,982** unit-only degraded rows, and **6**
+  local-universe rows missing NAV. Optimization, factor mining, shadow, and
+  production remain disabled; these counts are diagnostics, not evidence of
+  source approval or investable performance.
+
+- **Offline NAV truth audit (implemented and verified 2026-08-02):**
+  `core/nav_truth_audit.py` and `scripts/audit_nav_truth.py` now provide a
+  read-only, fail-closed audit over a fixed target list, local CSV/sidecar
+  bytes, and separately supplied offline evidence records. The report keeps
+  `transport / identity / field_semantics / as_of / coverage / hash / license`
+  as separate statuses; records the required source fields and official check
+  columns; maps `DWJZ -> unit_nav`, `LJJZ -> acc_nav`; rejects unresolved field
+  conflicts; and never repairs sidecars, fills dates, or treats an AKShare
+  transport success as official semantic proof. Output is restricted away from
+  `data/**` and `results/**` and defaults to `D:\tmp`.
+  The focused boundary is **48 passed**; `py_compile`, `git diff --check`, and
+  the adjusted-NAV packet-validator regression (**4 passed**) also passed. A
+  real local two-code run for `012922` and `021842` returned
+  `ready=0` / `BLOCKED_INSUFFICIENT_ACCEPTED_COHORT`; no network request,
+  packet assembly, source approval, Gate unlock, production action, or repo
+  data/result write occurred. The audit tool is verified. By the current scope
+  decision below, official evidence is not used for this research run; official
+  field, first-visible/revision, and license evidence therefore remain
+  `NOT_USED_BY_SCOPE_DECISION` / `UNKNOWN`, not passed or approved.
+
+- **Current source-scope decision (2026-08-02, explicitly confirmed by the
+  user):** do not use or continue pursuing official manager/CSRC evidence for
+  this narrow research run. The source route is recorded as
+  `AKSHARE_AGGREGATOR_RESEARCH_ONLY`: AKShare is the transport/aggregation
+  layer for the already-local NAV files, not proof of official identity,
+  field semantics, point-in-time visibility, revision policy, or license.
+  Existing official metadata notes remain historical gap references only and
+  are not treated as current research inputs or source approval. The strict
+  labels remain `DWJZ -> unit_nav`, `LJJZ -> acc_nav_research_only`, and no
+  `adjusted_nav`; unknown source metadata is not inferred or auto-filled.
+  This scope choice does not clear the credibility Gate or authorize
+  production, optimization, or a claim that the data is officially verified.
+
+- **Interface-observation evidence standard (user-confirmed 2026-08-02):** for
+  the current historical-NAV research lane, do not spend the next round proving
+  that a provider's historical values are economically “correct”; the minimum
+  question is whether the interface explicitly returned the target fund, date,
+  raw field, and value. Mark a row `INTERFACE_EXPLICIT_OBSERVED` only when the
+  URL/parameters, HTTP status/final host, retrieval time, field locus, and
+  response SHA-256 are retained. A generic shell, error, or response without
+  the target row is `INTERFACE_NOT_OBSERVED`/`UNKNOWN`, not a value. This is an
+  observation label only: it does not prove historical completeness, no
+  revision, as-of visibility, license, official source status, or
+  `adjusted_nav`; `unit_nav`, `acc_nav`, and `adjusted_nav` remain separate and
+  all Gate/production boundaries remain unchanged.
+
+- **Latest public-interface reauthorization and probe (2026-08-02, current
+  execution unit):** the user explicitly re-authorized a read-only probe of
+  public AKShare/Eastmoney routes for `012922` and `021842` to clarify field
+  meanings and look for an adjusted/total-return lead. This is an exception
+  for the public aggregator interface only; it does not reopen official
+  manager/CSRC evidence, source approval, packet assembly, Gate unlock,
+  production use, credential access, login, or repository `data/**` /
+  `results/**` writes.
+  - Local `_libs/akshare` is version `1.18.81`. `fund_open_fund_info_em`
+    requests `https://fund.eastmoney.com/pingzhongdata/{code}.js` and maps
+    `Data_netWorthTrend` to `unit_nav` plus `equityReturn` to the displayed
+    daily return; it maps `Data_ACWorthTrend` to `acc_nav`. The adapter drops
+    the raw `unitMoney` field, whose upstream comment says `每份派送金`.
+  - A read-only HTTP 200 probe on 2026-08-02 returned 1,064 rows for
+    `012922` (2022-01-11 through 2026-07-30) and 488 rows for `021842`
+    (2024-07-25 through 2026-07-30). The two raw series had equal row/date
+    coverage and an observed maximum absolute unit-versus-accumulated
+    difference of `0.0`; `unitMoney` was non-empty on `0` rows for both.
+    This is an observed sample result, not a completeness or no-event proof.
+  - `indicator="累计收益率走势"` calls the Eastmoney
+    `pinzhong/LJSYLZS` endpoint with `indexcode=000300` and returns three
+    named curves (fund, peer average, and 沪深300), not an adjusted NAV field;
+    its observed point counts were `214` and `245`, so it is not a complete
+    daily NAV history. `fund_open_fund_info_em`'s `period` argument does not
+    limit the unit/accumulated history branches.
+  - The two fund detail branches for `分红送配详情` and `拆分详情` returned
+    empty frames, `fund_value_estimation_em("QDII")` returned an empty
+    frame, and the current all-fund snapshot had blank 2026-07-31 values for
+    both targets while showing 2026-07-30 values. These observations do not
+    establish publication/visible timestamps or complete event coverage.
+  - The only actionable public lead is the raw `unitMoney` distribution
+    field, which could be a future transform input if non-empty and proven
+    complete. It is empty for both scoped pilots, and no explicit
+    `adjusted_nav`, 复权净值, or total-return definition was found in the
+    inspected AKShare fund adapter or returned target payloads. Therefore
+    this probe did not discover a usable adjusted-NAV route. Keep
+    `unit_nav` as `unit_nav_unadjusted_research_only`, `acc_nav` as
+    `acc_nav_research_only`, and `adjusted_nav=NOT_ESTABLISHED`.
+  - Probe output was stdout-only; no response body, cookie, credential,
+    CSV, sidecar, or result artifact was retained. `BACKTEST_CREDIBILITY_BLOCKED`,
+    `source_approval=false`, `adjusted_nav_source_approved=false`, and
+    `gate_unlock=false` remain unchanged.
+
+- **Project-local Codex skill isolation (implemented and verified 2026-08-02):**
+  `adjusted-nav-evidence` now exists only at
+  `.agents/skills/adjusted-nav-evidence`; the former global
+  `C:\Users\32427\.codex\skills\adjusted-nav-evidence` directory was removed.
+  Codex repository discovery uses `.agents/skills`, so launch Codex from
+  `D:\CLAUDE工作区\金融`; a fresh session is required to refresh cached skill
+  metadata. The local copy contains 7 files; `quick_validate.py` and its
+  4 regression tests pass. This relocation changed no `data/**`, `results/**`,
+  source-approval, Gate, production, commit, or push state.
+
+### 当前执行清单（权威，按优先级，2026-08-03）
+
+以下清单取代本节后方旧的 1–7 项待办；后方旧清单只保留作历史追溯，若有冲突以上方清单为准。
+
+1. **P0 — 暂停浏览器路线。** 本执行单元暂不启动、重启或检查 Codex/browser service；
+   `007721、018043` 的 Tianhong WAF challenge 先保留为明确的 transport gap，不把挑战页
+   解释为官方页面不可用，也不把它们从范围中静默删除。
+2. **P0 — 官方路线修复已收口。** 2026-08-03 r6 已按固定预算仅重试
+   `017641、019172、019524、019736` 的已有官方 URL，并检查 `019547` 的两个已知同域变体；
+   5 个目标均未产生可保留正文，结果为 4 个网络错误、1 个 404，比较器判定
+   `NO_TRANSPORT_IMPROVEMENT`。后续只有在 browser/transport 状态实际变化后才可重试；不扩大
+   URL、不登录、不使用 Cookie/表单/POST、不绕过 WAF，维持 `DISCOVERY_EXHAUSTED_NOT_READY`。
+3. **P1 — 每轮抓取后先比较，再执行下一步。** 运行
+   `.agents/skills/nav-source-harvester/scripts/compare_rounds.py`，只按 action plan 选择下一项有界动作；
+   继续保留成功正文的 identity/field-locus/coverage/hash 证据，失败 HTTP、error、WAF 和未授权 host
+   正文按 `body_retention.md` 丢弃。
+4. **P1 — 以接口明确输出作为最低观察标准，同时维持 NAV 字段隔离。** 对明确返回的目标基金、日期、
+   原始字段和值记录 `INTERFACE_EXPLICIT_OBSERVED`，不再把“历史值是否经济上正确”作为本轮前置审查；
+   `DWJZ/unit_nav`、`LJJZ/acc_nav`、`adjusted_nav` 仍分栏处理。未明确返回的字段保持 `UNKNOWN`，不得把
+   `unit_nav`、`acc_nav` 或聚合源正文 promotion 成 adjusted NAV，也不得把 QDII1 discovery lane 静默合并
+   进窄个人研究 lane。
+5. **P1 — 维持 raw/sidecar 边界。** `data/raw/fund/nav` 是否纳入统一 metadata 合同仍只做静态审查；
+   不自动修复 sidecar，不修改原始数据，不写 `data/**` 或 `results/**`，也不把 raw 归档与研究 NAV 混用。
+6. **P1 — 真实输入可靠性回放保持分层 fail-closed。** `INTERFACE_EXPLICIT_OBSERVED` 数据可以进入
+   明确标注的研究观察或 smoke diagnostic，不因未审查经济正确性而重复阻塞；但 accepted cohort 在严格
+   可信度合同下仍为 `0/50`，因此不扩大为 broad replay，不生成 equal/fixed/score-selected 的多窗口研究
+   结论。回测框架目前是机械路径可用、真实回测可信度仍为 `BACKTEST_CREDIBILITY_BLOCKED`；来源、覆盖、
+   时点和可复现性不足时不得把结果当作可信收益或 alpha 证据。
+7. **P1 — 验证新基金泛化和冷启动边界。** `research_factor_t_bridge` 的模型按基金-日期横截面共享，
+   不是记忆固定基金代码；但新基金不会自动获得有效性保证。新基金必须单独通过同 basis、来源元数据、
+   历史长度和时点合同；对未参与训练的基金做 group/leave-one-fund-out 或冻结模型的 out-of-sample
+   holdout，比较 equal/fixed 控制组。若新增基金或改变基金池，必须更新输入 manifest 并完整重跑；历史不足的
+   新基金标为 `COLD_START_NOT_ADMITTED`，不得静默并入已有结论。
+8. **P2 — 清理环境残留。** 取得目录 ACL 后再清理 `_codex_pytest_tmp/` 等权限阻断的临时残留；在此之前不反复
+   删除，也不把它视为研究输入或结果。
+
+**全程硬约束：** 保持 `research_only=true`、`gate_unlock=false`、`optimization_allowed=false`、
+`shadow_allowed=false`、`production_allowed=false` 和 `BACKTEST_CREDIBILITY_BLOCKED`；不做 source
+approval、adjusted-NAV admission、Gate unlock、shadow、production、交易、commit 或 push。
+
+### 历史待办（已被上方当前执行清单取代，仅供追溯，2026-08-02）
+
+以下 1–7 项记录的是 r5c 封包收口前的计划，不再作为当前执行依据；保留它们只是为了追溯当时的授权边界。
+
+1. **P0 — 有界 QDII1 来源 intake（用户授权 2026-08-02，替代更早的“排除官方路线”边界）。**
+   允许对冻结的 31 行范围（30 只 pilot + 美元份额冻结 gap `013425`）做只读官方经理/CSRC
+   路线检查，并以二级聚合源补齐可复核正文；仍禁止来源批准、adjusted-NAV admission、Gate
+   解锁、优化、shadow、生产和交易。官方与聚合源必须分栏，`unit_nav`/`DWJZ` 与
+   `acc_nav`/`LJJZ` 不得互相 promotion；浏览器不可用时只允许已知 URL 的无登录 GET。
+2. **P1 — 保持 NAV 字段和 sidecar 契约闭合。** 对未完成来源核验的字段继续保留 `UNKNOWN`，不从文件名、
+   行业常识或 AkShare 推断；不要自动生成/修复 sidecar。`unit_nav`/legacy `nav` 继续作为
+   `unit_nav_unadjusted_research_only`，`acc_nav` 继续作为 `acc_nav_research_only`，只有 sidecar 明确证明
+   语义时才允许记录 adjusted-NAV 研究候选，且不等于来源批准。
+3. **P1 — 明确 raw 抓取边界。** 审查 `scripts/backfill_raw.py` 的 `data/raw/fund/nav` 是否纳入统一 metadata
+   sidecar 合同；若不纳入，记录为 raw 归档边界并禁止与研究 NAV 混用。不要在本项中修改原始数据或回填。
+4. **P1 — 做真实输入的只读可靠性回放。** 冻结单一 NAV basis 的输入 manifest，记录 CSV、sidecar、配置和代码
+   版本 hash；使用至少 50 只同 basis 基金与多个非重叠窗口，比较 equal-weight、固定规则和 score-selected 控制组，
+   对同一输入重复运行比较 canonical hash。2026-08-02 已用真实 CLI 和只读 harness 完成一次诊断：
+   `unit_nav_unadjusted_research_only` 的 accepted cohort 为 **0/50**；2,316 条 NAV 记录均未通过 NAV 合同（其中
+   2,313 条明确缺失来源元数据字段），因而没有运行 broad controls，也没有把 smoke 结果扩展为研究结论。
+   若 basis、来源、覆盖、费用或可复现性不闭合，只记录诊断。
+5. **P1 — 先闭合可用时点，费用作为次要分析。** 对含 publication/available 时间的输入做 as-of 复核；主指标使用
+   gross unit-NAV price return，缺费用证据时可继续该研究，但必须将 net return/XIRR/TWR 标为 blocked 或 unavailable。
+   只有需要净收益/总收益时才补齐可审计的买入费和持有天数赎回费 `FeeSchedule`；允许约 1–3% 的费用差异，但不把 `fee_rate=0` 当真实净收益。
+6. **P2 — 清理执行环境残留。** 在取得目录 ACL 后移除工作区未跟踪的 `_codex_pytest_tmp/`；该目录不是研究输入或结果，当前不能因权限限制清理。
+7. **P0 — 持续维持边界。** 保持 `research_only=true`、`gate_unlock=false`、
+   `production_allowed=false`、`BACKTEST_CREDIBILITY_BLOCKED`；禁止自动交易、生产操作、Gate unlock、提交/推送，
+   不修改 `data/**`、legacy `results/**` 或 Pilot 清单。
+
+- **完成项（本次 execution unit）：** 完成框架机制审计和 canonical 输出；新增/补强审计、确定性与临时 fixture 测试，
+  相关测试 **242 passed, 3 warnings**，并通过 `py_compile`、`git diff --check`。本地 NAV scanner/CLI 的聚焦测试
+  **12 passed**，最终扫描输出已由 run manifest 和输入 hash 复核。未运行真实优化、shadow、生产操作或联网抓取。
+- **完成项（本次个人短持有期 execution unit，2026-08-02）：** 完成共享 lot/费用/manifest 合同、日度接入、
+  Walk-forward 一月默认和月度辅助标记；新增 basis 缺失、31 天到期、缺卖出点、费用阻断、TWR/XIRR 与 manifest
+  篡改测试。最终共享路径为 **200 passed, 11 warnings**；本项仍只证明代码机械性和可复现性，不证明 NAV 来源或投资优势。
+- **研究因子 T 桥接性能优化（实现并验证，2026-08-02）：**
+  `scripts/research_factor_t_bridge.py` 增加仅限单次 `run_research` 的逐基金 LRU
+  `FactorSnapshotCache`，缓存键包含基金、规范化 signal date 和 `min_nav`，容量为
+  `train_days + step_days + test_days`；训练 observations、factor T scores 和 momentum
+  路径共享规范化 NAV。内部热路径改用严格等价的 `DatetimeIndex.searchsorted` 前缀/未来切片，
+  `_factor_stats` 共享数值清洗和日期分组；未修改共享 30 因子公式、Hurst 算法、NAV 口径、时点语义或 Gate。
+  `scripts/profile_research_factor_t_bridge.py --benchmark` 新增无 cProfile 的 bounded benchmark，
+  固定 5 只基金、最近 1,200 个日期和全部 12 个 bounded folds，输出仅限 `D:\tmp`。
+  优化前同机同输入基线为 **500.041459 秒**；优化后三次为 **271.810366 / 235.142383 /
+  168.079656 秒**，中位数 **235.142383 秒（基线的 47.02%）**。三次 canonical result hash
+  均为 `6ad0926dde1a7bb8f2a8822b426a7b36ce45387a59204828e4ccd3862c9f7309`。
+  聚焦桥接/profiler/相关回归为 **46 passed**，`py_compile` 通过；未写入 `data/**` 或 `results/**`。
+  这是研究流水线的机械性能优化，不是因子/参数优化，也不构成 alpha、回测可信度或生产许可证据。
+  `research_only=true`、`gate_unlock=false`、`optimization_allowed=false`、`shadow_allowed=false`、
+  `production_allowed=false` 保持不变；核心来源可信度、广泛同口径 cohort 和多时间切分可靠性问题仍未解决。
+- **真实输入只读可靠性回放（诊断并 fail-closed，2026-08-02）：**
+  运行 `rtk python D:\tmp\personal_unit_nav_replay_20260802.py`，输出仅写入
+  `D:\tmp\personal_unit_nav_replay_20260802`。固定输入 manifest 为
+  `5f6015142a86673d26af28b3a7249f924370ccf8e3a4d173507085a7634f49b9`，重复构建 hash 一致；
+  `replay_diagnostic.json` 的 `rejection_count=2316`、`accepted_unit_nav_count=0`，状态为
+  `BLOCKED_INSUFFICIENT_ACCEPTED_COHORT`。两个 smoke 基金重复回放 hash 均为
+  `ee57140eaf36601d8444424da0ca4018ec45ce8e8c8f780ea5d1c1aa118c9f6f`，但不构成 broad 样本证据；
+  `equal/fixed/score-selected` 多窗口比较、cohort replay hash 和 alpha 结论均未运行/未产生。
+  这是数据合同阻断，不是策略收益为零；没有写入 `data/**` 或 `results/**`，也没有改变 Gate。
+- **QDII1 来源补充与批量抓取 skill 更新（实现并验证 2026-08-02）：**
+  `D:\tmp\qdii1_nav_sources_20260802_r5c` 的临时包覆盖全部 31 行，保留 24 份官方正文与
+  7 份 Eastmoney 二级正文；官方缺口仍为 `007721、017641、018043、019172、019524、019547、019736`，
+  状态为 `DISCOVERY_EXHAUSTED_NOT_READY`。二级正文只观察到 `DWJZ/单位净值`、`LJJZ/累计净值`，
+  没有 adjusted-NAV 证明；包校验为 34 个 payload、2 个 control、0 个 unmanifested/missing/mismatch，
+  Manifest SHA-256 为 `b3be7e64a32c44a771efd9f18e1da86049f0788f5cabae678d221c16771a75af`。
+  `.agents/skills/nav-source-harvester` 已强制候选 URL host allowlist、丢弃失败候选正文，并输出
+  transport-only scorecard；7 个 skill 回归测试、4 个 packet validator 测试、skill validator 与
+  `py_compile` 均通过。没有写入 `data/**` 或 `results/**`，也没有改变 Gate。
+- **当前数据底线：** 上述 2,338 行是本机 NAV CSV/sidecar 与可选本地 universe 的并集，不代表全市场，也不代表来源
+  可靠性、许可证合规或回测可信度。高级审计、adjusted-NAV 来源批准、Gate unlock 和生产许可均未完成。
 - Read this section first. It is the authoritative current state; dated sections
   below are history and may have been superseded.
-- **User authorization (confirmed, temporary):** while a reliable `adjusted_nav`
-  source remains unavailable, the existing **research-only degraded channel** may
-  continue the quant research mainline. This is **not** `adjusted_nav` source
-  approval, **not** Gate unlock, and **not** production/shadow authorization.
-- **Adjusted NAV mainline status:** `paused_pending_reliable_review` — paused for
-  lack of a reliable approved adjusted-NAV source/review path; **not solved** and
-  **not permanently abandoned**.
-- Durable accepted + pushed remote tip (current product baseline):
-  - accepted+pushed chain through the gate_unlock fail-closed fix is closed by
-    the ordinary fast-forward range `2445c5a..7b890e1`;
-  - the current confirmed code tip on `origin/master` is `7b890e1`;
-  - the accepted+pushed chain includes research code `c8f87fe`, acceptance
-    memory `9216ecf`, and the gate_unlock fix `7b890e1`;
-  - this docs-only reconciliation does not predeclare its own future commit
-    hash; current Git history remains authoritative;
+- **QDII1 intake closure and next-round state (2026-08-02):** the sealed
+  temporary package `D:\tmp\qdii1_nav_sources_20260802_r5c` covers all 31 frozen
+  rows: 24 retained official bodies and 7 retained Eastmoney secondary bodies.
+  The seven official gaps remain `007721`, `017641`, `018043`, `019172`,
+  `019524`, `019547`, and `019736`; the non-approving verdict remains
+  `DISCOVERY_EXHAUSTED_NOT_READY`. The observed blockers are Tianhong WAF
+  challenge shells (`007721`, `018043`), network/transport errors (`017641`,
+  `019172`, `019524`, `019736`), and an official 403/404 route failure
+  (`019547`). Secondary bodies show only `DWJZ/unit_nav` and
+  `LJJZ/acc_nav`; no adjusted-NAV proof was found. No source approval,
+  admission, Gate unlock, optimization, shadow, production, or trading follows.
+- **QDII1 scope reconciliation (2026-08-02):** the earlier decision to stop
+  pursuing manager/CSRC evidence remains in force for the narrow personal
+  research lane (`012922`/`021842`). It is superseded only for the separately
+  authorized, temp-only 31-row QDII1 discovery lane. Evidence from that lane
+  must not be used as an approved research source or silently merged into the
+  narrow lane.
+- **Harvest skill iteration loop (implemented and verified 2026-08-02):**
+  `.agents/skills/nav-source-harvester` now includes the offline
+  `compare_rounds.py` comparator and `body_retention.md` rule. Historical r2 to
+  r2b comparison produced 18 successful bodies, 4 network errors, and 1 404;
+  the WAF repair round classified 2 bodies as `BODY_ROUTE_REJECTED` rather than
+  success. The comparator ignores retrieval/retry noise, emits bounded next
+  actions, and keeps `research_only=true`, `gate_unlock=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false`. Skill tests, packet tests, validator,
+  `py_compile`, and `git diff --check` passed. These are transport/process
+  improvements only; they do not establish field semantics or as-of coverage.
+- **Response-body rule (2026-08-02):** a selected public body is retained when
+  it is needed for later identity, field-locus, coverage, or hash review;
+  failed HTTP/error/WAF/unapproved-host bodies are discarded. A retained body
+  is transport evidence only and never by itself proves adjusted NAV, license,
+  or source approval.
+- **Scheduler/agent policy (updated 2026-07-30):** the scheduler communicates
+  with the user, dispatches bounded execution/review units, decides
+  acceptance, and updates this memory. The user requested Luna with high
+  reasoning for this candidate-fund work, but the current `spawn_agent` schema
+  exposed only `gpt-5.6-terra` and `gpt-5.6-sol`; the bounded, read-only QDII
+  inventory therefore used `gpt-5.6-terra` with `xhigh` reasoning. This fact
+  must not be represented as Luna evidence or as a model-routing guarantee.
+  The prior accepted 05c Luna/max execution and review record remains
+  historical evidence for that separate unit only. Future dispatches must use
+  the models actually exposed by the current runtime and disclose any variance
+  from a user-requested model.
+- **Browser runtime recovery / discovery pending (verified 2026-08-03):** the
+  invalid `[agents]` block was removed from the global Codex config, and the
+  top-level/CCX model was set to the supported `gpt-5.6-terra` after a
+  recoverable backup was created at
+  `D:\tmp\codex_config_pre_browser_fix_20260803.toml`. Browser runtime setup
+  now parses and completes, but `agent.browsers.list()` returns `[]` and the
+  requested `iab` backend remains unavailable. The remaining blocker is
+  browser-service/backend registration or startup, not the target site or NAV
+  data. No Chrome fallback or browser bypass is authorized; until an external
+  Codex/browser-service restart makes a backend appear, keep the read-only GET
+  fallback and all non-approval/Gate boundaries unchanged.
+- **User objective (confirmed):** this project is for the user's own personal
+  use, not product promotion, external distribution, automated trading, or an
+  institutional-grade data product. The required credibility standard is to
+  keep a user who does not understand code or funds from being led into a
+  material misunderstanding; it is not to satisfy licensed-terminal or
+  production admission standards.
+- **Research-candidate lane (user-scoped, `finalized` 2026-07-30):** a
+  separate, backend-first, research-only candidate system is implemented and
+  verified. `core/research_candidates.py` reads only local artifacts;
+  `scripts/research_candidate_scan.py` writes dated research snapshots and
+  structured run logs; `config/us_qdii_candidate_pool.csv` holds a manually
+  maintainable fixed US-QDII pool; and the read-only API/frontend shows
+  candidates, purchase state, daily purchase limit, and data-quality issues.
+  The scanner has no LLM, network, browser, broker, order, or trading path.
+  Policy/dividend candidates use deterministic name and local-holdings sector
+  mapping; US-QDII candidates are selected only from the active fixed pool.
+  Every output has `candidate_amount="0"`, `execution_allowed=false`,
+  `automatic_order_allowed=false`, and `gate_unlock=false`. This lane does not
+  connect to 05c adoption, personal records, daily buy amount, ledger,
+  database, confirmed-buy, or any financial Gate.
+- **Candidate data-quality state (as of the verified local scan on
+  2026-03-31):** the snapshot produced 1 policy candidate and 30 fixed-pool
+  US-QDII candidates with `status="degraded"`; all 31 are non-adoptable because
+  no local purchase-status/limit CSV was supplied. The scan also reported that
+  558 dividend funds lack a usable deterministic name-or-holdings sector
+  mapping. These are explicit standardized logs, not fabricated repairs. Run
+  summaries and JSONL events carry `run_id`, `timestamp`, `stage`, `severity`,
+  `code`, `message`, and `recoverable`; relevant codes include
+  `SOURCE_MISSING`, `FETCH_FAILED`, `PARSE_FAILED`, `STALE_DATA`,
+  `FUND_MAPPING_MISSING`, `PURCHASE_STATUS_UNKNOWN`, and
+  `PURCHASE_PAUSED`.
+- **Candidate next data step (workflow frozen, implementation not yet started):**
+  do not build a full-market or daily automatic purchase-status collector. The
+  approved direction is a human-pointed, Agent-assisted task flow for the fixed
+  US-QDII pool: a task names the fund code, missing fields, target purchase
+  channel, and a bounded search budget; AkShare is used only as a lead; the
+  Agent searches official fund or actual-channel evidence; a human reviews and
+  adopts the result; only an adopted, fresh local projection may be passed to
+  `scripts/research_candidate_scan.py --purchase-status-csv`. Unknown, stale,
+  conflicting, channel-ambiguous, or unreviewed facts remain non-adoptable.
+  The workflow must freeze a temp evidence packet with source locators, raw
+  values, normalized status, observation time, gap notes, and hashes. Daily
+  amount calculation remains outside this lane and requires a separately scoped
+  recheck/cap integration before it may consume those limits.
+- **Purchase-interface probe (2026-07-30, read-only):** `ak.fund_purchase_em()`
+  returned 27,087 rows and exposed `基金代码`, `基金简称`, `申购状态`, `赎回状态`,
+  `下一开放日`, `购买起点`, `日累计限定金额`, `手续费`, and
+  `最新净值/万份收益-报告时间`. For `012922`, the observed values were
+  `暂停申购`, limit `10`, minimum `10`; for `021842`, `限大额`, limit `100`,
+  minimum `10`; both report time values were the partial string `07-29`.
+  The probe also found no matches for these two funds in the existing Jisilu
+  QDII interfaces or Eastmoney QDII value-estimation interface. These are
+  interface observations and search leads, not approved channel evidence; the
+  partial date must not be promoted to a full `purchase_as_of` date.
+- **Frozen task-flow rules:** use fund code as the identity key and verify
+  formal name/share class; normalize status to `OPEN | LIMITED | PAUSED |
+  UNKNOWN | CONFLICT`; a pause overrides any numeric limit; a limit is
+  adoptable only when its currency, daily/per-transaction basis, and target
+  channel are explicit; default freshness is 72 hours from `observed_at`;
+  stop after at most two source classes or 15 minutes per fund and emit
+  `UNKNOWN` plus a gap note when the evidence does not close. AkShare rows are
+  `AGGREGATOR_LEAD` until human adoption. No task-flow output may alter
+  `candidate_amount`, enable execution, or unlock a Gate.
+- **Active mainline:** `personal_research_frontend_manual_confirmation`,
+  currently **`05c_ACCEPTED_ISOLATED_IMPLEMENTATION`**.
+  The accepted contract permits a personal-research flow that displays
+  immutable research candidate
+  snapshots, separates research-plan adoption from an actual-buy statement,
+  and records only a user's post-purchase `USER_SELF_ATTESTED` statement through
+  the existing 04b/04c boundary. A nonzero `candidate_amount` is research-only;
+  `execution_allowed=false`, `automatic_order_allowed=false`, and
+  `gate_unlock=false` remain mandatory. The accepted 05c implementation is
+  limited to `strategies/personal_research_frontend_manual_confirmation.py`;
+  it creates no personal record and has no UI, scheduler, recommendation,
+  ledger, database, network, or confirmed-buy integration.
+- **05a/05b acceptance state (authoritative):** the docs-only 05a contract and
+  05b independent review are scheduler **`ACCEPTED`**. First-version manual
+  records are limited to the existing eight 04b `INPUT_FIELDS`; NAV/price,
+  `nav_or_price`, `shares`, and transaction-quantity fields are excluded.
+  `share_class` remains a research-snapshot fund-class label, not a transaction
+  quantity or 04b record field. The user separately authorized 05c on
+  2026-07-29 with the sole implementation whitelist
+  `strategies/personal_research_frontend_manual_confirmation.py`; broader file
+  scope and any 04b/04c schema extension remain unauthorized.
+- **05c acceptance state (authoritative):** the restricted implementation is
+  scheduler **`ACCEPTED`** after a Luna/max executor reached `finalized` and an
+  independent Luna/max reviewer returned `findings=none` / **`ACCEPT`**. The
+  implementation adds immutable snapshot normalization, adoption state
+  handling, and the existing 04b/04c adapter within the single allowed file.
+  Focused evidence reported `91 passed, 1 skipped`; date, adoption, replay,
+  record-conflict, concurrency, freeze, path-failure, write-failure, import,
+  compilation, and forbidden-connection checks passed. One host symlink test
+  was skipped. A dedicated 05c test file was not created because it was outside
+  the explicit whitelist; the independent reviewer recorded that coverage gap
+  as an accepted residual risk for this unit.
+- **Prior day-end pause:** **`PAUSED_BY_USER_2026-07-25`** is superseded by
+  **`RESUMED_BY_USER_2026-07-29_FOR_RESTRICTED_05C`**. The resume does not
+  authorize a non-Luna agent, broader files, real personal-record writes,
+  commit, push, Gate, deployment, production, or financial execution. With the
+  restricted 05c unit accepted, no further implementation or integration is
+  authorized without a new explicit scope.
+- **Existing runtime boundary:** `04e_ACCEPTED_isolated_cli_only` remains the
+  only implemented adapter.
+  The accepted 04b pure validator and 04c explicit-path local JSON store provide
+  only personal user-attestation and local logical consistency. They remain
+  isolated from UI, scheduler, recommendation, ledger, database, Gate, and
+  confirmed-buy surfaces; the separately scoped 04e adapter is the only CLI
+  boundary. The separate
+  high-assurance `personal_daily_strategy_manual_buy_amount` path remains
+  **`blocked_after_accepted_stage_3_confirmed_buy_evidence_admission_design_03f`**
+  because no real offline authority, confirmation, and canonical-registry
+  evidence packet exists. The bounded `03b1` source cutover, `03c1`
+  legacy-autowrite cutoff, docs-only `03d3` design, docs-only `03e` readiness
+  audit, docs-only `03f` evidence admission design, and isolated `04a`/`04b`/`04c`
+  self-attested-log units are accepted.
+  Unaccepted `03d1` and `03d2` remain historical design inputs only; accepted
+  `03d3` replaces their affected cash-pool
+  semantics with verifier-first canonical snapshot identity and a distinct
+  trusted confirmation artifact. Accepted `03e` verifies that implementation
+  remains `REJECTED`: the three verifiers/registry, their evidence, the schema,
+  writer, and concurrency fixtures are absent. Accepted `03f` fixes the future
+  offline packet-admission and trust-root contract only; it does not admit real
+  evidence. Accepted `04a` defines a separate, personal-only
+  `USER_SELF_ATTESTED` record namespace with logical-consistency semantics.
+  Accepted 04b/04c implement only that isolated local personal-log behavior;
+  they neither change the high-assurance verdict nor authorize integration,
+  migration, stage-4 evidence collection, or any Gate change. The restricted
+  04e CLI now adapts those public APIs only for explicit user-supplied local
+  self-attested JSON writes; it has no production caller, UI, scheduler,
+  recommendation, ledger, database, or confirmed-buy connection.
+  The independently accepted 04d design froze the CLI, output, path,
+  optional-field presence, reason-code, and exit-code contracts. The separately
+  scoped restricted 04e CLI implementation is independently accepted within
+  its isolated scope. `implementation_allowed_now=true_for_04e_only_under_recorded_conditional_authorization`;
+  no broader integration is authorized.
+- **04e acceptance state (authoritative):** 04d is independently **`ACCEPTED`**;
+  04e is independently **`ACCEPTED`** as the restricted, isolated CLI only;
+  the three recorded findings are closed. This acceptance does not authorize
+  real personal-record writes or any new feature expansion.
+- **04f design status (authoritative):** the docs-only read-only-viewer design
+  attempt was **`ABORTED_BY_USER`** before any artifact was created. No 04f
+  implementation, store read, test, data/results write, or broader feature
+  authorization exists. Today's execution stops here; a future 04f start
+  requires a new explicit authorization.
+- **04e boundary (unchanged):** the CLI has no production caller and accepts
+  only a user-explicit local self-attested JSON path. The self-attested record
+  is not external transaction evidence. This acceptance covers only the
+  isolated CLI: it does not authorize real personal-record writes, UI,
+  scheduler, `list`/`edit`/`delete`, import, migration, or any connection to
+  recommendation, ledger, database, or confirmed-buy surfaces.
+- **Personal-log authorization state:** the user's conditional authorization for
+  the restricted 04e CLI is now satisfied by the independent 04d `ACCEPTED`
+  result and was used only for the restricted 04e implementation. The
+  authorization remains limited to the isolated CLI and is not confirmed-buy,
+  Gate, nonzero-recommendation, or financial-execution authorization.
+- **High-assurance confirmed-buy path:** separately
+  **`blocked_after_accepted_stage_3_confirmed_buy_evidence_admission_design_03f`**.
+  It still requires real verifier, registry, authority, and confirmation
+  evidence before any future implementation review. It is not the personal-log
+  mainline and has no unconditional `Next mainline` handoff.
+- **Global financial state (unchanged):** `code_ready=false`;
+  `nonzero_daily_amount_allowed=false`; recommended amounts for `012922` and
+  `021842` remain `0`; \u5141\u8bb8\u4eba\u5de5\u6267\u884c=\u5426;
+  confirmed-buy writes remain `0`; Gate state is unchanged; nothing is
+  deployed; and no real personal record has been written.
+- **Anti-misleading requirements:** disclose data basis, timing, staleness,
+  missing behavior, and comparison risk in plain language; do not present a
+  score as authority.
+- **Licensed adjusted-NAV route:** `deferred_not_required_for_personal_use`.
+  iFinD / Choice / Wind application and field-dictionary acquisition are no
+  longer prerequisites for the personal-use mainline. They remain an optional
+  future upgrade if the user later requests institution-grade source semantics,
+  productization, broader distribution, or Gate reconsideration.
+- **Permanent field discipline:** `acc_nav` must remain labelled
+  `acc_nav_research_only`; it must never be renamed, implied, or presented as
+  `adjusted_nav`. The unresolved adjusted-NAV evidence gap remains documented
+  even though it no longer blocks the narrowed personal-use objective.
+- **Credibility Gate status (unchanged):** `BACKTEST_CREDIBILITY_BLOCKED`;
+  `adjusted_nav_complete_count=0`, `gate_unlock=false`, and factor mining,
+  optimization, shadow, and production remain false.
+- **Personal daily strategy stage 1 (scheduler accepted):** the read-only local
+  data inventory for fixed funds `012922` and `021842` is accepted with verdict
+  **`DAILY_STRATEGY_DATA_INCOMPLETE`**. The inventory is sufficient to locate
+  current consumers and P0/P1/P2 gaps, but the available inputs are not yet
+  sufficient for a fail-closed daily buy-amount workflow.
+- **Stage-2 decision-sheet unit (scheduler accepted):**
+  `docs/personal_daily_strategy_contract_decision_sheet_02a.md` is accepted as a
+  complete question/contract-input inventory with SHA-256
+  `81a8bed769768cffd822f76d92a211041439668ad899ca769ccfe47bbdf4f3e4`.
+  It contains 13 decision IDs, preserves observed values as non-decisions,
+  separates pre-confirmation eligibility from user confirmation, records
+  channel-rule evidence requirements, and classifies actual cash plus current
+  dividend/corporate-action semantics as execution-critical.
+- **Stage 2 status (scheduler accepted and frozen):** all 13 user decisions were
+  collected and normalized; the gap-resolution unit fixed strict freshness
+  option `08=A`, disabled automatic score-pause behavior with `11=11-A`, and
+  confirmed the minimum fields and two-layer gate with `13=confirmed`.
+  `docs/personal_daily_strategy_contract_frozen_candidate_02d.md` is the
+  accepted frozen contract with SHA-256
+  `3670a10268075ad128245c39aee2ac3913474936c4eafc6abf00867826254ae3`.
+  Scheduler state is `contract_frozen=true`, `accepted=true`, and
+  `contract_ready=true`.
+- **Frozen contract execution state:** `code_ready=false` and
+  `nonzero_daily_amount_allowed=false`. `PENDING_STAGE_4_EVIDENCE` and known
+  `IMPLEMENTATION_GAP` items remain separate blockers. Until both the contract
+  implementation and required evidence pass later review, both funds must emit
+  `建议买入金额_元=0` and `允许人工执行=否`.
+- **Stage-3 pure-core freshness remediation (scheduler accepted):**
+  `strategies/personal_daily_contract.py` and
+  `tests/test_personal_daily_contract.py` remain untracked pure-core files.
+  The scheduler independently observed `76 passed`, compile success, standard
+  library-only imports, and five fail-closed probes, including both prior
+  365-day freshness failures. This accepts the bounded pure-core remediation
+  only; it does not set `code_ready=true` or authorize a nonzero amount.
+- **Stage-3 downstream source cutover (scheduler accepted):** bounded unit
+  `personal_daily_strategy_stage3_downstream_contract_source_fix_03b1` removes
+  `detail_file`, `latest_file`, and `*_latest_recommendation.csv` action-source
+  fallbacks from `portfolio.py` and `api/server.py`. A downstream projection
+  now requires an explicit `contract_file` or
+  `*_{fund_code}_contract_recommendation.csv` plus a complete contract row with
+  literal-boolean `contract_ready is True`; missing, false, string, and numeric
+  variants fail closed. Current file-based outputs remain unavailable/zero/
+  non-executable because no authorized typed contract writer exists. A fully
+  populated legacy latest row is unavailable/zero/non-executable in both the
+  API and portfolio aggregation paths.
+- **Stage-3 legacy ledger-autowrite cutoff (scheduler accepted):** bounded unit
+  `personal_daily_strategy_stage3_legacy_ledger_autowrite_cutoff_03c1` removes
+  the two wrapper post-success `record-dca` calls and makes the legacy CSV
+  path fail closed. `record_dca_from_csv()` now raises before CSV/ledger work;
+  every valid direct `record-dca` CLI arrangement is parsed and rejected with
+  exit `2` before project-module import, DB initialization, migration, or
+  ledger write. The old automatic CSV path cannot become a confirmation event.
+  This does not create a new confirmed-buy writer, alter existing explicit
+  `--execute` or dashboard paths, set `code_ready=true`, or authorize a
+  nonzero amount.
+- **Stage-3 confirmed-buy write-path design (scheduler accepted, docs only):**
+  untracked
+  `docs/personal_daily_strategy_stage3_confirmed_buy_write_path_design_03d3_verified_snapshot_confirmation_binding.md`
+  is the accepted future design overlay for the prior `03d1`/`03d2` cash-pool
+  defects. It separates immutable authority-snapshot facts from a signed,
+  event-bound one-time confirmation artifact; canonicalizes authority aliases
+  and snapshot references fail closed; verifies both evidence domains before
+  consumption classification; and defines atomic schema, replay, and fixture
+  requirements. Its non-conflicting 03d1 requirements remain cumulative.
+  This acceptance is design-only: no confirmed-buy writer, database migration,
+  ledger write, Gate change, or nonzero amount is authorized.
+- **Stage-3 implementation-readiness review (scheduler accepted, verdict
+  `REJECTED`):** untracked
+  `docs/personal_daily_strategy_stage3_confirmed_buy_implementation_readiness_review_03e.md`
+  independently maps the missing authority snapshot verifier, confirmation
+  artifact verifier, canonical alias registry, registry/evidence material,
+  journals, typed writer, migration, and concurrency fixture suite to the
+  current code boundaries. It confirms that 03d3 is a future design, not an
+  implementation. This acceptance does not make implementation ready, set
+  `code_ready=true`, permit a nonzero amount, or authorize a build unit.
+- **Stage-3 offline evidence-admission design (scheduler accepted, docs only):**
+  untracked
+  `docs/personal_daily_strategy_stage3_confirmed_buy_evidence_admission_design_03f.md`
+  has SHA-256
+  `d0639eea71f78eb230ffba66a310899cc84694c198a8e3ea3f08f1d3e80a6db6`.
+  It defines only the future offline admission format for authority snapshots,
+  one-time confirmation artifacts, and effective-dated canonical alias/snapshot
+  mappings: immutable manifests, pinned trust roots, local hash/proof replay,
+  validity/revocation, exactly-one mapping, and rejection rules. It admits no
+  real packet and does not alter the 03e `REJECTED` readiness verdict,
+  `code_ready=false`, `nonzero_daily_amount_allowed=false`, zero real
+  confirmed-buy writes, or any Gate. The next meaningful work requires an
+  explicitly authorized, bounded offline evidence-packet preflight; it must not
+  collect evidence, implement verifiers, migrate schema, or write trades unless
+  separately authorized.
+- **Self-attested personal-log contract (scheduler accepted, docs only):**
+  untracked
+  `docs/personal_daily_strategy_self_attested_personal_log_contract_04a.md`
+  has SHA-256
+  `14e18a78cff676b662090020e3bcf4472fec64002553ab3b7cd84389ce1d9e9e`.
+  It creates no runtime record, but fixes the future personal-only namespace,
+  explicit-user-input boundary, statuses `SELF_ATTESTED`,
+  `CONSISTENCY_CHECKED`, `REJECTED`, and `ALREADY_RECORDED`, exact optional
+  balance arithmetic, local replay semantics, and non-authoritative hash-chain
+  boundary. It forbids every upgrade, adapter, migration, or evidence exchange
+  with the high-assurance confirmed-buy path. It cannot alter recommendations,
+  cash Gates, `code_ready`, `nonzero_daily_amount_allowed`, or any confirmed-buy
+  write. A separately authorized future implementation may provide only this
+  isolated personal-log behavior; it must preserve all current fail-closed
+  financial states.
+- **Self-attested personal-log validator and store (scheduler accepted):**
+  untracked `strategies/self_attested_personal_log.py` and
+  `strategies/self_attested_personal_log_store.py`, with their focused tests,
+  implement only the 04a personal namespace. 04b is pure in-memory validation;
+  04c uses an explicitly supplied existing-parent JSON path, rejects symlinks
+  and malformed/corrupt envelopes, revalidates every stored record through
+  04b, detects event and receipt conflicts, and uses a directory lock plus
+  fsynced temporary-file replacement for append. Exact replay is byte-stable.
+  Neither module imports nor calls legacy ledger, database, recommendation,
+  daily-strategy, confirmed-buy, or Gate surfaces. The local file is personal
+  user-attestation storage only and remains non-authoritative.
+- **04d second repaired design (independently accepted, design only):**
+  untracked
+  `docs/personal_daily_strategy_self_attested_personal_log_design_04d.md` is
+  docs-only and freezes the future append command, closed input parser,
+  optional-field key presence, persisted JSON envelope distinction, compact JSON
+  output, fixed Chinese messages, Windows path preflight, source-accurate
+  reason mapping, exit codes, exact help bytes, and the complete D04 matrix.
+  It reuses the accepted 04b/04c APIs and defers a read-only viewer. The current
+  unit permits only the separately scoped restricted 04e unit.
+- **04e restricted CLI (implemented, verified, independently ACCEPTED within
+  isolated scope):**
+  `strategies/self_attested_personal_log_cli.py` and
+  `tests/test_self_attested_personal_log_cli.py` are the only new code/test
+  files. The CLI exposes only `python -m strategies.self_attested_personal_log_cli
+  append [OPTIONS]`, requires an explicit Windows local-drive store path and
+  explicit event fields, uses the 04c public append API exactly once, preserves
+  optional mapping presence, emits the fixed 04d JSON/help protocols, and
+  fails closed for parser, path, submission, integrity, conflict, lock, and
+  write errors. It writes only the user-explicit local self-attested JSON store;
+  it has no production caller and does not write real personal records.
+  CLI SHA-256:
+  `13929981759D92EC2F27B58580593C71E8E6F75435318EBCD2F9A11F4892C10D`.
+  Test SHA-256:
+  `D4EE3477107682276689A1072D20B6E851F8CC348DDE3B76FD2C07EA36663466`.
+  Focused command:
+  `python -B -m pytest -q tests\test_self_attested_personal_log_cli.py --basetemp D:\tmp\codex_04e_cli_focused_20260723_4 -p no:cacheprovider`
+  -> exit `0`, `86 passed, 1 skipped`.
+  Combined command:
+  `python -B -m pytest -q tests\test_self_attested_personal_log.py tests\test_self_attested_personal_log_store.py tests\test_self_attested_personal_log_cli.py --basetemp D:\tmp\codex_04e_cli_combined_20260723_2 -p no:cacheprovider`
+  -> exit `0`, `177 passed, 2 skipped`.
+  Real subprocess checks passed for all four help invocations, exact
+  615-byte/25-LF help output, append, replay, stdin rejection, corrupt JSON,
+  missing parent, existing lock, both conflict reasons with exit `3`, and
+  byte-identical repeated parser rejection. Compilation, import isolation,
+  dependency/financial-surface scan, UTF-8/LF/trailing-whitespace checks,
+  HELP_TEXT exact comparison with 04d, target diff checks, and temp-artifact
+  checks passed. The added scenarios passed `11 passed, 76 deselected`;
+  `py_compile`, all 8 state combinations, all four frozen JSON byte checks,
+  both damaged-store subprocess cases, and the isolation/boundary checks also
+  passed. The CLI and 04c Windows symlink fixtures were skipped because host
+  symlink creation is permission-dependent; this remains a host-level residual
+  risk. 04e is independently accepted only within this isolated CLI scope; no
+  broader integration is authorized.
+- **Stage-1 blocking facts:** the tracked pilot NAV is unit NAV plus
+  `acc_nav_research_only`, not approved adjusted NAV; dividend events and a real
+  QDII valuation/publication/visibility/confirmation calendar are absent;
+  purchase constraints are only a stale snapshot; `fee_rate` can remain zero;
+  shares are calculated from same-day NAV; missing factors can silently degrade
+  to neutral values; `cash_budget` is a one-run total rather than a replenishing
+  budget; and `daily_strategy.py` still couples daily sizing to historical
+  backtest computation and `results/**` writes.
+- **Personal daily strategy boundary (confirmed):** fixed funds only; first
+  version outputs buy amounts for manual confirmation. No selling, rebalancing,
+  T-trading, automatic orders, parameter optimization, Gate change, deployment,
+  or production action is authorized.
+- **Official public source discovery (confirmed, scheduler accepted):** execution
+  accepted with discovery verdict **`CREDENTIAL_OR_LICENSE_REQUIRED`**.
+  Qualifier: this means **only the free public routes reviewed in this round did
+  not close `adjusted_nav`**; it does **not** mean every free official route in
+  existence is exhausted. Sealed packet remains outside the repo at
+  `D:\tmp\adjusted_nav_source_discovery_20260717` (not copied into the worktree).
+- **Discovery packet seal (accepted):** `payload=47`, `control=2`, `total=49`,
+  `unmanifested=0`, `missing=0`, `mismatches=0`; `MANIFEST.json` SHA-256
+  `9b419f3603c1da53cd9fe8dcfcb1ce9e2040ad55acc71f2ad4ae31d7f73d36db` (validator
+  exit 0). Covers 9 codes: pilot `012922`,`021842`; parent `006373`; frozen gaps
+  `026207`,`026247`,`026292`,`026439`,`026647`,`026704`.
+- **What official public materials proved:** manager/CSRC-path public pages/APIs
+  establish identity and **unit_nav / acc_nav-style labels only**. They do **not**
+  prove `adjusted_nav` / 复权 / total-return semantics. `acc_nav` is not
+  `adjusted_nav`.
+- **Still UNKNOWN / blocking for source approval:** Wind / Choice / iFinD
+  `adjusted_nav` field existence remains **UNKNOWN** without login-export of a
+  field dictionary; `license/terms` for research storage/redistribution unproven;
+  point-in-time `visible_datetime` not established; revision policy unproven; QDII
+  FX basis for an adjusted series unproven; adjusted coverage for the eight target
+  codes remains 0.
+- **Adjusted-NAV evidence inventory (product surface, unchanged):**
+  `adjusted_nav=0`; `acc_nav=3`; `unit-only=1977`; frozen-universe gaps remain
+  relative to prior inventory wording unless later remeasured.
+- **Personal-use anti-misleading report (scheduler accepted):** the fixed
+  baseline now offers opt-in `--personal-report`, a deterministic Chinese
+  stdout-only explanation for a novice user. It exposes `acc_nav_research_only`
+  basis, declared coverage, missing months, actual score-window lengths and
+  504-point truncation, the `STRUCTURAL_COMPARABILITY_RISK` state, plain-language
+  metric definitions, and the conclusion that existing evidence is insufficient
+  to decide directly which fund is better. Default text and `--json` contracts
+  remain unchanged; no personal-report fields were added to JSON.
+- **Target-user wording revision (scheduler accepted):** the first comprehension
+  review found that the relationship between `adjusted_nav` and paid terminal
+  access was still ambiguous, and that unequal windows and automatic-action
+  limits needed more explicit wording. The report now states that `adjusted_nav`
+  is an adjusted-NAV data basis rather than membership itself, while the currently
+  identified verifiable access paths may require licensed-terminal permission;
+  because the personal-use path will not open that permission, this report uses
+  `acc_nav_research_only`. It also says that `504 vs 125` means unequal scoring
+  histories rather than automatically proving missing intermediate months, and
+  that neither this report nor another script authorizes automatic buy, sell,
+  rebalance, or T-trading actions.
+- **Accepted verification:** focused suite **41 passed**; two default JSON runs
+  were byte-identical at **25,699 bytes** (SHA-256
+  `0947fb875b6ffc33402676fb435656aa73d4130f75e31ae48c460e97ab244210`);
+  two revised personal-report runs were byte-identical at **3,289 bytes**
+  (SHA-256
+  `9ee40cfe47f691d90b39be67f6432d46030ec318e1e74b460eea259c672ad5b3`).
+  `data/**` and `results/**` retained the same 33,529-entry metadata fingerprint
+  before and after acceptance checks.
+- **High-assurance confirmed-buy next entry:** remains blocked pending explicit
+  user authorization and actual
+  verifier/registry evidence. A future writer/migration/test implementation
+  requires a separately scoped authority source, confirmation issuer/proof
+  scheme, canonical alias/snapshot registry, pinned evidence, and financial-Gate
+  authorization. It must not make the current source cutover or legacy CSV path
+  executable, or start stage-4 evidence collection or daily execution
+  implicitly.
+- **Stop condition:** do not modify the frozen contract, create a contract
+  writer, begin broader Stage-3 integration, collect stage-4 evidence, fetch
+  data, run backtests/optimization, observe forward signals, or run daily
+  execution until a future explicit request.
+- **Vendor Access Path Discovery (confirmed, scheduler accepted):** the
+  read-only discovery package at
+  `D:\tmp\vendor_access_path_discovery_20260717_final` is accepted with
+  `MANIFEST.json` SHA-256
+  `19aa9e6ff6702879c224e71421f58d31a9f09e2e325c435586e619835b310eea`.
+  iFinD's enterprise-user free 3-day trial remains the preferred human entry;
+  it still requires a human application, SMS verification, and manual review.
+  Acceptance does not mean the trial will be approved or include the target
+  fields, and does not approve a source, unlock a Gate, or authorize production.
+- **Vendor-access flags (confirmed for this review):** all three have a public
+  application/demo entry, so `NO_PUBLIC_ACCESS_PATH.application_entry=false`;
+  none has a public no-login field-dictionary/data path, so
+  `NO_PUBLIC_ACCESS_PATH.direct_dictionary_or_data=true`; all three require a
+  human application, login/认证, or manual review before the candidate access
+  can be used, so `HUMAN_APPLICATION_REQUIRED=true`. Public pages did not prove
+  a unit-proof upload requirement; keep `unit_proof_requirement=UNKNOWN`.
+- **Tooling note (process only):** personal Codex skill `$adjusted-nav-evidence`
+  and its stdlib `validate_packet.py` are installed and validator-accepted for
+  sealed discovery packets. This is a **workflow tool only** — not source
+  evidence, not source approval, and not a Gate basis.
+- Durable accepted + pushed remote tip (at this snapshot acceptance):
+  - At acceptance: `HEAD = origin/master =
+    13f0678d25b075a665152c33373130ee660659ad`.
+  - Current Git / remote tip: `13f0678`. Subsequent commits after the adjusted-NAV
+    degraded research baseline product-code tip include `1bd0f2e` (memory docs
+    commit) and `13f0678` (AGENTS execution-rules commit). Live `HEAD` is this
+    committed tip, not “docs-only worktree state.”
+  - Adjusted-NAV degraded research baseline most recent related **product code**
+    tip: `7b890e1` (ordinary fast-forward range `2445c5a..7b890e1` closed the
+    gate_unlock fail-closed fix chain). `7b890e1` is **not** current
+    `origin/master`. Non-claims retained for that baseline tip: not deployed; not
+    Gate unlock; not production; not real credible backtest authorization.
   - accepted/pushed ≠ deploy / Gate unlock / production / real credible backtest.
-- Checker / credibility (**unchanged product gate surface**; re-verified):
+- Checker / credibility (**unchanged product gate surface**; still blocked):
   - `status=RESEARCH_BACKTEST_ELIGIBLE`
   - `eligible_for_research_backtest=true`
   - `eligible_for_production_backtest=false`
@@ -60,61 +895,1473 @@ unchanged)
   - I/O: default **stdout-only**; does not create dirs; does not write
     `data/**` or `results/**`
   - no `--optimize` / grid / random-trials / production switches
-  - CLI fixed surface only: `--include-control`, `--manifest`, `--json`
+  - CLI fixed surface only: `--include-control`, `--manifest`, `--json`,
+    `--personal-report`; the two output-mode flags are mutually exclusive
   - each month requires finite scores+returns for all scoped funds else skip
   - manifest declared path + sha256 binding; no basename/file fallback
   - eligibility Gate/permissions must match exactly; no field overwrite
   - `gate_unlock` required as exact boolean `False` on the verified eligibility
     mapping; missing / `True` / string `"false"` / `0` all fail closed
-  - default checker path may omit `gate_unlock`; baseline adapter fills it only
-    when missing by deriving from Gate/permission fields (blocked gate => False)
-    and never overwrites a provided value
-  - `gate_snapshot` and result `gate_unlock` use verified `summary["gate_unlock"]`
-- Smoke diagnostic (degraded research diagnostic only; **not** credible alpha /
-  recommendation / production):
-  - funds `012922,021842`; months decision `2025-01`..`2026-05` = **17**;
-    effective months **16** after full-universe requirement; empty: `2025-01`
-    `missing_score_codes=['021842']` (021842 history insufficient under lag/score min days)
-  - `return_basis_counts={'acc_nav_research_only': 2}`
-  - `limited_two_fund_pilot=true`
-  - compound figures may be printed as diagnostics only; do **not** interpret as
-    valid selection skill, alpha, or deployable edge
-- Independent acceptance evidence (pre-gate_unlock fix):
-  - focused suite: **27 passed**
-  - related eligibility/NAV-basis/manifest/credibility suite: **81 passed**
-  - fixed-input exception paths: **6 passed**
-  - unsafe Gate/permission probes (open Gate, true permission, string bool,
-    missing field): all **rejected**
-  - `py_compile` and three-file `git diff --check`: pass
-  - smoke before/after `data/**` + `results/**`: 33,454 files both sides,
-    metadata snapshot diff **0**
-- **gate_unlock fail-closed fix (accepted+pushed by scheduler at
-  `7b890e1051a14436df6839feaea5231929effaa9`; not deployed; Gate remains
-  locked):**
-  - root cause: default `build_eligibility_summary()` omits `gate_unlock`;
-    baseline did not require it and hard-coded `gate_snapshot/result` to False
-  - fix: require exact bool `False`; default-builder adapter fills missing only;
-    never overwrite explicit input; snapshot/result use verified summary value
-  - **Scheduler independent acceptance evidence:** focused **34 passed**;
-    legacy **12 passed**; three-file `py_compile` passed; four-file `git
-    diff --check` passed; executor project suite under `tests/`: **681 passed,
-    1 skipped, 14 warnings, 45 subtests**
-  - broader related eligibility/NAV/manifest/credibility suite: **141 passed**
-  - fixed-input smoke twice: identical stdout; `data/**`/`results/**` metadata unchanged
-  - gate_unlock negative subset: **5 passed**
-  - formal project test boundary is `tests/`; bare-root `pytest` is a
-    non-gating diagnostic only
-  - scheduler acceptance and ordinary fast-forward push do not mean deploy,
-    Gate unlock, adjusted NAV approval, credible real backtest, or production
-    authorization
-- Next allowed step (only with this fixed baseline unless re-authorized):
-  - code/process verification and reproducibility checks on the fixed contract
-  - **still require separate authorization** for: parameter optimization, factor
-    mining, expanding fund universe, writing `results/**`, shadow, production,
-    Gate unlock, or adjusted-NAV claims
-- Non-claims retained: no production backtest; no shadow; no mining; no
-  optimization; no Gate unlock; `acc_nav` ≠ `adjusted_nav`.
+  - non-claims: no production backtest; no shadow; no mining; no optimization;
+    no Gate unlock from degraded `acc_nav_research_only` diagnostics
+- **Fixed baseline reproducibility and score-window comparability (current):** the
+  fixed `acc_nav_research_only` baseline remains mechanically reproducible, but
+  its score cross-section has **`STRUCTURAL_COMPARABILITY_RISK`**. Across all
+  16 effective months, `012922` uses a rolling 504-point window, while `021842`
+  uses its expanding since-inception history of 125..425 points.
+- **Scoring-window metadata contract (scheduler accepted):** each effective
+  monthly row now exposes `score_observation_counts`,
+  `score_window_start_dates`, `score_window_end_dates`, and
+  `score_window_truncated_at_504`, derived from the actual cutoff window. The
+  top-level result explicitly reports
+  `score_window_comparability_status=STRUCTURAL_COMPARABILITY_RISK` and
+  `score_window_comparability_established=false`. In 2025-02 the observed
+  counts are `012922=504` and `021842=125`, with truncation `true` and `false`
+  respectively.
+- This metadata-only contract change leaves the score formula, weights,
+  `120/504` parameters, selections, monthly returns, costs, turnover, and
+  compound outputs unchanged. Independent acceptance evidence: focused suite
+  **37 passed**; two fixed `--json` runs each emitted **25,699 bytes** and were
+  byte-identical; comparison with the prior `HEAD` found no change in core
+  scores, selections, monthly returns, or compound outputs.
+- The affected formula components are `ann_ret`, `ann_vol`, `max_dd`, `sharpe`,
+  `calmar`, and `consistency`. Early `021842` Calmar may be mechanically raised
+  by a smaller observed drawdown denominator in its short history; this is not
+  a proven causal explanation or an alternative ranking conclusion.
+- The fixed baseline remains usable for mechanical reproduction and research
+  diagnostics only. Selection frequency, score margins, and returns must not be
+  interpreted as stable alpha, investment advice, or a deployable advantage.
+- Gate, permission, and `adjusted_nav` states are unchanged: the Gate remains
+  blocked, `gate_unlock=false`, all mining/optimization/shadow/production flags
+  remain false, and `adjusted_nav` remains unavailable/unknown for this path.
 
+## 2026-08-03 Browser Runtime Recovery And Discovery Pending
+
+- The initial browser attempt failed before discovery because
+  `C:\Users\32427\.codex\config.toml:14:1` rejected the old `[agents]` string
+  form with `expected struct AgentRoleToml`; the active file also selected
+  `gpt-5.6-luna`.
+- After the user-authorized repair, the old `[agents]` block was removed and
+  the top-level and CCX models were set to `gpt-5.6-terra`. The pre-edit file
+  is preserved at
+  `D:\tmp\codex_config_pre_browser_fix_20260803.toml`.
+- Browser runtime setup now completes, but `iab` selection returns
+  `Browser is not available: iab`; the one permitted backend inspection
+  returned `agent.browsers.list() = []`. No tab, session, cookie, credential,
+  form submission, or repository data/result write occurred.
+- The next required action is an external Codex/browser-service restart, after
+  which backend discovery may be retried. Do not switch to Chrome or bypass
+  the in-app browser boundary implicitly.
+
+## 2026-08-03 QDII1 Official Route Repair r6
+
+- Status: **bounded read-only repair completed; no transport improvement; no
+  source admission**. The round used only five frozen targets: `017641`,
+  `019172`, `019524`, `019547`, and `019736`.
+- The four existing official URLs for `017641`, `019172`, `019524`, and
+  `019736` each remained `NETWORK_ERROR`. `019547` returned `404` for both
+  declared same-host candidates. No host rejection, selected body, or
+  interface observation was produced; the output body count was `0/5`.
+- Input manifest SHA-256:
+  `c3205f3722dc511325091450290cf3a40f7ca89b514ffaebdcc9890e107cde79`.
+  The round output is
+  `D:\tmp\qdii1_nav_sources_20260803_r6`; its stable evidence SHA-256 is
+  `3543e3b3fa27dd5fd813ae6879401900d7b7a1ebe852d3c1184949e112298d25`.
+- Offline comparison against the prior official route-repair run returned
+  `NO_TRANSPORT_IMPROVEMENT`, comparison SHA-256
+  `38460dd1ff1bd2fb46b7d2d3f8e8d7dd22dc3ccac5be064ea0d4e2b0fb6fd271`, and
+  next actions of retrying the four network-error routes only after transport
+  recovery, or stopping the `019547` route after its finite variants are
+  exhausted. The latter condition is now satisfied.
+- Repository writes: none. `research_only=true`, `gate_unlock=false`,
+  `production_allowed=false`, `optimization_allowed=false`,
+  `shadow_allowed=false`, and `BACKTEST_CREDIBILITY_BLOCKED` remain unchanged.
+
+## 2026-07-31 Reproducible Research Reliability Check
+
+- Status: **research resumed by explicit user instruction; reliability not yet
+  confirmed; optimization deferred**. The user authorized lightweight local
+  research with reproducibility preserved, while keeping trading, Gate,
+  deployment, and production behavior disabled.
+- The fixed `scripts/research_acc_nav_selection_baseline.py` run remains
+  semantically reproducible. Two in-memory runs produced the same canonical
+  JSON SHA-256:
+  `e48f37948382859cae3d95071862a3abbb16d7641a5e3cb1e99d43d271827030`.
+  Focused verification passed: `41 passed` for
+  `tests/test_research_acc_nav_selection_baseline.py`.
+- Current two-fund pilot result is not a reliability conclusion: 16 effective
+  months, strategy compound `1.4194771080`, equal-weight benchmark
+  `1.1379060176`, while always holding `012922` compounds to `1.6193474834`.
+  Selected-fund beats-the-other rate is `0.625`; score-gap versus next-month
+  return-gap Pearson correlation is `-0.3328216922` (`p=0.2078194685`) and
+  Spearman correlation is `-0.4852941176` (`p=0.0567177143`). The pilot has
+  unequal score histories (`012922` capped at 504 observations versus
+  `021842` at 125..425), and remains `acc_nav_research_only` with
+  `STRUCTURAL_COMPARABILITY_RISK`.
+- Additional focused verification passed: daily-strategy math/constraints
+  `21 passed`; backtest as-of/holdings/factor-cache/DCA timing `91 passed`;
+  credibility/eligibility/artifact boundaries `44 passed`. The first test
+  attempt using an explicitly supplied `D:\\tmp` basetemp hit host permission
+  errors (`21 passed, 20 errors`); the same suite rerun with the default temp
+  directory passed `41 passed`.
+- The pure in-memory QDII factor walk-forward was fail-closed as required:
+  93 funds loaded, consisting of 90
+  `unit_nav_unadjusted_research_only` and 3 `acc_nav_research_only`; all four
+  weighting schemes returned `mixed_nav_basis_rejected` with zero periods.
+  The CLI path also writes a run timestamp into
+  `results/walkforward_results.json` and has no focused coverage, so it is not
+  yet a strict byte-reproducible research entrypoint.
+- **Quick unit-NAV feasibility run (2026-07-31):** the 90-fund
+  `unit_nav_unadjusted_research_only` cohort was tested separately in the pure
+  in-memory walk-forward (`train=12` months, `test=3` months, `top_k=10`,
+  4 dated NAV factors, 29 periods). Equal weighting returned `-11.60%` versus
+  the full-pool benchmark `+27.13%`; registry IC weighting returned `-11.57%`;
+  dynamic train-period IC weighting returned `+6.49%` versus the same benchmark;
+  ICIR produced `no_valid_period`. The dynamic result was reproduced twice with
+  canonical JSON SHA-256
+  `9f14a10dcd2e02c21e3f1f478dfc624544209e9fd0903c2d2e55870a3f735036`.
+  Interpretation: the current factor algorithm is mechanically runnable and
+  reproducible on the larger same-basis cohort, but it does **not** pass the
+  quick feasibility screen; it underperforms the simple equal-weight benchmark
+  in this unit-NAV experiment. This is not a final total-return conclusion
+  because unit NAV omits the accumulated/dividend basis.
+- Next research order is fixed: (1) isolate one NAV basis and freeze its input
+  manifest, (2) compare fixed, equal-weight, and score-selected controls over
+  multiple time splits and a sufficiently broad same-basis universe, (3) add a
+  stdout-only deterministic walk-forward path and focused tests, then (4) only
+  after those checks consider pre-registered optimization. No automatic tuning
+  or Gate change follows from this cutpoint.
+
+## 2026-08-01 NAV Fetcher Remaining-Field Support
+
+- Status: **fetch-layer implementation complete and focused verification passed;
+  research credibility unchanged**. This work makes the local collection
+  interfaces able to preserve the remaining source fields; it does not approve
+  a source, repair historical data, make the backtest reliable, or unlock any
+  Gate.
+- `core/data_fetcher.py` now provides shared metadata attach/load/write helpers.
+  NAV metadata is stored in a sidecar named `<nav-file>.metadata.json`; the
+  SHA-256 is calculated from the actual CSV bytes written; absent source fields
+  remain `null`; `acc_nav` is never promoted to `adjusted_nav`; and adjusted
+  NAV requires explicit semantic evidence.
+- The shared behavior is wired into the main NAV collection entrypoints:
+  `scripts/build_universe.py`, `scripts/expand_universe.py`,
+  `scripts/fetch_10y_data.py`, `scripts/disciplined_selection.py`,
+  `scripts/optimize_weights.py`, and `core/utils.py`. The manifest audit in
+  `scripts/build_nav_manifest.py` now reports missing source metadata fields.
+  Regression coverage was added in `tests/test_nav_fetch_metadata.py`.
+- Prior focused verification reported **35 passed** across NAV metadata,
+  manifest contract, remaining backtest contracts, fetcher retry, and
+  backtest credibility checks; relevant files also passed `py_compile` and
+  `git diff --check`. This memory-only update does not rerun those checks.
+- The inventory figures recorded above were a historical pre-catalog snapshot;
+  they are superseded for current counts by the 2026-08-01 local screening
+  run recorded in the Current Snapshot. Source evidence remains incomplete:
+  the new catalog does not approve any source, and all rows remain
+  `source_credibility_status=UNVERIFIED`.
+- The next action is now the prioritized **当前待办** recorded in the Current
+  Snapshot: manually audit selected queue entries through the existing packet
+  workflow, keep the raw boundary explicit, and preserve
+  `research_only=true`, `gate_unlock=false`, `production_allowed=false`, and
+  `BACKTEST_CREDIBILITY_BLOCKED`.
+- No `data/**` or `results/**` file was written by this implementation unit;
+  existing user or historical dirty files in those directories were not
+  cleaned. No network, source approval, optimization, Gate unlock, production
+  operation, commit, or push occurred.
+
+## 2026-07-30 Targeted Purchase-Status Evidence Workflow Cutpoint
+
+- Status: **docs/memory decision frozen; implementation not started**. The
+  candidate-fund lane will use human-pointed, Agent-assisted collection rather
+  than a full-market or daily automatic collector. A task identifies fund code,
+  missing fields, target purchase channel, and a bounded search budget.
+- AkShare `fund_purchase_em()` is a lead only. The 2026-07-30 read-only probe
+  returned 27,087 rows and exposed purchase status, redeem status, next-open
+  date, minimum purchase amount, daily cumulative limit, fee, and a partial
+  report-time field. It returned `012922` as `暂停申购` with limit 10/minimum
+  10 and `021842` as `限大额` with limit 100/minimum 10; both report times were
+  the incomplete value `07-29`. Existing Jisilu QDII and Eastmoney QDII
+  estimation probes did not match these two funds. These observations are not
+  approved channel evidence.
+- The future task flow must use fund code as identity, verify formal name and
+  share class, separate `observed_at` from source-reported time, normalize
+  status to `OPEN | LIMITED | PAUSED | UNKNOWN | CONFLICT`, require explicit
+  currency/limit basis/channel for a usable limit, freeze raw evidence plus
+  source locators and hashes under a dated `D:\tmp` packet, and require human
+  adoption before exporting the scanner CSV. Default search stop is two source
+  classes or 15 minutes per fund; unresolved cases remain `UNKNOWN`.
+- No code, production data, `data/**`, `results/**`, trade, Gate, or memory
+  integration was authorized by this cutpoint. The existing four
+  `results/interface_probe_*.csv` files are retained as probe artifacts and
+  are not adopted as candidate input.
+
+## 2026-07-29 Personal Research Frontend Manual Confirmation 05c Acceptance
+
+- Status: **scheduler accepted, restricted implementation only**. The
+  implementation is limited to
+  `strategies/personal_research_frontend_manual_confirmation.py`, exactly the
+  user's authorized whitelist. No other file was modified by the execution or
+  review agents.
+- A `gpt-5.6-luna` / `max` execution agent reached `finalized`. It added
+  immutable research-snapshot normalization, research-plan adoption state
+  handling, and the existing isolated 04b/04c adapter. It preserves
+  `execution_allowed=false`, `automatic_order_allowed=false`, and
+  `gate_unlock=false`; it has no UI, scheduler, recommendation, ledger,
+  database, network, confirmed-buy, or production connection.
+- The execution agent reported `91 passed, 1 skipped` for the focused
+  regression evidence. Date, adoption, replay, record-conflict, concurrency,
+  freeze, path-failure, write-failure, import, compilation, and forbidden-
+  connection checks passed. One host symlink test was skipped.
+- An independent `gpt-5.6-luna` / `max` review first found two contract issues;
+  the executor repaired both within the whitelist. The follow-up independent
+  review returned `findings=none` and **`ACCEPT`**.
+- A dedicated 05c test file was not created because it was outside the
+  explicit whitelist. The reviewer accepted this as a disclosed residual
+  verification risk for this restricted unit; it does not authorize expanding
+  the file scope.
+- No commit, push, Gate change, deployment, production action, real financial
+  data operation, or real personal-record write occurred. The global financial
+  state remains fail-closed.
+
+## 2026-07-25 Personal Research Frontend Manual Confirmation 05a/05b Acceptance
+
+- Status: **scheduler accepted, design only**. The active design mainline is
+  `personal_research_frontend_manual_confirmation`; no implementation is
+  authorized by this acceptance.
+- Accepted 05a artifact:
+  `docs/personal_research_frontend_manual_confirmation_design_05a.md`, SHA-256
+  `6fc59aafffb8054b70b0f711899e8a0b6bda771934d5d525d3d38eb8b911049f`.
+- Accepted 05b review artifact:
+  `docs/personal_research_frontend_manual_confirmation_review_05b.md`, SHA-256
+  `555fdd002351fa07cb7764dc38579d80ff758d31ac5c30bd526d967839818b2c`.
+- The accepted future flow is research candidate display -> immutable local
+  snapshot freeze -> research-plan adoption -> user acts manually on an
+  external platform -> user enters actual facts -> existing 04b/04c
+  `USER_SELF_ATTESTED` append. Adoption alone creates no personal record.
+- A nonzero `candidate_amount` is permitted only as research display data. It
+  must never prefill or replace `actual_cash_flow_c`; execution, automatic
+  orders, Gate unlock, broker connection, deployment, and confirmed-buy claims
+  remain forbidden.
+- The user selected the first-version field boundary: no NAV/price,
+  `nav_or_price`, `shares`, or transaction-quantity UI/API/persistence fields.
+  `share_class` remains required only as a research-snapshot fund-class label.
+  Personal-record input is restricted to the current eight 04b `INPUT_FIELDS`.
+- Independent review found no blocking contract inconsistency. Source symbols,
+  field sets, statuses, 04c append semantics, fail-closed behavior, target-file
+  scope, and whitespace were checked. No tests were run because this was a
+  docs-only review; no code, data, results, database, ledger, Gate, deployment,
+  commit, or push action occurred.
+- Next work requires a new, explicit, narrowly scoped implementation
+  authorization. The design acceptance does not relax the accepted 04e
+  isolation at runtime until such an implementation is separately completed,
+  verified, and accepted.
+- User day-end instruction: **`PAUSED_BY_USER_2026-07-25`**. No implementation
+  unit follows automatically today. The sole resume condition is a future
+  explicit user request that defines the next scope and authorization; until
+  then, preserve the worktree and all Gate/runtime boundaries unchanged.
+
+## 2026-07-22 Personal Daily Strategy Self-Attested Personal Log 04a Independent Acceptance
+
+- Status: **scheduler accepted, docs-only personal-log contract**. The
+  untracked artifact
+  `docs/personal_daily_strategy_self_attested_personal_log_contract_04a.md`
+  has SHA-256
+  `14e18a78cff676b662090020e3bcf4472fec64002553ab3b7cd84389ce1d9e9e`.
+  It is a 423-line ASCII LF file with a final newline and no trailing
+  whitespace. It creates no code, database record, CLI, UI, migration, or
+  personal-log data.
+- Independent review confirms the contract cleanly separates the new
+  `USER_SELF_ATTESTED` / `PERSONAL_ATTESTATION_PLUS_LOGICAL_CONSISTENCY`
+  namespace from the 03d3/03f high-assurance path. Its only accepted record
+  states are `SELF_ATTESTED`, `CONSISTENCY_CHECKED`, `REJECTED`, and
+  `ALREADY_RECORDED`; none means verified execution, authority-proven cash,
+  independent confirmation, settlement, or Gate permission. It requires
+  explicit user input, exact optional `before - C == after` decimal checking,
+  local idempotency, and optional non-authoritative hash-chain integrity.
+- The contract forbids automatic or inferred events, legacy CSV/ledger/trades,
+  holdings, recommendation/model outputs, dashboard/T-trading/`--execute`,
+  UI clicks, timestamps, and caller UUIDs from supplying event facts. It
+  prohibits migration/backfill and requires distinct types, tables, and
+  namespaces, with no adapter, lookup, promotion, conversion, or evidence
+  exchange between self-attested records and high-assurance confirmed buys.
+- Verification: independently recomputed target SHA-256 matches above. The
+  document has `0` non-ASCII bytes, `0` CR bytes, final byte `LF`, and `0`
+  trailing-whitespace matches. `git diff --no-index --numstat` reports `423`
+  additions; no-index whitespace checking has no whitespace diagnostic. Its
+  exit `1` is expected for an untracked added file compared with `/dev/null`.
+  No runtime test applies to this docs-only contract; no strategy, backtest,
+  database, migration, Gate, network, or evidence operation was run. The broad
+  worktree remains independently dirty and unrelated changes were not altered
+  as 04a scope.
+- Boundary unchanged: the high-assurance confirmed-buy mainline remains
+  `REJECTED` / blocked until real locally verifiable evidence and a separately
+  authorized implementation exist. `code_ready=false`,
+  `nonzero_daily_amount_allowed=false`, zero real confirmed-buy writes, and all
+  existing Gate states remain binding. This acceptance authorizes no personal
+  log implementation, data write, recommendation/Gate integration, commit, or
+  push. The next optional unit is a separately authorized pure validation core;
+  it must remain non-persistent and isolated from all existing ledger paths.
+
+## 2026-07-22 Personal Daily Strategy Self-Attested Personal Log 04b/04c Independent Acceptance and Day-End Pause
+
+- Status: **scheduler accepted**. The untracked 04b pure validation core is
+  `strategies/self_attested_personal_log.py` (SHA-256
+  `5e6f0f76509633ef346881b64186c441fbbdc6d9c88e994dc7080578a062a4c7`)
+  with `tests/test_self_attested_personal_log.py` (SHA-256
+  `5714bbf89695ceced7ef826f46403bb51a6a7703c4a0eb050d10fd617389c57f`).
+  The untracked 04c local store is
+  `strategies/self_attested_personal_log_store.py` (SHA-256
+  `ebe979910ae22515bba7fa4790c7fad05a69829475c9d233dcf34ddcb119dc14`)
+  with `tests/test_self_attested_personal_log_store.py` (SHA-256
+  `54e86cc390874547c78b29e187c23f82ad784f12a34417b2045729fb4ebac077`).
+- Independent acceptance review: 04c calls the 04b public validation API for
+  both stored records and submissions, persists only the fixed personal-log
+  JSON envelope, serializes finite Decimal values as deterministic plain
+  non-exponent strings,
+  rejects duplicate JSON keys, corrupt/unknown envelopes, bad record status,
+  invalid time, aliases to legacy-shaped rows, duplicate event ids, and reused
+  receipt references. It leaves bytes unchanged on replay, rejection, and
+  corrupt-store detection. It requires an explicit existing parent path,
+  rejects a store symlink, uses an exclusive directory lock, writes and fsyncs
+  a same-directory temporary file, then atomically calls `os.replace`; a
+  simulated replace failure preserves the original and cleans the temporary
+  file and owned lock. The module is only referenced by its focused tests and
+  has no database, ledger, recommendation, confirmed-buy, or Gate integration.
+- Verification rerun by the scheduler: `python -B -m pytest -q
+  tests\\test_self_attested_personal_log_store.py --basetemp
+  D:\\tmp\\codex_04c_acceptance_20260722 -p no:cacheprovider` returned
+  `39 passed, 1 skipped`; `python -B -m pytest -q
+  tests\\test_self_attested_personal_log.py --basetemp
+  D:\\tmp\\codex_04b_acceptance_20260722 -p no:cacheprovider` returned
+  `52 passed`. Both 04c files compile, are ASCII-only, LF-only, final-LF, and
+  have no trailing whitespace; `git -c core.autocrlf=false diff --no-index
+  --check` produced no whitespace diagnostics for either untracked file.
+  The broad dirty worktree was preserved and no unrelated file was changed.
+- Residual risk: the symlink rejection test is skipped on this Windows host
+  because symlink creation permission is unavailable; its code path was
+  statically reviewed (`lexists` plus `lstat` rejects symlinks before locking
+  or writing). Directory durability after `os.replace` is not fsynced, and
+  stale lock recovery is intentionally absent; both require a separate design
+  and authorization if future use warrants them. This acceptance does not
+  assert external truth, transaction execution, authority evidence, or
+  confirmed-buy eligibility.
+- **Day-end TODO / authorization boundary:** pause after 04c. Do not add a
+  CLI, UI, automatic caller, scheduler integration, migration, hash chain,
+  edit/delete model, cross-log import, recommendation use, Gate use, database
+  use, or confirmed-buy adapter without a new explicit scoped authorization
+  and a fresh design/review prompt. The high-assurance mainline remains blocked
+  until a real locally verifiable authority/confirmation/registry packet exists
+  and a separately authorized implementation is accepted. No commit or push is
+  authorized by this record.
+
+## 2026-07-23 Personal Daily Strategy Self-Attested Personal Log 04d Remediation Cutpoint
+
+- Status: **finalized pending independent reacceptance**. The prior independent
+  review rejected the 04d design. Its rejected SHA-256 was
+  `603516ada337ded3d78df045ef73cb4a00341521fba39e2dfaa4aa7c30209a0b`.
+- Four findings were closed:
+  - state and authorization were ambiguous;
+  - CLI input, output, exit-code, and stderr contracts were incomplete;
+  - Windows path syntax and optional-field presence were not deterministic;
+  - reason mappings, D04 coverage, references, and memory mainlines were
+    incomplete or conflicting.
+- The repaired
+  `docs/personal_daily_strategy_self_attested_personal_log_design_04d.md`
+  now freezes the only append command, fail-closed argument parsing, exact
+  optional key presence, source-accurate 04b/04c reason mapping, exit codes
+  0/1/2/3, compact JSON field order/types, fixed message_zh values, fixed help
+  and internal-error channels, the deterministic Windows local-drive
+  preflight, original-path handoff to 04c, financial isolation, residual risk,
+  and D04-01 through D04-50.
+- The document retains `document_phase=DESIGN_ONLY`,
+  `implementation_authorization=conditional_user_authorization_received_pending_04d_independent_acceptance`,
+  `implementation_allowed_now=false`, and
+  `implementation_ready=pending_independent_acceptance`. The user's condition
+  is that a later independent 04d `ACCEPTED` result permits the restricted 04e
+  CLI; the current executor still has no CLI authority. This condition is not
+  confirmed-buy, Gate, nonzero-recommendation, or financial-execution
+  authorization.
+- The readiness result is
+  `finalized_pending_independent_reacceptance`; optional-field presence is no
+  longer a decision blocker. The only next action on the personal-log mainline
+  is independent re-verification of repaired 04d. This cutpoint does not report
+  `ACCEPTED` and does not authorize 04e.
+- The high-assurance confirmed-buy path remains separately blocked and still
+  requires real verifier, registry, authority, and confirmation evidence.
+  `code_ready=false`, `nonzero_daily_amount_allowed=false`, both fund
+  recommendations remain `0`, manual execution remains disabled,
+  confirmed-buy writes remain `0`, Gate state is unchanged, nothing is deployed,
+  and no real personal record was written.
+- 04a/04b/04c source and focused-test files were read only and remain outside
+  this docs-only change. No Python code or test was changed, no Python test was
+  rerun, no data/results/database was written, and no file was staged,
+  committed, or pushed.
+
+## 2026-07-23 Personal Daily Strategy Self-Attested Personal Log 04d Second Remediation Cutpoint
+
+- Status: **finalized pending independent reacceptance**. The current execution
+  state is
+  **04d_repaired_second_finalized_pending_independent_reacceptance**. The
+  pre-second-remediation candidate
+  docs/personal_daily_strategy_self_attested_personal_log_design_04d.md had
+  SHA-256
+  c15fe9c0daf9b3cf929f28d03f3738f5539fe21005c46e737bbb2fc89520f0f3; the
+  repaired second-remediation SHA-256 is
+  6f2c524545a8e6d68e4bd057cc0a0e63e8d5d8ec69f95ae92c4a2c32ae531c6e.
+- The new independent review findings were four substantive contract problems:
+  the same event and receipt conflict reasons had two possible origins with
+  conflicting exit expectations; CLI optional-field presence was confused with
+  the 04c persisted JSON envelope; a missing parent was labelled with the
+  wrong 04c reason; and help invocation, exact stdout bytes, and parser failure
+  behavior were incomplete.
+- The reason decision is conservative and source-accurate: the current 04c
+  public result has no origin context, so STORE_EVENT_ID_CONFLICT and
+  STORE_RECEIPT_REFERENCE_CONFLICT are both local store conflicts and always
+  exit 3. STORE_SUBMISSION_INVALID remains exit 2. A future new-submission-only
+  exit-2 mapping requires a separate 04c public reason change, new design, and
+  new acceptance; the CLI must not guess.
+- The optional-field decision separates two layers: an absent balance option is
+  absent from the CLI submission mapping, while a successful 04c JSON record
+  still contains balance_before and balance_after with JSON null. Null is not a
+  user balance, balance proof, cash proof, or external verification. Rejected
+  requests create no record and preserve existing store bytes.
+- The path decision is frozen to current 04c behavior: a missing parent returns
+  STORE_PATH_INVALID and exit 3 without creating a parent, store, lock, or temp;
+  an existing parent path that is not a directory returns STORE_PARENT_INVALID
+  and exit 3 without changing its bytes or creating lock/temp artifacts.
+- The help decision freezes exactly four invocations:
+  python -m strategies.self_attested_personal_log_cli --help,
+  python -m strategies.self_attested_personal_log_cli -h,
+  python -m strategies.self_attested_personal_log_cli append --help, and
+  python -m strategies.self_attested_personal_log_cli append -h. They share
+  one complete HELP_TEXT byte sequence, UTF-8 output, one final LF, empty
+  stderr, no JSON, no 04b/04c call, and no file side effect. Other help forms
+  return CLI_ARGUMENTS_INVALID and exit 2. Missing option values, missing
+  required options, empty required text, ASCII-whitespace required text, empty
+  receipt, and balance missing-value behavior are each frozen in D04.
+- The global financial and authorization state is unchanged:
+  code_ready=false, nonzero_daily_amount_allowed=false, both fund amounts
+  remain 0, manual execution remains disabled, confirmed-buy writes remain 0,
+  Gate state is unchanged, nothing is deployed, and no real personal record
+  was written. The CLI is not implemented and this unit is not
+  implementation-ready.
+- 04a/04b/04c and their focused tests remain read-only baselines. This unit is
+  docs-only, does not run Python tests, reuses the prior 52 passed and
+  39 passed, 1 skipped evidence while those files remain unchanged, and
+  remains pending the next independent 04d reacceptance. It is not ACCEPTED and
+  does not authorize 04e, a Gate change, or financial execution.
+
+## 2026-07-23 Personal Daily Strategy Self-Attested Personal Log 04d Independent Acceptance
+
+- Status: **ACCEPTED**, independently re-verified as a design-only contract.
+  The candidate SHA-256 was
+  `6f2c524545a8e6d68e4bd057cc0a0e63e8d5d8ec69f95ae92c4a2c32ae531c6e` and
+  matched the submitted candidate. The prior candidate SHA-256 was
+  `c15fe9c0daf9b3cf929f28d03f3738f5539fe21005c46e737bbb2fc89520f0f3`.
+  After the acceptance metadata-only update, the final 04d SHA-256 is
+  `a0f9d27f82b56113d87d0e5eb539b08fc26af7adc40fdd88b876738be9479508`.
+- Independent evidence: the actual 04b/04c call path was traced through
+  `append_self_attested_submission`, `_load_store`, the 04b evaluator,
+  `_map_validation`, `_store_rejection`, and the public result's `validation`;
+  both conflict reasons were confirmed to lack origin context and therefore
+  map only to exit 3. Optional CLI presence was checked separately from the
+  fixed 04c JSON envelope, and the missing-parent / parent-file reasons were
+  checked against the current 04c source and fixture construction.
+- Independent evidence also confirmed all 50 unique continuous D04 rows with
+  12 non-empty columns, the fixed 11-field JSON order, the four exact help
+  invocations, and decoded HELP_TEXT of exactly 615 UTF-8 bytes with one final
+  LF, no BOM, and no CR. Required links, Section references, Windows path
+  examples, reason/exit mappings, and ASCII/LF/trailing-whitespace checks
+  passed. The accepted baselines remained unchanged: 04a
+  `14e18a78cff676b662090020e3bcf4472fec64002553ab3b7cd84389ce1d9e9e`,
+  04b source `5e6f0f76509633ef346881b64186c441fbbdc6d9c88e994dc7080578a062a4c7`,
+  04b tests `5714bbf89695ceced7ef826f46403bb51a6a7703c4a0eb050d10fd617389c57f`,
+  04c source `ebe979910ae22515bba7fa4790c7fad05a69829475c9d233dcf34ddcb119dc14`,
+  and 04c tests `54e86cc390874547c78b29e187c23f82ad784f12a34417b2045729fb4ebac077`.
+- 04e remains unimplemented and has not been independently accepted. The
+  only next permitted action is the separately scoped restricted 04e CLI
+  implementation, using standard-library code and only the accepted 04c
+  public append API. This acceptance does not authorize UI, scheduler,
+  recommendation, ledger, database, network, confirmed-buy, or Gate behavior.
+- All financial fail-closed state remains binding: `code_ready=false`,
+  `nonzero_daily_amount_allowed=false`, both fund amounts remain `0`, manual
+  execution remains disabled, confirmed-buy writes remain `0`, Gate state is
+  unchanged, nothing is deployed, and no real personal record was written.
+  No Python tests were rerun because the accepted 04b/04c source and focused
+  test hashes were unchanged; prior evidence remains `52 passed` and `39
+  passed, 1 skipped`. No code, test, data, results, database, staging,
+  commit, or push action was performed by this acceptance.
+
+## 2026-07-23 Personal Daily Strategy Self-Attested Personal Log 04e CLI Implementation
+
+- Status: **implemented, verified, pending independent acceptance**. This
+  execution unit used the conditional authorization released by the accepted
+  04d design and is limited to the restricted personal-log CLI. It does not
+  authorize UI, scheduler, recommendation, ledger, database, network,
+  confirmed-buy, Gate, deployment, commit, or push behavior.
+- Scope is limited to the new files
+  `strategies/self_attested_personal_log_cli.py` and
+  `tests/test_self_attested_personal_log_cli.py`. The CLI has only the
+  `append` operation, accepts only explicit 04d options, performs deterministic
+  Windows local-drive syntax preflight, calls the 04c public append API once,
+  preserves optional submission-key presence, and emits the fixed 04d result
+  and help contracts. It writes only a user-explicit local self-attested JSON
+  store and has no production caller. No real personal record was written.
+- New CLI SHA-256:
+  `4384da9196c3884cb825c2aceef0a83dbaeeeeddd497b2402b6bc50202ed6f50`.
+  New test SHA-256:
+  `136a2e7c475797d6ceda96bb65bc0f3040d610750d7802680d9ecdefd8412c55`.
+  The unchanged accepted baselines remain 04a
+  `14e18a78cff676b662090020e3bcf4472fec64002553ab3b7cd84389ce1d9e9e`,
+  04b source
+  `5e6f0f76509633ef346881b64186c441fbbdc6d9c88e994dc7080578a062a4c7`,
+  04b tests
+  `5714bbf89695ceced7ef826f46403bb51a6a7703c4a0eb050d10fd617389c57f`,
+  04c source
+  `ebe979910ae22515bba7fa4790c7fad05a69829475c9d233dcf34ddcb119dc14`,
+  and 04c tests
+  `54e86cc390874547c78b29e187c23f82ad784f12a34417b2045729fb4ebac077`.
+- Focused verification passed with exit `0`, `74 passed, 1 skipped`:
+  `python -B -m pytest -q tests\test_self_attested_personal_log_cli.py --basetemp D:\tmp\codex_04e_cli_focused_20260723_4 -p no:cacheprovider`
+- Combined verification passed with exit `0`, `165 passed, 2 skipped`:
+  `python -B -m pytest -q tests\test_self_attested_personal_log.py tests\test_self_attested_personal_log_store.py tests\test_self_attested_personal_log_cli.py --basetemp D:\tmp\codex_04e_cli_combined_20260723_2 -p no:cacheprovider`
+- Real subprocess verification passed for the four exact help invocations,
+  identical 615-byte UTF-8 HELP_TEXT with 25 LF and no CR, minimal append,
+  exact replay, input rejection, corrupt JSON, missing parent, existing lock,
+  both conflict reasons with exit `3`, and repeated byte-identical rejection.
+  Output projection, exit mapping, optional-key presence, no-sensitive-input
+  output, import isolation, dependency/financial-surface scan, compilation,
+  source HELP_TEXT comparison, UTF-8/LF/final-LF/trailing-whitespace checks,
+  target diff checks, and temp lock/temp/cache checks passed.
+- The CLI and 04c Windows symlink fixtures were skipped because host symlink
+  creation is permission-dependent; this remains a host-level residual risk.
+  `data` fingerprint remained
+  `f1290b7bb0a7454416f1cdf74c6fb4ff93db88940d50f735a0a8fa5b4568f342`
+  (`33323` files, `1432775310` bytes); `results` fingerprint remained
+  `30e2a74bf581da86d45418309b1135d5186af779107a7c7ebf29d2b7464ded08`
+  (`131` files, `29946460` bytes); `data\positions.db` remained
+  `40283380A5308579CA305B8C9DF1C8DD633880066EE967AE6D9BC4D053162CF5` and
+  `data\trading.db` remained
+  `E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855`.
+  No Python test, subprocess, or import touched those surfaces.
+- Financial state remains binding and unchanged:
+  `code_ready=false`, `nonzero_daily_amount_allowed=false`, both fund
+  recommendations remain `0`, manual execution remains disabled,
+  confirmed-buy writes remain `0`, Gate state is unchanged, nothing is
+  deployed, and 04e has not been independently accepted.
+
+## 2026-07-24 Personal Daily Strategy Self-Attested Personal Log 04e Independent Acceptance Cutpoint
+
+- **Independent acceptance conclusion: `REJECTED`.** The 04e CLI is
+  implemented and its own verification evidence is recorded, but independent
+  acceptance rejected the candidate. The authoritative memory state remains
+  **`04e_implemented_verified_pending_independent_acceptance`**. 04e must not
+  be recorded as `ACCEPTED` until the findings below are fixed and a later
+  independent acceptance passes.
+- Acceptance objects:
+  - CLI: `strategies/self_attested_personal_log_cli.py`
+  - Tests: `tests/test_self_attested_personal_log_cli.py`
+  - CLI candidate SHA-256:
+    `4384da9196c3884cb825c2aceef0a83dbaeeeeddd497b2402b6bc50202ed6f50`
+  - Test candidate SHA-256:
+    `136a2e7c475797d6ceda96bb65bc0f3040d610750d7802680d9ecdefd8412c55`
+  - Accepted 04d SHA-256:
+    `a0f9d27f82b56113d87d0e5eb539b08fc26af7adc40fdd88b876738be9479508`
+- Recorded verification evidence:
+  - focused CLI tests: `74 passed, 1 skipped`;
+  - combined 04b/04c/04e regression: `165 passed, 2 skipped`;
+  - the Windows symlink skip was caused by insufficient host permission;
+  - all four help forms exited `0`, produced `615` bytes and `25` LF bytes,
+    and wrote empty stderr;
+  - append/replay, conflicts, corrupt store, missing parent, existing lock,
+    stdin rejection, deterministic output, subprocess, and isolation probes
+    were executed;
+  - `data` and `results` fingerprints were unchanged before and after:
+    `data=f1290b7bb0a7454416f1cdf74c6fb4ff93db88940d50f735a0a8fa5b4568f342`
+    with `33323` files and `1432775310` bytes, and
+    `results=30e2a74bf581da86d45418309b1135d5186af779107a7c7ebf29d2b7464ded08`
+    with `131` files and `29946460` bytes;
+  - `data\positions.db` SHA-256 remained
+    `40283380A5308579CA305B8C9DF1C8DD633880066EE967AE6D9BC4D053162CF5`;
+    `data\trading.db` SHA-256 remained
+    `E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855`;
+  - this execution unit changed no code, tests, `data`, `results`, or database,
+    and did not stage, commit, or push anything.
+- **Unresolved finding 1 - result semantic combination:**
+  `strategies/self_attested_personal_log_cli.py:239` currently checks only that
+  `status` is in the allowed set and `appended` is boolean. It does not validate
+  the semantic combination. A controlled `ALREADY_RECORDED + appended=true`
+  result and a controlled `SELF_ATTESTED + appended=false` result can still
+  exit `0`. An inconsistent store result can therefore be projected as a
+  success, violating fail-closed behavior and result-meaning consistency.
+  Minimum fix: freeze the legal `appended` combination for every allowed
+  status, reject inconsistent combinations without a successful exit, and add
+  tests for both normal and contradictory combinations.
+- **Unresolved finding 2 - frozen normal JSON bytes:**
+  `tests/test_self_attested_personal_log_cli.py:90` checks JSON fields, order,
+  LF, and CR, but does not independently compare frozen raw bytes for normal
+  JSON. A regression in compact separators, `ensure_ascii`, or the fixed
+  serializer can therefore pass parsed-field checks. Minimum fix: freeze and
+  compare expected raw bytes for at least one each of `SELF_ATTESTED`,
+  `CONSISTENCY_CHECKED`, `ALREADY_RECORDED`, and `REJECTED`, while retaining
+  field-order, type, and final-LF checks.
+- **Unresolved finding 3 - damaged-store CLI coverage and real fingerprints:**
+  `tests/test_self_attested_personal_log_cli.py:676` covers only a conflict from
+  a new submission. It does not exercise, through the CLI, an existing corrupt
+  store containing a duplicate event or a duplicate receipt. The current
+  `data`/`results` protection is mainly source-string scanning rather than an
+  actual before/after fingerprint assertion. Minimum fix: build each damaged
+  store, invoke the CLI, assert exit `3`, reason, stdout/stderr, and unchanged
+  original bytes for both duplicate cases; in focused tests record actual
+  `data`/`results` file counts, total bytes, and key database hashes before and
+  after, without writing real `data`/`results`.
+- **Next execution unit TODO - restricted personal log only:**
+  1. Fix the CLI store-result `status`/`appended` semantic combinations.
+  2. Add frozen raw-byte tests for normal JSON output.
+  3. Add the damaged-store duplicate-event CLI end-to-end test.
+  4. Add the damaged-store duplicate-receipt CLI end-to-end test.
+  5. Add actual before/after `data`/`results` fingerprint assertions.
+  6. Rerun focused CLI tests, the 04b/04c/04e combined regression, independent
+     subprocess checks, and `data`/`results`/database isolation checks.
+  7. Repeat independent 04e acceptance.
+- Every TODO above remains limited to `self-attested personal log`; it must not
+  touch confirmed-buy or Gate, change `code_ready`, permit nonzero suggestions,
+  authorize real financial execution, or stage, commit, or push. It also does
+  not authorize real personal-record writes, UI, scheduler, `list`/`edit`/
+  `delete`, import, migration, or a financial-system connection.
+- **Reusable evidence rule:** the prior 04a/04b/04c hashes, accepted 04d hash,
+  focused and combined results, exact help bytes, subprocess checks,
+  `data`/`results` fingerprints, and `positions.db`/`trading.db` hashes may be
+  reused only if the target 04e code and test hashes remain exactly unchanged.
+  Reusing that evidence does not change this `REJECTED` conclusion and must not
+  be described as 04e `ACCEPTED`.
+- **End-of-day stop state:** current state is
+  **`04e_implemented_verified_pending_independent_acceptance`** and the
+  independent acceptance conclusion is **`REJECTED`**. Today's work stops
+  here: 04e acceptance was not completed, no code was fixed, no new tests were
+  run, no `data`/`results`/database was written, no financial execution
+  occurred, and nothing was staged, committed, or pushed. The next execution
+  unit starts with the 04e fixes above.
+
+## 2026-07-24 Personal Daily Strategy Self-Attested Personal Log 04e Formal Acceptance
+
+- **Orchestrator state: `ACCEPTED`.** This is the formal acceptance cutpoint
+  after the preceding 2026-07-24 `REJECTED` cutpoint, which remains preserved
+  above as historical fact. The three recorded findings are closed.
+- Acceptance objects and fixed SHA-256:
+  - CLI `strategies/self_attested_personal_log_cli.py`:
+    `13929981759D92EC2F27B58580593C71E8E6F75435318EBCD2F9A11F4892C10D`
+  - Tests `tests/test_self_attested_personal_log_cli.py`:
+    `D4EE3477107682276689A1072D20B6E851F8CC348DDE3B76FD2C07EA36663466`
+- Accepted verification evidence: focused CLI `86 passed, 1 skipped`;
+  combined 04b/04c/04e `177 passed, 2 skipped`; the added scenarios
+  `11 passed, 76 deselected`; `py_compile`, all 8 state combinations, all
+  four frozen JSON byte checks, both damaged-store subprocess cases, and the
+  help, isolation, and boundary checks passed.
+- The `data` and `results` before/after snapshots and both database snapshots
+  are identical. `git diff` checks produced no diagnostic. No code, tests,
+  `data/**`, `results/**`, or database content was changed, and nothing was
+  staged, committed, or pushed.
+- The Windows symlink fixture was skipped because the host lacks symlink
+  creation permission; this remains a platform residual risk.
+- **Acceptance scope is only the isolated 04e CLI.** It does not authorize
+  real personal-record writes, UI, scheduler, `list`/`edit`/`delete`, import,
+  migration, or connections to recommendation, ledger, database, or
+  confirmed-buy surfaces. `code_ready=false`,
+  `nonzero_daily_amount_allowed=false`, Gate is unchanged, confirmed-buy and
+  the high-assurance path remain blocked, and nothing is deployed.
+- This acceptance does not authorize any automatic transition to 04f or real
+  use. No next-feature authorization has been granted.
+
+## 2026-07-24 Personal Daily Strategy Self-Attested Personal Log 04f Design Abort And Day-End Stop
+
+- **Status: `ABORTED_BY_USER`; no 04f artifact exists.** The proposed
+  docs-only read-only-viewer design unit was directly stopped by the user after
+  an issue was encountered. The design file was not created, and no 04e file,
+  test, local store, `data/**`, `results/**`, database, or financial surface
+  was changed by the aborted unit.
+- The accepted 04e boundary remains authoritative and unchanged: isolated CLI
+  only, no real personal-record use, no UI, scheduler, list/edit/delete,
+  import, migration, recommendation, ledger, database, confirmed-buy, Gate,
+  nonzero recommendation, or deployment authorization.
+- No 04f implementation or continuation is authorized by this cutpoint. A
+  future 04f design or implementation requires a new explicit user scope and
+  independent review plan.
+- **End-of-day stop:** no further work is scheduled for this execution unit;
+  no tests were run for the aborted 04f design, and nothing was staged,
+  committed, or pushed.
+
+## 2026-07-22 Personal Daily Strategy Stage-3 Confirmed-Buy 03f Independent Acceptance
+
+- Status: **scheduler accepted, docs-only offline evidence-admission design**.
+  The untracked artifact
+  `docs/personal_daily_strategy_stage3_confirmed_buy_evidence_admission_design_03f.md`
+  has SHA-256
+  `d0639eea71f78eb230ffba66a310899cc84694c198a8e3ea3f08f1d3e80a6db6`.
+  It is a 750-line ASCII LF file with a final newline and no trailing
+  whitespace. It creates no registry, packet, verifier, schema, writer, or
+  runtime artifact.
+- Independent review confirms that 03f is consistent with the accepted 03d3
+  trust order: new events verify authority proof and derive canonical identity
+  and immutable digest first, then verify the event-bound confirmation artifact,
+  before any snapshot-consumption classification. The document fixes a closed,
+  pinned, versioned trust root; immutable per-file manifest hashes; local proof
+  replay; validity and revocation; and effective-dated exactly-one alias/scope/
+  snapshot mapping. It rejects free-text identities/digests, mutable network or
+  live-balance sources, and all old-ledger/CSV/after-balance/holding/
+  recommendation/UI substitutes.
+- The paper rejection matrix covers missing or tampered packets, unknown or
+  expired/revoked issuers/proofs, invalid freshness or cash scope, ambiguous
+  aliases, mismatched confirmation bindings, reused artifacts, and fabricated
+  successors. It preserves the split of responsibility: evidence admission does
+  not replace candidate, NAV, receipt, P/F/C, balance, idempotency, atomic
+  writer, or financial-Gate checks.
+- Verification: independently recomputed target SHA-256 matches above. The
+  file has `0` non-ASCII bytes, `0` CR bytes, final byte `LF`, and `0` trailing
+  whitespace matches. `git diff --no-index --numstat` reports `750` additions;
+  no-index whitespace checking has no whitespace diagnostic. Its exit `1` is
+  expected because an untracked added file differs from `/dev/null`, not because
+  of a validation failure. No runtime test applies to this docs-only artifact;
+  no strategy, backtest, database, migration, Gate, network, or real-evidence
+  operation was run. The broad worktree remains independently dirty and its
+  unrelated changes were not altered as 03f scope.
+- Boundary unchanged: no real evidence is admitted and the readiness verdict
+  remains `REJECTED`. `code_ready=false`,
+  `nonzero_daily_amount_allowed=false`, zero real confirmed-buy writes, and all
+  existing Gate states remain binding. No verifier implementation, registry
+  creation, schema migration, writer, test implementation, data/results write,
+  evidence collection, daily execution, commit, or push is authorized by this
+  acceptance. Mainline is paused pending explicit authorization plus an actual
+  offline, locally verifiable authority/confirmation/alias-registry evidence
+  packet; another prose-only document cannot satisfy those prerequisites.
+
+## 2026-07-22 Personal Daily Strategy Stage-3 Confirmed-Buy 03e Independent Acceptance
+
+- Status: **scheduler accepted, docs-only readiness audit; verdict remains
+  `REJECTED`**. The untracked artifact
+  `docs/personal_daily_strategy_stage3_confirmed_buy_implementation_readiness_review_03e.md`
+  has SHA-256
+  `7f9317136ef7ee4695ebbf213e25423bdafde46d3f5467fa4837d9d33da09180`.
+  It is a 356-line LF file with a final newline and no trailing whitespace. It
+  retains exact Chinese 02d output labels and three typographic quotations; no
+  executable artifact or data is embedded in the document.
+- Independent review confirms the audit's negative implementation claims against
+  the current source: the pure `ConfirmedBuyEvent` and
+  `evaluate_ledger_write_allowed()` contain no authority proof, confirmation
+  artifact, or one-time-consumption behavior; no runtime implementation matches
+  the required verifier/registry, canonical identity, or three-journal names;
+  `record_trade()`/`insert_trade()` use the old generic independent-connection
+  path; and the legacy `record_dca_from_csv()` path still raises before CSV or
+  ledger work. The current database retains the old `trades` natural key and no
+  verified event/debit journals or per-writer foreign-key protocol.
+- The audit correctly inventories all three future trust boundaries, ownership
+  isolation, migration/writer/concurrency preconditions, continued zero-write
+  `REJECTED` cases, and forbidden substitutions. It neither treats fixture-only
+  verifiers as runtime evidence nor permits old ledger/CSV/after-balance,
+  holdings, recommendation, dashboard, T-trading, or default values to supply
+  confirmation or cash authority.
+- Verification: target `git diff --check` passed; target no-index whitespace
+  check produced no diagnostics; no-index numstat is `356` additions. The
+  no-index commands exit `1` because the target is an untracked added file, not
+  because of whitespace failure. No runtime test applies to this docs-only audit
+  and none was run. The broad worktree remains independently dirty; unrelated
+  changes were neither reviewed as 03e scope nor altered by this acceptance.
+- Boundary unchanged: this acceptance authorizes no registry creation, verifier
+  implementation, schema migration, writer, test implementation, ledger/account
+  write, data/results write, Stage-4 evidence collection, daily execution, Gate
+  change, commit, or push. `code_ready=false` and
+  `nonzero_daily_amount_allowed=false` remain binding.
+- Next mainline remains paused. Progress now requires both an explicitly scoped
+  implementation authorization and real, locally verifiable authority,
+  confirmation, and canonical-registry evidence; another prose-only audit does
+  not remove those prerequisites.
+
+## 2026-07-22 Personal Daily Strategy Stage-3 Confirmed-Buy 03d3 Independent Acceptance
+
+- Status: **scheduler accepted, docs-only design**. The untracked artifact
+  `docs/personal_daily_strategy_stage3_confirmed_buy_write_path_design_03d3_verified_snapshot_confirmation_binding.md`
+  has SHA-256
+  `ce17d05a3b305f9c133e48ec42cab8ecc4b4b7e34a9fd57b171860b515921ae7`.
+  It is a 547-line ASCII LF file with a final newline and no trailing
+  whitespace. It replaces only the affected unaccepted 03d1/03d2 cash-pool
+  design rules; their non-conflicting requirements remain cumulative.
+- Independent protocol review accepts the repair of all 03d2 blockers:
+  - after exact `event_id` replay/conflict only, a new event first verifies the
+    authority assertion, derives canonical snapshot identity and immutable
+    digest, then verifies the event-bound confirmation artifact, and only then
+    looks up a consumed snapshot;
+  - authority snapshot content excludes `cash_confirmed_at`, receipt, P/F/C,
+    after-balance, and other event facts; a signed one-time confirmation
+    artifact instead binds `event_id`, verified identity/digest, receipt, C,
+    after-balance, confirmation time, manual-success declaration, and frozen
+    02d contract identity;
+  - verifier-observed aliases, scopes, and authority references resolve through
+    evidence-backed registry mappings to exactly one
+    `canonical_cash_pool_id` and `canonical_snapshot_reference`; missing,
+    stale, ambiguous, or unproven equivalence is `REJECTED` rather than a
+    separate spendable namespace.
+- The accepted future protocol uses one `BEGIN IMMEDIATE` transaction, durable
+  `UNIQUE(canonical_cash_pool_id, canonical_snapshot_reference)`, and durable
+  `UNIQUE(user_confirmation_issuer_id, user_confirmation_artifact_id)`. It
+  preserves exact replay as `ALREADY_PERSISTED`, same-event change as
+  `EVENT_ID_CONFLICT`, validated consumed equal digest as
+  `CASH_POOL_SNAPSHOT_ALREADY_CONSUMED`, validated same identity/different
+  digest as `CASH_POOL_SNAPSHOT_IDENTITY_CONFLICT`, and invalid assertions or
+  artifact replays as generic zero-write `REJECTED`.
+- Required future fixtures now cover same verified snapshot with a distinct
+  confirmation artifact, forged/unverifiable duplicate identity with no debit
+  query, cross-event artifact replay with no snapshot query, alias ambiguity,
+  concurrent contention, independent successor snapshot/artifact, exact replay,
+  content conflict, and rollback on forced insert failure. No predecessor
+  `after`, ledger, CSV, position, candidate, or recommendation may construct a
+  successor snapshot or confirmation.
+- Verification: target `git diff --check` passed; target no-index whitespace
+  check produced no diagnostics; no-index numstat is `547` additions. The
+  no-index commands exit `1` because the target is an untracked added file, not
+  because of a whitespace failure. Documentation-only review did not run runtime
+  tests because the document has no executable dependency. The broad worktree
+  remains independently dirty; its pre-existing unrelated changes were neither
+  reviewed as 03d3 scope nor altered by this acceptance.
+- Boundary unchanged: this acceptance authorizes no writer, migration, schema
+  change, ledger/account write, test implementation, data or results write,
+  Stage-4 evidence collection, daily execution, Gate change, commit, or push.
+  Current real operations remain fail closed with `code_ready=false` and
+  `nonzero_daily_amount_allowed=false`; both funds remain zero/non-executable.
+- Next mainline is paused pending explicit user authorization for a separately
+  scoped unit. Any future implementation must begin from the accepted 03d3
+  design and receive fresh implementation, migration, test, and financial-Gate
+  authorization; it cannot revive the legacy CSV or automatic write paths.
+
+## 2026-07-22 Personal Daily Strategy Stage-3 Confirmed-Buy 03d2 Independent Review Stop
+
+- Status: **not accepted; targeted 03d3 design repair pending**. The submitted
+  docs-only artifact
+  `docs/personal_daily_strategy_stage3_confirmed_buy_write_path_design_03d2_cash_pool_anti_double_spend.md`
+  has SHA-256
+  `7595f2c5f08e98cdc4a2a5286e73da272464db02642543c83d0ea80d65b756bb`.
+  It is an untracked 372-line LF file with no trailing whitespace. It changes
+  no runtime code, tests, database, frozen contract, Gate, data, results,
+  commit, or remote state.
+- The 03d2 composite `UNIQUE(cash_authority,
+  cash_pool_snapshot_reference)` constraint, one-transaction design, and
+  sequential/concurrent/successor fixture intent correctly address the original
+  03d1 raw snapshot-reuse gap. The document preserves `code_ready=false`,
+  `nonzero_daily_amount_allowed=false`, zero-write current runtime behavior,
+  and every legacy-autowrite prohibition.
+- **Acceptance blocker 1:** 03d2 classifies a new request against an existing
+  snapshot identity before the authority assertion is verified and its digest is
+  recomputed. An unverified caller claim can therefore receive a consumed or
+  identity-conflict classification. After the exact existing-`event_id` replay
+  branches, a future design must verify the authority assertion and derive the
+  canonical identity/digest before any snapshot lookup or classification; an
+  unverified duplicate must be `REJECTED` with zero new writes.
+- **Acceptance blocker 2:** 03d2 includes the per-event `cash_confirmed_at` in
+  its alleged immutable snapshot digest while requiring a distinct event not to
+  copy that confirmation. Its same-digest consumed fixture is therefore
+  contradictory: a changed confirmation produces an identity conflict instead.
+  A future design must split verified immutable authority-snapshot content from
+  an event-bound, trusted, one-time user-confirmation artifact. The artifact
+  must bind at least the event, verified snapshot identity/digest, receipt, and
+  confirmation time; a bare caller timestamp is not proof and cannot enforce
+  its non-reuse rule.
+- The future repair must also state how the registry resolves a canonical cash
+  pool across authority aliases, so the same real balance cannot appear under
+  two accepted namespaces. It must add fixtures for an unverifiable duplicate,
+  a changed confirmation against a consumed identity, confirmation-artifact
+  replay, and alias ambiguity, in addition to the existing required cases.
+- Verification: independent content and protocol reviews completed; target
+  no-index whitespace check has no diagnostics and the final newline exists.
+  No runtime test applies to this docs-only review. Global `git diff --check`
+  still reports only the pre-existing unrelated `.gitignore:47` blank EOF.
+- This review authorizes no writer, migration, ledger write, nonzero amount,
+  Stage-4 evidence, Gate change, commit, or push. Only the separately scoped
+  docs-only 03d3 repair may proceed, followed by another independent review.
+
+## 2026-07-22 Personal Daily Strategy Stage-3 Confirmed-Buy Write-Path Design Review Stop
+
+- Status: **not accepted; targeted design repair pending**. The submitted unit
+  `personal_daily_strategy_stage3_confirmed_buy_write_path_design_03d1` is an
+  untracked docs-only artifact at
+  `docs/personal_daily_strategy_stage3_confirmed_buy_write_path_design_03d1.md`
+  (reviewed SHA-256
+  `54DF9F4B0CFD28DAED9E8F626C0291505BF4218385E55B502F13DA5949031F6A`).
+  It changes no runtime code, DB schema, frozen contract, Gate, data, results,
+  commit, or remote state.
+- Scheduler review confirms the revision now makes `event.nav_basis` the sole
+  execution-NAV authority; maps each of the five fee semantics to explicit
+  receipt-bound `P`, `F`, and `C` without double-counting in `trades`; treats
+  shares as receipt provenance rather than a numerical formula; records a
+  candidate/confirmed-amount difference as an explicit cash debit; and treats
+  `trade_date` as a date-only validation.
+- **Acceptance blocker:** the proposed
+  `confirmed_buy_cash_pool_debits` table has only a non-unique index on
+  `cash_pool_snapshot_reference`, and the proposed `BEGIN IMMEDIATE`
+  transaction checks only duplicate `event_id`. It neither consumes a snapshot
+  once nor loads, compares, and advances a current cash-pool balance/version.
+  Two distinct event ids can therefore submit the same snapshot with
+  `before=100`, `C=60`, and `after=40`; each passes its local equality while
+  the pair records a total debit of `120`. This conflicts with the frozen
+  contract's user-confirmed, fresh, sufficient actual-cash requirement.
+- The test matrix covers concurrent replay of the **same** event id, but not
+  two distinct ids against one cash snapshot, their concurrent submission, or
+  a valid successor/fresh-snapshot path. `BEGIN IMMEDIATE` alone serializes
+  SQLite writers; it does not repair the absent balance/version invariant.
+- A future, explicitly scoped repair must choose and specify one fail-closed
+  anti-double-spend protocol: either make a user-confirmed snapshot a one-time
+  uniquely consumed debit, or use an authoritative cash-pool state/lineage with
+  atomic compare-and-swap under the transaction. It must add the three missing
+  fixture classes above and continue to prohibit cash inference from legacy
+  ledger, CSV, snapshots, or recommendations.
+- This stop point authorizes no implementation or runtime flow. Current real
+  write paths remain rejected/unchanged; `code_ready=false`,
+  `nonzero_daily_amount_allowed=false`, and all Gate/production restrictions
+  remain in force.
+
+## 2026-07-21 Personal Daily Strategy Stage-3 Legacy Ledger Autowrite Cutoff Acceptance
+
+- Status: **scheduler accepted**. The bounded execution unit
+  `personal_daily_strategy_stage3_legacy_ledger_autowrite_cutoff_03c1` is
+  accepted only as a fail-closed retirement of the old automatic DCA ledger
+  path. It does not create or authorize a confirmed-buy writer, set
+  `code_ready=true`, authorize a nonzero amount, change the frozen contract, or
+  alter the product Gate.
+- Accepted boundary:
+  - `run_yfd_012922.bat` and `run_guofu_021842.bat` no longer invoke
+    `position_tracker.py record-dca` after a successful strategy process.
+  - `strategies.ledger.record_dca_from_csv()` raises before reading a legacy CSV
+    or calling a ledger write function.
+  - A directly launched `position_tracker.py` parses before project imports and
+    rejects every tested valid `record-dca` arrangement with stderr diagnostics
+    and exit `2`; `main()` retains the same fail-closed guard. The scheduler
+    independently checked subcommand-first, `--fund`-before-subcommand, and
+    `--date`-before-subcommand forms. None imported `core.config`, `core.db`,
+    `strategies.ledger`, `strategies.t_signal`, or `strategies.snapshot` on the
+    rejection path.
+  - Ledger-directory creation is delayed to actual snapshot or CSV-export write
+    paths, so importing the disabled path does not create the directory.
+- Scheduler verification:
+  - `python -B -m pytest tests\\test_legacy_dca_autowrite_cutoff.py -q
+    --basetemp D:\\tmp\\pds_03c1_scheduler_accept_20260721` -> **13 passed**.
+  - `python -B -m pytest tests\\test_daily_pipeline.py
+    tests\\test_t_trading_e2e.py -q --basetemp
+    D:\\tmp\\pds_03c1_scheduler_related_20260721` -> **44 passed**.
+  - `python -B -m py_compile strategies\\position_tracker.py
+    strategies\\ledger.py` -> pass.
+  - Scoped tracked-file `git diff --check` and the untracked focused-test
+    no-index whitespace check -> pass. Whole-worktree `git diff --check` remains
+    blocked only by pre-existing unrelated `.gitignore:47: new blank line at
+    EOF`; that file was not changed by this unit.
+- No wrapper, daily strategy, real daily pipeline, backtest, network/data
+  update, ledger operation, contract/Gate action, commit, push, deployment, or
+  production action was run or authorized for this acceptance.
+- Residual boundary: pre-existing explicit T-trading `--execute` and dashboard
+  write paths are outside this unit and remain unchanged. A future explicit,
+  separately authorized confirmed-buy event path must be designed against the
+  frozen contract; it may not revive this legacy CSV route.
+
+## 2026-07-21 Personal Daily Strategy Stage-3 Downstream Contract Source Cutover Acceptance
+
+- Status: **scheduler accepted**. The bounded execution unit
+  `personal_daily_strategy_stage3_downstream_contract_source_fix_03b1` is
+  accepted only as a downstream source fail-closed remediation. It does not set
+  `code_ready=true`, authorize a contract writer, or authorize a nonzero amount.
+- Accepted source boundary: `portfolio.py` and `api/server.py` consume only an
+  explicit `contract_file` or a
+  `*_{fund_code}_contract_recommendation.csv` source. Configured `detail_file`,
+  `latest_file`, and every `*_latest_recommendation.csv` path are not action
+  sources. The API limits actionable targets to fixed codes `012922` and
+  `021842`; legacy `*_today_buy_amount.csv` data is exposed only as a zeroed,
+  non-actionable diagnostic.
+- Contract projection boundary: missing fields, invalid amount/date, out-of-
+  scope code, invalid gate fields, `eligible=false`, `code_ready=false`,
+  `nonzero_daily_amount_allowed=false`, `允许人工执行!=是`, or non-`complete`
+  data status all yield amount `0` and action `unavailable`. In particular,
+  `contract_ready` must be literal `bool True`; `False`, missing, `"true"`, and
+  `1` fail closed. CSV rows are string-valued, so current file outputs stay
+  unavailable until a separately authorized typed contract writer/adapter is
+  designed and accepted.
+- Independent scheduler verification:
+  - `python -m pytest -q -p no:cacheprovider
+    tests\\test_personal_daily_downstream_fail_closed.py
+    tests\\test_daily_signal_simple_api.py --basetemp
+    D:\\tmp\\pds_03b1_independent_pytest_20260721` -> **33 passed**.
+  - `python -m pytest -q -p no:cacheprovider
+    tests\\test_personal_daily_contract.py --basetemp
+    D:\\tmp\\pds_03b1_independent_contract_20260721` -> **76 passed**.
+  - `python -m pytest -q -p no:cacheprovider
+    tests\\test_daily_signal_scope_boundary.py tests\\test_frontend_gate_contract.py
+    --basetemp D:\\tmp\\pds_03b1_independent_scope_20260721` -> **21 passed**.
+  - Compile of changed runtime/test modules passed. The default two-fund
+    resolver probe found `contract_file=False` and no contract source for both
+    codes; no `*_contract_recommendation.csv` exists under `results/`.
+  - Scoped `git diff --check` passed. Whole-worktree `git diff --check` remains
+    blocked only by pre-existing unrelated `.gitignore:47: new blank line at
+    EOF`; that file was not changed in this unit.
+- No data or results artifact was written in the worktree; no daily strategy,
+  backtest, optimization, Gate action, ledger operation, commit, push,
+  deployment, or production action was performed. The frozen-contract SHA-256
+  remains `3670a10268075ad128245c39aee2ac3913474936c4eafc6abf00867826254ae3`.
+- Current stop state: both funds remain `code_ready=false`,
+  `nonzero_daily_amount_allowed=false`, amount `0`, and manual execution `否`.
+  No later mainline unit is implied by this acceptance.
+
+## 2026-07-18 Personal Daily Strategy Contract Freeze And Night Stop Cutpoint
+
+- Status: **scheduler accepted**. Stage 2 is complete and the personal daily
+  strategy contract is frozen. The user then requested an evening stop; this
+  cutpoint authorizes memory recording only and does not start stage 3.
+- Accepted contract:
+  `docs/personal_daily_strategy_contract_frozen_candidate_02d.md`, SHA-256
+  `3670a10268075ad128245c39aee2ac3913474936c4eafc6abf00867826254ae3`.
+  Independent scheduler review confirmed 13 unique and complete decision IDs,
+  no trailing whitespace, the field-discipline restriction, strict freshness
+  option A, option 11-A, the two-layer eligibility/ledger gate, and the
+  separation of `PENDING_STAGE_4_EVIDENCE` from `IMPLEMENTATION_GAP`.
+- Scheduler state at acceptance:
+  `contract_status=FROZEN`, `contract_frozen=true`, `accepted=true`, and
+  `contract_ready=true`. This acceptance covers the contract document only; it
+  is not acceptance of the existing runtime implementation or external channel
+  evidence.
+- Fixed scope: only `012922` and `021842`; daily buy-amount suggestions only;
+  the user places every order manually. No automatic order, sell, rebalance,
+  T-trading, parameter optimization, Gate change, deployment, or production
+  action is authorized. A real ledger write is allowed only after a positive
+  confirmed amount, confirmation time, and the user's explicit statement that
+  the manual order succeeded.
+- Frozen decisions include a user-maintained total cash pool with no fixed
+  monthly cap, a user-entered natural-day allocation duration, retained unused
+  balance with no automatic replenishment, no fixed fund allocation or user
+  monthly/daily aggregate caps, and no automatic addition of two unproven
+  channel limits. Suggestions below CNY 10 are zero and are never rounded up.
+- `PDS-02A-08` uses strict option A for NAV, purchase status, channel rules,
+  China/overseas markets, FX, macro data, and dividend/corporate actions. Missing
+  source calendars, expected update times, or `visible_datetime`, and any
+  expected-but-missing update, fail closed.
+- `PDS-02A-11` uses option 11-A: automatic score pause, anti-chasing, anti-smile,
+  K-line, policy signals, returns, and score explanations are diagnostic only
+  and cannot enter `eligible`. Future activation requires a contract revision
+  plus separate code and test acceptance; optimization cannot choose contract
+  parameters for the user.
+- `PDS-02A-13` freezes separate gates. `eligible=false` forces
+  `建议买入金额_元=0` and `允许人工执行=否`. `ledger_write_allowed` additionally
+  requires user status `已确认`, a finite positive confirmed amount, a
+  confirmation time, and the user's declaration that the manual order
+  succeeded. Recalculation alone must never write a real ledger entry.
+- Current execution state remains **blocked**: `code_ready=false` and
+  `nonzero_daily_amount_allowed=false`. Known implementation gaps include
+  execution-path `fillna(50.0)`, unknown `purchase_status` passing model amount,
+  NaN mapping to a minimum amount, missing cash-pool/duration/freshness/channel/
+  corporate-action gates, wrapper `record-dca` before user confirmation, no
+  user-facing recalculate-without-ledger path, and missing contract-gate tests.
+- Stage-4 evidence remains pending for the declared Tencent Licaitong / Ant
+  channel paths for both funds: exact product entry, eligibility, minimum and
+  rounding rules, fees, limits and sharing, cutoff, confirmation, settlement,
+  NAV basis, source identity, effective/visible/expiry times, and references.
+- Resume boundary: no further work while stopped. On a future explicit resume,
+  the next candidate is a separately authorized stage-3 implementation-and-test
+  design against the frozen contract. Do not silently enter evidence collection,
+  network access, strategy/backtest/optimization runs, `data/**` or `results/**`
+  writes, daily execution, commit, push, deployment, or Gate changes.
+
+## 2026-07-20 Personal Daily Strategy Downstream Source Review And Day-End Stop Cutpoint
+
+- Status: **day-end stop; downstream unit not accepted**. The user requested no
+  further work today. `code_ready=false` and
+  `nonzero_daily_amount_allowed=false` remain in force; neither fund may emit a
+  nonzero suggestion or an actionable manual-execution state.
+- Scheduler acceptance: the bounded
+  `personal_daily_strategy_stage3_core_freshness_remediation` unit is accepted.
+  Independent checks reported `76 passed` for
+  `tests/test_personal_daily_contract.py`, compile success, standard-library
+  imports only, text hygiene success, and five direct fail-closed probes:
+  stale channel rule, insufficient cash, 365-day-old cash timestamps,
+  365-day-old source-cycle evidence without expiry, and the nonzero kill switch.
+  This acceptance is limited to the pure core and does not make the integrated
+  daily workflow code-ready.
+- Downstream submission outcome: `portfolio.py`, `api/server.py`,
+  `tests/test_personal_daily_downstream_fail_closed.py`, and related focused
+  API tests remain **not accepted** despite an independently reproduced
+  `97 passed` and compile success. The actual source still permits
+  `detail_file` / `*_latest_recommendation.csv` to become an action source and
+  permits a row missing `contract_ready` to validate. The focused tests write a
+  complete-looking `*_latest_recommendation.csv` and assert `execute`, which
+  demonstrates the prohibited bypass rather than closing it.
+- Sole resume unit:
+  `personal_daily_strategy_stage3_downstream_contract_source_fix_03b1`.
+  It may touch only the downstream readers and focused tests: accept only an
+  explicit `contract_file` or `*_contract_recommendation.csv`, require a valid
+  `contract_ready=true`, prove a fully populated legacy latest row is
+  unavailable/zero/non-executable, and leave all actual current output
+  unavailable until a later authorized contract writer exists.
+- No Stage-4 evidence collection, data/results writes, wrapper/pipeline/ledger
+  integration, strategy or backtest run, Gate change, commit, push, deployment,
+  or production action is authorized while stopped.
+
+## 2026-07-20 Personal Daily Strategy Stage-3 Core Review Stop Cutpoint
+
+- Status: **not accepted; remediation pending**. The submitted pure-core unit
+  remains separate from integration and does not set `code_ready=true`.
+- Submitted scope: untracked `strategies/personal_daily_contract.py` and
+  `tests/test_personal_daily_contract.py` only. The review made no code,
+  contract, Gate, configuration, data, ledger, commit, or push change.
+- Independent evidence: the frozen-contract SHA-256 remains
+  `3670a10268075ad128245c39aee2ac3913474936c4eafc6abf00867826254ae3`;
+  `python -m pytest -q -p no:cacheprovider tests\\test_personal_daily_contract.py`
+  reported `74 passed`; `python -m py_compile strategies\\personal_daily_contract.py
+  tests\\test_personal_daily_contract.py` passed; AST review found only standard
+  library imports and no file, database, network, or ledger API; both submitted
+  files have no trailing whitespace and end in a newline.
+- The prior rejection probes now fail closed as required: an eight-day-old
+  channel rule yields `data_fresh_and_visible=false` and
+  `channel_rules_valid=false`; cash below candidate cash flow plus known fee
+  yields `cash_fresh_and_sufficient=false`; and a zero-amount, manual-execution
+  `否`, nonzero-switch-false row cannot receive `ledger_write_allowed=true`.
+- Acceptance blockers: four cash timestamps set 365 days before the decision
+  cutoff still produced `cash_fresh_and_sufficient=true`; independently,
+  365-day-old NAV strict evidence with a one-day `source_cycle` and no expiry
+  still produced `data_fresh_and_visible=true`. Both cases also left
+  `eligible=true`. The core must not infer freshness from field presence or a
+  declared source cycle without a calculable, still-valid freshness boundary.
+- Resume unit: `personal_daily_strategy_stage3_core_freshness_remediation`.
+  Touch only the pure core and its focused tests. Add failing fixtures for the
+  two probes, require evidence-backed cash freshness and strict-A source-cycle
+  freshness without a code default lag, repair the evaluator, then rerun the
+  focused test, compile, static boundary check, and the five direct probes.
+  Do not begin wrapper/pipeline/ledger integration, evidence collection,
+  network/data work, real ledger writes, commit, push, or Gate actions.
+
+## 2026-07-17 Personal Daily Strategy Local Data Inventory Cutpoint
+
+- Status: **scheduler accepted**. The execution agent submitted status
+  `finalized`; the scheduler independently reviewed the scope and evidence and
+  assigns verdict **`DAILY_STRATEGY_DATA_INCOMPLETE`**.
+- Accepted scope: read-only inventory of the actual `012922` / `021842` path
+  from `score -> execution_score -> amount -> fee -> shares_bought ->
+  portfolio_return -> XIRR`, including local NAV, market/factor inputs,
+  purchase constraints, timing semantics, manifests, downstream consumers, and
+  failure behavior. No strategy, pipeline, real backtest, optimization, network
+  fetch, Gate change, commit, or push was run.
+- Scheduler spot-check of the tracked pilot files:
+  - `012922`: 1,045 rows, `2022-01-11..2026-07-03`, no duplicate dates or empty
+    cells, SHA-256
+    `ea64041d91a41cd4bc7de36fb1051b0c1d3ca841fe6cfe704043f74ecdface26`;
+  - `021842`: 469 rows, `2024-07-25..2026-07-03`, no duplicate dates or empty
+    cells, SHA-256
+    `72e039fa85665fefd67a769fb849804541ae3a6d3c4d66c7dd94b00a9842ecd5`;
+  - both hashes, row counts, and coverage ranges match
+    `docs/nav_historical_manifest.csv`; both have `nav == unit_nav` and
+    `acc_nav == unit_nav` for every row, `has_adjusted_nav=false`,
+    `return_basis=acc_nav_research_only`, and `production_allowed=false`.
+- Actual current entry path remains coupled:
+  `daily_strategy.main()` fetches NAV/market data, scores the full history,
+  calls `run_backtest(scored, cfg)`, then calls `save_outputs(...)` to write
+  summary, daily backtest, suggestion, alert, and latest-buy files under
+  `results/**`. A daily amount-only execution path does not yet exist.
+- Execution integrity gaps confirmed in code: default `fee_rate=0.0`; the
+  wrappers use one-run `cash_budget=3000` with no replenishment cycle;
+  `shares_bought = amount / same-day nav`; the same NAV path drives market
+  value, portfolio return, and ending value for XIRR; leading/missing scores can
+  fall back to 50; and the historical `run_backtest(scored, cfg)` call does not
+  receive historical purchase constraints. Latest purchase status can therefore
+  limit the displayed latest amount while the historical ledger remains
+  unconstrained.
+- P0 gaps: no approved adjusted-NAV series; no dividend-event/reinvestment
+  chain; no real China/overseas joint calendar or NAV valuation/publication/
+  visible/confirmation contract; stale NAV/market/recommendation inputs at the
+  `2026-07-17` audit date; no historical effective-dated purchase status and fee
+  schedule; and no user-confirmed holdings, cost basis, cash budget, or budget
+  replenishment cadence.
+- P1 gaps: current breadth is an RSP/SPY proxy rather than verified constituent
+  breadth; no target-fund QDII premium series; several local raw market files
+  exist but are not wired to the current consumer/schema; local factor rows
+  silently lack major market/resonance inputs; and existing outputs do not carry
+  complete source identity, checksum lineage, or availability timestamps.
+- P2 gaps: optional inputs need effective-from/effective-to and publication/
+  available fields; each daily recommendation needs a frozen input manifest and
+  reproducible lineage.
+- Free public candidate routes exist for manager/CSRC dividend and fund-rule
+  notices, exchange calendars, FRED/CBOE/Shiller/PBOC-style market inputs, and
+  AkShare transport. None currently closes the required field semantics and
+  point-in-time timing contract. User holdings, cash, and replenishment policy
+  have no public-data substitute.
+- Stage-1 exit condition is satisfied because every material P0/P1/P2 gap is
+  tied to a local path or missing dataset and a current consumer. This acceptance
+  does **not** mean the data is ready for framework tests or daily execution.
+- Next execution unit: `personal_daily_strategy_contract_decision_sheet_02a`.
+  It must expose, not infer, all user decisions required before freezing the
+  personal strategy contract. No code or data change is authorized in that unit.
+
+## 2026-07-17 Personal Daily Strategy Stage-2 Decision-Sheet Pause Cutpoint
+
+- Status: the bounded execution unit
+  `personal_daily_strategy_contract_decision_sheet_02a` is **scheduler
+  accepted**; personal daily-strategy stage 2 remains **in progress but paused
+  by user**, not accepted.
+- Accepted artifact:
+  `docs/personal_daily_strategy_contract_decision_sheet_02a.md`, SHA-256
+  `81a8bed769768cffd822f76d92a211041439668ad899ca769ccfe47bbdf4f3e4`.
+  Independent review confirmed 13 unique decision IDs, nine required fields per
+  decision, a 13-line ID-only answer template, and no trailing whitespace.
+- Accepted content boundaries:
+  - `3000`, current buy ranges, limits, and pause thresholds remain observed
+    implementation values, not user-selected money or risk preferences;
+  - each fund requires a named manual sales channel plus source identity,
+    effective/available/expiry timestamps, and checksum/reference for its
+    minimum, fee, limit, cutoff, confirmation, settlement, and NAV rules;
+  - `允许人工执行` is a pre-confirmation qualification state, while
+    `用户确认状态`, confirmed amount, and confirmation time are separate;
+  - monthly budget and actual available cash are execution-critical; holdings,
+    cost basis, and position snapshots are position-aware only unless explicitly
+    promoted to an execution gate;
+  - because current scoring consumes unit-NAV returns, drawdown, momentum, and
+    volatility, dividend/corporate-action semantics remain execution-critical
+    until a future stage-3 code-and-test change isolates those components;
+  - missing or unverified execution-critical evidence forces amount `0` and
+    `允许人工执行=否`.
+- Stage 2 is not complete: no user-owned answer has been collected, no strategy
+  contract has been frozen, and channel-rule facts remain unknown. Acceptance of
+  the decision sheet is not acceptance of any parameter, budget, channel, data
+  source, recommendation, or execution permission.
+- User stop instruction: **do not continue now**. No 02b answer collection, no
+  contract write, no framework/data/backtest/observation/execution work, and no
+  memory advancement is authorized while paused.
+- Resume condition: only an explicit future user request may reopen this
+  sequence. The sole resume entry is
+  `personal_daily_strategy_contract_user_answers_02b`; it must collect answers
+  without inferring financial values and without claiming stage-2 acceptance.
+- Gate and permission states remain unchanged: no Gate unlock, no optimization,
+  no factor mining, no shadow, no production, no automatic order, and no commit
+  or push authorization.
+
+## 2026-07-17 Personal-Use Anti-Misleading Objective Cutpoint
+
+- Status: **scheduler accepted**.
+- The user confirmed that the project is for personal use and is not being
+  promoted as a product. The target credibility standard is therefore narrowed
+  from institution-grade adjusted-NAV source admission to preventing a
+  non-technical, fund-inexperienced user from falling into a material
+  misunderstanding.
+- The active mainline becomes
+  **`personal_decision_support_anti_misleading`**. The licensed-terminal route
+  becomes **`deferred_not_required_for_personal_use`** and is an optional future
+  upgrade, not a prerequisite for continued personal diagnostics.
+- Existing `acc_nav_research_only` inputs may be used only with transparent
+  labels and limitations. `acc_nav` remains distinct from `adjusted_nav`; the
+  source gap is not solved, waived, or retroactively approved.
+- Minimum personal-use credibility contract:
+  - disclose data source/basis, coverage dates, missing history, cutoff timing,
+    and actual score-window lengths;
+  - preserve deterministic calculations and reproducible fixed inputs;
+  - surface structural comparability risk, especially the observed `504 vs 125`
+    window difference, and do not turn incomparable scores into a categorical
+    claim that one fund is better;
+  - explain output changes and risk measures in plain language suitable for a
+    user who does not understand code or fund mechanics;
+  - prefer factual diagnostics over a single authoritative-looking composite
+    score or automatic action.
+- Required non-claims: no stable alpha, future-return promise, fund
+  recommendation, investment advice, product-grade credibility, automated
+  trading authority, adjusted-NAV approval, Gate unlock, shadow authorization,
+  or production authorization.
+- The novice-readable anti-misleading diagnostic is implemented and accepted as
+  opt-in `--personal-report`. Default text and JSON behavior remain unchanged;
+  the report is stdout-only and does not write `data/**` or `results/**`.
+- Independent acceptance evidence: focused tests **41 passed**; fixed JSON and
+  revised personal report were each byte-identical across two runs at 25,699
+  and 3,289 bytes respectively; their SHA-256 values are
+  `0947fb875b6ffc33402676fb435656aa73d4130f75e31ae48c460e97ab244210`
+  and `9ee40cfe47f691d90b39be67f6432d46030ec318e1e74b460eea259c672ad5b3`;
+  target `git diff --check` passed. No score, selection, return, cost, turnover,
+  or compound-output behavior changed.
+- The first target-user comprehension review identified concrete ambiguity:
+  `adjusted_nav` was confused with membership, unequal window lengths were
+  confused with missing intermediate months, and the automatic-action boundary
+  was not understood to cover T trading or another script. The presentation-only
+  revision resolving those points is scheduler accepted. The next step is one
+  read-only comprehension recheck of the revised complete report; automated
+  tests alone are not evidence that the target user understood it.
+- Further work must not change the score formula, tune parameters, construct an
+  alternative ranking, expand the fund pool, mine factors, write production
+  results, or create automatic buy/sell instructions unless separately
+  authorized later.
+- Historical adjusted-NAV discovery and vendor-access cutpoints remain retained
+  as evidence of what was reviewed. They no longer define the active personal-
+  use next step but remain relevant if the user later reopens productization,
+  external distribution, institutional credibility, or Gate admission.
+
+## 2026-07-17 Official Public Adjusted-NAV Source Discovery Cutpoint
+
+- Status: **scheduler accepted** — official public source discovery execution is
+  closed as a durable mainline handoff with discovery verdict
+  **`CREDENTIAL_OR_LICENSE_REQUIRED`**.
+- Qualifier (**required reading**): verdict covers **only the free public
+  official/aggregator routes reviewed this round**; it does **not** claim that
+  all free official routes everywhere are exhausted forever.
+- Sealed packet (temp only; **not** copied into the repo):
+  - root: `D:\tmp\adjusted_nav_source_discovery_20260717`
+  - work scratch (outside package): `D:\tmp\adjusted_nav_source_discovery_20260717_work`
+  - counts: `payload=47`, `control=2`, `total=49`
+  - closure: `unmanifested=0`, `missing=0`, `mismatches=0`
+  - `MANIFEST.json` SHA-256:
+    `9b419f3603c1da53cd9fe8dcfcb1ce9e2040ad55acc71f2ad4ae31d7f73d36db`
+  - validator: `$adjusted-nav-evidence` / `scripts/validate_packet.py` exit 0
+- Scoped codes (**9**):
+  - pilot: `012922`, `021842`
+  - parent reference: `006373` (of `021842`)
+  - frozen gaps: `026207`, `026247`, `026292`, `026439`, `026647`, `026704`
+- Official public materials reviewed this round prove **identity** plus
+  **unit_nav / acc_nav-style fields only** (e.g. 单位净值 / 累计净值 / `DWJZ` /
+  `LJJZ` / `netValue` / `totalNetValue`). They do **not** prove `adjusted_nav`,
+  复权单位净值, or total-return NAV semantics. `acc_nav` ≠ `adjusted_nav`.
+- Remaining formal blockers (unchanged Gate surface):
+  - Wind / Choice / iFinD adjusted field dictionary: **UNKNOWN** without login
+  - `license/terms` for research storage / redistribution: unproven
+  - point-in-time `visible_datetime` / publication timing: not established
+  - historical revision / correction policy: not established
+  - QDII FX / currency basis for an adjusted series: not established
+  - adjusted coverage for the eight target codes: **0**
+- Next entry (**confirmed**): licensed terminal login/export (field dictionary,
+  terms, eight-code samples, publication/visible timing, SHA-256). Do **not**
+  reopen by asking the user to invent another free-public assembly package.
+- Tooling: `$adjusted-nav-evidence` skill + validator installed/accepted as a
+  **process tool only** — not source evidence and not Gate authority.
+- Non-claims retained: no source approval; no `ADMISSIBLE_FOR_SOURCE_REVIEW`
+  promotion; no Gate unlock; no real credible backtest; no factor mining;
+  no optimization; no shadow; no production.
+- Eligibility / permissions remain fail-closed:
+  `adjusted_nav_complete_count=0`, `acc_nav_complete_count=3`,
+  `BACKTEST_CREDIBILITY_BLOCKED`, `gate_unlock=false`,
+  `factor_mining_allowed=false`, `optimization_allowed=false`,
+  `shadow_allowed=false`, `production_allowed=false`.
+- Mainline remains `paused_pending_reliable_review`.
+
+## 2026-07-17 Vendor Access Path Discovery Cutpoint
+
+- Status: **scheduler accepted** — the read-only official-page investigation is
+  accepted as a durable mainline handoff; no source approval or product/Gate
+  state changed.
+- Scope: Wind, Choice, iFinD and official/legal operating-entity pages only;
+  no application submission, email, telephone, installation, login, password,
+  credential, cookie reuse, or login bypass.
+- Frozen report package (temp only; not copied into the worktree):
+  - root: `D:\tmp\vendor_access_path_discovery_20260717_final`
+  - work scratch: `D:\tmp\vendor_access_path_discovery_20260717_work`
+  - counts: `payload=27`, `control=2`, `total=29`, `unmanifested=0`,
+    `missing=0`, `mismatches=0`
+  - `MANIFEST.json` SHA-256:
+    `19aa9e6ff6702879c224e71421f58d31a9f09e2e325c435586e619835b310eea`
+  - validator exit 0; validator regression tests `4 passed`
+- Public path result:
+  - iFinD: official enterprise-user free 3-day trial is the lowest documented
+    cash-cost path, but requires form fields, SMS verification, submission,
+    and human contact/review. This does not mean the trial will be approved or
+    include the target fields.
+  - Choice: existing Eastmoney account can enter a login trial branch; the
+    no-account branch submits authentication information and waits for review;
+    public term and price are unknown.
+  - Wind: WFT official “申请试用” form requires company/contact fields and
+    email verification; public term and price are unknown.
+- Mainline changed only in specificity: next human entry is now the iFinD
+  official trial path first, with Choice/Wind as fallbacks. The field dictionary
+  remains login-gated and `adjusted_nav` remains `UNKNOWN`.
+- This cutpoint does not promote a source, admit a packet for source review,
+  unlock any Gate, authorize production/shadow, or authorize factor mining or
+  optimization. `acc_nav` remains distinct from `adjusted_nav`.
+
+## 2026-07-17 Fixed acc_nav Quality-Score Window Comparability Cutpoint
+
+- Verdict: **`WINDOW_COMPARABILITY_RISK_IDENTIFIED`**; status: **scheduler
+  accepted**.
+- The fixed `acc_nav_research_only` baseline remains mechanically reproducible,
+  but the score cross-section has **`STRUCTURAL_COMPARABILITY_RISK`** under the
+  current formula and observed windows.
+- Across the 16 effective months, `012922` used `n=504`, `daily returns=503`,
+  and `consistency intervals=25` in every month; it was always truncated to the
+  504-point cap. `021842` used `n=125..425`, `daily returns=124..424`, and
+  `consistency intervals=6..21`; it never reached the 504-point cap.
+- Affected components: `ann_ret`, `ann_vol`, `max_dd`, `sharpe`, `calmar`, and
+  `consistency`.
+- 2025-02 Calmar comparison: `012922=1.5074` versus `021842=4.4424`.
+  `021842` `max_dd` changed as its observed history grew:
+  `-7.4906% -> -14.3154% -> -22.3236%`. Early Calmar may therefore be
+  mechanically raised by the smaller observed drawdown denominator in the short
+  history; this is not a proven causal explanation or an alternative ranking
+  conclusion.
+- Under this audit's constraints, the counterfactual ranking effect of a common
+  window cannot be quantified. No common start date, alternative ranking,
+  parameter scan, formula change, window change, weight change, or fund-pool
+  change was performed.
+- The baseline is suitable for mechanical reproduction and research diagnostics
+  only. Selection frequency, margins, and returns are not stable alpha evidence,
+  investment advice, or a deployable advantage.
+- Gate, permissions, and `adjusted_nav` state remain unchanged: no source
+  approval, no Gate unlock, `gate_unlock=false`, and
+  `factor_mining_allowed=false`, `optimization_allowed=false`,
+  `shadow_allowed=false`, `production_allowed=false`.
+
+## 2026-07-17 Fixed Baseline Scoring-Window Metadata Contract Cutpoint
+
+- Status: **scheduler accepted**. The accepted change is limited to
+  `scripts/research_acc_nav_selection_baseline.py` and
+  `tests/test_research_acc_nav_selection_baseline.py`; it makes the already
+  accepted structural window-comparability risk directly inspectable in the
+  fixed baseline JSON output.
+- Each effective monthly row derives and exposes four fields from the actual
+  score cutoff window:
+  - `score_observation_counts`
+  - `score_window_start_dates`
+  - `score_window_end_dates`
+  - `score_window_truncated_at_504`
+- The top-level contract exposes
+  `score_window_comparability_status=STRUCTURAL_COMPARABILITY_RISK` and
+  `score_window_comparability_established=false`; unequal history lengths and
+  coverage intervals remain an established structural comparability risk, not
+  a corrected or normalized ranking.
+- Concrete first effective month: for 2025-02, `012922` has 504 scoring
+  observations and is truncated at the cap, while `021842` has 125 observations
+  and is not truncated (`504 vs 125`, `true vs false`).
+- Behavioral preservation was independently confirmed against the prior
+  `HEAD`: all 16 effective-month scores, selections, monthly returns, costs,
+  turnover, compound outputs, and empty-month reasons are unchanged. The
+  scoring function, weights, minimum 120 observations, 504-observation cap,
+  fixed two-business-day cutoff, fund universe, and return basis are unchanged.
+- Acceptance evidence: focused test file **37 passed**; two fixed
+  `python -B scripts/research_acc_nav_selection_baseline.py --json` runs exited
+  0, each produced **25,699 bytes**, and were byte-identical. `data/**` and
+  `results/**` metadata remained unchanged, and target `git diff --check`
+  passed.
+- This contract is diagnostic disclosure only. It does not provide an
+  alternative ranking, establish stable alpha, constitute investment advice,
+  authorize tuning or factor mining, authorize shadow or production use,
+  approve `adjusted_nav`, or unlock any Gate. The existing fail-closed Gate and
+  permission flags remain unchanged.
+
+## 2026-07-16 Adjusted-NAV Evidence Audit Cutpoint
+
+- **Scheduler accepted:** the local adjusted-NAV evidence audit is finalized
+  with verdict **NOT_READY**; the adjusted-NAV evidence packet remains
+  `NOT_READY`.
+- Formal evidence package blockers:
+  - `license/terms` are not proven.
+  - Adjusted-NAV fields or transformation semantics are not proven.
+  - Point-in-time `visible_datetime` is not established.
+  - Frozen-universe and source evidence coverage is incomplete.
+- Local evidence inventory: `adjusted_nav=0`; `acc_nav=3`;
+  `unit-only=1977`; **6 frozen-universe codes are missing**.
+- `acc_nav` does not equal `adjusted_nav`; existing AkShare/Tushare candidate
+  information is insufficient to relieve the Gate or approve a source.
+- The only next mainline entry is a user-provided offline, frozen evidence
+  packet carrying source identity, license/terms, field dictionary, QDII
+  timing, samples, and SHA-256. Packet admission/source approval review can
+  begin only after that packet is provided.
+- No eligibility or production state changes: `adjusted_nav_complete_count=0`,
+  `acc_nav_complete_count=3`, `BACKTEST_CREDIBILITY_BLOCKED`,
+  `gate_unlock=false`, `factor_mining_allowed=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false`; the adjusted-NAV mainline remains
+  `paused_pending_reliable_review`.
+- No source approval, Gate unlock, real credible backtest, shadow, production,
+  factor mining, or optimization is claimed or authorized by this cutpoint.
 
 ## 2026-07-16 Remote-Sync Closure Cutpoint
 

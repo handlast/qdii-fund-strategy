@@ -7,7 +7,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
+
+log = logging.getLogger(__name__)
 import sys
 import threading
 from datetime import date, datetime
@@ -135,7 +138,8 @@ def api_market_summary() -> dict:
                     if isinstance(val, (int, float)) and not (val != val):  # not NaN
                         indicators[col] = round(float(val), 4)
                 break
-        except Exception:
+        except Exception as e:
+            log.debug("指标数据读取失败: %s", e)
             continue
 
     return {
@@ -281,8 +285,8 @@ def api_analytics() -> dict:
         from tools.macro_factors import fetch_all_macro, pe_cycle_signal
         macro = fetch_all_macro()
         macro["pe_signal"] = pe_cycle_signal(macro.get("pe_pctile_10y", 0.5))
-    except Exception:
-        pass
+    except Exception as e:
+        log.debug("宏观因子获取失败: %s", e)
 
     return {
         "ratings": _df_to_records(ratings),

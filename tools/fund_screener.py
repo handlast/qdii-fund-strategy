@@ -16,7 +16,10 @@ python fund_screener.py --category 混合 --top 30
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
+
+log = logging.getLogger(__name__)
 from pathlib import Path
 
 import numpy as np
@@ -127,8 +130,8 @@ def _merge_manager_aum(df: pd.DataFrame) -> pd.DataFrame:
                 code = str(code).zfill(6)
                 if code not in aum_map or aum > aum_map[code]:
                     aum_map[code] = aum
-        except Exception:
-            pass
+        except Exception as e:
+            log.debug("基金经理AUM解析失败: %s", e)
     df["manager_total_aum"] = df["fund_code"].map(aum_map).fillna(0.0)
     return df
 
@@ -152,7 +155,8 @@ def _fetch_profit_prob(fund_code: str) -> float:
             if "1" in period and ("年" in period or "year" in period.lower()):
                 return float(row.iloc[1]) if pd.notna(row.iloc[1]) else 50.0
         return 50.0
-    except Exception:
+    except Exception as e:
+        log.debug("盈利概率获取失败: %s", e)
         return 50.0
 
 
@@ -166,8 +170,8 @@ def _merge_profit_prob(df: pd.DataFrame, max_calls: int = 50) -> pd.DataFrame:
     if cache_file.exists():
         try:
             cache = json.loads(cache_file.read_text(encoding="utf-8"))
-        except Exception:
-            pass
+        except Exception as e:
+            log.debug("盈利概率缓存读取失败: %s", e)
 
     # 逐只拉取（只拉缓存中没有的）
     codes_to_fetch = [c for c in df["fund_code"] if c not in cache]
@@ -593,14 +597,14 @@ def run_screener(cfg: ScreenerConfig) -> pd.DataFrame:
             sec = fetch_fund_sector_concentration(code)
             sec["fund_code"] = code
             sector_rows.append(sec)
-        except Exception:
-            pass
+        except Exception as e:
+            log.debug("行业集中度获取失败 %s: %s", code, e)
         try:
             info = fetch_fund_basic_info(code)
             info["fund_code"] = code
             basic_rows.append(info)
-        except Exception:
-            pass
+        except Exception as e:
+            log.debug("基金基本面获取失败 %s: %s", code, e)
 
     if sector_rows:
         sector_df = pd.DataFrame(sector_rows)

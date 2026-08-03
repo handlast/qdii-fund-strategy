@@ -15,7 +15,10 @@
 
 from __future__ import annotations
 
+import logging
 import sys
+
+log = logging.getLogger(__name__)
 from datetime import datetime, timedelta
 from itertools import product
 from pathlib import Path
@@ -231,8 +234,8 @@ def fetch_fund_nav_batch(codes: list[str], years: int = 10) -> dict[str, pd.Data
                 sub["date"] = pd.to_datetime(sub["date"])
                 cache[code] = sub
             print(f"  NAV 缓存命中 {len(cache)} 只")
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[warn] NAV缓存读取失败: {e}")
 
     to_fetch = [c for c in codes if c not in cache]
     if to_fetch:
