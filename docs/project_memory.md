@@ -1,8 +1,18 @@
 # Project Memory
 
-Last updated: 2026-08-03
+Last updated: 2026-11-28 (Asia/Shanghai)
 
 This file records confirmed project decisions so future work does not reopen settled questions.
+
+## 2026-11-28 Laya Research and T Bridge
+
+- **research-only model benchmark:** On 57 auditable title clues, Xing4.1-Preview reached 57.9% accuracy, 0.387 macro-F1, and 0.775 positive/neutral AUC in 242.6 seconds for 60 serial calls; Laya reached 36.8%, 0.193, and 0.707 in 22.0 seconds. Laya is useful for fast pre-ordering or routing, not final discrete classification.
+- **research-only policy benchmark:** On 30 red-head and 30 control documents, Xing4.1 covered 54/60 with 63.0% accuracy and 0.616 macro-F1; Laya reached 51.7% accuracy, 0.501 macro-F1, and 9/30 red-head recall. Structured document-number parsing must run before model review because the existing 500-document audit classifies 410 with and 90 without document numbers.
+- **configuration:** The ordinary OpenAI-compatible lane defaults to SiliconFlow at https://api.siliconflow.cn/v1 and free model THUDM/GLM-4-9B-0414. Credentials load from process environment, llm/.env, or the root .env; llm/.env is Git-ignored.
+- **research-only Laya-to-T bridge:** scripts/research_laya_t_bridge.py maps Laya buy/sell/hold to T scores 0/100/50, creates at most one base-buy-pct position per fund, sells sell-pct on accepted sell signals, fails closed on uncertainty/truncation/missing probabilities, and executes on the next available unit-NAV date. Stop-loss and take-profit retain priority.
+- **exploratory comparison:** With two funds, 10% base per fund, 30% sells, and 20/50 bp costs, Laya-confirmed returns were +2.1674% versus +1.4061% in the 2025-04-01..2025-09-30 train period and -0.5349% versus -1.9932% in the 2025-10-01..2026-03-31 holdout. Laya emitted zero sells across 484 rows, so this is not evidence of sell timing or Alpha.
+- **pending:** Independent human gold labels and the report-industry to THS 881xxx to industry-fund-pool crosswalk remain unresolved. Model output must not enter formal research inputs or downstream signals before review.
+- **blocked:** BACKTEST_CREDIBILITY_BLOCKED remains active; the adjusted-NAV source is not approved, and gate_unlock=false with production_allowed=false.
 
 ## Current Snapshot
 

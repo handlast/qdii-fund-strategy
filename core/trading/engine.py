@@ -11,7 +11,7 @@ import logging
 import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import numpy as np
 import pandas as pd
@@ -533,6 +533,8 @@ def run_t_trading(
     stop_loss_pct: float = -0.12,
     take_profit_pct: float = 0.08,
     sell_pct: float = 0.30,
+    max_position_pct: float = 0.30,
+    base_position_only: bool = False,
     cost_bps: float = 20.0,
     redeem_cost_bps: float = 50.0,
     short_redemption_days: int = 0,
@@ -551,6 +553,7 @@ def run_t_trading(
     min_redeem_shares: float | None = None,
     t_scores: dict[str, dict[str, float]] | None = None,
     return_basis: str = DEFAULT_RETURN_BASIS,
+    nav_data: Mapping[str, pd.Series | pd.DataFrame] | None = None,
 ) -> list[DayResult]:
     """运行做T评分驱动回测。
 
@@ -566,6 +569,8 @@ def run_t_trading(
         stop_loss_pct: 止损线。
         take_profit_pct: 止盈线。
         sell_pct: 减仓比例。
+        max_position_pct: 单只基金最大仓位占比。
+        base_position_only: 为 True 时仅在空仓时建立一次底仓，不继续加仓。
         cost_bps: 交易成本基点。
         redeem_cost_bps: 卖出/赎回成本基点。
         short_redemption_days: 短赎惩罚持有天数阈值，0表示禁用。
@@ -584,11 +589,19 @@ def run_t_trading(
         min_redeem_shares: 最低赎回份额，None表示禁用。
         t_scores: {code: {date_str: score}} 外部传入的做T评分。
             若为None，则用NAV动量近似（120日收益率百分位）。
+        nav_data: 可选的内存 NAV 映射；提供后不从仓库重复加载。
 
     Returns:
         每日结果列表。
     """
-    nav_data: dict[str, pd.DataFrame] = {}
+    if not 0.0 < max_position_pct <= 1.0:
+        raise ValueError("max_position_pct must satisfy 0 < value <= 1")
+    provided_nav_data = (
+        {str(code): frame for code, frame in nav_data.items()}
+        if nav_data is not None
+        else None
+    )
+    loaded_nav_data: dict[str, pd.DataFrame] = {}
     return_nav_series: dict[str, pd.Series] = {}
     execution_nav_series: dict[str, pd.Series] = {}
     return_basis_by_code: dict[str, str] = {}
@@ -597,7 +610,20 @@ def run_t_trading(
     execution_nav_metadata_by_code: dict[str, dict[str, object]] = {}
 
     for code in fund_codes:
-        df = _load_fund_nav_for_basis(code, return_basis)
+        raw_frame = (
+            provided_nav_data.get(str(code))
+            if provided_nav_data is not None
+            else _load_fund_nav_for_basis(code, return_basis)
+        )
+        if isinstance(raw_frame, pd.Series):
+            df = raw_frame.to_frame(name="nav")
+            df.attrs.update(raw_frame.attrs)
+            df.attrs.setdefault(
+                "return_nav_selection",
+                {"selected_column": "nav", "return_basis": return_basis},
+            )
+        else:
+            df = raw_frame
         if df is not None:
             try:
                 return_series, execution_series, return_meta, execution_meta = (
@@ -610,7 +636,7 @@ def run_t_trading(
             except NavBasisError as exc:
                 log.warning("跳过 %s: NAV basis 无法解析: %s", code, exc)
                 continue
-            nav_data[code] = df
+            loaded_nav_data[code] = df
             return_nav_series[str(code)] = return_series
             execution_nav_series[str(code)] = execution_series
             return_basis_by_code[str(code)] = str(return_meta["return_basis"])
@@ -618,7 +644,7 @@ def run_t_trading(
             return_nav_metadata_by_code[str(code)] = dict(return_meta)
             execution_nav_metadata_by_code[str(code)] = dict(execution_meta)
 
-    if not nav_data:
+    if not loaded_nav_data:
         log.error("无有效基金NAV数据")
         return []
     if len(set(return_basis_by_code.values())) > 1:
@@ -651,7 +677,7 @@ def run_t_trading(
 
     config = TradingConfig(
         base_buy_amount=base_buy_amount,
-        max_position_pct=0.30,
+        max_position_pct=max_position_pct,
         take_profit_pct=take_profit_pct,
         stop_loss_pct=stop_loss_pct,
         cost_bps=cost_bps,
@@ -679,6 +705,9 @@ def run_t_trading(
     settlement_holidays_count = _settlement_holiday_count(settlement_holidays)
     assumptions: dict[str, Any] = {
         "next_nav_execution": True,
+        "base_buy_amount": base_buy_amount,
+        "max_position_pct": config.max_position_pct,
+        "base_position_only": base_position_only,
         "cost_bps": cost_bps,
         "redeem_cost_bps": redeem_cost_bps,
         "short_redemption_enabled": (
@@ -917,6 +946,8 @@ def run_t_trading(
                 stop_loss_pct=stop_loss_pct,
                 take_profit_pct=take_profit_pct,
                 sell_pct=sell_pct,
+                max_position_pct=max_position_pct,
+                base_position_only=base_position_only,
             )
             if sig.action in {"buy", "sell"}:
                 pending_signals[code] = sig

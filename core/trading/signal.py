@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 
 from core.trading.position import Position
@@ -255,6 +256,33 @@ def calc_buy_amount(
     return max(amount, 0.0)
 
 
+def laya_action_to_t_score(
+    action: str,
+    uncertainty: float,
+    *,
+    max_uncertainty: float = 0.55,
+) -> float:
+    """Convert one Laya trading action to the T system's 0-100 polarity."""
+    normalized_action = str(action).strip().lower()
+    if normalized_action not in {"buy", "sell", "hold"}:
+        raise ValueError(f"unsupported Laya T action: {action!r}")
+    try:
+        uncertainty_value = float(uncertainty)
+        uncertainty_limit = float(max_uncertainty)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Laya uncertainty values must be numeric") from exc
+    if (
+        not math.isfinite(uncertainty_value)
+        or not math.isfinite(uncertainty_limit)
+        or not 0.0 <= uncertainty_value <= 1.0
+        or not 0.0 <= uncertainty_limit <= 1.0
+    ):
+        raise ValueError("Laya uncertainty values must be finite values in [0, 1]")
+    if uncertainty_value > uncertainty_limit:
+        return 50.0
+    return {"buy": 0.0, "sell": 100.0, "hold": 50.0}[normalized_action]
+
+
 # ── 做T策略适配器 ────────────────────────────────────────────────────────────
 
 
@@ -275,6 +303,7 @@ def generate_t_signal(
     sell_pct: float = 0.30,
     min_sell_amount: float = 10.0,
     max_position_pct: float = 0.30,
+    base_position_only: bool = False,
 ) -> DailySignal:
     """做T策略信号适配器。
 
@@ -296,6 +325,7 @@ def generate_t_signal(
         sell_pct: 高分减仓比例。
         min_sell_amount: 最小卖出金额。
         max_position_pct: 最大仓位占比。
+        base_position_only: 为 True 时仅在空仓时建立一次底仓，已有持仓不再加仓。
 
     Returns:
         DailySignal。
@@ -357,6 +387,13 @@ def generate_t_signal(
 
     # 4. 低分加仓：评分<35 → 买10元
     if t_score < t_buy_score:
+        if base_position_only:
+            return DailySignal(
+                code=code, date=date, action="hold",
+                amount=0.0, sell_pct=0.0,
+                reason=f"T已有底仓 评分={t_score:.1f} 不再加仓",
+                factor_score=factor_score, nav_change_pct=nav_change_pct,
+            )
         pos_pct = position.market_value / portfolio_value if portfolio_value > 0 else 0
         if pos_pct < max_position_pct:
             return DailySignal(

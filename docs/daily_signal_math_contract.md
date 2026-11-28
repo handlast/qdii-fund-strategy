@@ -216,6 +216,44 @@ An offline research bridge may test whether lagged daily DCA execution scores ca
 - Scale-sanity boundary: the bridge may run an offline cash / base-buy-amount / cost-bps grid to test whether tiny DCA-to-T returns are explained by position scale, transaction costs, or min-buy / max-position constraints. Scale-sanity outputs are research diagnostics only and must not be written into production daily outputs, recommended thresholds, production settings, shadow mode, or order sizing without a future explicit approval.
 - Pre-fix DCA-to-T bridge, threshold-grid, and scale-sanity returns produced before T signal/execution date separation are not execution-realistic and must be rerun before being used as return evidence.
 
+### Research-Only Laya-To-T Bridge
+
+`scripts/research_laya_t_bridge.py` consumes the research-only JSON emitted by
+`scripts/research_laya.py t-signals`. It is a decision and execution bridge,
+not a production signal source.
+
+- Input action names are `buy`, `sell`, and `hold`; the bridge preserves
+  `fund_code` and `date` so one file can contain multiple funds.
+- High uncertainty, a truncated Laya response, or a missing probability payload
+  fails closed to `hold`.
+- Score polarity is explicit: Laya `buy` maps to T score `0`, `sell` to `100`,
+  and `hold` to `50`. Low T score buys; high T score sells.
+- `--base-buy-pct X` is the per-fund one-time base position: a first buy uses
+  `initial_cash * X`, and later buy signals are held instead of adding.
+- `--sell-pct N` sells `N` of the currently held position on each accepted
+  sell signal.
+- `--action-source filtered` is the default Laya-confirmed mode;
+  `--action-source baseline` runs the original T actions under the same sizing
+  and execution contract for comparison.
+- `--nav-dir` can load the frozen `unit_nav.csv` inputs from a research run;
+  rows are restricted to the requested start/end period before aggregation.
+- The bridge passes `base_position_only=true` to the T engine. Existing
+  stop-loss and take-profit checks still override the Laya action.
+- Signal information is keyed by `signal_date`; execution remains on the next
+  available unit-NAV date. No same-day signal-to-fill shortcut is allowed.
+- The output records `research_only=true`, `production_allowed=false`, and
+  `gate_unlock=false`.
+- The CLI refuses to write under repository `data/` or `results/`.
+- An industry-to-fund crosswalk is not inferred by this bridge. Any fund/industry
+  routing must be supplied explicitly upstream and reviewed before use.
+
+The two-step research command is:
+
+```powershell
+D:\Python\Python312\python.exe -X utf8 scripts\research_laya.py t-signals --input signals.csv --output laya-t.json
+D:\Python\Python312\python.exe -X utf8 scripts\research_laya_t_bridge.py --laya-report laya-t.json --fund-code 000001 --base-buy-pct 0.20 --sell-pct 0.30 --output D:\tmp\laya-t-plan.json
+```
+
 ## T-Trading Integration Preconditions
 
 Before any T-trading integration touches daily strategy wiring, all of the following must be true:
