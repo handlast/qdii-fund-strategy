@@ -1,0 +1,4 @@
+interface:
+  display_name: "AKShare 项目文档"
+  short_description: "Project-scoped offline AKShare documentation"
+  default_prompt: "Use $akshare to look up the relevant AKShare interface in this project."

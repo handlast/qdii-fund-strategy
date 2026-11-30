@@ -55,14 +55,22 @@ def test_policy_signal_routes_item_sector_to_expected_theme(tmp_path: Path) -> N
             "date": "2026-01-01",
             "policy_total_score": 8.0,
             "policy_composite_score": 6.0,
-            "active_sectors": "电力设备|半导体",
+            "active_sectors": "电力设备|半导体|银行",
             "items": [
                 {
                     "classification": "confirmed_real",
                     "adjusted_score": 7,
                     "direction": "positive",
                     "title": "支持新型储能发展",
-                    "sectors": ["电力设备"],
+                    "sectors": ["电力设备", "半导体"],
+                },
+                {
+                    "source": "研报聚合",
+                    "classification": "confirmed_real",
+                    "adjusted_score": 99,
+                    "direction": "positive",
+                    "title": "legacy report",
+                    "sectors": ["银行"],
                 }
             ],
         },
@@ -74,6 +82,7 @@ def test_policy_signal_routes_item_sector_to_expected_theme(tmp_path: Path) -> N
     assert "new_energy" in routes
     assert "tech_growth" in routes
     assert signals.loc[signals["route_id"] == "new_energy", "policy_score"].iloc[0] > 0
+    assert signals.loc[signals["route_id"] == "new_energy", "policy_score"].iloc[0] < 20
 
 
 def test_signal_date_maps_to_next_nav_date_strictly_after_signal() -> None:

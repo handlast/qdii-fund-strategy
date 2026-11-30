@@ -47,12 +47,17 @@ def _scored_fixture(pause_reason: str = "", pause_dynamic_amount: float = 16.0) 
 
 
 def _cfg(primary_strategy: str = "dynamic") -> BacktestConfig:
+    # 本组用例验证"今日买入原因"逻辑，夹具里 execution_score == score（当日执行、
+    # 无滞后）。显式 lag=0，避免依赖 config 默认 lag=1（生产路径用预滞后列
+    # "执行评分_滞后"，语义见 daily_strategy.build_execution_score）。
     return BacktestConfig(
         fund_code="012922",
         output_prefix="sidecar_test",
         min_dynamic_amount=10.0,
         max_dynamic_amount=20.0,
         primary_strategy=primary_strategy,
+        signal_lag_days=0,
+        fund_nav_signal_lag_days=0,
     )
 
 

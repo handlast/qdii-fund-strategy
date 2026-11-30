@@ -1,0 +1,1868 @@
+{
+  "chain_id": "pure_indicator_t_v1",
+  "cost_scenarios_bps": {
+    "base_cost": {
+      "buy": 20.0,
+      "sell": 50.0
+    },
+    "stress_cost": {
+      "buy": 40.0,
+      "sell": 100.0
+    },
+    "zero_cost": {
+      "buy": 0.0,
+      "sell": 0.0
+    }
+  },
+  "data_historical_nav_modified": false,
+  "equal_weight_base_cost": {
+    "assumptions": {
+      "common_real_nav_dates_only": true,
+      "equal_weight": true
+    },
+    "metrics": {
+      "annualized_volatility": 0.0563819450593014,
+      "common_real_nav_date_count": 5405,
+      "final_value": 151342.02488308388,
+      "initial_cash": 100000.0,
+      "max_drawdown": -0.21026161141635857,
+      "per_fund_initial_cash": 50000.0,
+      "portfolio_start_value": 100000.0,
+      "sell_trade_count": 150,
+      "sharpe_zero_rf": 0.3713284642425718,
+      "total_return": 0.5134202488308388,
+      "trade_count": 301,
+      "win_rate": 0.32666666666666666
+    },
+    "portfolio_sha256": "7bb3f057503acbfdb5e24316de0793226ed8f1ee585394346ac2504827c4a12e"
+  },
+  "equal_weight_performance": {
+    "base_cost": {
+      "buy_and_hold": {
+        "diagnostic": {
+          "metrics": {
+            "annualized_volatility": 0.263302698887421,
+            "final_value": 151433.08671809646,
+            "initial_cash": 100000.0,
+            "max_drawdown": -0.6773603758657423,
+            "period_start_value": 100000.0,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.2836684624061826,
+            "total_return": 0.5143308671809645,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2015-12-31",
+          "observed_start": "2004-04-29",
+          "status": "observed"
+        },
+        "holdout": {
+          "metrics": {
+            "annualized_volatility": 0.2927340924703861,
+            "final_value": 420860.06970908074,
+            "initial_cash": 182903.31908169904,
+            "max_drawdown": -0.4918902182020357,
+            "period_start_value": 182903.31908169904,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.6704384426695056,
+            "total_return": 1.3009974440162644,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2026-08-21",
+          "observed_start": "2021-01-04",
+          "status": "observed"
+        },
+        "validation": {
+          "metrics": {
+            "annualized_volatility": 0.21425118089027032,
+            "final_value": 179379.99953527277,
+            "initial_cash": 141298.70573473372,
+            "max_drawdown": -0.35603671432445294,
+            "period_start_value": 141298.70573473372,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.3373087578802516,
+            "total_return": 0.26950914803162274,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2020-12-31",
+          "observed_start": "2016-01-04",
+          "status": "observed"
+        }
+      },
+      "cash": {
+        "diagnostic": {
+          "metrics": {
+            "annualized_volatility": 0.0,
+            "final_value": 100000.0,
+            "initial_cash": 100000.0,
+            "max_drawdown": 0.0,
+            "period_start_value": 100000.0,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.0,
+            "total_return": 0.0,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2015-12-31",
+          "observed_start": "2004-04-29",
+          "status": "observed"
+        },
+        "holdout": {
+          "metrics": {
+            "annualized_volatility": 0.0,
+            "final_value": 100000.0,
+            "initial_cash": 100000.0,
+            "max_drawdown": 0.0,
+            "period_start_value": 100000.0,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.0,
+            "total_return": 0.0,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2026-08-21",
+          "observed_start": "2021-01-04",
+          "status": "observed"
+        },
+        "validation": {
+          "metrics": {
+            "annualized_volatility": 0.0,
+            "final_value": 100000.0,
+            "initial_cash": 100000.0,
+            "max_drawdown": 0.0,
+            "period_start_value": 100000.0,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.0,
+            "total_return": 0.0,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2020-12-31",
+          "observed_start": "2016-01-04",
+          "status": "observed"
+        }
+      },
+      "strategy": {
+        "diagnostic": {
+          "metrics": {
+            "annualized_volatility": 0.0572938597038508,
+            "final_value": 115835.73162355853,
+            "initial_cash": 100000.0,
+            "max_drawdown": -0.1388413282301042,
+            "period_start_value": 100000.0,
+            "sell_trade_count": 72,
+            "sharpe_zero_rf": 0.2593609071567429,
+            "total_return": 0.15835731623558535,
+            "trade_count": 146,
+            "win_rate": 0.375
+          },
+          "observed_end": "2015-12-31",
+          "observed_start": "2004-04-29",
+          "status": "observed"
+        },
+        "holdout": {
+          "metrics": {
+            "annualized_volatility": 0.06538479594256705,
+            "final_value": 151342.02488308388,
+            "initial_cash": 115726.72144806263,
+            "max_drawdown": -0.08279396779260695,
+            "period_start_value": 115726.72144806263,
+            "sell_trade_count": 38,
+            "sharpe_zero_rf": 0.788635344255673,
+            "total_return": 0.30775349884084613,
+            "trade_count": 76,
+            "win_rate": 0.3684210526315789
+          },
+          "observed_end": "2026-08-21",
+          "observed_start": "2021-01-04",
+          "status": "observed"
+        },
+        "validation": {
+          "metrics": {
+            "annualized_volatility": 0.04072765550830598,
+            "final_value": 115666.2195725812,
+            "initial_cash": 113888.03988383053,
+            "max_drawdown": -0.09287568457464912,
+            "period_start_value": 113888.03988383053,
+            "sell_trade_count": 40,
+            "sharpe_zero_rf": 0.09882421465479746,
+            "total_return": 0.015613401464846355,
+            "trade_count": 79,
+            "win_rate": 0.2
+          },
+          "observed_end": "2020-12-31",
+          "observed_start": "2016-01-04",
+          "status": "observed"
+        }
+      }
+    },
+    "stress_cost": {
+      "buy_and_hold": {
+        "diagnostic": {
+          "metrics": {
+            "annualized_volatility": 0.263302698887421,
+            "final_value": 151433.08671809646,
+            "initial_cash": 100000.0,
+            "max_drawdown": -0.6773603758657423,
+            "period_start_value": 100000.0,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.2836684624061826,
+            "total_return": 0.5143308671809645,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2015-12-31",
+          "observed_start": "2004-04-29",
+          "status": "observed"
+        },
+        "holdout": {
+          "metrics": {
+            "annualized_volatility": 0.2927340924703861,
+            "final_value": 420860.06970908074,
+            "initial_cash": 182903.31908169904,
+            "max_drawdown": -0.4918902182020357,
+            "period_start_value": 182903.31908169904,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.6704384426695056,
+            "total_return": 1.3009974440162644,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2026-08-21",
+          "observed_start": "2021-01-04",
+          "status": "observed"
+        },
+        "validation": {
+          "metrics": {
+            "annualized_volatility": 0.21425118089027032,
+            "final_value": 179379.99953527277,
+            "initial_cash": 141298.70573473372,
+            "max_drawdown": -0.35603671432445294,
+            "period_start_value": 141298.70573473372,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.3373087578802516,
+            "total_return": 0.26950914803162274,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2020-12-31",
+          "observed_start": "2016-01-04",
+          "status": "observed"
+        }
+      },
+      "cash": {
+        "diagnostic": {
+          "metrics": {
+            "annualized_volatility": 0.0,
+            "final_value": 100000.0,
+            "initial_cash": 100000.0,
+            "max_drawdown": 0.0,
+            "period_start_value": 100000.0,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.0,
+            "total_return": 0.0,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2015-12-31",
+          "observed_start": "2004-04-29",
+          "status": "observed"
+        },
+        "holdout": {
+          "metrics": {
+            "annualized_volatility": 0.0,
+            "final_value": 100000.0,
+            "initial_cash": 100000.0,
+            "max_drawdown": 0.0,
+            "period_start_value": 100000.0,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.0,
+            "total_return": 0.0,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2026-08-21",
+          "observed_start": "2021-01-04",
+          "status": "observed"
+        },
+        "validation": {
+          "metrics": {
+            "annualized_volatility": 0.0,
+            "final_value": 100000.0,
+            "initial_cash": 100000.0,
+            "max_drawdown": 0.0,
+            "period_start_value": 100000.0,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.0,
+            "total_return": 0.0,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2020-12-31",
+          "observed_start": "2016-01-04",
+          "status": "observed"
+        }
+      },
+      "strategy": {
+        "diagnostic": {
+          "metrics": {
+            "annualized_volatility": 0.05744973550879487,
+            "final_value": 108607.5599510704,
+            "initial_cash": 100000.0,
+            "max_drawdown": -0.14448042449142762,
+            "period_start_value": 100000.0,
+            "sell_trade_count": 72,
+            "sharpe_zero_rf": 0.15831035188944853,
+            "total_return": 0.08607559951070409,
+            "trade_count": 146,
+            "win_rate": 0.3472222222222222
+          },
+          "observed_end": "2015-12-31",
+          "observed_start": "2004-04-29",
+          "status": "observed"
+        },
+        "holdout": {
+          "metrics": {
+            "annualized_volatility": 0.06523544934240506,
+            "final_value": 132316.03549099638,
+            "initial_cash": 104821.74179327289,
+            "max_drawdown": -0.1020992139891187,
+            "period_start_value": 104821.74179327289,
+            "sell_trade_count": 38,
+            "sharpe_zero_rf": 0.6903722889813168,
+            "total_return": 0.26229571487132053,
+            "trade_count": 76,
+            "win_rate": 0.23684210526315788
+          },
+          "observed_end": "2026-08-21",
+          "observed_start": "2021-01-04",
+          "status": "observed"
+        },
+        "validation": {
+          "metrics": {
+            "annualized_volatility": 0.04095892421443718,
+            "final_value": 104766.55997354064,
+            "initial_cash": 106781.09167875643,
+            "max_drawdown": -0.11371421408002658,
+            "period_start_value": 106781.09167875643,
+            "sell_trade_count": 40,
+            "sharpe_zero_rf": -0.07539899313520158,
+            "total_return": -0.018865996531261975,
+            "trade_count": 79,
+            "win_rate": 0.175
+          },
+          "observed_end": "2020-12-31",
+          "observed_start": "2016-01-04",
+          "status": "observed"
+        }
+      }
+    },
+    "zero_cost": {
+      "buy_and_hold": {
+        "diagnostic": {
+          "metrics": {
+            "annualized_volatility": 0.263302698887421,
+            "final_value": 151433.08671809646,
+            "initial_cash": 100000.0,
+            "max_drawdown": -0.6773603758657423,
+            "period_start_value": 100000.0,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.2836684624061826,
+            "total_return": 0.5143308671809645,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2015-12-31",
+          "observed_start": "2004-04-29",
+          "status": "observed"
+        },
+        "holdout": {
+          "metrics": {
+            "annualized_volatility": 0.2927340924703861,
+            "final_value": 420860.06970908074,
+            "initial_cash": 182903.31908169904,
+            "max_drawdown": -0.4918902182020357,
+            "period_start_value": 182903.31908169904,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.6704384426695056,
+            "total_return": 1.3009974440162644,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2026-08-21",
+          "observed_start": "2021-01-04",
+          "status": "observed"
+        },
+        "validation": {
+          "metrics": {
+            "annualized_volatility": 0.21425118089027032,
+            "final_value": 179379.99953527277,
+            "initial_cash": 141298.70573473372,
+            "max_drawdown": -0.35603671432445294,
+            "period_start_value": 141298.70573473372,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.3373087578802516,
+            "total_return": 0.26950914803162274,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2020-12-31",
+          "observed_start": "2016-01-04",
+          "status": "observed"
+        }
+      },
+      "cash": {
+        "diagnostic": {
+          "metrics": {
+            "annualized_volatility": 0.0,
+            "final_value": 100000.0,
+            "initial_cash": 100000.0,
+            "max_drawdown": 0.0,
+            "period_start_value": 100000.0,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.0,
+            "total_return": 0.0,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2015-12-31",
+          "observed_start": "2004-04-29",
+          "status": "observed"
+        },
+        "holdout": {
+          "metrics": {
+            "annualized_volatility": 0.0,
+            "final_value": 100000.0,
+            "initial_cash": 100000.0,
+            "max_drawdown": 0.0,
+            "period_start_value": 100000.0,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.0,
+            "total_return": 0.0,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2026-08-21",
+          "observed_start": "2021-01-04",
+          "status": "observed"
+        },
+        "validation": {
+          "metrics": {
+            "annualized_volatility": 0.0,
+            "final_value": 100000.0,
+            "initial_cash": 100000.0,
+            "max_drawdown": 0.0,
+            "period_start_value": 100000.0,
+            "sell_trade_count": 0,
+            "sharpe_zero_rf": 0.0,
+            "total_return": 0.0,
+            "trade_count": 0,
+            "win_rate": null
+          },
+          "observed_end": "2020-12-31",
+          "observed_start": "2016-01-04",
+          "status": "observed"
+        }
+      },
+      "strategy": {
+        "diagnostic": {
+          "metrics": {
+            "annualized_volatility": 0.05719621325785239,
+            "final_value": 123532.5559528996,
+            "initial_cash": 100000.0,
+            "max_drawdown": -0.13829233610774028,
+            "period_start_value": 100000.0,
+            "sell_trade_count": 72,
+            "sharpe_zero_rf": 0.36049911702476223,
+            "total_return": 0.23532555952899603,
+            "trade_count": 146,
+            "win_rate": 0.4444444444444444
+          },
+          "observed_end": "2015-12-31",
+          "observed_start": "2004-04-29",
+          "status": "observed"
+        },
+        "holdout": {
+          "metrics": {
+            "annualized_volatility": 0.06558882117104109,
+            "final_value": 173064.99707933282,
+            "initial_cash": 127749.54408199806,
+            "max_drawdown": -0.0678258595375536,
+            "period_start_value": 127749.54408199806,
+            "sell_trade_count": 38,
+            "sharpe_zero_rf": 0.8855052580717283,
+            "total_return": 0.3547210545678998,
+            "trade_count": 76,
+            "win_rate": 0.4473684210526316
+          },
+          "observed_end": "2026-08-21",
+          "observed_start": "2021-01-04",
+          "status": "observed"
+        },
+        "validation": {
+          "metrics": {
+            "annualized_volatility": 0.040594524091017034,
+            "final_value": 127683.22006369545,
+            "initial_cash": 121455.80478802943,
+            "max_drawdown": -0.07518205731883021,
+            "period_start_value": 121455.80478802943,
+            "sell_trade_count": 40,
+            "sharpe_zero_rf": 0.27432521511331964,
+            "total_return": 0.051273097128082146,
+            "trade_count": 79,
+            "win_rate": 0.25
+          },
+          "observed_end": "2020-12-31",
+          "observed_start": "2016-01-04",
+          "status": "observed"
+        }
+      }
+    }
+  },
+  "equal_weight_scenarios": {
+    "base_cost": {
+      "assumptions": {
+        "common_real_nav_dates_only": true,
+        "equal_weight": true
+      },
+      "metrics": {
+        "annualized_volatility": 0.0563819450593014,
+        "common_real_nav_date_count": 5405,
+        "final_value": 151342.02488308388,
+        "initial_cash": 100000.0,
+        "max_drawdown": -0.21026161141635857,
+        "per_fund_initial_cash": 50000.0,
+        "portfolio_start_value": 100000.0,
+        "sell_trade_count": 150,
+        "sharpe_zero_rf": 0.3713284642425718,
+        "total_return": 0.5134202488308388,
+        "trade_count": 301,
+        "win_rate": 0.32666666666666666
+      },
+      "portfolio_sha256": "7bb3f057503acbfdb5e24316de0793226ed8f1ee585394346ac2504827c4a12e"
+    },
+    "stress_cost": {
+      "assumptions": {
+        "common_real_nav_dates_only": true,
+        "equal_weight": true
+      },
+      "metrics": {
+        "annualized_volatility": 0.056458192779978454,
+        "common_real_nav_date_count": 5405,
+        "final_value": 132316.03549099638,
+        "initial_cash": 100000.0,
+        "max_drawdown": -0.2325626435025604,
+        "per_fund_initial_cash": 50000.0,
+        "portfolio_start_value": 100000.0,
+        "sell_trade_count": 150,
+        "sharpe_zero_rf": 0.25993455163638596,
+        "total_return": 0.32316035490996375,
+        "trade_count": 301,
+        "win_rate": 0.2733333333333333
+      },
+      "portfolio_sha256": "9a63dd1b6c347f4b93f5055c7eaa7d51af9d326cfdffde857171ba7124e34a2e"
+    },
+    "zero_cost": {
+      "assumptions": {
+        "common_real_nav_dates_only": true,
+        "equal_weight": true
+      },
+      "metrics": {
+        "annualized_volatility": 0.056368951600680214,
+        "common_real_nav_date_count": 5405,
+        "final_value": 173064.99707933282,
+        "initial_cash": 100000.0,
+        "max_drawdown": -0.1884700278590684,
+        "per_fund_initial_cash": 50000.0,
+        "portfolio_start_value": 100000.0,
+        "sell_trade_count": 150,
+        "sharpe_zero_rf": 0.4823628132312236,
+        "total_return": 0.7306499707933283,
+        "trade_count": 301,
+        "win_rate": 0.3933333333333333
+      },
+      "portfolio_sha256": "ef91b6f5a3bb1a389739dd8bd3d04022a3b4098d335271ae49a69a2a673bae0f"
+    }
+  },
+  "execution_rule": "t_close_signal_then_first_real_nav_strictly_later",
+  "factor_cache_modified": false,
+  "forbidden_input_columns": [
+    "acc_nav",
+    "adjusted_nav"
+  ],
+  "fund_codes": [
+    "121002",
+    "162201"
+  ],
+  "funds": {
+    "121002": {
+      "indicator_non_null_counts": {
+        "bollinger_width_20": 5385,
+        "bollinger_z_20": 5385,
+        "downside_volatility_60": 5344,
+        "drawdown_252": 5404,
+        "drawdown_60": 5404,
+        "ema_12": 5393,
+        "ema_26": 5379,
+        "macd": 5379,
+        "macd_signal": 5371,
+        "momentum_20": 5384,
+        "momentum_60": 5344,
+        "return_consistency_60": 5346,
+        "roc_12": 5392,
+        "rsi_14": 5390,
+        "volatility_20": 5384,
+        "volatility_60": 5344
+      },
+      "performance": {
+        "base_cost": {
+          "buy_and_hold": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.26977447665835613,
+                "final_value": 72620.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": -0.7513879485443467,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.2937750871349631,
+                "total_return": 0.4523999999999999,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2004-04-29",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.16151187696059008,
+                "final_value": 100110.00000000001,
+                "initial_cash": 101590.0,
+                "max_drawdown": -0.41264996396625553,
+                "period_start_value": 101590.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0641846773415221,
+                "total_return": -0.014568363027856912,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.18543159243593205,
+                "final_value": 101184.99999999999,
+                "initial_cash": 68225.0,
+                "max_drawdown": -0.28611774929393874,
+                "period_start_value": 68225.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.5315403226781653,
+                "total_return": 0.48310736533528753,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          },
+          "cash": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2004-04-29",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          },
+          "strategy": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.07149123267028559,
+                "final_value": 55582.1155767569,
+                "initial_cash": 50000.0,
+                "max_drawdown": -0.25554147901279045,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 34,
+                "sharpe_zero_rf": 0.1715887083367233,
+                "total_return": 0.11164231153513793,
+                "trade_count": 69,
+                "win_rate": 0.3235294117647059
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2004-04-29",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.032130439911063575,
+                "final_value": 57053.04570018542,
+                "initial_cash": 59861.81792439791,
+                "max_drawdown": -0.09860212565723048,
+                "period_start_value": 59861.81792439791,
+                "sell_trade_count": 21,
+                "sharpe_zero_rf": -0.25944464988707927,
+                "total_return": -0.04692093093062777,
+                "trade_count": 42,
+                "win_rate": 0.2857142857142857
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.03854776696335136,
+                "final_value": 59801.316048916495,
+                "initial_cash": 54735.04482042476,
+                "max_drawdown": -0.05807592442745091,
+                "period_start_value": 54735.04482042476,
+                "sell_trade_count": 18,
+                "sharpe_zero_rf": 0.49287879561555437,
+                "total_return": 0.09255991741877989,
+                "trade_count": 36,
+                "win_rate": 0.2777777777777778
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          }
+        },
+        "stress_cost": {
+          "buy_and_hold": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.26977447665835613,
+                "final_value": 72620.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": -0.7513879485443467,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.2937750871349631,
+                "total_return": 0.4523999999999999,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2004-04-29",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.16151187696059008,
+                "final_value": 100110.00000000001,
+                "initial_cash": 101590.0,
+                "max_drawdown": -0.41264996396625553,
+                "period_start_value": 101590.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0641846773415221,
+                "total_return": -0.014568363027856912,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.18543159243593205,
+                "final_value": 101184.99999999999,
+                "initial_cash": 68225.0,
+                "max_drawdown": -0.28611774929393874,
+                "period_start_value": 68225.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.5315403226781653,
+                "total_return": 0.48310736533528753,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          },
+          "cash": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2004-04-29",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          },
+          "strategy": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.0716623959522224,
+                "final_value": 52311.8448307104,
+                "initial_cash": 50000.0,
+                "max_drawdown": -0.26143307389536274,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 34,
+                "sharpe_zero_rf": 0.09552165317527343,
+                "total_return": 0.046236896614207934,
+                "trade_count": 69,
+                "win_rate": 0.3235294117647059
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2004-04-29",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.03251315466871568,
+                "final_value": 50129.67510524015,
+                "initial_cash": 54570.85479924899,
+                "max_drawdown": -0.12410862114179955,
+                "period_start_value": 54570.85479924899,
+                "sell_trade_count": 21,
+                "sharpe_zero_rf": -0.4646644305471573,
+                "total_return": -0.08138372965471596,
+                "trade_count": 42,
+                "win_rate": 0.14285714285714285
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.03880720773758196,
+                "final_value": 54515.67297951675,
+                "initial_cash": 51514.21484508939,
+                "max_drawdown": -0.07603511305966082,
+                "period_start_value": 51514.21484508939,
+                "sell_trade_count": 18,
+                "sharpe_zero_rf": 0.32035476047550243,
+                "total_return": 0.0582646584724853,
+                "trade_count": 36,
+                "win_rate": 0.2222222222222222
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          }
+        },
+        "zero_cost": {
+          "buy_and_hold": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.26977447665835613,
+                "final_value": 72620.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": -0.7513879485443467,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.2937750871349631,
+                "total_return": 0.4523999999999999,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2004-04-29",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.16151187696059008,
+                "final_value": 100110.00000000001,
+                "initial_cash": 101590.0,
+                "max_drawdown": -0.41264996396625553,
+                "period_start_value": 101590.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0641846773415221,
+                "total_return": -0.014568363027856912,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.18543159243593205,
+                "final_value": 101184.99999999999,
+                "initial_cash": 68225.0,
+                "max_drawdown": -0.28611774929393874,
+                "period_start_value": 68225.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.5315403226781653,
+                "total_return": 0.48310736533528753,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          },
+          "cash": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2004-04-29",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          },
+          "strategy": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.07139829402516748,
+                "final_value": 59050.521812362545,
+                "initial_cash": 50000.0,
+                "max_drawdown": -0.25191920463967976,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 34,
+                "sharpe_zero_rf": 0.2476955714894602,
+                "total_return": 0.18101043624725088,
+                "trade_count": 69,
+                "win_rate": 0.47058823529411764
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2004-04-29",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.03195814080510787,
+                "final_value": 64917.805822652976,
+                "initial_cash": 65655.04641429076,
+                "max_drawdown": -0.07307760011996545,
+                "period_start_value": 65655.04641429076,
+                "sell_trade_count": 21,
+                "sharpe_zero_rf": -0.04910392620934671,
+                "total_return": -0.011229001149214213,
+                "trade_count": 42,
+                "win_rate": 0.38095238095238093
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.0384639516212977,
+                "final_value": 65588.72239598815,
+                "initial_cash": 58151.041538681005,
+                "max_drawdown": -0.0411188558102743,
+                "period_start_value": 58151.041538681005,
+                "sell_trade_count": 18,
+                "sharpe_zero_rf": 0.6645703493970604,
+                "total_return": 0.12790279693201612,
+                "trade_count": 36,
+                "win_rate": 0.3333333333333333
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          }
+        }
+      },
+      "quality": {
+        "baseline_ready_start": "2005-07-13",
+        "coverage_end": "2026-08-21",
+        "coverage_start": "2004-04-29",
+        "excluded_leading_gap": true,
+        "full_history_quality": "blocked_leading_gap",
+        "internal_gap_count": 0,
+        "leading_gap_days": 62,
+        "max_internal_gap_days": 0,
+        "row_count": 5405,
+        "usable_start": "2004-06-30"
+      },
+      "risk_indicators_diagnostic_only": true,
+      "scenario_results": {
+        "base_cost": {
+          "assumptions": {
+            "buy_cost_bps": 20.0,
+            "execution_rule": "signal_date_then_first_real_nav_strictly_later",
+            "fills_missing_nav": false,
+            "sell_cost_bps": 50.0,
+            "trade_fraction": 0.25,
+            "uses_same_day_execution": false
+          },
+          "ledger_sha256": "c646cdbacefe84c3bdd8fa5ad8204b02f01f24881de4d2efdc293c840d69d3a6",
+          "metrics": {
+            "annualized_volatility": 0.057161282433947525,
+            "final_value": 57053.04570018542,
+            "initial_cash": 50000.0,
+            "max_drawdown": -0.25554147901279045,
+            "sell_trade_count": 73,
+            "sharpe_zero_rf": 0.1383071568777562,
+            "total_return": 0.14106091400370846,
+            "trade_count": 147,
+            "win_rate": 0.3013698630136986
+          },
+          "portfolio_sha256": "11a35459afed55e9c5fd93dcb3ff3d91bdd30e596b74e5eb55d80dcb10cd0b14"
+        },
+        "stress_cost": {
+          "assumptions": {
+            "buy_cost_bps": 40.0,
+            "execution_rule": "signal_date_then_first_real_nav_strictly_later",
+            "fills_missing_nav": false,
+            "sell_cost_bps": 100.0,
+            "trade_fraction": 0.25,
+            "uses_same_day_execution": false
+          },
+          "ledger_sha256": "4b6ccec42dae4f2f76e5e122427dcad45aa585a3e4082f692282588c4b7c52da",
+          "metrics": {
+            "annualized_volatility": 0.05736688867778571,
+            "final_value": 50129.67510524015,
+            "initial_cash": 50000.0,
+            "max_drawdown": -0.26143307389536274,
+            "sell_trade_count": 73,
+            "sharpe_zero_rf": 0.032858061017689816,
+            "total_return": 0.002593502104803136,
+            "trade_count": 147,
+            "win_rate": 0.2465753424657534
+          },
+          "portfolio_sha256": "5f73bde247b6298590711a29929143af15f897396152ac75f0bb800b48df1cab"
+        },
+        "zero_cost": {
+          "assumptions": {
+            "buy_cost_bps": 0.0,
+            "execution_rule": "signal_date_then_first_real_nav_strictly_later",
+            "fills_missing_nav": false,
+            "sell_cost_bps": 0.0,
+            "trade_fraction": 0.25,
+            "uses_same_day_execution": false
+          },
+          "ledger_sha256": "e4ff24863ea36417c72d0537c09ce69bc97d0ec54b50067c88afb98218b354a5",
+          "metrics": {
+            "annualized_volatility": 0.05706355022619338,
+            "final_value": 64917.805822652976,
+            "initial_cash": 50000.0,
+            "max_drawdown": -0.25191920463967976,
+            "sell_trade_count": 73,
+            "sharpe_zero_rf": 0.2439804678057284,
+            "total_return": 0.2983561164530595,
+            "trade_count": 147,
+            "win_rate": 0.410958904109589
+          },
+          "portfolio_sha256": "a7d0b96a99ad7f00ae1abb81ea0bd71d812bd1de85a1583469fad6ffe3b75561"
+        }
+      },
+      "sha256": {
+        "indicators": "79ac30efb03d6281084558ecd1879f6d221a8d33ad17ddaa760dc720c9491697",
+        "signals": "3d1166ecc09860d6f85d302780c329a974bce5ae6467356ad6d6e93d474d1ce5",
+        "unit_nav": "0ca8934771ddaaaff49d83caceea900c933748dbf70b88a8e53969d62b1b3bca"
+      },
+      "source": {
+        "input_path": "D:\\tmp\\pure_indicator_t_v1_phase2_input\\121002.csv",
+        "input_sha256": "0ca8934771ddaaaff49d83caceea900c933748dbf70b88a8e53969d62b1b3bca",
+        "latest_unit_nav": 2.0022,
+        "latest_unit_nav_date": "2026-08-21",
+        "source_id": "explicit_local_input"
+      }
+    },
+    "162201": {
+      "indicator_non_null_counts": {
+        "bollinger_width_20": 5642,
+        "bollinger_z_20": 5642,
+        "downside_volatility_60": 5601,
+        "drawdown_252": 5661,
+        "drawdown_60": 5661,
+        "ema_12": 5650,
+        "ema_26": 5636,
+        "macd": 5636,
+        "macd_signal": 5628,
+        "momentum_20": 5641,
+        "momentum_60": 5601,
+        "return_consistency_60": 5603,
+        "roc_12": 5649,
+        "rsi_14": 5647,
+        "volatility_20": 5641,
+        "volatility_60": 5601
+      },
+      "performance": {
+        "base_cost": {
+          "buy_and_hold": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.3041775072407115,
+                "final_value": 84795.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": -0.707992772950185,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.31396784535738836,
+                "total_return": 0.6959,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2003-04-25",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.4263231466927117,
+                "final_value": 345095.0,
+                "initial_cash": 87485.0,
+                "max_drawdown": -0.5919336939936191,
+                "period_start_value": 87485.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.8051772414641223,
+                "total_return": 2.9446190775561525,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.2674120135749724,
+                "final_value": 84130.0,
+                "initial_cash": 78620.0,
+                "max_drawdown": -0.4219374484552433,
+                "period_start_value": 78620.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.18694557106951099,
+                "total_return": 0.07008394810480789,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          },
+          "cash": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2003-04-25",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          },
+          "strategy": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.0637238356491953,
+                "final_value": 60253.616046801624,
+                "initial_cash": 50000.0,
+                "max_drawdown": -0.16868828336075703,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 38,
+                "sharpe_zero_rf": 0.2731120652008425,
+                "total_return": 0.20507232093603256,
+                "trade_count": 77,
+                "win_rate": 0.42105263157894735
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2003-04-25",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.10258923371127517,
+                "final_value": 94288.97918289845,
+                "initial_cash": 55864.90352366472,
+                "max_drawdown": -0.09993500860196214,
+                "period_start_value": 55864.90352366472,
+                "sell_trade_count": 17,
+                "sharpe_zero_rf": 0.9912117800614336,
+                "total_return": 0.6878034908438901,
+                "trade_count": 34,
+                "win_rate": 0.47058823529411764
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.0500989428638758,
+                "final_value": 55864.90352366472,
+                "initial_cash": 59152.995063405775,
+                "max_drawdown": -0.13118366097167755,
+                "period_start_value": 59152.995063405775,
+                "sell_trade_count": 22,
+                "sharpe_zero_rf": -0.21031016708583622,
+                "total_return": -0.05558622240879896,
+                "trade_count": 43,
+                "win_rate": 0.13636363636363635
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          }
+        },
+        "stress_cost": {
+          "buy_and_hold": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.3041775072407115,
+                "final_value": 84795.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": -0.707992772950185,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.31396784535738836,
+                "total_return": 0.6959,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2003-04-25",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.4263231466927117,
+                "final_value": 345095.0,
+                "initial_cash": 87485.0,
+                "max_drawdown": -0.5919336939936191,
+                "period_start_value": 87485.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.8051772414641223,
+                "total_return": 2.9446190775561525,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.2674120135749724,
+                "final_value": 84130.0,
+                "initial_cash": 78620.0,
+                "max_drawdown": -0.4219374484552433,
+                "period_start_value": 78620.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.18694557106951099,
+                "total_return": 0.07008394810480789,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          },
+          "cash": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2003-04-25",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          },
+          "strategy": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.06388419324207442,
+                "final_value": 56295.71512036001,
+                "initial_cash": 50000.0,
+                "max_drawdown": -0.17039764786514577,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 38,
+                "sharpe_zero_rf": 0.18525439097495994,
+                "total_return": 0.12591430240720025,
+                "trade_count": 77,
+                "win_rate": 0.3684210526315789
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2003-04-25",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.10270415551268523,
+                "final_value": 82186.36038575623,
+                "initial_cash": 50250.886994023895,
+                "max_drawdown": -0.116571342839899,
+                "period_start_value": 50250.886994023895,
+                "sell_trade_count": 17,
+                "sharpe_zero_rf": 0.9337573855314734,
+                "total_return": 0.635520590821218,
+                "trade_count": 34,
+                "win_rate": 0.35294117647058826
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.05052781421186864,
+                "final_value": 50250.886994023895,
+                "initial_cash": 55266.87683366704,
+                "max_drawdown": -0.15516365674910237,
+                "period_start_value": 55266.87683366704,
+                "sell_trade_count": 22,
+                "sharpe_zero_rf": -0.36299142957144004,
+                "total_return": -0.09075942276853144,
+                "trade_count": 43,
+                "win_rate": 0.13636363636363635
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          }
+        },
+        "zero_cost": {
+          "buy_and_hold": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.3041775072407115,
+                "final_value": 84795.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": -0.707992772950185,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.31396784535738836,
+                "total_return": 0.6959,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2003-04-25",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.4263231466927117,
+                "final_value": 345095.0,
+                "initial_cash": 87485.0,
+                "max_drawdown": -0.5919336939936191,
+                "period_start_value": 87485.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.8051772414641223,
+                "total_return": 2.9446190775561525,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.2674120135749724,
+                "final_value": 84130.0,
+                "initial_cash": 78620.0,
+                "max_drawdown": -0.4219374484552433,
+                "period_start_value": 78620.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.18694557106951099,
+                "total_return": 0.07008394810480789,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          },
+          "cash": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2003-04-25",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.0,
+                "final_value": 50000.0,
+                "initial_cash": 50000.0,
+                "max_drawdown": 0.0,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 0,
+                "sharpe_zero_rf": 0.0,
+                "total_return": 0.0,
+                "trade_count": 0,
+                "win_rate": null
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          },
+          "strategy": {
+            "diagnostic": {
+              "metrics": {
+                "annualized_volatility": 0.06365419244875213,
+                "final_value": 64482.03414053705,
+                "initial_cash": 50000.0,
+                "max_drawdown": -0.1669786374036012,
+                "period_start_value": 50000.0,
+                "sell_trade_count": 38,
+                "sharpe_zero_rf": 0.36083618889075786,
+                "total_return": 0.28964068281074096,
+                "trade_count": 77,
+                "win_rate": 0.42105263157894735
+              },
+              "observed_end": "2015-12-31",
+              "observed_start": "2003-04-25",
+              "status": "observed"
+            },
+            "holdout": {
+              "metrics": {
+                "annualized_volatility": 0.10253937499721191,
+                "final_value": 108147.19125667986,
+                "initial_cash": 62094.4976677073,
+                "max_drawdown": -0.09989886721604191,
+                "period_start_value": 62094.4976677073,
+                "sell_trade_count": 17,
+                "sharpe_zero_rf": 1.048090075261057,
+                "total_return": 0.7416549826269485,
+                "trade_count": 34,
+                "win_rate": 0.5294117647058824
+              },
+              "observed_end": "2026-08-21",
+              "observed_start": "2021-01-04",
+              "status": "observed"
+            },
+            "validation": {
+              "metrics": {
+                "annualized_volatility": 0.04982523678011172,
+                "final_value": 62094.4976677073,
+                "initial_cash": 63304.76324934843,
+                "max_drawdown": -0.10964854350549513,
+                "period_start_value": 63304.76324934843,
+                "sell_trade_count": 22,
+                "sharpe_zero_rf": -0.05493409522353785,
+                "total_return": -0.019118080844470864,
+                "trade_count": 43,
+                "win_rate": 0.18181818181818182
+              },
+              "observed_end": "2020-12-31",
+              "observed_start": "2016-01-04",
+              "status": "observed"
+            }
+          }
+        }
+      },
+      "quality": {
+        "baseline_ready_start": "2004-06-23",
+        "coverage_end": "2026-08-21",
+        "coverage_start": "2003-04-25",
+        "excluded_leading_gap": true,
+        "full_history_quality": "blocked_leading_gap",
+        "internal_gap_count": 0,
+        "leading_gap_days": 47,
+        "max_internal_gap_days": 0,
+        "row_count": 5662,
+        "usable_start": "2003-06-11"
+      },
+      "risk_indicators_diagnostic_only": true,
+      "scenario_results": {
+        "base_cost": {
+          "assumptions": {
+            "buy_cost_bps": 20.0,
+            "execution_rule": "signal_date_then_first_real_nav_strictly_later",
+            "fills_missing_nav": false,
+            "sell_cost_bps": 50.0,
+            "trade_fraction": 0.25,
+            "uses_same_day_execution": false
+          },
+          "ledger_sha256": "7baee30fc9024ffd7c1e16e06bee116f139e441e773a6ee20b39e883820f5207",
+          "metrics": {
+            "annualized_volatility": 0.0728434730438326,
+            "final_value": 94288.97918289845,
+            "initial_cash": 50000.0,
+            "max_drawdown": -0.27067466509557525,
+            "sell_trade_count": 77,
+            "sharpe_zero_rf": 0.4244819060530927,
+            "total_return": 0.8857795836579689,
+            "trade_count": 154,
+            "win_rate": 0.35064935064935066
+          },
+          "portfolio_sha256": "46afc2528af532e84aa0ed66f4d959df6082d6ed72d87bb4fc7cc271b9c36640"
+        },
+        "stress_cost": {
+          "assumptions": {
+            "buy_cost_bps": 40.0,
+            "execution_rule": "signal_date_then_first_real_nav_strictly_later",
+            "fills_missing_nav": false,
+            "sell_cost_bps": 100.0,
+            "trade_fraction": 0.25,
+            "uses_same_day_execution": false
+          },
+          "ledger_sha256": "7946c7598d77762fe9b307ff8ea53a66b1b86de45302fb820dba2734b1d3d328",
+          "metrics": {
+            "annualized_volatility": 0.07302316315014452,
+            "final_value": 82186.36038575623,
+            "initial_cash": 50000.0,
+            "max_drawdown": -0.2935609432739169,
+            "sell_trade_count": 77,
+            "sharpe_zero_rf": 0.33986543349295834,
+            "total_return": 0.6437272077151246,
+            "trade_count": 154,
+            "win_rate": 0.2987012987012987
+          },
+          "portfolio_sha256": "76c2b187d0c9c50483ea302a9549911491edcfad2ec6d7691ac9aa26ce9f1015"
+        },
+        "zero_cost": {
+          "assumptions": {
+            "buy_cost_bps": 0.0,
+            "execution_rule": "signal_date_then_first_real_nav_strictly_later",
+            "fills_missing_nav": false,
+            "sell_cost_bps": 0.0,
+            "trade_fraction": 0.25,
+            "uses_same_day_execution": false
+          },
+          "ledger_sha256": "cefae8af2046cefbdb376705ec1e470687bc7d399907b4f1c88e5ee251849bc9",
+          "metrics": {
+            "annualized_volatility": 0.07275223998684288,
+            "final_value": 108147.19125667986,
+            "initial_cash": 50000.0,
+            "max_drawdown": -0.24865951058407354,
+            "sell_trade_count": 77,
+            "sharpe_zero_rf": 0.5088378902227991,
+            "total_return": 1.1629438251335973,
+            "trade_count": 154,
+            "win_rate": 0.37662337662337664
+          },
+          "portfolio_sha256": "a0f3163166ffc3c32aac42e8763407dd47f3fd13d4b44512e61c2f7f42a33f0c"
+        }
+      },
+      "sha256": {
+        "indicators": "9b3236f55c726bf0e8c30111f86c52bac3bc902a72b37d887cddf4a17f402688",
+        "signals": "1a44bd4fcd08f8eced0d5ec2a4c7310842227a624ca2ae714d317a957a3c14e2",
+        "unit_nav": "398d61b6259b5d93a7c515d869123d968457784b6ee0f675f172477afc9be06f"
+      },
+      "source": {
+        "input_path": "D:\\tmp\\pure_indicator_t_v1_phase2_input\\162201.csv",
+        "input_sha256": "398d61b6259b5d93a7c515d869123d968457784b6ee0f675f172477afc9be06f",
+        "latest_unit_nav": 6.9019,
+        "latest_unit_nav_date": "2026-08-21",
+        "source_id": "explicit_local_input"
+      }
+    }
+  },
+  "gate_unlock": false,
+  "indicator_set": {
+    "core": [
+      "rsi_14",
+      "macd",
+      "macd_signal",
+      "ema_12",
+      "ema_26",
+      "roc_12",
+      "momentum_20",
+      "momentum_60",
+      "bollinger_z_20",
+      "bollinger_width_20"
+    ],
+    "risk_diagnostic_only": [
+      "volatility_20",
+      "volatility_60",
+      "downside_volatility_60",
+      "drawdown_60",
+      "drawdown_252",
+      "return_consistency_60"
+    ],
+    "unavailable": {
+      "adx": "unavailable: high/low prices are absent from unit NAV input",
+      "efi": "unavailable: volume is absent from unit NAV input",
+      "jdx": "unavailable: high/low prices are absent from unit NAV input"
+    }
+  },
+  "initial_cash": 100000.0,
+  "input_columns": [
+    "date",
+    "unit_nav"
+  ],
+  "optimization_allowed": false,
+  "performance_periods": {
+    "diagnostic": {
+      "end": "2015-12-31",
+      "start": null
+    },
+    "holdout": {
+      "end": null,
+      "start": "2021-01-01"
+    },
+    "validation": {
+      "end": "2020-12-31",
+      "start": "2016-01-01"
+    }
+  },
+  "production_allowed": false,
+  "research_only": true,
+  "run_id": "phase2_20260822_r3",
+  "schema": "pure_indicator_t_v1/1",
+  "shadow_allowed": false,
+  "signal_rule": {
+    "risk_indicators_affect_action": false,
+    "rsi": {
+      "long_below": 30,
+      "short_above": 70
+    },
+    "score_buy": 3,
+    "score_sell": -3
+  },
+  "transport_root": null,
+  "transport_summary": null,
+  "warmup_observations": 252
+}

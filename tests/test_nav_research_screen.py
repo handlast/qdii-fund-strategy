@@ -6,11 +6,57 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
+import pandas as pd
 
+from core import factor_utils
+from core.nav_quality_contract import FULL_FUND_RESEARCH_STANDARD
 from core.nav_research_catalog import (
+    ResearchCohortConfig,
     ScreeningConfig,
+    select_research_only_cohort,
     screen_nav_directory,
 )
+
+
+def test_full_fund_quality_standard_is_frozen_and_used_by_cohort() -> None:
+    config = ResearchCohortConfig()
+
+    assert FULL_FUND_RESEARCH_STANDARD.min_observations == 1_260
+    assert FULL_FUND_RESEARCH_STANDARD.min_history_years == 5.0
+    assert FULL_FUND_RESEARCH_STANDARD.max_gap_days == 45
+    assert FULL_FUND_RESEARCH_STANDARD.return_basis == "unit_nav_unadjusted_research_only"
+    assert config.min_observations == FULL_FUND_RESEARCH_STANDARD.min_observations
+    assert config.min_history_years == FULL_FUND_RESEARCH_STANDARD.min_history_years
+    assert config.max_gap_days == FULL_FUND_RESEARCH_STANDARD.max_gap_days
+    assert config.return_basis == FULL_FUND_RESEARCH_STANDARD.return_basis
+    assert FULL_FUND_RESEARCH_STANDARD.as_dict()["gate_unlock"] is False
+    assert FULL_FUND_RESEARCH_STANDARD.as_dict()["production_allowed"] is False
+
+
+def test_source_identified_nav_loader_filters_identity_and_large_gaps(monkeypatch: pytest.MonkeyPatch) -> None:
+    dates = pd.to_datetime(["2020-01-01", "2020-01-02", "2020-01-03"])
+
+    def frame(metadata: dict[str, object], frame_dates: object = dates) -> pd.DataFrame:
+        value = pd.DataFrame({"date": frame_dates, "nav": [1.0, 1.01, 1.02]})
+        value.attrs["source_metadata"] = metadata
+        return value
+
+    monkeypatch.setattr(
+        factor_utils,
+        "load_nav_data",
+        lambda **_: {
+            "kept": frame({"source_id": "source", "source_version": "v1"}),
+            "missing_identity": frame({"source_id": "source"}),
+            "large_gap": frame(
+                {"source_id": "source", "source_version": "v1"},
+                pd.to_datetime(["2020-01-01", "2020-01-02", "2020-03-20"]),
+            ),
+        },
+    )
+
+    result = factor_utils.load_source_identified_nav_data(min_len=3)
+
+    assert set(result) == {"kept"}
 
 
 def _dates(start: str, count: int) -> list[str]:
@@ -258,8 +304,125 @@ def test_output_contract_and_input_bytes(tmp_path: Path) -> None:
         "run_manifest.json",
     }
     manifest = json.loads((run_dir / "run_manifest.json").read_text(encoding="utf-8"))
+    summary = json.loads((run_dir / "screening_summary.json").read_text(encoding="utf-8"))
+    cohort = summary["research_only_cohort"]
     assert manifest["artifact_type"] == "NAV_RESEARCH_SCREENING_CATALOG"
     assert manifest["adjusted_nav_evidence_packet"] is False
     assert manifest["gate_unlock"] is False
     assert manifest["production_allowed"] is False
+    assert summary["full_fund_research_quality_standard"] == FULL_FUND_RESEARCH_STANDARD.as_dict()
+    assert manifest["full_fund_research_quality_standard"] == FULL_FUND_RESEARCH_STANDARD.as_dict()
+    assert cohort["cohort_count"] == 0
+    assert cohort["cohort_status"] == "BLOCKED_INSUFFICIENT_ACCEPTED_COHORT"
+    assert cohort["research_only"] is True
+    assert cohort["backtest_credibility"] == "BACKTEST_CREDIBILITY_BLOCKED"
+    assert manifest["research_only_cohort"]["result_hash"] == cohort["result_hash"]
     assert {path: path.read_bytes() for path in before} == before
+
+
+def _cohort_row(code: str, **overrides: object) -> dict[str, object]:
+    row: dict[str, object] = {
+        "code": code,
+        "selected_basis": "unit_nav_unadjusted_research_only",
+        "unit_nav_column": "unit_nav",
+        "selected_nav_column": "unit_nav",
+        "research_input_lane": "strict_research",
+        "unit_nav_lane": "PASS",
+        "unit_nav_status": "AVAILABLE",
+        "csv_parse_status": "PASS",
+        "columns": ["date", "unit_nav"],
+        "csv_exists": True,
+        "sidecar_exists": True,
+        "sidecar_valid": True,
+        "date_valid": True,
+        "date_unique": True,
+        "date_monotonic": True,
+        "hash_status": "VERIFIED",
+        "hash_verified": True,
+        "csv_sha256": "0" * 64,
+        "sidecar_sha256": "1" * 64,
+        "unit_nav_observations": 1_260,
+        "selected_observations": 1_260,
+        "csv_rows": 1_260,
+        "coverage_years": 5.1,
+        "max_gap_days": 5,
+        "local_data_quality": "PASS",
+        "source_metadata_known_count": 0,
+    }
+    row.update(overrides)
+    return row
+
+
+def test_research_only_cohort_blocks_at_49_and_preserves_gate() -> None:
+    rows = [_cohort_row(f"{index:06d}") for index in range(49)]
+    result = select_research_only_cohort(rows)
+
+    assert result.cohort_count == 49
+    assert result.eligible_count == 49
+    assert result.cohort_status == "BLOCKED_INSUFFICIENT_ACCEPTED_COHORT"
+    payload = result.to_dict()
+    assert payload["research_only"] is True
+    assert payload["backtest_credibility"] == "BACKTEST_CREDIBILITY_BLOCKED"
+    assert payload["gate_unlock"] is False
+    assert payload["optimization_allowed"] is False
+    assert payload["shadow_allowed"] is False
+    assert payload["production_allowed"] is False
+
+
+def test_research_only_cohort_selects_exactly_50_deterministically() -> None:
+    rows = [
+        _cohort_row(
+            f"{index:06d}",
+            coverage_years=5.0 + (index % 3) / 10,
+            max_gap_days=5 + (index % 4),
+        )
+        for index in range(60)
+    ]
+    config = ResearchCohortConfig()
+    first = select_research_only_cohort(
+        reversed(rows),
+        config=config,
+        input_files=[
+            {"path": "b.metadata.json", "sha256": "b"},
+            {"path": "a.csv", "sha256": "a"},
+        ],
+    )
+    second = select_research_only_cohort(
+        rows,
+        config=config,
+        input_files=[
+            {"path": "a.csv", "sha256": "a"},
+            {"path": "b.metadata.json", "sha256": "b"},
+        ],
+    )
+
+    assert first.selected_codes == second.selected_codes
+    assert first.result_hash == second.result_hash
+    assert len(first.selected_codes) == 50
+    assert first.cohort_status == "READY_FOR_RESEARCH"
+    assert len(first.rejected_codes) == 10
+    assert all(reasons == ("COHORT_RANKED_OUT",) for reasons in first.rejected_codes.values())
+
+
+@pytest.mark.parametrize(
+    ("overrides", "reason"),
+    [
+        ({"hash_status": "MISMATCH"}, "CSV_SHA256_NOT_VERIFIED"),
+        ({"csv_sha256": ""}, "CSV_SHA256_MISSING_OR_INVALID"),
+        ({"columns": ["date", "unit_nav", "acc_nav"]}, "MIXED_ACC_NAV_BASIS"),
+        ({"columns": ["date", "unit_nav", "adjusted_nav"]}, "MIXED_ADJUSTED_NAV_BASIS"),
+        ({"date_unique": False}, "DATE_DUPLICATE"),
+        ({"date_monotonic": False}, "DATE_NOT_STRICTLY_INCREASING"),
+        ({"coverage_years": 4.99}, "HISTORY_BELOW_MINIMUM"),
+        ({"max_gap_days": 46}, "MAX_DATE_GAP_EXCEEDS_THRESHOLD"),
+        ({"unit_nav_observations": 1_259}, "NAV_OBSERVATIONS_BELOW_MINIMUM"),
+    ],
+)
+def test_research_only_cohort_rejects_each_frozen_gate(
+    overrides: dict[str, object],
+    reason: str,
+) -> None:
+    result = select_research_only_cohort([_cohort_row("000001", **overrides)])
+
+    assert result.cohort_count == 0
+    assert reason in result.rejected_codes["000001"]

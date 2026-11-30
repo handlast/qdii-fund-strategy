@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import sys
@@ -33,6 +34,12 @@ log = logging.getLogger(__name__)
 NAV_DIR = DATA_DIR / "historical" / "nav"
 OUT_DIR = DATA_DIR / "factor" / "evolved"
 HISTORY_FILE = OUT_DIR / "evolution_history.jsonl"
+
+
+def stable_factor_name(expression: str) -> str:
+    """Return a process-independent identifier for an evolved expression."""
+    digest = hashlib.sha256(str(expression).encode("utf-8")).hexdigest()[:12]
+    return f"evolved_{digest}"
 
 
 # ── 数据准备 ──────────────────────────────────────────────────────────────────
@@ -112,7 +119,18 @@ def build_factor_matrix(
             if cur_nav is None or fwd_nav is None or cur_nav <= 0:
                 continue
 
-            row = {fname: factors.get(fname, 0.0) for fname in factor_names}
+            row: dict[str, float] = {}
+            for fname in factor_names:
+                try:
+                    value = float(factors.get(fname))
+                except (TypeError, ValueError):
+                    value = float("nan")
+                if not np.isfinite(value):
+                    row = {}
+                    break
+                row[fname] = value
+            if len(row) != len(factor_names):
+                continue
             all_rows.append(row)
             all_returns.append(float(fwd_nav / cur_nav - 1))
 
@@ -123,10 +141,12 @@ def build_factor_matrix(
     X = pd.DataFrame(all_rows)
     y = pd.Series(all_returns, name="fwd_return")
 
-    X = X.replace([np.inf, -np.inf], 0).fillna(0)
     valid = np.isfinite(y.values)
     X = X[valid]
     y = y[valid]
+    finite_rows = np.isfinite(X.to_numpy(dtype=float)).all(axis=1)
+    X = X.loc[finite_rows]
+    y = y.loc[X.index]
     log.info("截面因子矩阵: %d 行 × %d 因子 (%d 基金 × %d 月)",
              X.shape[0], X.shape[1], len(nav_data), len(monthly_dates))
     return X, y, factor_names
@@ -203,11 +223,14 @@ def evolve_factors(
 
         try:
             vals = prog.execute(X_vals)
-            if not np.all(np.isfinite(vals)):
-                # 替换inf/nan为0
-                vals = np.where(np.isfinite(vals), vals, 0.0)
-
-            ic, pval = spearmanr(vals, y_arr)
+            finite = np.isfinite(vals) & np.isfinite(y_arr)
+            if finite.sum() < 3:
+                continue
+            valid_vals = vals[finite]
+            valid_y = y_arr[finite]
+            if np.std(valid_vals) < 1e-10 or np.std(valid_y) < 1e-10:
+                continue
+            ic, pval = spearmanr(valid_vals, valid_y)
             if not np.isfinite(ic):
                 continue
 
@@ -326,8 +349,7 @@ def register_evolved_factors(
 
         expr = f["expression"]
         # 用表达式哈希作为唯一名称，避免重复
-        expr_hash = str(abs(hash(expr)) % 10000)
-        name = f"evolved_{expr_hash}"
+        name = stable_factor_name(expr)
 
         if name in registry:
             continue

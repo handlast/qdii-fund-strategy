@@ -46,6 +46,7 @@ export interface DailyAggregate {
   policy_composite_score: number;
   policy_real_count: number;
   policy_fake_count: number;
+  /** Legacy mixed-file diagnostic only; never part of policy scores. */
   policy_report_count: number;
   active_sectors: string;
   policy_subsidy_hits?: number;

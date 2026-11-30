@@ -74,7 +74,10 @@ Record at least:
 Do not persist all response headers. Also emit a stable round fingerprint that
 excludes retrieval timestamps and retry-count noise but includes target, final
 URL/status, host check, outcome, route-level candidate trail, and body SHA-256.
-The run manifest should include a transport-only scorecard; it is not field-
+The run manifest should include a transport-only scorecard, explicit
+`research_only=true`, `gate_unlock=false`, `optimization_allowed=false`,
+`shadow_allowed=false`, and `production_allowed=false`; it is not field-
 semantic, license, or as-of proof. A response record does not prove field
-semantics, coverage, license, or as-of availability. Only the selected
+semantics, coverage, license, or as-of availability. Parser output must also
+retain response hash status and raw NAV-field counts. Only the selected
 candidate body is retained; failed candidate bodies are not retained.

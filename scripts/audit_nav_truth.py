@@ -27,6 +27,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--official-records", type=Path)
     parser.add_argument("--transport-records", type=Path)
     parser.add_argument("--as-of-records", type=Path)
+    parser.add_argument("--coverage-records", type=Path)
     parser.add_argument("--min-history-years", type=float, default=5.0)
     parser.add_argument("--max-gap-days", type=int, default=45)
     parser.add_argument("--required-cohort-size", type=int, default=50)
@@ -44,6 +45,7 @@ def main(argv: list[str] | None = None) -> int:
             official_records_path=args.official_records,
             transport_records_path=args.transport_records,
             as_of_records_path=args.as_of_records,
+            coverage_records_path=args.coverage_records,
             config=AuditConfig(
                 min_history_years=args.min_history_years,
                 max_gap_days=args.max_gap_days,
@@ -59,6 +61,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"target_codes={report.summary['target_code_count']}")
     print(f"ready={report.summary['ready_count']}")
     print(f"cohort_status={report.summary['cohort_status']}")
+    print(f"input_errors={len(report.summary['input_errors'])}")
     print("research_only=true")
     print("gate_unlock=false")
     return 0

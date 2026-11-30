@@ -331,6 +331,13 @@ class ScoredFund:
     name: str
     sector: str | None
     quality_score: float          # 0-1 百分位, -1 表示无数据
+    score_status: str = "scored"
+    route: str | None = None
+    model_id: str | None = None
+    reason_codes: tuple[str, ...] = ()
+    valid_factors: tuple[str, ...] = ()
+    not_applicable_factors: tuple[str, ...] = ()
+    missing_factors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -341,6 +348,13 @@ class PositionedFund:
     sector: str | None
     quality_score: float
     position_pct: float           # 仓位系数 0-1
+    score_status: str = "scored"
+    route: str | None = None
+    model_id: str | None = None
+    reason_codes: tuple[str, ...] = ()
+    valid_factors: tuple[str, ...] = ()
+    not_applicable_factors: tuple[str, ...] = ()
+    missing_factors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -355,6 +369,13 @@ class FundDetail:
     position_pct: float
     forward_return: float         # 下月实际涨幅 (%)
     top_holdings: str             # "股票名(weight%), ..."
+    score_status: str = "scored"
+    route: str | None = None
+    model_id: str | None = None
+    reason_codes: tuple[str, ...] = ()
+    valid_factors: tuple[str, ...] = ()
+    not_applicable_factors: tuple[str, ...] = ()
+    missing_factors: tuple[str, ...] = ()
 
 
 @dataclass
@@ -365,8 +386,10 @@ class BacktestData:
     holdings: pd.DataFrame = field(default_factory=pd.DataFrame)
     _holdings_as_of: object = field(default=_HOLDINGS_CACHE_UNSET, repr=False)
     signals: dict[str, PolicySignal] = field(default_factory=dict)
+    _signals_cache_key: tuple[tuple[str, str], float] | None = field(default=None, repr=False)
     market_index: pd.Series = field(default_factory=pd.Series)
     _nav_loaded: bool = field(default=False, repr=False)
+    _nav_loaded_min_days: int | None = field(default=None, repr=False)
     factor_cache: object | None = field(default=None, repr=False)  # FactorPanelCache
     return_basis: str = DEFAULT_RETURN_BASIS
     nav_rejections: dict[str, dict[str, object]] = field(default_factory=dict, repr=False)
@@ -408,7 +431,7 @@ class BacktestData:
         log.info("基金池: %d 只", len(self.universe))
         return self.universe
 
-    def load_nav(self, code: str) -> pd.Series | None:
+    def load_nav(self, code: str, min_days: int = 60) -> pd.Series | None:
         """加载单只基金NAV。
 
         Args:
@@ -417,10 +440,14 @@ class BacktestData:
         Returns:
             以date为index的NAV序列，或None（文件不存在/数据不足）。
         """
+        if int(min_days) != min_days or min_days < 0:
+            raise ValueError("min_days must be a non-negative integer")
+        min_days = int(min_days)
         if not code or not isinstance(code, str):
             return None
-        if code in self.nav_cache:
-            return self.nav_cache[code]
+        cached = self.nav_cache.get(code)
+        if cached is not None and len(cached) >= min_days:
+            return cached
         f = NAV_DIR / f"{code}.csv"
         if not f.exists():
             return None
@@ -455,7 +482,7 @@ class BacktestData:
             }
             log.warning("nav_contract_rejected %s: %s", code, exc)
             return None
-        if len(df) < 60:
+        if len(df) < min_days:
             return None
         series = selection.series
         metadata = selection.to_metadata()
@@ -512,18 +539,38 @@ class BacktestData:
         Returns:
             {code: NAV series} 字典。
         """
-        if self._nav_loaded:
-            return self.nav_cache
+        if int(min_days) != min_days or min_days < 0:
+            raise ValueError("min_days must be a non-negative integer")
+        min_days = int(min_days)
+        if self._nav_loaded and (
+            self._nav_loaded_min_days is not None
+            and min_days >= self._nav_loaded_min_days
+        ):
+            return {
+                code: series
+                for code, series in self.nav_cache.items()
+                if len(series) >= min_days
+            }
         universe = self.load_universe()
         loaded = 0
         for code in universe:
-            if code not in self.nav_cache:
-                self.load_nav(code)
+            if code not in self.nav_cache or len(self.nav_cache[code]) < min_days:
+                self.load_nav(code, min_days=min_days)
                 if code in self.nav_cache:
                     loaded += 1
         self._nav_loaded = True
-        log.info("NAV加载: %d 只（新增 %d）", len(self.nav_cache), loaded)
-        return self.nav_cache
+        self._nav_loaded_min_days = (
+            min_days
+            if self._nav_loaded_min_days is None
+            else min(self._nav_loaded_min_days, min_days)
+        )
+        filtered = {
+            code: series
+            for code, series in self.nav_cache.items()
+            if len(series) >= min_days
+        }
+        log.info("NAV加载: %d 只（新增 %d）", len(filtered), loaded)
+        return filtered
 
     def load_holdings(self, as_of: str | None = None) -> pd.DataFrame:
         """加载持仓数据；历史路径按 as_of 做可见性过滤。
@@ -616,12 +663,21 @@ class BacktestData:
         Returns:
             {月份YYYY-MM: PolicySignal} 字典。
         """
-        if self.signals:
-            return self.signals
-
         if not date_range or len(date_range) != 2:
             log.warning("date_range 格式错误: %s", date_range)
             return {}
+
+        cache_key = (tuple(str(value) for value in date_range), float(min_confidence))
+        if self._signals_cache_key is None and self.signals:
+            # 保留调用方预置的信号字典兼容性；后续请求仍受完整 key 约束。
+            self._signals_cache_key = cache_key
+            return self.signals
+        if self._signals_cache_key == cache_key:
+            return self.signals
+
+        # 日期范围或置信度变化时，不能复用上一请求的月度结果。
+        self.signals = {}
+        self._signals_cache_key = cache_key
 
         from scripts._backtest_common import map_sectors_to_thematic
 
@@ -732,19 +788,35 @@ class BacktestData:
         """
         if not self.market_index.empty:
             return self.market_index
-        f = NAV_DIR / f"{index_code}.csv"
-        if not f.exists():
-            for alt in ["沪深300", "中证500", "000300.SH"]:
-                alt_f = NAV_DIR / f"{alt}.csv"
-                if alt_f.exists():
-                    f = alt_f
-                    break
-        if f.exists():
+        candidates = [NAV_DIR / f"{index_code}.csv"]
+        if str(index_code) in {"000300", "000300.SH", "沪深300"}:
+            candidates.append(DATA_DIR / "historical" / "benchmark_csi300.csv")
+        candidates.extend(
+            NAV_DIR / f"{alt}.csv"
+            for alt in ["沪深300", "中证500", "000300.SH"]
+        )
+        seen: set[Path] = set()
+        for f in candidates:
+            if f in seen or not f.exists():
+                continue
+            seen.add(f)
             try:
-                df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
-                self.market_index = df.set_index("date")["nav"]
+                df = pd.read_csv(f)
+                value_column = next(
+                    (column for column in ("nav", "close", "unit_nav") if column in df.columns),
+                    None,
+                )
+                if value_column is None or "date" not in df.columns:
+                    continue
+                df["date"] = pd.to_datetime(df["date"], errors="coerce")
+                df[value_column] = pd.to_numeric(df[value_column], errors="coerce")
+                df = df.dropna(subset=["date", value_column]).sort_values("date")
+                if df.empty:
+                    continue
+                self.market_index = df.set_index("date")[value_column]
+                break
             except Exception:
-                pass
+                continue
         return self.market_index
 
     def load_factor_cache(self) -> object | None:
@@ -916,7 +988,13 @@ class BacktestData:
 
         data = cls(return_basis=return_basis)
         data.load_universe()
-        data.load_all_nav()
+        if isinstance(config, tuple):
+            # Keep the legacy date-range factory call compatible with simple
+            # no-argument load_all_nav test doubles; config objects carry the
+            # explicit min_nav_days contract.
+            data.load_all_nav()
+        else:
+            data.load_all_nav(int(getattr(config, "min_nav_days", 60)))
         data.load_holdings()
         data.load_signals(selected_date_range, float(confidence))
         data.load_market_index()

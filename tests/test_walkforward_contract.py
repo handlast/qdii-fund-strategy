@@ -4,7 +4,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from core.ic_engine import compute_panel_ic, compute_ts_ic, compute_walkforward_from_series
+from core.ic_engine import (
+    compute_panel_ic,
+    compute_panel_ic_multi,
+    compute_ts_ic,
+    compute_walkforward_from_series,
+)
 
 
 def _panel_nav(
@@ -37,6 +42,40 @@ def test_forward_pair_uses_each_funds_real_dates_without_ffill() -> None:
     chronology = result["chronology"][0]
     assert chronology["return_end_date_by_code"]["b"] == "2024-01-04"
     assert chronology["return_end_date_by_code"]["a"] == "2024-01-03"
+
+
+def test_panel_ic_multi_default_requires_thirty_funds_per_date() -> None:
+    dates = pd.date_range("2024-01-01", periods=2, freq="D")
+    codes = [f"f{i:02d}" for i in range(29)]
+    nav = pd.DataFrame(
+        {code: [1.0, 1.0 + (i + 1) / 100.0] for i, code in enumerate(codes)},
+        index=dates,
+    )
+    panels = {
+        dates[0]: {code: float(i + 1) for i, code in enumerate(codes)},
+    }
+
+    result = compute_panel_ic_multi(panels, nav, direction=1, forward_days=1)
+
+    assert result["spearman"]["n_valid"] == 0
+    assert result["spearman"]["status"] == "insufficient_valid_observations"
+    assert result["spearman"]["invalid_reason_counts"]["insufficient_cross_section"] == 1
+
+
+def test_panel_ic_multi_default_requires_twelve_valid_periods() -> None:
+    dates = pd.date_range("2024-01-01", periods=2, freq="D")
+    codes = [f"f{i:02d}" for i in range(30)]
+    nav = pd.DataFrame(
+        {code: [1.0, 1.0 + (i + 1) / 100.0] for i, code in enumerate(codes)},
+        index=dates,
+    )
+    panels = {dates[0]: {code: float(i + 1) for i, code in enumerate(codes)}}
+
+    result = compute_panel_ic_multi(panels, nav, direction=1, forward_days=1)
+
+    assert result["spearman"]["n_valid"] == 1
+    assert result["spearman"]["valid"] is False
+    assert result["spearman"]["status"] == "insufficient_valid_observations"
 
 
 def test_return_end_after_train_end_is_excluded() -> None:

@@ -10,12 +10,18 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+import json
 import math
 
 import numpy as np
 import pandas as pd
 
 from core.backtest.replay import InputManifestMismatch
+from core.backtest.contract import (
+    BACKTEST_CREDIBILITY_BLOCKED,
+    input_manifest_sha256_for_nav,
+    research_contract_fields,
+)
 
 
 PERSONAL_RESEARCH_RETURN_BASIS = "unit_nav_unadjusted_research_only"
@@ -631,6 +637,7 @@ def replay_personal_lots(
     *,
     contract: PersonalResearchContract | None = None,
     fee_schedule: FeeSchedule | None = None,
+    input_manifest: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Replay signal-day amounts using next-observation unit-NAV execution."""
     contract = contract or DEFAULT_PERSONAL_RESEARCH_CONTRACT
@@ -640,6 +647,23 @@ def replay_personal_lots(
         raise PersonalResearchContractError("amounts must align with NAV observations")
     if not np.isfinite(amount_values).all() or (amount_values < 0).any():
         raise PersonalResearchContractError("amounts must be finite and non-negative")
+
+    nav_series = pd.Series(
+        pd.to_numeric(validated["unit_nav"], errors="coerce").to_numpy(dtype=float),
+        index=pd.DatetimeIndex(validated["date"]),
+    )
+    nav_series.attrs = dict(validated.attrs)
+    if input_manifest is not None and input_manifest.get("manifest_sha256"):
+        manifest_hash = str(input_manifest["manifest_sha256"])
+    else:
+        manifest_hash = input_manifest_sha256_for_nav(
+            {"PERSONAL": nav_series},
+            config={
+                "contract": contract.to_dict(),
+                "fee_schedule": fee_schedule.to_dict() if fee_schedule is not None else None,
+            },
+            extra={"amounts": [float(value) for value in amount_values]},
+        )
 
     dates = pd.DatetimeIndex(validated["date"])
     nav = pd.to_numeric(validated["unit_nav"], errors="coerce").to_numpy(dtype=float)
@@ -725,6 +749,9 @@ def replay_personal_lots(
     else:
         summary["net_twr"] = None
     daily = _build_daily_ledger(validated, lots, fee_schedule)
+    daily_ledger = json.loads(
+        daily.to_json(orient="records", date_format="iso")
+    )
     summary["contract"] = contract.to_dict()
     summary["fee_schedule"] = fee_schedule.to_dict() if fee_schedule is not None else None
     scenarios: dict[str, object] = {}
@@ -758,10 +785,55 @@ def replay_personal_lots(
             "net_return_status": NET_RETURN_BLOCKED_MISSING_FEE,
         }
     summary["fee_scenarios"] = scenarios
+    summary.update(
+        research_contract_fields(
+            input_manifest_sha256=manifest_hash,
+            return_basis=contract.return_basis,
+            timing_contract={
+                "signal_timing": "signal_observation_date",
+                "decision_timing": "signal_date",
+                "execution_timing": contract.execution_policy,
+                "valuation_timing": "buy_and_sell_observation_dates",
+                "publication_timing": "available_timestamp_or_next_observation_assumption",
+                "available_timing": contract.missing_availability_policy,
+            },
+        )
+    )
+    summary.update(
+        {
+            "source_approval_status": "not_approved",
+            "backtest_credibility": BACKTEST_CREDIBILITY_BLOCKED,
+            "input_manifest_sha256": manifest_hash,
+        }
+    )
+    daily.attrs.update(
+        {
+            "calculation_status": "RESEARCH_CONTRACT_VERIFIED",
+            "source_evidence_status": "not_proven",
+            "gate_snapshot": dict(summary["gate_snapshot"]),
+            "input_manifest_sha256": manifest_hash,
+            "return_basis": contract.return_basis,
+            "timing_contract": dict(summary["timing_contract"]),
+            "research_only": True,
+            "production_allowed": False,
+        }
+    )
     return {
         "summary": summary,
         "daily": daily,
+        "daily_ledger": daily_ledger,
         "lots": [lot.to_dict() for lot in lots],
+        "period_ledger": [lot.to_dict() for lot in lots],
+        "calculation_status": "RESEARCH_CONTRACT_VERIFIED",
+        "source_evidence_status": "not_proven",
+        "gate_snapshot": dict(summary["gate_snapshot"]),
+        "input_manifest_sha256": manifest_hash,
+        "return_basis": contract.return_basis,
+        "timing_contract": dict(summary["timing_contract"]),
+        "backtest_credibility": BACKTEST_CREDIBILITY_BLOCKED,
+        "research_only": True,
+        "gate_unlock": False,
+        "production_allowed": False,
     }
 
 
@@ -771,6 +843,7 @@ def calculate_personal_research_returns(
     *,
     contract: PersonalResearchContract | None = None,
     fee_schedule: FeeSchedule | None = None,
+    input_manifest: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Public name for the deterministic short-holding replay."""
     return replay_personal_lots(
@@ -778,6 +851,7 @@ def calculate_personal_research_returns(
         amounts,
         contract=contract,
         fee_schedule=fee_schedule,
+        input_manifest=input_manifest,
     )
 
 

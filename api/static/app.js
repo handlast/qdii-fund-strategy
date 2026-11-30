@@ -14,6 +14,7 @@ const GATE_SCOPES = [
   'gp_register', 'ga_save', 'factor_combine', 'policy_backfill',
   'daily_signal', 'daily_pipeline', 'daily_fetch',
   'ic_full', 'ic_rolling', 'alphalens', 'ic_test', 'factor_eval', 'register',
+  'industry_daily',
 ];
 const SCOPE_BUTTONS = [
   { id: 'gaRunBtn', scopeFrom: () => (document.getElementById('ga-arg-mode')?.value === 'gp' ? 'gp_evolve' : 'factor_mine') },
@@ -28,6 +29,7 @@ const SCOPE_BUTTONS = [
   { id: 'rollingRunBtn', scope: 'ic_rolling' },
   { id: 'icTestRunBtn', scope: 'ic_test' },
   { id: 'evalRunBtn', scope: 'factor_eval' },
+  { id: 'btnIndustryDaily', scope: 'industry_daily' },
 ];
 let _gateCapabilities = null;
 let _gateCapabilitiesFailed = false;
@@ -411,6 +413,13 @@ const TAB_EMPTY_CHARTS = {
   overview: [
     ['chartIcTop', '暂无数据'],
     ['chartIcDist', '暂无数据'],
+    ['chartIcOosTop', '暂无数据'],
+    ['chartSourceDist', '暂无数据'],
+    ['chartRandomBase', '暂无数据'],
+  ],
+  industry: [
+    ['chartIndHeatmap', '暂无数据'],
+    ['chartIndShowcase', '暂无数据'],
   ],
   backtest: [
     ['chartBtNav', '暂无回测结果'],
@@ -491,10 +500,10 @@ const _tabLoaders = {
   },
   ic: () => { ensureTabEmptyCharts('ic'); loadIcResult(); loadIcTestFactors(); loadIcTestResults(); },
   dual: () => {},
-  daily: () => { ensureTabEmptyCharts('daily'); loadDailyResult(); },
+  daily: () => { ensureTabEmptyCharts('daily'); loadDailyResult(); loadDailyFundOptions(); },
   fetch: () => { loadDailyFetchPage(); },
   rolling: () => { loadRollingResult(); },
-  engine: () => { loadEngineFundList(); },
+  industry: () => { ensureTabEmptyCharts('industry'); loadIndustrySpecificity(); },
 };
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
   document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
@@ -606,14 +615,17 @@ function downsample(dates, values, maxPoints) {
 
 async function loadOverview() {
   try {
-    const [factors, ic, wf] = await Promise.all([
+    const [factors, ic, wf, oos, rnd] = await Promise.all([
       fetchJson(API + '/api/factors'),
       fetchJson(API + '/api/ic?source=all'),
       fetchJson(API + '/api/walkforward'),
+      fetchJson(API + '/api/ic?source=oos'),
+      fetchJson(API + '/api/ic/random_baseline'),
     ]);
     if (!factors || !ic || !wf) {
       showEmptyChart('chartIcTop', '暂无数据');
       showEmptyChart('chartIcDist', '暂无数据');
+      showEmptyChart('chartIcOosTop', '暂无数据');
       return;
     }
 
@@ -624,6 +636,7 @@ async function loadOverview() {
     document.getElementById('kpiRow').innerHTML = [
       { label: '因子总数', value: fCount },
       { label: 'IC 测试因子', value: ic.factors_tested || '-' },
+      { label: 'OOS 验证因子', value: (oos && oos.n_factors) || '-' },
       { label: '最佳 Sharpe', value: fmt(best.sharpe, 2), cls: '' },
       { label: '最佳年化', value: pct(best.annual_return), cls: cls(best.annual_return) },
     ].map(k => `<div class="kpi-item"><div class="label">${k.label}</div><div class="value ${k.cls || ''}">${k.value}</div></div>`).join('');
@@ -664,10 +677,196 @@ async function loadOverview() {
     } else {
       showEmptyChart('chartIcDist', '暂无数据');
     }
+
+    // 因子来源分布（注册表）
+    try {
+      const srcMeta = await loadFactorSourceMeta(factors);
+      if (srcMeta && srcMeta.sources && srcMeta.sources.length) {
+        updateChart('chartSourceDist', {
+          tooltip: { trigger: 'item' },
+          legend: { bottom: 0, textStyle: { color: '#8b949e' } },
+          series: [{
+            type: 'pie', radius: ['38%', '68%'], center: ['50%', '44%'],
+            label: { color: '#8b949e', fontSize: 11, formatter: '{b}\n{c}' },
+            data: srcMeta.sources.map(s => ({ name: s.name, value: s.count })),
+          }],
+        });
+      } else {
+        showEmptyChart('chartSourceDist', '暂无数据');
+      }
+    } catch (e) {
+      console.error('loadSourceDist:', e);
+      showEmptyChart('chartSourceDist', '暂无数据');
+    }
+
+    // OOS IC Top 10（walk-forward，IS/OOS 分离）
+    const oosResults = (oos && oos.results) || {};
+    const oosSorted = Object.entries(oosResults)
+      .map(([k, v]) => ({ name: k.length > 28 ? k.slice(0, 26) + '..' : k, ic: v.wf_oos_ic || 0 }))
+      .filter(s => s.ic !== 0)
+      .sort((a, b) => Math.abs(b.ic) - Math.abs(a.ic))
+      .slice(0, 10);
+    if (oosSorted.length) {
+      updateChart('chartIcOosTop', {
+        tooltip: { trigger: 'axis' },
+        xAxis: { type: 'category', data: oosSorted.map(s => s.name), axisLabel: { rotate: 45, fontSize: 10, color: '#8b949e' } },
+        yAxis: { type: 'value', name: 'OOS IC', axisLabel: { color: '#8b949e' } },
+        series: [{ type: 'bar', data: oosSorted.map(s => ({ value: +s.ic.toFixed(4), itemStyle: { color: s.ic >= 0 ? '#3fb950' : '#f85149' } })) }],
+        grid: { bottom: 100, left: 60, right: 20, top: 20 },
+      });
+    } else {
+      showEmptyChart('chartIcOosTop', '暂无数据');
+    }
+
+    // 随机因子 IC 基线（置换零分布 + 假阳性率）
+    try {
+      renderRandomBaseline(rnd);
+    } catch (e) {
+      console.error('renderRandomBaseline:', e);
+      showEmptyChart('chartRandomBase', '暂无数据');
+    }
   } catch (e) {
     console.error('loadOverview:', e);
     showEmptyChart('chartIcTop', '暂无数据');
     showEmptyChart('chartIcDist', '暂无数据');
+    showEmptyChart('chartIcOosTop', '暂无数据');
+    showEmptyChart('chartSourceDist', '暂无数据');
+    showEmptyChart('chartRandomBase', '暂无数据');
+  }
+}
+
+// ── 随机因子基线 ──────────────────────────────────────────────────────────────
+
+function renderRandomBaseline(payload) {
+  const dist = (payload && payload.random_dist) || null;
+  const real = (payload && payload.real_dist) || null;
+  const fp = (payload && payload.false_positive) || null;
+  const arr = (payload && payload.distributions && payload.distributions.random_abs_ics) || [];
+  if (!dist || !arr.length || !real) {
+    showEmptyChart('chartRandomBase', '暂无数据');
+    return;
+  }
+  const bins = {};
+  arr.forEach(v => {
+    const b = Math.round(v * 1000) / 1000;
+    bins[b] = (bins[b] || 0) + 1;
+  });
+  const binKeys = Object.keys(bins).map(Number).sort((a, b) => a - b);
+  const markData = [];
+  if (dist.p95 != null) markData.push({ name: '随机p95', xAxis: dist.p95, lineStyle: { color: '#f0883e', type: 'dashed' }, label: { formatter: '随机p95 ' + dist.p95, color: '#f0883e' } });
+  if (dist.p99 != null) markData.push({ name: '随机p99', xAxis: dist.p99, lineStyle: { color: '#f85149', type: 'dashed' }, label: { formatter: '随机p99 ' + dist.p99, color: '#f85149' } });
+  if (real.p50 != null) markData.push({ name: '真实p50', xAxis: real.p50, lineStyle: { color: '#3fb950', type: 'dashed' }, label: { formatter: '真实p50 ' + real.p50, color: '#3fb950' } });
+  if (real.p95 != null) markData.push({ name: '真实p95', xAxis: real.p95, lineStyle: { color: '#3fb950', type: 'dashed' }, label: { formatter: '真实p95 ' + real.p95, color: '#3fb950' } });
+
+  updateChart('chartRandomBase', {
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'value', name: '|mean IC|', axisLabel: { color: '#8b949e' } },
+    yAxis: { type: 'value', name: '频次', axisLabel: { color: '#8b949e' } },
+    series: [{
+      type: 'bar', data: binKeys.map(b => bins[b]),
+      itemStyle: { color: '#58a6ff', opacity: 0.75 }, barWidth: '99%',
+      markLine: { symbol: 'none', data: markData, label: { fontSize: 10 } },
+    }],
+    grid: { left: 60, right: 24, top: 24, bottom: 40 },
+  });
+
+  const el = document.getElementById('chartRandomBase');
+  const card = el ? el.closest('.card') : null;
+  const span = card ? card.querySelector('h3 span') : null;
+  if (span) {
+    const above95 = fp && fp.real_above_p95_pct != null ? pct(fp.real_above_p95_pct) : '-';
+    const above99 = fp && fp.real_above_p99_pct != null ? pct(fp.real_above_p99_pct) : '-';
+    span.textContent = `（随机 n=${payload.n_random}，随机p95=${dist.p95}，随机p99=${dist.p99}；真实 n=${payload.n_real} 超过随机p95 ${above95}、超过p99 ${above99}，研究用途）`;
+  }
+}
+
+// ── 行业特异性 ──────────────────────────────────────────────────────────────
+
+async function loadIndustrySpecificity() {
+  try {
+    const data = await fetchJson(API + '/api/industry/factor_specificity');
+    if (!data || !data.cross_h10 || !data.diag) {
+      showEmptyChart('chartIndHeatmap', '暂无数据');
+      showEmptyChart('chartIndShowcase', '暂无数据');
+      return;
+    }
+    const names = data.industry_names || {};
+    const summary = (data.summary && data.summary.base) || {};
+    const nameOf = c => `${c} ${names[c] || ''}`.trim();
+
+    document.getElementById('indKpiRow').innerHTML = [
+      { label: '行业数', value: summary.n_industry || Object.keys(data.diag).length },
+      { label: '自家 IC 均值', value: fmt(summary.own_mean, 4) },
+      { label: '其他池 IC 均值', value: fmt(summary.other_mean, 4) },
+      { label: '市场池 IC 均值', value: fmt(summary.market_mean, 4) },
+      { label: '自家为正占比', value: pct(summary.own_pos_pct), cls: '' },
+      { label: '自家>其他占比', value: pct(summary.own_gt_other_mean_pct), cls: '' },
+    ].map(k => `<div class="kpi-item"><div class="label">${k.label}</div><div class="value ${k.cls || ''}">${k.value}</div></div>`).join('');
+
+    const cross = data.cross_h10.base || {};
+    const codes = Object.keys(cross);
+    const cells = [];
+    let bound = 0;
+    codes.forEach((ci, xi) => {
+      const row = cross[ci] || {};
+      codes.forEach((cj, yi) => {
+        const v = row[cj];
+        if (v == null || !Number.isFinite(v)) return;
+        bound = Math.max(bound, Math.abs(v));
+        cells.push([xi, yi, +v.toFixed(4)]);
+      });
+    });
+    if (!cells.length) {
+      showEmptyChart('chartIndHeatmap', '暂无数据');
+    } else {
+      updateChart('chartIndHeatmap', {
+        tooltip: {
+          position: 'top',
+          formatter: p => {
+            const ci = codes[p.value[0]], cj = codes[p.value[1]];
+            return `${nameOf(ci)} × ${nameOf(cj)}<br>IC(h10): ${p.value[2]}`;
+          },
+        },
+        grid: { left: 130, right: 30, top: 20, bottom: 120 },
+        xAxis: { type: 'category', data: codes, axisLabel: { rotate: 90, fontSize: 9, color: '#8b949e', interval: 0 } },
+        yAxis: { type: 'category', data: codes, axisLabel: { fontSize: 9, color: '#8b949e' } },
+        visualMap: {
+          min: -bound, max: bound, calculable: true, orient: 'horizontal', left: 'center', bottom: 10,
+          textStyle: { color: '#8b949e' },
+          inRange: { color: ['#f85149', '#161b22', '#3fb950'] },
+        },
+        series: [{ type: 'heatmap', data: cells, emphasis: { itemStyle: { borderColor: '#ffffff', borderWidth: 1 } } }],
+      });
+    }
+
+    const showcase = data.showcase || {};
+    const indCodes = Object.keys(showcase);
+    const poolKeys = ['agri_pool', 'auto_pool', 'battery_pool', 'semi_pool', 'market_pool'];
+    const poolLabels = { agri_pool: '农业池', auto_pool: '汽车池', battery_pool: '电池池', semi_pool: '半导体池', market_pool: '市场池' };
+    const poolColors = ['#58a6ff', '#3fb950', '#f0883e', '#bc8cff', '#8b949e'];
+    if (!indCodes.length) {
+      showEmptyChart('chartIndShowcase', '暂无数据');
+    } else {
+      updateChart('chartIndShowcase', {
+        tooltip: { trigger: 'axis' },
+        legend: { bottom: 0, textStyle: { color: '#8b949e' } },
+        xAxis: { type: 'category', data: indCodes.map(c => nameOf(c)), axisLabel: { rotate: 15, fontSize: 10, color: '#8b949e' } },
+        yAxis: { type: 'value', name: 'IC(h10)', axisLabel: { color: '#8b949e' } },
+        series: poolKeys.map((pk, i) => ({
+          name: poolLabels[pk], type: 'bar',
+          data: indCodes.map(c => {
+            const v = showcase[c].base && showcase[c].base[pk];
+            return v == null || !Number.isFinite(v) ? null : +v.toFixed(4);
+          }),
+          itemStyle: { color: poolColors[i] },
+        })),
+        grid: { left: 60, right: 24, top: 24, bottom: 70 },
+      });
+    }
+  } catch (e) {
+    console.error('loadIndustrySpecificity:', e);
+    showEmptyChart('chartIndHeatmap', '暂无数据');
+    showEmptyChart('chartIndShowcase', '暂无数据');
   }
 }
 
@@ -692,9 +891,12 @@ function renderFactorTable() {
   if (!factorData) return;
   const factors = factorData.factors || {};
   const src = document.getElementById('factorSource').value;
-  const sortKey = document.getElementById('factorSort').value === 'icir' ? 'icir' : 'mean_ic';
+  const sortVal = document.getElementById('factorSort').value;
+  const sortKey = sortVal === 'icir' ? 'icir' : sortVal === 'oos_ic' ? 'wf_oos_ic' : 'mean_ic';
+  const hasOosOnly = document.getElementById('factorHasOos')?.checked === true;
   let rows = Object.entries(factors).map(([id, f]) => ({ id, ...f }));
   if (src !== 'all') rows = rows.filter(r => r.source === src);
+  if (hasOosOnly) rows = rows.filter(r => (r.oos_months || 0) > 0);
   rows.sort((a, b) => Math.abs(b[sortKey] || 0) - Math.abs(a[sortKey] || 0));
 
   document.getElementById('factorCount').textContent = `(${rows.length})`;
@@ -710,6 +912,8 @@ function renderFactorTable() {
       <td class="${cls(r.mean_ic)}">${fmt(r.mean_ic)}</td>
       <td>${fmt(r.icir, 2)}</td>
       <td>${pct(r.positive_pct)}</td>
+      <td class="${cls(r.wf_oos_ic)}" title="walk-forward OOS IC">${fmt(r.wf_oos_ic)}</td>
+      <td title="OOS 月数">${r.oos_months || '-'}</td>
       <td>${r.direction > 0 ? '&#x25B2;' : '&#x25BC;'}</td>
     </tr>`;
   }).join('');
@@ -1366,6 +1570,36 @@ async function backfillToday() {
     } else {
       if (btn) btn.disabled = false;
     }
+  } catch (e) {
+    if (status) status.textContent = '请求异常: ' + e.message;
+    if (btn) btn.disabled = false;
+  }
+}
+
+// ── 行业研报每日增量 ─────────────────────────────────────────────────────────
+
+async function runIndustryDaily() {
+  const btn = document.getElementById('btnIndustryDaily');
+  const status = document.getElementById('industryDailyStatus');
+  if (btn) btn.disabled = true;
+  if (status) status.textContent = '启动中...';
+  try {
+    const r = await fetch(`${API}/api/task/start/industry_daily`, {method: 'POST'});
+    const d = r.ok ? await r.json() : null;
+    if (!d) { if (status) status.textContent = '启动失败'; if (btn) btn.disabled = false; return; }
+    if (status) status.textContent = `任务 ${d.task_id} 运行中...`;
+    const poll = setInterval(async () => {
+      try {
+        const t = await fetchJson(`${API}/api/task/${d.task_id}`);
+        if (!t) return;
+        if (status) {
+          const last = t.log_lines && t.log_lines.length ? t.log_lines[t.log_lines.length - 1] : '';
+          status.textContent = `[${t.status}] ${last ? last.slice(0, 70) : ''}`;
+        }
+        if (t.status === 'done') { clearInterval(poll); if (btn) btn.disabled = false; if (status) status.textContent = '完成 ✅ 热力已更新'; }
+        if (t.status === 'error' || t.status === 'failed') { clearInterval(poll); if (btn) btn.disabled = false; if (status) status.textContent = '失败: ' + (t.error || '见日志'); }
+      } catch (e) { /* 轮询失败继续 */ }
+    }, 1500);
   } catch (e) {
     if (status) status.textContent = '请求异常: ' + e.message;
     if (btn) btn.disabled = false;
@@ -3934,8 +4168,8 @@ function drawDailyScoreDist(scores, fundName) {
   });
 }
 
-// 加载基金列表到每日信号下拉（独立页面 + 策略引擎）
-async function loadEngineFundList() {
+// 加载基金列表到每日信号下拉（每日信号页 + 独立详情）
+async function loadDailyFundOptions() {
   try {
   const data = await fetchJson(API + '/api/nav_list');
   if (!data) return;
@@ -3959,7 +4193,7 @@ async function loadEngineFundList() {
   if (detailSel && detailSel.options.length > 1) {
     loadDailyDetail();
   }
-  } catch (e) { console.error('loadEngineFundList:', e); }
+  } catch (e) { console.error('loadDailyFundOptions:', e); }
 }
 
 // ── IC 测试独立页面 ─────────────────────────────────────────────────────────
@@ -5004,7 +5238,7 @@ async function showFactorDetail(factorName) {
       document.getElementById('factorDetailMeta').innerHTML = `<span style="color:var(--red)">${d?.error || '加载失败'}</span>`;
       return;
     }
-    document.getElementById('factorDetailMeta').innerHTML = [
+    const baseMeta = [
       `<b>来源:</b> ${d.source || '-'}`,
       `<b>方向:</b> ${d.direction > 0 ? '&#x25B2;' : '&#x25BC;'}`,
       `<b>ICIR:</b> ${fmt(d.spearman_icir, 2)}`,
@@ -5012,6 +5246,20 @@ async function showFactorDetail(factorName) {
       `<b>IC正率:</b> ${pct(d.spearman_pos_pct)}`,
       `<b>期数:</b> ${d.n_periods || '-'}`,
     ].join('&nbsp;&nbsp;|&nbsp;&nbsp;');
+    const icSourceName = String(d.ic_source || '').split(/[\\/]/).pop();
+    const oosSourceName = String(d.oos_source || '').split(/[\\/]/).pop();
+    document.getElementById('factorDetailMeta').innerHTML = baseMeta +
+      '<br>' + [
+        `<b>OOS IC:</b> ${fmt(d.wf_oos_ic)}`,
+        `<b>OOS ICIR:</b> ${fmt(d.wf_oos_icir, 2)}`,
+        `<b>OOS 衰减:</b> ${fmt(d.wf_oos_decay, 2)}`,
+        `<b>OOS 月数:</b> ${d.oos_months || '-'}`,
+        `<b>生命周期:</b> ${d.lifecycle || '-'}`,
+        `<b>OOS 状态:</b> ${d.oos_validation_status || '-'}`,
+        `<b>生产者:</b> ${d.producer || '-'}`,
+        `<b>IC 源:</b> ${icSourceName || '-'}`,
+        `<b>OOS 源:</b> ${oosSourceName || '-'}`,
+      ].join('&nbsp;&nbsp;|&nbsp;&nbsp;');
 
     // 多方法 IC 对比柱状图
     const icMethods = d.ic_methods || {};

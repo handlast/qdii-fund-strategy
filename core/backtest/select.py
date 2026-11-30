@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import logging
+import math
 
 import pandas as pd
 
@@ -121,7 +122,16 @@ def _select_from_nav(
         factors = compute_nav_factors(nav.values)
         if not factors:
             continue
-        score = sum(factors.get(f, 0) * w for f, w in factor_weights.items())
+        values: dict[str, float] = {}
+        for factor in factor_weights:
+            value = factors.get(factor)
+            if value is None or not pd.notna(value) or not math.isfinite(float(value)):
+                values = {}
+                break
+            values[factor] = float(value)
+        if len(values) != len(factor_weights):
+            continue
+        score = sum(values[factor] * weight for factor, weight in factor_weights.items())
         scores[code] = score
     return scores
 
@@ -251,7 +261,7 @@ def select_universe(
         候选基金列表。
     """
     universe = data.load_universe()
-    nav_cache = data.load_all_nav()
+    nav_cache = data.load_all_nav(min_days=min_nav_days)
 
     candidates = []
     for code, pool_name in universe.items():
@@ -291,7 +301,7 @@ def select_qdii(
         QDII候选基金列表。
     """
     universe = data.load_universe()
-    nav_cache = data.load_all_nav()
+    nav_cache = data.load_all_nav(min_days=min_nav_days)
 
     candidates = []
     for code, pool_name in universe.items():
@@ -311,3 +321,32 @@ def select_qdii(
 
     log.info("选基(QDII): %d 只候选", len(candidates))
     return candidates
+
+
+def select_all_universe(
+    data: BacktestData,
+    *,
+    top_k: int = 1000,
+    min_nav_days: int = 120,
+    **kwargs: object,
+) -> list[FundCandidate]:
+    """Return domestic and QDII candidates for profile-based routing.
+
+    Name keywords are intentionally not used to approve a route here; the
+    routing scorer applies the approved versioned profile afterward.
+    """
+    universe = data.load_universe()
+    nav_cache = data.load_all_nav(min_days=min_nav_days)
+    candidates: list[FundCandidate] = []
+    for code, pool_name in universe.items():
+        nav = nav_cache.get(code)
+        if nav is None or len(nav) < min_nav_days:
+            continue
+        candidates.append(FundCandidate(
+            code=code,
+            name=pool_name,
+            sector=classify_fund_sector(pool_name),
+            match_method="universe",
+        ))
+    candidates.sort(key=lambda candidate: str(candidate.code))
+    return candidates[:max(0, top_k)]

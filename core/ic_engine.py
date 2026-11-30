@@ -46,6 +46,11 @@ REGIME_BEAR = "bear"
 REGIME_NEUTRAL = "neutral"
 REGIMES = [REGIME_ALL, REGIME_BULL, REGIME_BEAR, REGIME_NEUTRAL]
 
+# Minimum number of valid funds in one dated cross-section.  Callers may
+# override this for small synthetic fixtures, but research defaults must not
+# produce an IC from only a handful of funds.
+DEFAULT_MIN_CROSS_SECTION_OBS = 30
+
 
 # ── 5种IC方法 ─────────────────────────────────────────────────────────────────
 
@@ -354,7 +359,7 @@ def compute_panel_ic(
     forward_days: int = 20,
     method: str = "spearman",
     min_periods: int = 12,
-    min_obs: int = 3,
+    min_obs: int = DEFAULT_MIN_CROSS_SECTION_OBS,
     train_end: object | None = None,
     basis_metadata: Mapping[str, object] | None = None,
     registry_snapshot: Mapping[str, object] | None = None,
@@ -808,8 +813,9 @@ def compute_panel_ic_multi(
     nav_wide: pd.DataFrame,
     direction: int,
     forward_days: int = 20,
-    min_periods: int = 3,
+    min_periods: int = 12,
     return_series: bool = False,
+    min_obs: int = DEFAULT_MIN_CROSS_SECTION_OBS,
 ) -> dict[str, dict | None]:
     """截面IC，用全部5种方法分别算。
 
@@ -830,7 +836,7 @@ def compute_panel_ic_multi(
 
     for raw_dt in sorted(factor_panels.keys()):
         vals, rets, _, metadata = _cross_section_observation(
-                factor_panels[raw_dt], nav_frame, pd.Timestamp(raw_dt), forward_days, min_obs=3
+                factor_panels[raw_dt], nav_frame, pd.Timestamp(raw_dt), forward_days, min_obs=min_obs
         )
         period_reasons = Counter(metadata.get("invalid_reason_counts", {}))
         fatal_reasons = {
@@ -862,7 +868,7 @@ def compute_panel_ic_multi(
                     }
                 )
                 continue
-            value = compute_ic(vals, rets, method_name, min_obs=3)
+            value = compute_ic(vals, rets, method_name, min_obs=min_obs)
             if np.isfinite(value):
                 signed_value = float(value) * direction
                 method_ics[method_name].append(signed_value)
@@ -1057,6 +1063,7 @@ def compute_panel_ic_walkforward(
     forward_days: int = 20,
     min_train: int = 24,
     method: str = "spearman",
+    min_obs: int = DEFAULT_MIN_CROSS_SECTION_OBS,
 ) -> dict:
     """Walk-forward IC：从面板数据完整计算。
 
@@ -1070,13 +1077,13 @@ def compute_panel_ic_walkforward(
     for dt in sorted_dates:
         try:
             vals, rets, _, metadata = _cross_section_observation(
-                factor_panels[dt], _normalise_nav_wide(nav_wide), pd.Timestamp(dt), forward_days, min_obs=30
+                factor_panels[dt], _normalise_nav_wide(nav_wide), pd.Timestamp(dt), forward_days, min_obs=min_obs
             )
             fatal_reasons = {"insufficient_cross_section", "constant_factor", "constant_forward_return"}
             if fatal_reasons.intersection(metadata["invalid_reason_counts"]):
                 ic_list.append({"evaluation_date": pd.Timestamp(dt).strftime("%Y-%m-%d"), "ic": None, "invalid_reason": "|".join(metadata["invalid_reason_counts"])})
                 continue
-            value = compute_ic(vals, rets, method, min_obs=3)
+            value = compute_ic(vals, rets, method, min_obs=min_obs)
             ic_list.append({
                 "evaluation_date": pd.Timestamp(dt).strftime("%Y-%m-%d"),
                 "ic": float(value * direction) if np.isfinite(value) else None,
@@ -1124,6 +1131,7 @@ def compute_panel_ic_multi_period(
     periods: list[int] | None = None,
     method: str = "spearman",
     min_periods: int = 12,
+    min_obs: int = DEFAULT_MIN_CROSS_SECTION_OBS,
 ) -> dict[int, dict | None]:
     """多期前瞻截面IC（alphalens风格）。
 
@@ -1147,7 +1155,7 @@ def compute_panel_ic_multi_period(
         invalid_reasons: Counter[str] = Counter()
         for dt in sorted(factor_panels.keys()):
             vals, rets, _, metadata = _cross_section_observation(
-                factor_panels[dt], _normalise_nav_wide(nav_wide), pd.Timestamp(dt), fwd, min_obs=3
+                factor_panels[dt], _normalise_nav_wide(nav_wide), pd.Timestamp(dt), fwd, min_obs=min_obs
             )
             period_reasons = Counter(metadata.get("invalid_reason_counts", {}))
             invalid_reasons.update(period_reasons)
@@ -1157,7 +1165,7 @@ def compute_panel_ic_multi_period(
                 "constant_forward_return",
             }.intersection(period_reasons):
                 continue
-            ic = compute_ic(vals, rets, method, min_obs=3) * direction
+            ic = compute_ic(vals, rets, method, min_obs=min_obs) * direction
             if np.isfinite(ic):
                 ics.append(float(ic))
             else:

@@ -34,7 +34,7 @@ if str(_ROOT) not in sys.path:
 
 from core.backtest.canonical import canonical_json_sha256
 from core.data_fetcher import load_nav_csv_with_metadata
-from core.factor_utils import compute_nav_factors
+from core.factor_utils import _hurst_dfa, compute_nav_factors
 from core.interface_observations import (
     INTERFACE_EXPLICIT_OBSERVED,
     INTERFACE_NOT_OBSERVED,
@@ -95,6 +95,7 @@ NAV_FACTOR_NAMES: tuple[str, ...] = (
     "downside_vol_ratio",
     "gain_loss_ratio",
 )
+COST_SCENARIO_NAMES: tuple[str, ...] = ("zero", "base", "stress")
 
 # A short alias is useful to callers that use the existing scripts' naming.
 FACTOR_NAMES = NAV_FACTOR_NAMES
@@ -111,6 +112,8 @@ RESEARCH_GATE_SNAPSHOT: dict[str, object] = {
 DEFAULT_OUT_DIR = Path("D:/tmp/research_factor_t_bridge")
 DEFAULT_T_BUY_SCORE = 35.0
 DEFAULT_T_SELL_SCORE = 65.0
+FACTOR_BUY_PERCENTILES: tuple[float, ...] = (20.0, 25.0, 30.0, 35.0, 40.0)
+FACTOR_SELL_PERCENTILES: tuple[float, ...] = (60.0, 65.0, 70.0, 75.0, 80.0)
 DEFAULT_COST_BPS = 20.0
 DEFAULT_STRESS_COST_BPS = 50.0
 MIN_COHORT_SIZE = 50
@@ -138,12 +141,15 @@ class BridgeConfig:
     step_days: int = 63
     forward_days: int = 20
     top_k_factors: int = 4
+    selection_metric: str = "icir"
     holdout_fraction: float = 0.20
     min_ic_dates: int = 3
     min_cross_section: int = 3
     min_oos_windows: int = 8
     t_buy_score: float = DEFAULT_T_BUY_SCORE
     t_sell_score: float = DEFAULT_T_SELL_SCORE
+    factor_buy_max: float = DEFAULT_T_BUY_SCORE
+    factor_sell_min: float = DEFAULT_T_SELL_SCORE
     initial_cash: float = 100_000.0
     base_buy_amount: float = 10.0
     cost_bps: float = DEFAULT_COST_BPS
@@ -159,10 +165,14 @@ class BridgeConfig:
             raise ValueError("train_days, test_days, and step_days must be positive")
         if self.forward_days <= 0 or self.top_k_factors <= 0:
             raise ValueError("forward_days and top_k_factors must be positive")
+        if self.selection_metric not in {"icir", "mean_ic"}:
+            raise ValueError("selection_metric must be 'icir' or 'mean_ic'")
         if not 0 < self.holdout_fraction < 1:
             raise ValueError("holdout_fraction must be between zero and one")
         if self.t_buy_score >= self.t_sell_score:
             raise ValueError("T buy threshold must be below T sell threshold")
+        if not 0.0 <= self.factor_buy_max < self.factor_sell_min <= 100.0:
+            raise ValueError("factor buy threshold must be below factor sell threshold")
         if self.required_cohort_size <= 0:
             raise ValueError("required_cohort_size must be positive")
         if self.minimum_observations <= 0:
@@ -233,6 +243,11 @@ class FactorModel:
     train_start: str
     train_end_exclusive: str
 
+    @property
+    def model_id(self) -> str:
+        """Stable identifier for this frozen model and its training data."""
+        return factor_model_id(self)
+
     def score(self, factors: Mapping[str, object]) -> float | None:
         weighted = 0.0
         available_weight = 0.0
@@ -256,6 +271,22 @@ class FactorModel:
         # score shift.
         total_weight = sum(abs(weight) for weight in self.weights.values())
         return float(weighted * total_weight / available_weight)
+
+
+def factor_model_id(model: FactorModel) -> str:
+    """Return a deterministic ID for a frozen factor model."""
+    payload = {
+        "weights": model.weights,
+        "transforms": {
+            factor: asdict(transform)
+            for factor, transform in sorted(model.transforms.items())
+        },
+        "stats": [asdict(stat) for stat in model.stats],
+        "train_score_distribution": list(model.train_score_distribution),
+        "train_start": model.train_start,
+        "train_end_exclusive": model.train_end_exclusive,
+    }
+    return f"factor_t_v1_{canonical_json_sha256(payload)[:16]}"
 
 
 def _finite(value: object) -> bool:
@@ -382,7 +413,17 @@ def compute_visible_factors(
 ) -> dict[str, float]:
     """Compute the 30 NAV factors using only pre-signal observations."""
 
-    factors = compute_nav_factors(_visible_prefix_values(nav, signal_date), min_nav=min_nav)
+    visible_values = _visible_prefix_values(nav, signal_date)
+    finite_values = visible_values[np.isfinite(visible_values)]
+    hurst_value = None
+    if len(finite_values) >= min_nav:
+        returns = np.diff(finite_values) / np.clip(finite_values[:-1], 1e-10, None)
+        hurst_value = _hurst_dfa(returns)
+    factors = compute_nav_factors(
+        visible_values,
+        min_nav=min_nav,
+        hurst_value=hurst_value,
+    )
     return {name: float(factors[name]) for name in NAV_FACTOR_NAMES if name in factors and _finite(factors[name])}
 
 
@@ -506,12 +547,33 @@ def build_training_observations(
     return pd.DataFrame(rows, columns=columns)
 
 
+def _rank_average(values: object) -> np.ndarray:
+    array = np.asarray(values, dtype=float).reshape(-1)
+    if array.size == 0 or np.isnan(array).any():
+        return np.full(array.shape, np.nan, dtype=float)
+    order = np.argsort(array, kind="mergesort")
+    ordered = array[order]
+    starts = np.flatnonzero(np.r_[True, ordered[1:] != ordered[:-1]])
+    ends = np.r_[starts[1:], array.size]
+    average_ranks = (starts + 1 + ends) / 2.0
+    ranked = np.empty(array.size, dtype=float)
+    ranked[order] = np.repeat(average_ranks, ends - starts)
+    return ranked
+
+
 def _spearman(values: pd.Series, target: pd.Series) -> float | None:
-    ranked_values = pd.Series(values).rank(method="average").to_numpy(dtype=float)
-    ranked_target = pd.Series(target).rank(method="average").to_numpy(dtype=float)
-    if len(ranked_values) < 2 or np.std(ranked_values) == 0 or np.std(ranked_target) == 0:
+    ranked_values = _rank_average(values)
+    ranked_target = _rank_average(target)
+    if len(ranked_values) < 2 or not np.isfinite(ranked_values).all() or not np.isfinite(ranked_target).all():
         return None
-    correlation = float(np.corrcoef(ranked_values, ranked_target)[0, 1])
+    centered_values = ranked_values - np.mean(ranked_values)
+    centered_target = ranked_target - np.mean(ranked_target)
+    denominator = float(
+        np.sqrt(np.dot(centered_values, centered_values) * np.dot(centered_target, centered_target))
+    )
+    if denominator <= 0:
+        return None
+    correlation = float(np.dot(centered_values, centered_target) / denominator)
     return correlation if _finite(correlation) else None
 
 
@@ -527,22 +589,31 @@ def _factor_stats(
     factors = [factor for factor in NAV_FACTOR_NAMES if factor in observations]
     if not factors:
         return stats
-    valid = observations[["date", "forward_return", *factors]].copy()
+    valid = observations[["date", "forward_return", *factors]].copy().reset_index(drop=True)
     for column in ["forward_return", *factors]:
         valid[column] = pd.to_numeric(valid[column], errors="coerce")
-    valid = valid.replace([np.inf, -np.inf], np.nan)
-    date_groups = tuple(group for _, group in valid.groupby("date", sort=True))
-    for factor in factors:
+    numeric = valid[["forward_return", *factors]].to_numpy(dtype=float, copy=True)
+    numeric[~np.isfinite(numeric)] = np.nan
+    date_groups = tuple(
+        np.asarray(indices, dtype=np.intp)
+        for indices in valid.groupby("date", sort=True).indices.values()
+    )
+    forward_returns = numeric[:, 0]
+    factor_values = numeric[:, 1:]
+    for factor_index, factor in enumerate(factors):
         ics: list[float] = []
         n_observations = 0
-        for group in date_groups:
-            pair = group[["date", "forward_return", factor]].dropna()
-            if len(pair) < min_cross_section:
+        for indices in date_groups:
+            targets = forward_returns[indices]
+            values = factor_values[indices, factor_index]
+            mask = np.isfinite(targets) & np.isfinite(values)
+            valid_count = int(np.count_nonzero(mask))
+            if valid_count < min_cross_section:
                 continue
-            ic = _spearman(pair[factor], pair["forward_return"])
+            ic = _spearman(values[mask], targets[mask])
             if ic is not None:
                 ics.append(ic)
-                n_observations += len(pair)
+                n_observations += valid_count
         if len(ics) < min_ic_dates:
             continue
         mean_ic = float(np.mean(ics))
@@ -590,15 +661,25 @@ def fit_factor_model(
     top_k_factors: int = 4,
     min_ic_dates: int = 3,
     min_cross_section: int = 3,
+    selection_metric: str = "icir",
 ) -> FactorModel | None:
-    """Select signed IC weights and fit every transform on train rows only."""
+    """Select signed IC weights and fit every transform on train rows only.
+
+    ``icir`` preserves the original stability-first ranking.  ``mean_ic``
+    ranks by absolute training mean IC and uses absolute ICIR as a tie-break.
+    """
 
     stats = _factor_stats(
         observations,
         min_ic_dates=min_ic_dates,
         min_cross_section=min_cross_section,
     )
-    stats.sort(key=lambda item: (-abs(item.icir), -abs(item.mean_ic), item.factor))
+    if selection_metric == "mean_ic":
+        stats.sort(key=lambda item: (-abs(item.mean_ic), -abs(item.icir), item.factor))
+    elif selection_metric == "icir":
+        stats.sort(key=lambda item: (-abs(item.icir), -abs(item.mean_ic), item.factor))
+    else:
+        raise ValueError("selection_metric must be 'icir' or 'mean_ic'")
     selected = stats[:top_k_factors]
     raw_weights = {item.factor: item.mean_ic for item in selected if abs(item.mean_ic) > 1e-12}
     normalizer = sum(abs(value) for value in raw_weights.values())
@@ -659,6 +740,137 @@ def factor_score_to_t_score(score: float, train_distribution: Sequence[float]) -
     return float(max(0.0, min(100.0, 100.0 - percentile)))
 
 
+def factor_t_train_distribution(train_distribution: Sequence[float]) -> tuple[float, ...]:
+    """Convert a frozen model's raw training scores to its T-polarity sample."""
+    raw_values = [float(value) for value in train_distribution if _finite(value)]
+    return tuple(
+        sorted(
+            factor_score_to_t_score(value, raw_values)
+            for value in raw_values
+        )
+    )
+
+
+def summarize_factor_t_distribution(
+    train_distribution: Sequence[float],
+) -> dict[str, object]:
+    """Summarize the training-only factor T distribution."""
+    values = np.asarray(factor_t_train_distribution(train_distribution), dtype=float)
+    if values.size == 0:
+        return {"count": 0, "min": None, "max": None, "mean": None, "std": None}
+    return {
+        "count": int(values.size),
+        "min": float(np.min(values)),
+        "max": float(np.max(values)),
+        "mean": float(np.mean(values)),
+        "std": float(np.std(values)),
+        "p20": float(np.percentile(values, 20.0)),
+        "p25": float(np.percentile(values, 25.0)),
+        "p30": float(np.percentile(values, 30.0)),
+        "p35": float(np.percentile(values, 35.0)),
+        "p40": float(np.percentile(values, 40.0)),
+        "p60": float(np.percentile(values, 60.0)),
+        "p65": float(np.percentile(values, 65.0)),
+        "p70": float(np.percentile(values, 70.0)),
+        "p75": float(np.percentile(values, 75.0)),
+        "p80": float(np.percentile(values, 80.0)),
+    }
+
+
+def build_factor_threshold_grid(
+    train_distribution: Sequence[float],
+    *,
+    buy_percentiles: Sequence[float] = FACTOR_BUY_PERCENTILES,
+    sell_percentiles: Sequence[float] = FACTOR_SELL_PERCENTILES,
+    baseline_buy: float = DEFAULT_T_BUY_SCORE,
+    baseline_sell: float = DEFAULT_T_SELL_SCORE,
+) -> list[dict[str, object]]:
+    """Build threshold candidates from a frozen training distribution only.
+
+    The returned baseline row is retained for comparison, but no row is
+    selected here.  Test/holdout NAV is never read by this function.
+    """
+    if not 0.0 <= float(baseline_buy) < float(baseline_sell) <= 100.0:
+        raise ValueError("baseline factor thresholds must satisfy 0 <= buy < sell <= 100")
+    baseline_id = f"baseline_{float(baseline_buy):g}_{float(baseline_sell):g}"
+    train_t_values = factor_t_train_distribution(train_distribution)
+    if not train_t_values:
+        return [
+            {
+                "threshold_id": baseline_id,
+                "role": "baseline",
+                "buy_percentile": None,
+                "sell_percentile": None,
+                "factor_buy_max": float(baseline_buy),
+                "factor_sell_min": float(baseline_sell),
+            }
+        ]
+
+    values = np.asarray(train_t_values, dtype=float)
+    candidates: list[dict[str, object]] = []
+    seen: set[tuple[float, float]] = set()
+    for buy_percentile in buy_percentiles:
+        buy_percentile = float(buy_percentile)
+        if not 0.0 <= buy_percentile <= 100.0:
+            raise ValueError("factor buy percentiles must be between 0 and 100")
+        buy_threshold = float(np.percentile(values, buy_percentile))
+        for sell_percentile in sell_percentiles:
+            sell_percentile = float(sell_percentile)
+            if not 0.0 <= sell_percentile <= 100.0:
+                raise ValueError("factor sell percentiles must be between 0 and 100")
+            sell_threshold = float(np.percentile(values, sell_percentile))
+            if buy_threshold >= sell_threshold:
+                continue
+            key = (buy_threshold, sell_threshold)
+            if key in seen:
+                continue
+            seen.add(key)
+            candidates.append(
+                {
+                    "threshold_id": f"p{buy_percentile:g}_p{sell_percentile:g}",
+                    "role": "training_percentile_candidate",
+                    "buy_percentile": buy_percentile,
+                    "sell_percentile": sell_percentile,
+                    "factor_buy_max": buy_threshold,
+                    "factor_sell_min": sell_threshold,
+                }
+            )
+    baseline = {
+        "threshold_id": baseline_id,
+        "role": "baseline",
+        "buy_percentile": None,
+        "sell_percentile": None,
+        "factor_buy_max": float(baseline_buy),
+        "factor_sell_min": float(baseline_sell),
+    }
+    return [baseline, *candidates]
+
+
+def summarize_factor_t_coverage(
+    factor_t_scores: Mapping[str, Mapping[str, object]],
+    signal_dates: Sequence[object],
+) -> dict[str, object]:
+    """Report score coverage without looking beyond the supplied dates."""
+    dates = _date_strings(signal_dates)
+    expected = len(factor_t_scores) * len(dates)
+    available = 0
+    for per_code in factor_t_scores.values():
+        if not isinstance(per_code, Mapping):
+            continue
+        for date_value in dates:
+            try:
+                score = float(per_code.get(date_value))
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(score) and 0.0 <= score <= 100.0:
+                available += 1
+    return {
+        "available": available,
+        "expected": expected,
+        "coverage": float(available / expected) if expected else 0.0,
+    }
+
+
 def build_factor_t_scores(
     nav_data: Mapping[str, pd.Series | pd.DataFrame],
     signal_dates: Sequence[object],
@@ -691,6 +903,71 @@ def build_factor_t_scores(
                 model.train_score_distribution,
             )
     return output
+
+
+def build_factor_filter_input(
+    nav_data: Mapping[str, pd.Series | pd.DataFrame],
+    train_dates: Sequence[object],
+    signal_dates: Sequence[object],
+    *,
+    train_end_exclusive: object,
+    forward_days: int = 20,
+    top_k_factors: int = 4,
+    selection_metric: str = "icir",
+    min_ic_dates: int = 3,
+    min_cross_section: int = 3,
+    min_nav: int = 252,
+    cache: FactorSnapshotCache | None = None,
+    normalized_nav_data: Mapping[str, pd.Series] | None = None,
+) -> tuple[FactorModel | None, dict[str, dict[str, float]]]:
+    """Adapt the research NAV-factor module to the T filter input contract.
+
+    The returned score map is independent from the original T intent and can
+    be passed directly as ``factor_t_scores`` to :func:`run_t_trading`.  Model
+    fitting uses only rows before ``train_end_exclusive``; scoring delegates to
+    :func:`build_factor_t_scores`, which computes each factor snapshot from the
+    strict pre-signal NAV prefix.
+
+    ``FactorPanelCache`` is intentionally not used here as an implicit source.
+    Callers may pass the run-scoped ``FactorSnapshotCache`` above, whose keys
+    include the signal date and whose values are built from visible NAV only.
+    """
+
+    series_by_code = (
+        normalized_nav_data
+        if normalized_nav_data is not None
+        else normalize_nav_data(nav_data)
+    )
+    training_dates = _date_strings(train_dates)
+    observations = build_training_observations(
+        series_by_code,
+        training_dates,
+        train_end_exclusive,
+        forward_days=forward_days,
+        min_nav=min_nav,
+        cache=cache,
+        normalized_nav_data=series_by_code,
+    )
+    model = fit_factor_model(
+        observations,
+        train_start=training_dates[0] if training_dates else train_end_exclusive,
+        train_end_exclusive=train_end_exclusive,
+        top_k_factors=top_k_factors,
+        selection_metric=selection_metric,
+        min_ic_dates=min_ic_dates,
+        min_cross_section=min_cross_section,
+    )
+    if model is None:
+        return model, {code: {} for code in series_by_code}
+
+    return model, build_factor_t_scores(
+        series_by_code,
+        signal_dates,
+        model,
+        min_nav=min_nav,
+        cache=cache,
+        normalized_nav_data=series_by_code,
+    )
 
 
 def _momentum_value(nav: pd.Series, signal_date: object, lookback: int = 120) -> float | None:
@@ -797,12 +1074,34 @@ def _result_days(results: Sequence[DayResult]) -> list[dict[str, object]]:
                     "pending_signal_date_by_code",
                     "executed_signal_nav_date_by_code",
                     "executed_t_score_by_code",
+                    "factor_filter_enabled",
+                    "factor_filter_events",
+                    "factor_rejected_signals",
+                    "factor_filter_reason_counts",
+                    "factor_filter_signal_count",
+                    "factor_filter_pass_count",
+                    "factor_filter_reject_count",
+                    "factor_rejected_risk_exit_count",
+                    "executed_factor_filter_by_code",
+                    "pending_factor_filter_by_code",
                 )
                 if key in day.diagnostics
             },
         }
         for day in results
     ]
+
+
+def _daily_artifact(
+    results: Sequence[DayResult],
+    *,
+    retain: bool,
+) -> tuple[list[dict[str, object]], str]:
+    """Hash a complete daily path and optionally retain its JSON payload."""
+
+    payload = _result_days(results)
+    digest = canonical_json_sha256(payload)
+    return (payload if retain else []), digest
 
 
 def _hold_values(
@@ -870,6 +1169,12 @@ def summarize_execution(
             "turnover": 0.0,
             "trade_count": 0,
             "total_cost": 0.0,
+            "factor_filter_enabled": False,
+            "factor_filter_signal_count": 0,
+            "factor_filter_pass_count": 0,
+            "factor_filter_reject_count": 0,
+            "factor_rejected_risk_exit_count": 0,
+            "factor_filter_reason_counts": {},
             "hold_total_return": 0.0,
             "benchmark_relative_gross_alpha": 0.0,
             "exposure_matched_alpha": 0.0,
@@ -894,6 +1199,30 @@ def summarize_execution(
     trades = [trade for day in results for trade in day.trades]
     turnover = sum(abs(float(getattr(trade, "amount", 0.0))) for trade in trades)
     total_cost = sum(float(getattr(trade, "cost", 0.0)) for trade in trades)
+    factor_filter_enabled = any(
+        bool(day.diagnostics.get("factor_filter_enabled")) for day in results
+    )
+    factor_filter_signal_count = sum(
+        int(day.diagnostics.get("factor_filter_signal_count", 0)) for day in results
+    )
+    factor_filter_pass_count = sum(
+        int(day.diagnostics.get("factor_filter_pass_count", 0)) for day in results
+    )
+    factor_filter_reject_count = sum(
+        int(day.diagnostics.get("factor_filter_reject_count", 0)) for day in results
+    )
+    factor_rejected_risk_exit_count = sum(
+        int(day.diagnostics.get("factor_rejected_risk_exit_count", 0))
+        for day in results
+    )
+    factor_filter_reason_counts: dict[str, int] = {}
+    for day in results:
+        for reason, count in (
+            day.diagnostics.get("factor_filter_reason_counts", {}) or {}
+        ).items():
+            factor_filter_reason_counts[str(reason)] = (
+                factor_filter_reason_counts.get(str(reason), 0) + int(count)
+            )
     hold_values = _hold_values(nav, dates, initial_cash, cost_bps)
     hold_return = hold_values[-1] / initial_cash - 1.0 if hold_values and initial_cash else 0.0
     raw_nav = nav.reindex(pd.DatetimeIndex(pd.to_datetime(dates))).dropna()
@@ -922,12 +1251,40 @@ def summarize_execution(
         "turnover": float(turnover / initial_cash if initial_cash else 0.0),
         "trade_count": len(trades),
         "total_cost": float(total_cost),
+        "factor_filter_enabled": factor_filter_enabled,
+        "factor_filter_signal_count": factor_filter_signal_count,
+        "factor_filter_pass_count": factor_filter_pass_count,
+        "factor_filter_reject_count": factor_filter_reject_count,
+        "factor_rejected_risk_exit_count": factor_rejected_risk_exit_count,
+        "factor_filter_reason_counts": factor_filter_reason_counts,
         "hold_total_return": float(hold_return),
         "cash_total_return": 0.0,
         "benchmark_relative_gross_alpha": float(total_return - gross_benchmark_return),
         "alpha_vs_hold": float(total_return - hold_return),
         "exposure_matched_return": float(matched_return),
         "exposure_matched_alpha": float(total_return - matched_return),
+    }
+
+
+def relative_to_no_factor_baseline(
+    metrics: Mapping[str, object],
+    baseline_metrics: Mapping[str, object],
+) -> dict[str, float]:
+    """Compare a filtered run with the same-fold, same-cost T baseline."""
+    fields = (
+        "total_return",
+        "sharpe",
+        "calmar",
+        "max_drawdown",
+        "turnover",
+        "mean_cash_ratio",
+        "trade_count",
+        "factor_rejected_risk_exit_count",
+    )
+    return {
+        f"relative_no_factor_{field}": float(metrics.get(field, 0.0) or 0.0)
+        - float(baseline_metrics.get(field, 0.0) or 0.0)
+        for field in fields
     }
 
 
@@ -1093,6 +1450,48 @@ def _research_hash_verified(metadata: Mapping[str, object]) -> bool:
     return _valid_sha256(metadata.get("sha256")) and metadata.get("sha256_verified") is True
 
 
+def _load_research_cohort_codes(path: Path) -> tuple[str, ...]:
+    """Load an immutable, already-screened research-only cohort declaration."""
+
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"research cohort file is unreadable: {path}") from exc
+    if not isinstance(payload, Mapping):
+        raise ValueError("research cohort file must contain an object")
+    if payload.get("artifact_type") != "NAV_RESEARCH_ONLY_COHORT":
+        raise ValueError("research cohort artifact type is not supported")
+    if payload.get("cohort_status") != "READY_FOR_RESEARCH":
+        raise ValueError("research cohort is not READY_FOR_RESEARCH")
+    criteria = payload.get("criteria")
+    if not isinstance(criteria, Mapping) or criteria.get("return_basis") != DEFAULT_RETURN_BASIS:
+        raise ValueError("research cohort return basis is not unit NAV research-only")
+    raw_eligible_codes = payload.get("eligible_codes")
+    if not isinstance(raw_eligible_codes, list) or not raw_eligible_codes:
+        raise ValueError("research cohort eligible_codes must be a non-empty list")
+    raw_codes = payload.get("selected_codes", raw_eligible_codes)
+    if not isinstance(raw_codes, list) or not raw_codes:
+        raise ValueError("research cohort selected_codes must be a non-empty list")
+    codes: list[str] = []
+    for raw_code in raw_codes:
+        code = str(raw_code).strip()
+        if len(code) != 6 or not code.isdigit():
+            raise ValueError(f"research cohort contains invalid fund code: {raw_code!r}")
+        codes.append(code)
+    if len(set(codes)) != len(codes):
+        raise ValueError("research cohort selected_codes contains duplicates")
+    eligible_code_set = {str(raw_code).strip() for raw_code in raw_eligible_codes}
+    if not set(codes).issubset(eligible_code_set):
+        raise ValueError("research cohort selected_codes must be a subset of eligible_codes")
+    try:
+        declared_count = int(payload.get("cohort_count"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("research cohort cohort_count is invalid") from exc
+    if declared_count != len(codes):
+        raise ValueError("research cohort cohort_count does not match eligible_codes")
+    return tuple(sorted(codes))
+
+
 def _source_metadata_record(
     code: str,
     metadata: Mapping[str, object],
@@ -1137,6 +1536,7 @@ def diagnose_cohort(
     minimum_observations: int = MIN_COHORT_OBSERVATIONS,
     research_only: bool = False,
     research_input_lane: str | None = None,
+    research_cohort_codes: Sequence[str] | None = None,
 ) -> dict[str, object]:
     """Fail-closed cohort diagnostic for strict and explicit research lanes."""
 
@@ -1147,6 +1547,14 @@ def diagnose_cohort(
     effective_required_size = 1 if explicit_interface_lane else int(required_size)
     effective_minimum_observations = (
         MIN_INTERFACE_OBSERVATIONS if explicit_interface_lane else int(minimum_observations)
+    )
+    explicit_cohort = (
+        {str(code).strip() for code in research_cohort_codes}
+        if research_cohort_codes is not None
+        else None
+    )
+    membership_source = (
+        "explicit_research_cohort" if explicit_cohort is not None else "funds_universe"
     )
 
     metadata_map = metadata_by_code or {}
@@ -1170,7 +1578,12 @@ def diagnose_cohort(
         reasons: list[str] = []
         metadata = metadata_map.get(code, {})
         source_metadata_by_code[code] = _source_metadata_record(code, metadata)
-        if bool(raw_row.get("in_universe")):
+        in_scope = (
+            code in explicit_cohort
+            if explicit_cohort is not None
+            else bool(raw_row.get("in_universe"))
+        )
+        if in_scope:
             stage_counts["in_universe"] += 1
         else:
             reasons.append("not_in_universe")
@@ -1269,6 +1682,7 @@ def diagnose_cohort(
         "minimum_observations": int(effective_minimum_observations),
         "eligible_count": len(eligible),
         "eligible_codes": eligible,
+        "membership_source": membership_source,
         "stage_counts": stage_counts,
         "excluded_by_code": {code: excluded[code] for code in sorted(excluded)},
         "source_metadata_by_code": {
@@ -1318,6 +1732,7 @@ def collect_cohort_diagnostic(
     manifest_path: Path = DEFAULT_MANIFEST_PATH,
     nav_dir: Path = DEFAULT_NAV_DIR,
     funds_universe_path: Path = DEFAULT_FUNDS_UNIVERSE_PATH,
+    cohort_path: Path | None = None,
     required_size: int = MIN_COHORT_SIZE,
     minimum_history_years: int = 5,
     minimum_observations: int = MIN_COHORT_OBSERVATIONS,
@@ -1327,11 +1742,27 @@ def collect_cohort_diagnostic(
     """Run the local, read-only cohort inventory and metadata check."""
 
     try:
+        if cohort_path is not None and not research_only:
+            raise ValueError("cohort_path requires research_only=True")
+        research_cohort_codes = (
+            _load_research_cohort_codes(cohort_path)
+            if cohort_path is not None
+            else None
+        )
         rows = build_coverage_rows(
             manifest_path=manifest_path,
             nav_dir=nav_dir,
             funds_universe_path=funds_universe_path,
         )
+        if research_cohort_codes is not None:
+            rows_by_code = {str(row.get("code") or ""): row for row in rows}
+            missing_codes = sorted(set(research_cohort_codes) - set(rows_by_code))
+            if missing_codes:
+                raise ValueError(
+                    "research cohort codes are missing from the staging inventory: "
+                    + ", ".join(missing_codes)
+                )
+            rows = [rows_by_code[code] for code in research_cohort_codes]
         metadata_by_code = {
             str(row["code"]): load_nav_source_metadata(
                 str(row["code"]), nav_dir / f"{row['code']}.csv"
@@ -1347,18 +1778,22 @@ def collect_cohort_diagnostic(
             minimum_observations=minimum_observations,
             research_only=research_only,
             research_input_lane=research_input_lane,
+            research_cohort_codes=research_cohort_codes,
         )
         report["input"] = {
             "manifest_path": str(manifest_path),
             "nav_dir": str(nav_dir),
             "funds_universe_path": str(funds_universe_path),
+            "cohort_path": str(cohort_path) if cohort_path is not None else None,
+            "cohort_sha256": _file_sha256(cohort_path) if cohort_path is not None else None,
         }
         return report
     except Exception as exc:  # read-only diagnostic must fail closed
+        error_lane = research_input_lane or ("research_only" if research_only else "strict")
         return {
             "research_only": True,
             "status": "BLOCKED_COHORT_DIAGNOSTIC_ERROR",
-            "lane": research_input_lane or ("research_only" if research_only else "strict"),
+            "lane": error_lane,
             "research_input_lane": research_input_lane
             or ("research_only" if research_only else "strict_research"),
             "interface_observed_research_only": research_input_lane
@@ -1368,10 +1803,8 @@ def collect_cohort_diagnostic(
             "eligible_count": 0,
             "eligible_codes": [],
             "error": f"{type(exc).__name__}: {exc}",
-        "source_credibility": "UNVERIFIED" if research_only else "STRICT_SOURCE_METADATA_REQUIRED",
-        "source_approval_status": "not_approved",
-        "research_input_lane": lane,
-        "interface_observed_research_only": explicit_interface_lane,
+            "source_credibility": "UNVERIFIED" if research_only else "STRICT_SOURCE_METADATA_REQUIRED",
+            "source_approval_status": "not_approved",
             "next_observation_assumption": NEXT_OBSERVATION_ASSUMPTION,
             "gate_snapshot": dict(RESEARCH_GATE_SNAPSHOT),
             "gate_unlock": False,
@@ -1393,35 +1826,67 @@ def _run_t(
     cost_bps: float,
     return_basis: str,
     executor: Callable[..., list[DayResult]],
+    factor_t_scores: Mapping[str, Mapping[str, float]] | None = None,
+    factor_buy_max: float = DEFAULT_T_BUY_SCORE,
+    factor_sell_min: float = DEFAULT_T_SELL_SCORE,
+    factor_model_id: str | None = None,
+    nav_data: Mapping[str, pd.Series | pd.DataFrame] | None = None,
 ) -> list[DayResult]:
+    kwargs: dict[str, object] = {
+        "initial_cash": initial_cash,
+        "base_buy_amount": base_buy_amount,
+        "t_buy_score": t_buy_score,
+        "t_sell_score": t_sell_score,
+        "cost_bps": cost_bps,
+        "redeem_cost_bps": cost_bps,
+        "t_scores": {code: dict(scores.get(code, {}))},
+        "return_basis": return_basis,
+    }
+    if factor_t_scores is not None:
+        kwargs.update(
+            {
+                "factor_t_scores": {code: dict(factor_t_scores.get(code, {}))},
+                "factor_buy_max": factor_buy_max,
+                "factor_sell_min": factor_sell_min,
+                "factor_model_id": factor_model_id,
+            }
+        )
+    if nav_data is not None:
+        kwargs["nav_data"] = nav_data
     return executor(
         [code],
         (fold.test_start, fold.test_end),
-        initial_cash=initial_cash,
-        base_buy_amount=base_buy_amount,
-        t_buy_score=t_buy_score,
-        t_sell_score=t_sell_score,
-        cost_bps=cost_bps,
-        redeem_cost_bps=cost_bps,
-        t_scores={code: dict(scores.get(code, {}))},
-        return_basis=return_basis,
+        **kwargs,
     )
 
 
-def _summarize_rows(rows: Sequence[Mapping[str, object]], strategy: str, cost_scenario: str) -> dict[str, object]:
+def _summarize_rows(
+    rows: Sequence[Mapping[str, object]],
+    strategy: str,
+    cost_scenario: str,
+    *,
+    holdout: bool = False,
+) -> dict[str, object]:
     selected = [
         row
         for row in rows
-        if row.get("strategy") == strategy and row.get("cost_scenario") == cost_scenario and not row.get("holdout")
+        if (
+            row.get("strategy") == strategy
+            and row.get("cost_scenario") == cost_scenario
+            and bool(row.get("holdout")) is holdout
+        )
     ]
     alphas = [float(row["metrics"]["benchmark_relative_gross_alpha"]) for row in selected]
     matched = [float(row["metrics"]["exposure_matched_alpha"]) for row in selected]
     exposures = [float(row["metrics"]["mean_exposure"]) for row in selected]
+    scope = "holdout" if holdout else "oos"
     return {
         "strategy": strategy,
         "cost_scenario": cost_scenario,
-        "n_oos_windows": len({str(row.get("fold_id")) for row in selected}),
-        "n_oos_fund_windows": len(alphas),
+        "scope": scope,
+        "holdout": holdout,
+        f"n_{scope}_windows": len({str(row.get("fold_id")) for row in selected}),
+        f"n_{scope}_fund_windows": len(alphas),
         "aggregate_alpha_mean": float(np.mean(alphas)) if alphas else None,
         "median_alpha": float(np.median(alphas)) if alphas else None,
         "positive_window_ratio": float(np.mean(np.asarray(alphas) > 0)) if alphas else None,
@@ -1429,6 +1894,63 @@ def _summarize_rows(rows: Sequence[Mapping[str, object]], strategy: str, cost_sc
         "exposure_matched_alpha_mean": float(np.mean(matched)) if matched else None,
         "mean_exposure": float(np.mean(exposures)) if exposures else None,
     }
+
+
+def summarize_factor_threshold_grid(
+    rows: Sequence[Mapping[str, object]],
+    *,
+    cost_scenario: str = "base",
+) -> list[dict[str, object]]:
+    """Aggregate candidate deltas without ranking or selecting a candidate."""
+    groups: OrderedDict[str, list[Mapping[str, object]]] = OrderedDict()
+    for row in rows:
+        if (
+            row.get("cost_scenario") != cost_scenario
+            or row.get("holdout")
+            or row.get("comparison_role") != "factor_filter"
+        ):
+            continue
+        threshold_id = str(row.get("threshold_id") or "")
+        if threshold_id:
+            groups.setdefault(threshold_id, []).append(row)
+
+    delta_fields = (
+        "relative_no_factor_total_return",
+        "relative_no_factor_sharpe",
+        "relative_no_factor_calmar",
+        "relative_no_factor_max_drawdown",
+        "relative_no_factor_turnover",
+        "relative_no_factor_mean_cash_ratio",
+        "relative_no_factor_factor_rejected_risk_exit_count",
+    )
+    summary: list[dict[str, object]] = []
+    for threshold_id, selected in groups.items():
+        first = selected[0]
+        metrics = [row.get("metrics") or {} for row in selected]
+        summary.append(
+            {
+                "threshold_id": threshold_id,
+                "threshold_role": first.get("threshold_role"),
+                "buy_percentile": first.get("buy_percentile"),
+                "sell_percentile": first.get("sell_percentile"),
+                "factor_buy_max": first.get("factor_buy_max"),
+                "factor_sell_min": first.get("factor_sell_min"),
+                "cost_scenario": cost_scenario,
+                "n_oos_fund_windows": len(selected),
+                **{
+                    f"mean_{field}": float(
+                        np.mean([float(metrics_row.get(field, 0.0) or 0.0) for metrics_row in metrics])
+                    )
+                    for field in delta_fields
+                },
+                "selection_status": (
+                    "baseline_saved"
+                    if first.get("threshold_role") == "baseline"
+                    else "not_selected"
+                ),
+            }
+        )
+    return summary
 
 
 def _research_lane_fields(
@@ -1472,15 +1994,28 @@ def run_research(
     config: BridgeConfig | None = None,
     start: object | None = None,
     end: object | None = None,
+    date_calendar: Sequence[object] | None = None,
     enforce_cohort: bool = False,
     cohort: Mapping[str, object] | None = None,
     metadata_by_code: Mapping[str, Mapping[str, object]] | None = None,
     executor: Callable[..., list[DayResult]] | None = None,
     research_input_lane: str | None = None,
+    retain_daily_scenarios: Sequence[str] | None = None,
 ) -> dict[str, object]:
-    """Run factor/momentum T comparisons over frozen walk-forward folds."""
+    """Run no-factor T and frozen-factor-filter comparisons over walk-forward folds."""
 
     cfg = config or BridgeConfig()
+    retained_daily_scenarios = (
+        set(COST_SCENARIO_NAMES)
+        if retain_daily_scenarios is None
+        else {str(value) for value in retain_daily_scenarios}
+    )
+    unknown_daily_scenarios = retained_daily_scenarios - set(COST_SCENARIO_NAMES)
+    if unknown_daily_scenarios:
+        raise ValueError(
+            "retain_daily_scenarios contains unknown scenarios: "
+            + ", ".join(sorted(unknown_daily_scenarios))
+        )
     lane = research_input_lane or cfg.research_input_lane
     if lane not in RESEARCH_INPUT_LANES:
         raise ValueError(f"unknown research_input_lane: {lane}")
@@ -1528,7 +2063,15 @@ def run_research(
                 "input_provenance": input_provenance,
                 **lane_fields,
             }
-    all_dates = sorted({date for nav in series_by_code.values() for date in nav.index})
+    if date_calendar is None:
+        all_dates = sorted({date for nav in series_by_code.values() for date in nav.index})
+    else:
+        all_dates = sorted(
+            {
+                pd.Timestamp(date_value).normalize()
+                for date_value in date_calendar
+            }
+        )
     if start is not None:
         all_dates = [date for date in all_dates if date >= pd.Timestamp(start).normalize()]
     if end is not None:
@@ -1577,10 +2120,13 @@ def run_research(
         }
 
     run_executor = executor or run_t_trading
+    use_default_executor = executor is None or executor is run_t_trading
+    execution_nav_data = nav_data if use_default_executor else None
     snapshot_cache = FactorSnapshotCache(
         cfg.train_days + cfg.step_days + cfg.test_days
     )
     comparison_rows: list[dict[str, object]] = []
+    threshold_grid_rows: list[dict[str, object]] = []
     model_records: list[dict[str, object]] = []
     cost_scenarios = (
         ("zero", 0.0),
@@ -1588,64 +2134,62 @@ def run_research(
         ("stress", float(cfg.stress_cost_bps)),
     )
     for fold in folds:
-        observations = build_training_observations(
+        model, factor_scores = build_factor_filter_input(
             series_by_code,
             fold.train_dates,
-            fold.train_end_exclusive,
-            forward_days=cfg.forward_days,
-            cache=snapshot_cache,
-            normalized_nav_data=series_by_code,
-        )
-        model = fit_factor_model(
-            observations,
-            train_start=fold.train_start,
+            fold.test_dates,
             train_end_exclusive=fold.train_end_exclusive,
+            forward_days=cfg.forward_days,
             top_k_factors=cfg.top_k_factors,
+            selection_metric=cfg.selection_metric,
             min_ic_dates=cfg.min_ic_dates,
             min_cross_section=cfg.min_cross_section,
+            min_nav=252,
+            cache=snapshot_cache,
+            normalized_nav_data=series_by_code,
         )
         if model is None:
             model_records.append({"fold_id": fold.fold_id, "status": "NO_VALID_FACTORS"})
             continue
-        factor_scores = build_factor_t_scores(
-            series_by_code,
-            fold.test_dates,
-            model,
-            cache=snapshot_cache,
-            normalized_nav_data=series_by_code,
-        )
         momentum_scores = build_momentum_t_scores(
             series_by_code,
             fold.train_dates,
             fold.test_dates,
             normalized_nav_data=series_by_code,
         )
+        threshold_grid = build_factor_threshold_grid(
+            model.train_score_distribution,
+            baseline_buy=cfg.factor_buy_max,
+            baseline_sell=cfg.factor_sell_min,
+        )
+        factor_coverage = summarize_factor_t_coverage(
+            factor_scores,
+            fold.test_dates,
+        )
         model_records.append(
             {
                 "fold_id": fold.fold_id,
                 "holdout": fold.holdout,
                 "status": "OK",
+                "model_id": model.model_id,
+                "selection_metric": cfg.selection_metric,
                 "weights": model.weights,
                 "stats": [asdict(stat) for stat in model.stats],
                 "train_start": model.train_start,
                 "train_end_exclusive": model.train_end_exclusive,
                 "train_score_count": len(model.train_score_distribution),
+                "score_polarity": "low_is_buy_high_is_sell",
+                "train_score_distribution_summary": summarize_factor_t_distribution(
+                    model.train_score_distribution
+                ),
+                "threshold_grid_source": "frozen_training_distribution_only",
+                "threshold_grid": threshold_grid,
             }
         )
         for scenario, scenario_cost in cost_scenarios:
             for code, nav in series_by_code.items():
-                factor_results = _run_t(
-                    code,
-                    fold,
-                    factor_scores,
-                    initial_cash=cfg.initial_cash,
-                    base_buy_amount=cfg.base_buy_amount,
-                    t_buy_score=cfg.t_buy_score,
-                    t_sell_score=cfg.t_sell_score,
-                    cost_bps=scenario_cost,
-                    return_basis=cfg.return_basis,
-                    executor=run_executor,
-                )
+                # Both runs use the same original T intent.  Only the
+                # filtered run receives the independent factor score map.
                 momentum_results = _run_t(
                     code,
                     fold,
@@ -1657,12 +2201,7 @@ def run_research(
                     cost_bps=scenario_cost,
                     return_basis=cfg.return_basis,
                     executor=run_executor,
-                )
-                factor_metrics = summarize_execution(
-                    factor_results,
-                    nav,
-                    initial_cash=cfg.initial_cash,
-                    cost_bps=scenario_cost,
+                    nav_data=execution_nav_data,
                 )
                 momentum_metrics = summarize_execution(
                     momentum_results,
@@ -1670,20 +2209,117 @@ def run_research(
                     initial_cash=cfg.initial_cash,
                     cost_bps=scenario_cost,
                 )
-                for strategy, results, metrics in (
-                    ("factor_t", factor_results, factor_metrics),
-                    ("momentum_120d_t", momentum_results, momentum_metrics),
-                ):
-                    comparison_rows.append(
+                momentum_metrics.update(
+                    {
+                        "factor_coverage": None,
+                        "factor_scores_available": None,
+                        "factor_scores_expected": None,
+                    }
+                )
+                baseline_daily, baseline_sha256 = _daily_artifact(
+                    momentum_results,
+                    retain=scenario in retained_daily_scenarios,
+                )
+                comparison_rows.append(
+                    {
+                        "fold_id": fold.fold_id,
+                        "holdout": fold.holdout,
+                        "code": code,
+                        "strategy": "momentum_120d_t",
+                        "comparison_role": "no_factor_baseline",
+                        "cost_scenario": scenario,
+                        "cost_bps": scenario_cost,
+                        "metrics": momentum_metrics,
+                        "daily": baseline_daily,
+                        "daily_result_sha256": baseline_sha256,
+                        "daily_retained": scenario in retained_daily_scenarios,
+                        "factor_filter_enabled": False,
+                        "t_score_source": "momentum_120d_t",
+                        "factor_coverage": None,
+                    }
+                )
+
+                factor_results: list[DayResult] = []
+                factor_metrics: dict[str, object] = {}
+                for threshold in threshold_grid:
+                    threshold_buy = float(threshold["factor_buy_max"])
+                    threshold_sell = float(threshold["factor_sell_min"])
+                    candidate_results = _run_t(
+                        code,
+                        fold,
+                        momentum_scores,
+                        initial_cash=cfg.initial_cash,
+                        base_buy_amount=cfg.base_buy_amount,
+                        t_buy_score=cfg.t_buy_score,
+                        t_sell_score=cfg.t_sell_score,
+                        cost_bps=scenario_cost,
+                        return_basis=cfg.return_basis,
+                        executor=run_executor,
+                        factor_t_scores=factor_scores,
+                        factor_buy_max=threshold_buy,
+                        factor_sell_min=threshold_sell,
+                        factor_model_id=model.model_id,
+                        nav_data=execution_nav_data,
+                    )
+                    candidate_metrics = summarize_execution(
+                        candidate_results,
+                        nav,
+                        initial_cash=cfg.initial_cash,
+                        cost_bps=scenario_cost,
+                    )
+                    candidate_metrics.update(
                         {
-                            "fold_id": fold.fold_id,
-                            "holdout": fold.holdout,
-                            "code": code,
-                            "strategy": strategy,
-                            "cost_scenario": scenario,
-                            "cost_bps": scenario_cost,
-                            "metrics": metrics,
-                            "daily": _result_days(results),
+                            "factor_coverage": factor_coverage["coverage"],
+                            "factor_scores_available": factor_coverage["available"],
+                            "factor_scores_expected": factor_coverage["expected"],
+                        }
+                    )
+                    candidate_metrics.update(
+                        relative_to_no_factor_baseline(
+                            candidate_metrics,
+                            momentum_metrics,
+                        )
+                    )
+                    is_baseline_threshold = threshold["role"] == "baseline"
+                    if is_baseline_threshold:
+                        factor_results = candidate_results
+                        factor_metrics = candidate_metrics
+                    candidate_daily, candidate_sha256 = _daily_artifact(
+                        candidate_results,
+                        retain=is_baseline_threshold and scenario in retained_daily_scenarios,
+                    )
+                    candidate_row = {
+                        "fold_id": fold.fold_id,
+                        "holdout": fold.holdout,
+                        "code": code,
+                        "strategy": "factor_t" if is_baseline_threshold else "factor_t_threshold_grid",
+                        "comparison_role": "factor_filter",
+                        "cost_scenario": scenario,
+                        "cost_bps": scenario_cost,
+                        "metrics": candidate_metrics,
+                        "daily": candidate_daily,
+                        "daily_result_sha256": candidate_sha256,
+                        "daily_retained": is_baseline_threshold and scenario in retained_daily_scenarios,
+                        "factor_filter_enabled": True,
+                        "t_score_source": "momentum_120d_t",
+                        "factor_model_id": model.model_id,
+                        "factor_score_polarity": "low_is_buy_high_is_sell",
+                        "factor_buy_max": threshold_buy,
+                        "factor_sell_min": threshold_sell,
+                        "buy_percentile": threshold["buy_percentile"],
+                        "sell_percentile": threshold["sell_percentile"],
+                        "threshold_id": threshold["threshold_id"],
+                        "threshold_role": threshold["role"],
+                        "threshold_source": "training_distribution_only",
+                        "factor_coverage": factor_coverage["coverage"],
+                        "factor_scores_available": factor_coverage["available"],
+                        "factor_scores_expected": factor_coverage["expected"],
+                    }
+                    comparison_rows.append(candidate_row)
+                    threshold_grid_rows.append(
+                        {
+                            **candidate_row,
+                            "selection_status": "baseline_saved" if is_baseline_threshold else "not_selected",
                         }
                     )
                 baselines = summarize_baselines(
@@ -1704,11 +2340,18 @@ def run_research(
                             "cost_bps": scenario_cost,
                             "metrics": metrics,
                             "daily": [],
+                            "daily_result_sha256": None,
+                            "daily_retained": False,
                         }
                     )
 
     summaries = [
         _summarize_rows(comparison_rows, strategy, scenario)
+        for strategy in ("factor_t", "momentum_120d_t")
+        for scenario, _ in cost_scenarios
+    ]
+    holdout_summaries = [
+        _summarize_rows(comparison_rows, strategy, scenario, holdout=True)
         for strategy in ("factor_t", "momentum_120d_t")
         for scenario, _ in cost_scenarios
     ]
@@ -1728,6 +2371,15 @@ def run_research(
         str(record["fold_id"])
         for record in model_records
         if record.get("status") == "OK" and not record.get("holdout")
+    }
+    holdout_folds = [fold for fold in folds if fold.holdout]
+    valid_holdout_fold_ids = {
+        str(record["fold_id"])
+        for record in model_records
+        if record.get("status") == "OK" and record.get("holdout")
+    }
+    holdout_locked = len(holdout_folds) == 1 and valid_holdout_fold_ids == {
+        holdout_folds[0].fold_id
     }
     max_drawdown_rows_ok = True
     for factor_row in comparison_rows:
@@ -1775,7 +2427,7 @@ def run_research(
                 (base_factor.get("aggregate_alpha_mean") or 0.0) > 0
                 and (stress_factor.get("aggregate_alpha_mean") or 0.0) > 0
             ),
-            "holdout_locked": True,
+            "holdout_locked": holdout_locked,
         },
     }
     acceptance["passed"] = all(bool(value) for value in acceptance["criteria"].values())
@@ -1808,13 +2460,63 @@ def run_research(
             "execution_policy": "next_available_unit_nav",
             "fees_and_lots_delegated_to": "core.trading.run_t_trading",
             "thresholds_frozen": {"buy": cfg.t_buy_score, "sell": cfg.t_sell_score},
+            "factor_filter_thresholds": {
+                "buy_max": cfg.factor_buy_max,
+                "sell_min": cfg.factor_sell_min,
+                "comparison_baseline": True,
+            },
+            "factor_score_polarity": "low_is_buy_high_is_sell",
+            "factor_scores_are_filter_only": True,
+            "threshold_selection": "reported_candidates_not_auto_selected",
             "holdout_fraction": cfg.holdout_fraction,
         },
         "config": asdict(cfg),
+        "calendar_scope": (
+            "explicit_date_calendar"
+            if date_calendar is not None
+            else "union_of_input_dates"
+        ),
+        "daily_retention": {
+            "retained_scenarios": sorted(retained_daily_scenarios),
+            "active_strategies": [
+                "factor_t",
+                "factor_t_threshold_grid",
+                "momentum_120d_t",
+            ],
+            "omitted_daily_paths_still_hashed": True,
+        },
+        "factor_filter": {
+            "enabled_for_filtered_strategy": True,
+            "t_score_source": "momentum_120d_t",
+            "selection_metric": cfg.selection_metric,
+            "model_ids": [
+                str(record["model_id"])
+                for record in model_records
+                if record.get("status") == "OK"
+            ],
+            "score_polarity": "low_is_buy_high_is_sell",
+            "threshold_grid_source": "each_fold_training_distribution_only",
+            "baseline": {
+                "factor_buy_max": cfg.factor_buy_max,
+                "factor_sell_min": cfg.factor_sell_min,
+            },
+            "selection_status": "no_candidate_auto_selected",
+            "risk_exit_intercepts_reported": True,
+        },
         "folds": [asdict(fold) for fold in folds],
+        "holdout": {
+            "fold_ids": [fold.fold_id for fold in holdout_folds],
+            "model_ids": sorted(valid_holdout_fold_ids),
+            "included_in_oos_summaries": False,
+            "selection_metric": cfg.selection_metric,
+            "threshold_source": "holdout_model_training_distribution_only",
+        },
         "models": model_records,
         "comparisons": comparison_rows,
+        "threshold_grid": threshold_grid_rows,
+        "threshold_grid_summary": summarize_factor_threshold_grid(threshold_grid_rows),
         "summaries": summaries,
+        "holdout_summaries": holdout_summaries,
         "acceptance": acceptance,
     }
     return result
@@ -1998,6 +2700,7 @@ def build_manifest(
     end: object | None = None,
     cohort: Mapping[str, object] | None = None,
     metadata_by_code: Mapping[str, Mapping[str, object]] | None = None,
+    retain_daily_scenarios: Sequence[str] | None = None,
 ) -> dict[str, object]:
     """Build a deterministic manifest without volatile timestamps."""
 
@@ -2052,7 +2755,32 @@ def build_manifest(
             "end": pd.Timestamp(end).strftime("%Y-%m-%d") if end is not None else None,
         },
         "config": asdict(config),
+        "daily_retention": {
+            "retained_scenarios": sorted(
+                set(COST_SCENARIO_NAMES)
+                if retain_daily_scenarios is None
+                else {str(value) for value in retain_daily_scenarios}
+            ),
+            "active_strategies": [
+                "factor_t",
+                "factor_t_threshold_grid",
+                "momentum_120d_t",
+            ],
+            "omitted_daily_paths_still_hashed": True,
+        },
         "factor_names": list(NAV_FACTOR_NAMES),
+        "factor_filter": {
+            "enabled_for_filtered_strategy": True,
+            "t_score_source": "momentum_120d_t",
+            "selection_metric": config.selection_metric,
+            "score_polarity": "low_is_buy_high_is_sell",
+            "threshold_grid_source": "fold_training_distribution_only",
+            "baseline": {
+                "factor_buy_max": config.factor_buy_max,
+                "factor_sell_min": config.factor_sell_min,
+            },
+            "selection_status": "no_candidate_auto_selected",
+        },
         "execution_policy": "next_available_unit_nav",
         "timing_assumptions": {
             "next_observation_assumption": NEXT_OBSERVATION_ASSUMPTION,
@@ -2200,6 +2928,17 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST_PATH)
     parser.add_argument("--nav-dir", type=Path, default=DEFAULT_NAV_DIR)
     parser.add_argument("--funds-universe", type=Path, default=DEFAULT_FUNDS_UNIVERSE_PATH)
+    parser.add_argument(
+        "--cohort",
+        type=Path,
+        default=None,
+        help="explicit READY_FOR_RESEARCH cohort JSON for a staging-only replay",
+    )
+    parser.add_argument(
+        "--compact-daily",
+        action="store_true",
+        help="retain only base-cost active-strategy daily paths; hash omitted paths",
+    )
     return parser.parse_args(argv)
 
 
@@ -2217,6 +2956,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         manifest_path=args.manifest,
         nav_dir=args.nav_dir,
         funds_universe_path=args.funds_universe,
+        cohort_path=args.cohort,
         required_size=cfg.required_cohort_size,
         minimum_history_years=cfg.minimum_history_years,
         minimum_observations=cfg.minimum_observations,
@@ -2360,6 +3100,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         end=args.end,
         cohort=diagnostic,
         metadata_by_code=metadata_by_code,
+        retain_daily_scenarios=("base",) if args.compact_daily else None,
     )
     result = run_research(
         nav_data,
@@ -2370,6 +3111,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         cohort=diagnostic,
         metadata_by_code=metadata_by_code,
         research_input_lane=args.research_input_lane,
+        retain_daily_scenarios=("base",) if args.compact_daily else None,
     )
     result["manifest_sha256"] = manifest.get("manifest_sha256")
     manifest_path, result_path = write_research_outputs(manifest, result, args.out_dir)

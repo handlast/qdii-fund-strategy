@@ -110,6 +110,26 @@ Report detail scales with risk. A low-risk task may use the short form:
 must also identify its authorization, gates, failures, and remaining risks.
 No fixed multi-section report format is required.
 
+## Artifact Checksums
+
+- `SHA256SUMS` files are UTF-8 with LF line endings. When Python creates one
+  on Windows, pass `newline="\n"`, then verify it with the consuming checksum
+  command before reporting the artifacts as complete.
+
+## ETF Price Adapter For T Research
+
+- Before a full ETF replay via `run_t_trading(..., nav_data=...)`, prepare each
+  frame with explicit `date` and `nav` columns (`close` renamed to `nav`) and
+  smoke-test one instrument. Identify exchange-close inputs as ETF prices;
+  they are not approved fund NAV evidence.
+
+## DCA Research Baseline
+
+- For ETF DCA upgrade comparisons, reuse `prepare_dca` and `dca_curve` from
+  `scripts/backtest_external_filter_v1.py` and confirm the fee-free baseline
+  matches before applying costs or overlays. Freeze close-based signals and
+  rebalance sizing at T and execute the resulting orders at T+1.
+
 ## Human Confirmation Popup (1/2/3)
 
 Use the mouse-clickable popup only for a real choice among options, a
@@ -120,7 +140,7 @@ For a real choice, run the popup with the actual question and options, for
 example:
 
 ```powershell
-python "D:\CLAUDE工作区\金融\tools\codex_option_popup\popup.py" --title "Codex 需要你确认" --prompt "请选择是否继续" --option "1|继续" --option "!2|修改" --option "3|取消" --format id
+python ".\tools\codex_option_popup\popup.py" --title "Codex 需要你确认" --prompt "请选择是否继续" --option "1|继续" --option "!2|修改" --option "3|取消" --format id
 ```
 
 Exit `0` means selected, `1` means cancelled, and `2` means invalid arguments.
@@ -132,6 +152,6 @@ For details, see `tools/codex_option_popup/README.md` and the global
 To capture the currently running Codex or Terminal window:
 
 ```powershell
-python "D:\CLAUDE工作区\金融\tools\codex_option_popup\capture_live.py"
-python "D:\CLAUDE工作区\金融\tools\codex_option_popup\capture_live.py" --watch
+python ".\tools\codex_option_popup\capture_live.py"
+python ".\tools\codex_option_popup\capture_live.py" --watch
 ```

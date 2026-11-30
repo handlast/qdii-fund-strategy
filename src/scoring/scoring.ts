@@ -159,8 +159,10 @@ export function aggregateDaily(items: NewsItem[]): DailyAggregate {
     };
   }
 
-  const real = items.filter((it) => it.classification === "confirmed_real");
-  const fake = items.filter((it) => it.classification === "confirmed_fake");
+  // 旧文件可能含有研报伪政策项；研报因子在独立链路中计算。
+  const policyItems = items.filter((it) => it.source !== "研报聚合");
+  const real = policyItems.filter((it) => it.classification === "confirmed_real");
+  const fake = policyItems.filter((it) => it.classification === "confirmed_fake");
   const reportItems = items.filter((it) => it.source === "研报聚合");
 
   const sectors = new Set<string>();

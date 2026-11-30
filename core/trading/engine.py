@@ -9,6 +9,7 @@ import argparse
 import copy
 import logging
 import sys
+import weakref
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping
@@ -32,8 +33,25 @@ from core.metrics import (
 from core.factor_utils import compute_nav_factors
 from core.trading.executor import TradingConfig, execute_daily
 from core.trading.settlement_calendar import resolve_settlement_date
-from core.trading.signal import DailySignal, generate_signal, generate_t_signal
+from core.trading.signal import (
+    DailySignal,
+    evaluate_factor_t_filter,
+    generate_signal,
+    generate_t_signal,
+)
 from core.trading.position import Portfolio, Position, Trade
+
+
+_NAV_RESOLUTION_CACHE: dict[
+    tuple[int, str, bool],
+    tuple[
+        weakref.ReferenceType[pd.DataFrame],
+        pd.Series,
+        pd.Series,
+        dict[str, object],
+        dict[str, object],
+    ],
+] = {}
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +68,7 @@ _GATE_SNAPSHOT = {
 @dataclass
 class DayResult:
     """单日结果。"""
+
     date: str
     portfolio_value: float
     cash: float
@@ -58,6 +77,16 @@ class DayResult:
     daily_return: float
     factor_scores: dict[str, float]
     diagnostics: dict[str, Any] = field(default_factory=dict)
+
+
+def _snapshot_positions(positions: Mapping[str, Position]) -> dict[str, Position]:
+    """Copy position scalars and lots without traversing unrelated objects."""
+    snapshots: dict[str, Position] = {}
+    for code, position in positions.items():
+        snapshot = copy.copy(position)
+        snapshot.lots = [copy.copy(lot) for lot in position.lots]
+        snapshots[code] = snapshot
+    return snapshots
 
 
 # ── 数据加载 ─────────────────────────────────────────────────────────────────
@@ -107,13 +136,26 @@ def _resolve_return_and_execution_nav(
     if return_basis is not None:
         declared = return_basis
     if not declared:
-        candidate_columns = {"unit_nav", "acc_nav", "adjusted_nav", "nav"}.intersection(df.columns)
+        candidate_columns = {"unit_nav", "acc_nav", "adjusted_nav", "nav"}.intersection(
+            df.columns
+        )
         if candidate_columns != {"nav"}:
             # A raw mixed frame has no safe implicit return basis.  A legacy
             # nav-only frame remains an explicit unit-NAV compatibility case.
-            raise NavBasisError(f"{code}: missing explicit return_nav_selection metadata")
+            raise NavBasisError(
+                f"{code}: missing explicit return_nav_selection metadata"
+            )
         declared = DEFAULT_RETURN_BASIS
         legacy_nav_compat = True
+    cache_key = (id(df), str(declared), legacy_nav_compat)
+    cached = _NAV_RESOLUTION_CACHE.get(cache_key)
+    if cached is not None and cached[0]() is df:
+        return (
+            cached[1],
+            cached[2],
+            dict(cached[3]),
+            dict(cached[4]),
+        )
     source_metadata = dict(attrs.get("source_metadata") or {})
     source_metadata["return_basis"] = declared
     gate_snapshot = attrs.get("gate_snapshot")
@@ -131,7 +173,10 @@ def _resolve_return_and_execution_nav(
         df,
         purpose="execution_price",
         mode="research_only",
-        source_metadata={**source_metadata, "return_basis": "unit_nav_unadjusted_research_only"},
+        source_metadata={
+            **source_metadata,
+            "return_basis": "unit_nav_unadjusted_research_only",
+        },
         gate_snapshot=gate_snapshot,
         code=code,
     )
@@ -141,12 +186,17 @@ def _resolve_return_and_execution_nav(
                 resolution.metadata.get("missing_source_metadata") or []
             )
             resolution.series.attrs["nav_resolution"] = resolution.to_metadata()
-    return (
+    resolved = (
         return_resolution.series,
         execution_resolution.series,
         return_resolution.metadata,
         execution_resolution.metadata,
     )
+    frame_ref = weakref.ref(
+        df, lambda ref, key=cache_key: _NAV_RESOLUTION_CACHE.pop(key, None)
+    )
+    _NAV_RESOLUTION_CACHE[cache_key] = (frame_ref, *resolved)
+    return resolved
 
 
 def compute_daily_factor_score(
@@ -154,7 +204,7 @@ def compute_daily_factor_score(
     as_of: pd.Timestamp,
     factor_weights: dict[str, float],
     min_days: int = 120,
-) -> float:
+) -> float | None:
     """计算单只基金的日度因子评分（原始值）。
 
     Args:
@@ -163,18 +213,31 @@ def compute_daily_factor_score(
         factor_weights: 因子权重。
         min_days: 最少天数。
 
-    Returns:
-        因子评分原始值。数据不足返回 0.0。
+        Returns:
+        因子评分原始值。数据不足或任一请求因子缺失返回 ``None``。
     """
     sub = nav_series[nav_series.index <= as_of]
     if len(sub) < min_days:
-        return 0.0
+        return None
 
     factors = compute_nav_factors(sub.values, min_nav=min_days)
     if not factors:
-        return 0.0
+        return None
 
-    return sum(factors.get(f, 0) * w for f, w in factor_weights.items())
+    values: dict[str, float] = {}
+    for factor in factor_weights:
+        value = factors.get(factor)
+        if value is None:
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        if not np.isfinite(number):
+            return None
+        values[factor] = number
+    score = sum(values[factor] * weight for factor, weight in factor_weights.items())
+    return float(score) if np.isfinite(score) else None
 
 
 def normalize_factor_scores(
@@ -207,23 +270,25 @@ def normalize_factor_scores(
 
 def _nav_on_date(nav_s: pd.Series, dt: pd.Timestamp) -> tuple[float, str] | None:
     """Return the NAV published for exactly this date."""
-    rows = nav_s[nav_s.index == dt]
-    if rows.empty:
+    position = int(nav_s.index.searchsorted(dt, side="right")) - 1
+    if position < 0 or nav_s.index[position] != dt:
         return None
-    return float(rows.iloc[-1]), rows.index[-1].strftime("%Y-%m-%d")
+    return float(nav_s.iloc[position]), nav_s.index[position].strftime("%Y-%m-%d")
 
 
-def _visible_nav_context(nav_s: pd.Series, as_of: pd.Timestamp) -> tuple[float | None, str | None, float]:
+def _visible_nav_context(
+    nav_s: pd.Series, as_of: pd.Timestamp
+) -> tuple[float | None, str | None, float]:
     """Return latest NAV/change visible before as_of, never including as_of."""
-    sub = nav_s[nav_s.index < as_of]
-    if sub.empty:
+    position = int(nav_s.index.searchsorted(as_of, side="left")) - 1
+    if position < 0:
         return None, None, 0.0
 
-    current_nav = float(sub.iloc[-1])
-    nav_date = sub.index[-1].strftime("%Y-%m-%d")
+    current_nav = float(nav_s.iloc[position])
+    nav_date = nav_s.index[position].strftime("%Y-%m-%d")
     nav_change_pct = 0.0
-    if len(sub) >= 2:
-        prev_nav = float(sub.iloc[-2])
+    if position >= 1:
+        prev_nav = float(nav_s.iloc[position - 1])
         if prev_nav > 0:
             nav_change_pct = current_nav / prev_nav - 1.0
     return current_nav, nav_date, nav_change_pct
@@ -332,7 +397,10 @@ def run_trading(
         log.error("无有效基金NAV数据")
         return []
     if len(set(return_basis_by_code.values())) > 1:
-        log.error("拒绝混合 return NAV basis 聚合: %s", sorted(set(return_basis_by_code.values())))
+        log.error(
+            "拒绝混合 return NAV basis 聚合: %s",
+            sorted(set(return_basis_by_code.values())),
+        )
         return []
     try:
         nav_contract = validate_research_nav_aggregation_contract(
@@ -352,7 +420,8 @@ def run_trading(
     start_dt = pd.Timestamp(date_range[0])
     end_dt = pd.Timestamp(date_range[1])
     trading_days = sorted(
-        d for d in all_dates
+        d
+        for d in all_dates
         if start_dt.strftime("%Y-%m-%d") <= d <= end_dt.strftime("%Y-%m-%d")
     )
 
@@ -362,7 +431,10 @@ def run_trading(
 
     log.info(
         "交易回测: %d只基金, %d个交易日 (%s ~ %s)",
-        len(nav_data), len(trading_days), trading_days[0], trading_days[-1],
+        len(nav_data),
+        len(trading_days),
+        trading_days[0],
+        trading_days[-1],
     )
 
     # 初始化组合
@@ -398,9 +470,13 @@ def run_trading(
             if nav_s is None:
                 continue
             visible_return_nav = nav_s[nav_s.index < dt]
-            raw_scores[code] = compute_daily_factor_score(
-                visible_return_nav, dt, factor_weights,
+            score = compute_daily_factor_score(
+                visible_return_nav,
+                dt,
+                factor_weights,
             )
+            if score is not None:
+                raw_scores[code] = score
         factor_scores = normalize_factor_scores(raw_scores)
 
         # 3. 为信号提供最后一条已可见的 unit NAV；不得把当前日期 NAV
@@ -412,7 +488,9 @@ def run_trading(
             nav_s = execution_nav_series.get(str(code))
             if nav_s is None:
                 continue
-            signal_nav, signal_nav_date, nav_change_pct = _visible_nav_context(nav_s, dt)
+            signal_nav, signal_nav_date, nav_change_pct = _visible_nav_context(
+                nav_s, dt
+            )
             if signal_nav is None:
                 continue
             signal_navs[str(code)] = signal_nav
@@ -422,12 +500,12 @@ def run_trading(
         # 4. 执行上一个 signal_date 留下的信号。只有当前日期存在真实
         # unit NAV 时才成交；末日没有下一条 NAV 的 pending 信号会保留。
         executable_codes = [
-            str(code) for code in fund_codes
+            str(code)
+            for code in fund_codes
             if str(code) in pending_signals and str(code) in execution_navs
         ]
         executable_signals = [
-            replace(pending_signals[code], date=date_str)
-            for code in executable_codes
+            replace(pending_signals[code], date=date_str) for code in executable_codes
         ]
         executed_meta = {
             code: pending_signal_meta.get(code, {}) for code in executable_codes
@@ -445,7 +523,13 @@ def run_trading(
 
         # 5. 以信号日前最后 unit NAV 重估一份副本，生成今日信号；今日
         # NAV 只会在下一轮执行阶段使用。
-        signal_portfolio = copy.deepcopy(portfolio)
+        # Signal generation only reads position fields and updates the copied
+        # Position's NAV; avoid deep-copying lots, pending lists, and the fee
+        # table on every day.  Result snapshots below remain deep copies.
+        signal_portfolio = copy.copy(portfolio)
+        signal_portfolio.positions = {
+            code: copy.copy(position) for code, position in portfolio.positions.items()
+        }
         for code, signal_nav in signal_navs.items():
             if signal_portfolio.get_position(code) is not None:
                 signal_portfolio.update_nav(code, signal_nav)
@@ -486,38 +570,42 @@ def run_trading(
                 }
 
         # 6. 记录结果
-        daily_ret = (portfolio.total_value / prev_value - 1.0) if prev_value > 0 else 0.0
+        daily_ret = (
+            (portfolio.total_value / prev_value - 1.0) if prev_value > 0 else 0.0
+        )
         prev_value = portfolio.total_value
 
-        results.append(DayResult(
-            date=date_str,
-            portfolio_value=round(portfolio.total_value, 2),
-            cash=round(portfolio.cash, 2),
-            positions=copy.deepcopy(portfolio.positions),
-            trades=trades,
-            daily_return=round(daily_ret, 6),
-            factor_scores=factor_scores,
-            diagnostics={
-                "signal_date": date_str,
-                "execution_date": date_str,
-                "return_basis_by_code": return_basis_by_code,
-                "execution_basis_by_code": execution_basis_by_code,
-                "return_nav_metadata_by_code": return_nav_metadata_by_code,
-                "execution_nav_metadata_by_code": execution_nav_metadata_by_code,
-                "nav_contract": nav_contract,
-                "signal_nav_date_by_code": signal_nav_dates,
-                "execution_nav_date_by_code": execution_nav_dates,
-                "executed_signal_date_by_code": {
-                    code: str(meta.get("signal_date", ""))
-                    for code, meta in executed_meta.items()
+        results.append(
+            DayResult(
+                date=date_str,
+                portfolio_value=round(portfolio.total_value, 2),
+                cash=round(portfolio.cash, 2),
+                positions=_snapshot_positions(portfolio.positions),
+                trades=trades,
+                daily_return=round(daily_ret, 6),
+                factor_scores=factor_scores,
+                diagnostics={
+                    "signal_date": date_str,
+                    "execution_date": date_str,
+                    "return_basis_by_code": return_basis_by_code,
+                    "execution_basis_by_code": execution_basis_by_code,
+                    "return_nav_metadata_by_code": return_nav_metadata_by_code,
+                    "execution_nav_metadata_by_code": execution_nav_metadata_by_code,
+                    "nav_contract": nav_contract,
+                    "signal_nav_date_by_code": signal_nav_dates,
+                    "execution_nav_date_by_code": execution_nav_dates,
+                    "executed_signal_date_by_code": {
+                        code: str(meta.get("signal_date", ""))
+                        for code, meta in executed_meta.items()
+                    },
+                    "pending_signal_date_by_code": {
+                        code: str(meta.get("signal_date", ""))
+                        for code, meta in pending_signal_meta.items()
+                    },
+                    "gate_snapshot": dict(_GATE_SNAPSHOT),
                 },
-                "pending_signal_date_by_code": {
-                    code: str(meta.get("signal_date", ""))
-                    for code, meta in pending_signal_meta.items()
-                },
-                "gate_snapshot": dict(_GATE_SNAPSHOT),
-            },
-        ))
+            )
+        )
 
     return results
 
@@ -552,6 +640,10 @@ def run_t_trading(
     min_redeem_amount: float | None = None,
     min_redeem_shares: float | None = None,
     t_scores: dict[str, dict[str, float]] | None = None,
+    factor_t_scores: Mapping[str, Mapping[str, float]] | None = None,
+    factor_buy_max: float = 35.0,
+    factor_sell_min: float = 65.0,
+    factor_model_id: str | None = None,
     return_basis: str = DEFAULT_RETURN_BASIS,
     nav_data: Mapping[str, pd.Series | pd.DataFrame] | None = None,
 ) -> list[DayResult]:
@@ -589,6 +681,10 @@ def run_t_trading(
         min_redeem_shares: 最低赎回份额，None表示禁用。
         t_scores: {code: {date_str: score}} 外部传入的做T评分。
             若为None，则用NAV动量近似（120日收益率百分位）。
+        factor_t_scores: 可选的外部冻结因子T分数，仅用于过滤原始T交易意图。
+        factor_buy_max: 因子过滤买入确认上限（严格小于）。
+        factor_sell_min: 因子过滤卖出确认下限（严格大于）。
+        factor_model_id: 外部冻结因子模型标识，仅写入研究诊断。
         nav_data: 可选的内存 NAV 映射；提供后不从仓库重复加载。
 
     Returns:
@@ -596,6 +692,17 @@ def run_t_trading(
     """
     if not 0.0 < max_position_pct <= 1.0:
         raise ValueError("max_position_pct must satisfy 0 < value <= 1")
+    factor_filter_enabled = factor_t_scores is not None
+    if factor_filter_enabled:
+        # Validate thresholds even when the input NAV later turns out to be
+        # empty, so a research run cannot silently use an invalid filter.
+        evaluate_factor_t_filter(
+            "hold",
+            None,
+            factor_buy_max=factor_buy_max,
+            factor_sell_min=factor_sell_min,
+        )
+
     provided_nav_data = (
         {str(code): frame for code, frame in nav_data.items()}
         if nav_data is not None
@@ -648,7 +755,10 @@ def run_t_trading(
         log.error("无有效基金NAV数据")
         return []
     if len(set(return_basis_by_code.values())) > 1:
-        log.error("拒绝混合 return NAV basis 聚合: %s", sorted(set(return_basis_by_code.values())))
+        log.error(
+            "拒绝混合 return NAV basis 聚合: %s",
+            sorted(set(return_basis_by_code.values())),
+        )
         return []
     try:
         nav_contract = validate_research_nav_aggregation_contract(
@@ -667,7 +777,8 @@ def run_t_trading(
     start_dt = pd.Timestamp(date_range[0])
     end_dt = pd.Timestamp(date_range[1])
     trading_days = sorted(
-        d for d in all_dates
+        d
+        for d in all_dates
         if start_dt.strftime("%Y-%m-%d") <= d <= end_dt.strftime("%Y-%m-%d")
     )
 
@@ -701,13 +812,35 @@ def run_t_trading(
     purchase_restrictions_enabled = bool(purchase_suspensions or buy_suspensions)
     min_redeem_amount_enabled = _positive_constraint(min_redeem_amount)
     min_redeem_shares_enabled = _positive_constraint(min_redeem_shares)
-    min_redeem_constraints_enabled = min_redeem_amount_enabled or min_redeem_shares_enabled
+    min_redeem_constraints_enabled = (
+        min_redeem_amount_enabled or min_redeem_shares_enabled
+    )
     settlement_holidays_count = _settlement_holiday_count(settlement_holidays)
     assumptions: dict[str, Any] = {
-        "next_nav_execution": True,
+        "fund_codes": [str(code) for code in fund_codes],
+        "date_range": {"start": str(date_range[0]), "end": str(date_range[1])},
+        "initial_cash": initial_cash,
         "base_buy_amount": base_buy_amount,
+        "t_buy_score": t_buy_score,
+        "t_sell_score": t_sell_score,
+        "stop_loss_pct": stop_loss_pct,
+        "take_profit_pct": take_profit_pct,
+        "sell_pct": sell_pct,
         "max_position_pct": config.max_position_pct,
         "base_position_only": base_position_only,
+        "min_buy_amount": config.min_buy_amount,
+        "t_scores_provided": t_scores is not None,
+        "score_source": "external_t_scores_or_120d_return_percentile",
+        "factor_filter_enabled": factor_filter_enabled,
+        "factor_buy_max": factor_buy_max,
+        "factor_sell_min": factor_sell_min,
+        "factor_model_id": factor_model_id,
+        "factor_score_source": (
+            "external_frozen_factor_t_scores" if factor_filter_enabled else None
+        ),
+        "execution_model": "next_available_unit_nav",
+        "signal_uses_prior_visible_nav": True,
+        "next_nav_execution": True,
         "cost_bps": cost_bps,
         "redeem_cost_bps": redeem_cost_bps,
         "short_redemption_enabled": (
@@ -746,7 +879,9 @@ def run_t_trading(
             nav_s = execution_nav_series.get(code)
             if nav_s is None:
                 continue
-            signal_nav, signal_nav_date, nav_change_pct = _visible_nav_context(nav_s, dt)
+            signal_nav, signal_nav_date, nav_change_pct = _visible_nav_context(
+                nav_s, dt
+            )
             if signal_nav is None:
                 continue
             signal_navs[code] = signal_nav
@@ -773,40 +908,63 @@ def run_t_trading(
         portfolio.settle_redemptions(date_str)
         portfolio.confirm_subscriptions(date_str, execution_navs)
 
-        signal_portfolio = copy.deepcopy(portfolio)
+        # Signal generation only reads position fields and updates the copied
+        # Position's NAV; avoid deep-copying lots, pending lists, and the fee
+        # table on every day.  Result snapshots below remain deep copies.
+        signal_portfolio = copy.copy(portfolio)
+        signal_portfolio.positions = {
+            code: copy.copy(position) for code, position in portfolio.positions.items()
+        }
         for code, signal_nav in signal_navs.items():
             if signal_portfolio.get_position(code) is not None:
                 signal_portfolio.update_nav(code, signal_nav)
 
-        executable_codes = [code for code in fund_codes if code in pending_signals and code in execution_navs]
+        executable_codes = [
+            code
+            for code in fund_codes
+            if code in pending_signals and code in execution_navs
+        ]
         executable_signals: list[DailySignal] = []
         executed_codes: list[str] = []
         skipped_trades: list[dict[str, Any]] = []
+        factor_filter_events: list[dict[str, object]] = []
+        factor_rejected_signals: list[dict[str, object]] = []
+        factor_filter_reason_counts: dict[str, int] = {}
+        factor_filter_signal_count = 0
+        factor_filter_pass_count = 0
+        factor_filter_reject_count = 0
+        factor_rejected_risk_exit_count = 0
         for code in executable_codes:
             sig = replace(pending_signals[code], date=date_str)
             meta = pending_signal_meta.get(code, {})
-            if sig.action == "sell" and _is_redeem_suspended(redeem_suspensions, code, date_str):
-                skipped_trades.append({
-                    "date": date_str,
-                    "code": code,
-                    "action": sig.action,
-                    "reason": "redeem_suspended",
-                    "signal_date": str(meta.get("signal_date", "")),
-                    "signal_reason": sig.reason,
-                })
+            if sig.action == "sell" and _is_redeem_suspended(
+                redeem_suspensions, code, date_str
+            ):
+                skipped_trades.append(
+                    {
+                        "date": date_str,
+                        "code": code,
+                        "action": sig.action,
+                        "reason": "redeem_suspended",
+                        "signal_date": str(meta.get("signal_date", "")),
+                        "signal_reason": sig.reason,
+                    }
+                )
                 continue
             if sig.action == "buy" and (
                 _is_suspended_on(purchase_suspensions, code, date_str)
                 or _is_suspended_on(buy_suspensions, code, date_str)
             ):
-                skipped_trades.append({
-                    "date": date_str,
-                    "code": code,
-                    "action": sig.action,
-                    "reason": "purchase_suspended",
-                    "signal_date": str(meta.get("signal_date", "")),
-                    "signal_reason": sig.reason,
-                })
+                skipped_trades.append(
+                    {
+                        "date": date_str,
+                        "code": code,
+                        "action": sig.action,
+                        "reason": "purchase_suspended",
+                        "signal_date": str(meta.get("signal_date", "")),
+                        "signal_reason": sig.reason,
+                    }
+                )
                 continue
             if sig.action == "sell" and min_redeem_constraints_enabled:
                 pos = portfolio.get_position(code)
@@ -819,38 +977,44 @@ def run_t_trading(
                         and min_redeem_amount is not None
                         and sell_amount < min_redeem_amount
                     ):
-                        skipped_trades.append({
-                            "date": date_str,
-                            "code": code,
-                            "action": sig.action,
-                            "reason": "below_min_redeem_amount",
-                            "signal_date": str(meta.get("signal_date", "")),
-                            "signal_reason": sig.reason,
-                            "attempted_amount": sell_amount,
-                            "attempted_shares": sell_shares,
-                            "min_redeem_amount": min_redeem_amount,
-                        })
+                        skipped_trades.append(
+                            {
+                                "date": date_str,
+                                "code": code,
+                                "action": sig.action,
+                                "reason": "below_min_redeem_amount",
+                                "signal_date": str(meta.get("signal_date", "")),
+                                "signal_reason": sig.reason,
+                                "attempted_amount": sell_amount,
+                                "attempted_shares": sell_shares,
+                                "min_redeem_amount": min_redeem_amount,
+                            }
+                        )
                         continue
                     if (
                         min_redeem_shares_enabled
                         and min_redeem_shares is not None
                         and sell_shares < min_redeem_shares
                     ):
-                        skipped_trades.append({
-                            "date": date_str,
-                            "code": code,
-                            "action": sig.action,
-                            "reason": "below_min_redeem_shares",
-                            "signal_date": str(meta.get("signal_date", "")),
-                            "signal_reason": sig.reason,
-                            "attempted_amount": sell_amount,
-                            "attempted_shares": sell_shares,
-                            "min_redeem_shares": min_redeem_shares,
-                        })
+                        skipped_trades.append(
+                            {
+                                "date": date_str,
+                                "code": code,
+                                "action": sig.action,
+                                "reason": "below_min_redeem_shares",
+                                "signal_date": str(meta.get("signal_date", "")),
+                                "signal_reason": sig.reason,
+                                "attempted_amount": sell_amount,
+                                "attempted_shares": sell_shares,
+                                "min_redeem_shares": min_redeem_shares,
+                            }
+                        )
                         continue
             executable_signals.append(sig)
             executed_codes.append(code)
-        executed_meta = {code: pending_signal_meta.get(code, {}) for code in executed_codes}
+        executed_meta = {
+            code: pending_signal_meta.get(code, {}) for code in executed_codes
+        }
         subscribe_confirm_dates = {
             sig.code: resolve_settlement_date(
                 fund_code=sig.code,
@@ -907,9 +1071,12 @@ def run_t_trading(
                 nav_s = return_nav_series.get(code)
                 if nav_s is None:
                     continue
-                sub = nav_s[nav_s.index < dt]
-                if len(sub) >= 120:
-                    raw_rets[code] = float(sub.iloc[-1] / sub.iloc[-120] - 1)
+                position = int(nav_s.index.searchsorted(dt, side="left")) - 1
+                if position >= 119:
+                    values = nav_s.to_numpy(dtype=float, copy=False)
+                    raw_rets[code] = float(
+                        values[position] / values[position - 119] - 1
+                    )
             # Percentile rank to 0-100
             sorted_codes = sorted(raw_rets, key=lambda c: raw_rets[c])
             n = len(sorted_codes)
@@ -949,6 +1116,57 @@ def run_t_trading(
                 max_position_pct=max_position_pct,
                 base_position_only=base_position_only,
             )
+            factor_decision = None
+            if factor_filter_enabled and sig.action in {"buy", "sell"}:
+                raw_factor_scores = (
+                    factor_t_scores.get(code)
+                    if isinstance(factor_t_scores, Mapping)
+                    else None
+                )
+                raw_factor_score = (
+                    raw_factor_scores.get(date_str)
+                    if isinstance(raw_factor_scores, Mapping)
+                    else None
+                )
+                factor_decision = evaluate_factor_t_filter(
+                    sig.action,
+                    raw_factor_score,
+                    factor_buy_max=factor_buy_max,
+                    factor_sell_min=factor_sell_min,
+                )
+                factor_filter_signal_count += 1
+                for reason in factor_decision.reasons:
+                    factor_filter_reason_counts[reason] = (
+                        factor_filter_reason_counts.get(reason, 0) + 1
+                    )
+                factor_event = {
+                    "code": code,
+                    "signal_date": date_str,
+                    "action": sig.action,
+                    "t_score": t_scores_by_code.get(code, 50.0),
+                    "status": "factor_pass"
+                    if factor_decision.passed
+                    else "factor_rejected",
+                    **factor_decision.as_dict(),
+                }
+                factor_filter_events.append(factor_event)
+                if factor_decision.passed:
+                    factor_filter_pass_count += 1
+                else:
+                    factor_filter_reject_count += 1
+                    is_risk_exit = any(
+                        marker in sig.reason for marker in ("止损", "止盈", "跟踪止盈")
+                    )
+                    if is_risk_exit:
+                        factor_rejected_risk_exit_count += 1
+                    rejected_event = {
+                        **factor_event,
+                        "status": "factor_rejected",
+                        "risk_exit": is_risk_exit,
+                        "signal_reason": sig.reason,
+                    }
+                    factor_rejected_signals.append(rejected_event)
+                    continue
             if sig.action in {"buy", "sell"}:
                 pending_signals[code] = sig
                 pending_signal_meta[code] = {
@@ -957,8 +1175,15 @@ def run_t_trading(
                     "t_score": t_scores_by_code.get(code, 50.0),
                     "action": sig.action,
                 }
+                if factor_decision is not None:
+                    pending_signal_meta[code]["factor_filter"] = (
+                        factor_decision.as_dict()
+                    )
+                    pending_signal_meta[code]["factor_model_id"] = factor_model_id
 
-        daily_ret = (portfolio.total_value / prev_value - 1.0) if prev_value > 0 else 0.0
+        daily_ret = (
+            (portfolio.total_value / prev_value - 1.0) if prev_value > 0 else 0.0
+        )
         prev_value = portfolio.total_value
         diagnostics: dict[str, Any] = {
             "signal_date": date_str,
@@ -972,34 +1197,58 @@ def run_t_trading(
             "signal_nav_date_by_code": signal_nav_dates,
             "execution_nav_date_by_code": execution_nav_dates,
             "executed_signal_date_by_code": {
-                code: str(meta.get("signal_date", "")) for code, meta in executed_meta.items()
+                code: str(meta.get("signal_date", ""))
+                for code, meta in executed_meta.items()
             },
             "executed_signal_nav_date_by_code": {
-                code: meta.get("signal_nav_date") for code, meta in executed_meta.items()
+                code: meta.get("signal_nav_date")
+                for code, meta in executed_meta.items()
             },
             "executed_t_score_by_code": {
                 code: meta.get("t_score") for code, meta in executed_meta.items()
             },
+            "factor_filter_enabled": factor_filter_enabled,
+            "factor_filter_events": factor_filter_events,
+            "factor_rejected_signals": factor_rejected_signals,
+            "factor_filter_reason_counts": factor_filter_reason_counts,
+            "factor_filter_signal_count": factor_filter_signal_count,
+            "factor_filter_pass_count": factor_filter_pass_count,
+            "factor_filter_reject_count": factor_filter_reject_count,
+            "factor_rejected_risk_exit_count": factor_rejected_risk_exit_count,
+            "executed_factor_filter_by_code": {
+                code: meta.get("factor_filter")
+                for code, meta in executed_meta.items()
+                if "factor_filter" in meta
+            },
+            "pending_factor_filter_by_code": {
+                code: meta.get("factor_filter")
+                for code, meta in pending_signal_meta.items()
+                if "factor_filter" in meta
+            },
             "pending_signal_date_by_code": {
-                code: str(meta.get("signal_date", "")) for code, meta in pending_signal_meta.items()
+                code: str(meta.get("signal_date", ""))
+                for code, meta in pending_signal_meta.items()
             },
             "pending_signal_nav_date_by_code": {
-                code: meta.get("signal_nav_date") for code, meta in pending_signal_meta.items()
+                code: meta.get("signal_nav_date")
+                for code, meta in pending_signal_meta.items()
             },
             "skipped_trades": skipped_trades,
             "assumptions": assumptions,
         }
 
-        results.append(DayResult(
-            date=date_str,
-            portfolio_value=round(portfolio.total_value, 2),
-            cash=round(portfolio.cash, 2),
-            positions=copy.deepcopy(portfolio.positions),
-            trades=trades,
-            daily_return=round(daily_ret, 6),
-            factor_scores=t_scores_by_code,
-            diagnostics=diagnostics,
-        ))
+        results.append(
+            DayResult(
+                date=date_str,
+                portfolio_value=round(portfolio.total_value, 2),
+                cash=round(portfolio.cash, 2),
+                positions=_snapshot_positions(portfolio.positions),
+                trades=trades,
+                daily_return=round(daily_ret, 6),
+                factor_scores=t_scores_by_code,
+                diagnostics=diagnostics,
+            )
+        )
 
     return results
 
@@ -1057,7 +1306,9 @@ def print_summary(
     print("  gate_unlock=False")
     print("  production_allowed=False")
     print("  research_only=True")
-    print(f"  期间:          {results[0].date} ~ {results[-1].date} ({len(results)} 交易日)")
+    print(
+        f"  期间:          {results[0].date} ~ {results[-1].date} ({len(results)} 交易日)"
+    )
     print(f"  初始资金:      {initial:,.0f}")
     print(f"  最终资产:      {last.portfolio_value:,.0f}")
     print(f"  累计收益:      {total_return:+.2%}")
@@ -1070,10 +1321,18 @@ def print_summary(
     print()
 
     if final_positions:
-        print(f"  {'基金':<10} {'份额':>10} {'成本':>8} {'现价':>8} {'盈亏':>8} {'仓位':>6}")
+        print(
+            f"  {'基金':<10} {'份额':>10} {'成本':>8} {'现价':>8} {'盈亏':>8} {'仓位':>6}"
+        )
         print(f"  {'-' * 54}")
-        for code, pos in sorted(final_positions.items(), key=lambda x: -x[1].market_value):
-            pos_pct = pos.market_value / last.portfolio_value if last.portfolio_value > 0 else 0
+        for code, pos in sorted(
+            final_positions.items(), key=lambda x: -x[1].market_value
+        ):
+            pos_pct = (
+                pos.market_value / last.portfolio_value
+                if last.portfolio_value > 0
+                else 0
+            )
             print(
                 f"  {code:<10} {pos.shares:>10.0f} {pos.cost_basis:>8.4f} "
                 f"{pos.current_nav:>8.4f} {pos.unrealized_pnl_pct:>+7.1%} {pos_pct:>5.0%}"
@@ -1089,32 +1348,36 @@ def save_csv(results: list[DayResult], out_dir: Path) -> None:
     # 每日净值
     rows = []
     for r in results:
-        rows.append({
-            "date": r.date,
-            "portfolio_value": r.portfolio_value,
-            "cash": r.cash,
-            "daily_return": r.daily_return,
-            "n_positions": len(r.positions),
-            "n_trades": len(r.trades),
-            **_BACKTEST_SAFETY_METADATA,
-        })
+        rows.append(
+            {
+                "date": r.date,
+                "portfolio_value": r.portfolio_value,
+                "cash": r.cash,
+                "daily_return": r.daily_return,
+                "n_positions": len(r.positions),
+                "n_trades": len(r.trades),
+                **_BACKTEST_SAFETY_METADATA,
+            }
+        )
     pd.DataFrame(rows).to_csv(out_dir / "daily_nav.csv", index=False)
 
     # 交易记录
     trade_rows = []
     for r in results:
         for t in r.trades:
-            trade_rows.append({
-                "date": t.date,
-                "code": t.code,
-                "action": t.action,
-                "amount": t.amount,
-                "shares": t.shares,
-                "nav": t.nav,
-                "cost": t.cost,
-                "reason": t.reason,
-                **_BACKTEST_SAFETY_METADATA,
-            })
+            trade_rows.append(
+                {
+                    "date": t.date,
+                    "code": t.code,
+                    "action": t.action,
+                    "amount": t.amount,
+                    "shares": t.shares,
+                    "nav": t.nav,
+                    "cost": t.cost,
+                    "reason": t.reason,
+                    **_BACKTEST_SAFETY_METADATA,
+                }
+            )
     pd.DataFrame(trade_rows).to_csv(out_dir / "trades.csv", index=False)
 
     print(f"  保存: {out_dir}")
@@ -1126,38 +1389,35 @@ def save_csv(results: list[DayResult], out_dir: Path) -> None:
 def main() -> None:
     """CLI 入口。"""
     parser = argparse.ArgumentParser(description="做T交易引擎")
-    parser.add_argument("--funds", type=str, default=None,
-                        help="基金代码，逗号分隔")
-    parser.add_argument("--from-ir", action="store_true",
-                        help="从IR优化器获取最优基金和因子权重")
-    parser.add_argument("--top", type=int, default=5,
-                        help="IR选基数量")
-    parser.add_argument("--start", type=str, default="2026-01-01",
-                        help="开始日期")
-    parser.add_argument("--end", type=str, default="2026-06-30",
-                        help="结束日期")
-    parser.add_argument("--cash", type=float, default=100000,
-                        help="初始资金")
-    parser.add_argument("--buy-amount", type=float, default=10000,
-                        help="单次基础买入金额")
-    parser.add_argument("--max-pos", type=float, default=0.30,
-                        help="单只最大仓位占比")
-    parser.add_argument("--take-profit", type=float, default=0.20,
-                        help="止盈线")
-    parser.add_argument("--stop-loss", type=float, default=-0.10,
-                        help="止损线")
-    parser.add_argument("--sector-sample", type=int, default=50,
-                        help="板块平均抽样基金数量")
-    parser.add_argument("--detail", action="store_true",
-                        help="显示每日明细")
+    parser.add_argument("--funds", type=str, default=None, help="基金代码，逗号分隔")
+    parser.add_argument(
+        "--from-ir", action="store_true", help="从IR优化器获取最优基金和因子权重"
+    )
+    parser.add_argument("--top", type=int, default=5, help="IR选基数量")
+    parser.add_argument("--start", type=str, default="2026-01-01", help="开始日期")
+    parser.add_argument("--end", type=str, default="2026-06-30", help="结束日期")
+    parser.add_argument("--cash", type=float, default=100000, help="初始资金")
+    parser.add_argument(
+        "--buy-amount", type=float, default=10000, help="单次基础买入金额"
+    )
+    parser.add_argument("--max-pos", type=float, default=0.30, help="单只最大仓位占比")
+    parser.add_argument("--take-profit", type=float, default=0.20, help="止盈线")
+    parser.add_argument("--stop-loss", type=float, default=-0.10, help="止损线")
+    parser.add_argument(
+        "--sector-sample", type=int, default=50, help="板块平均抽样基金数量"
+    )
+    parser.add_argument("--detail", action="store_true", help="显示每日明细")
     args = parser.parse_args()
 
     # 确定基金和因子权重
     if args.from_ir:
         # IR最优因子权重
         factor_weights = {
-            "mom_12m": 1.0, "mom_6m": 0.8, "vol_adj_mom": 0.7,
-            "sharpe": 0.5, "max_dd": -0.3,
+            "mom_12m": 1.0,
+            "mom_6m": 0.8,
+            "vol_adj_mom": 0.7,
+            "sharpe": 0.5,
+            "max_dd": -0.3,
         }
         # TODO: 从 IR 优化器结果加载最优基金
         if args.funds:
@@ -1168,8 +1428,12 @@ def main() -> None:
     elif args.funds:
         fund_codes = args.funds.split(",")
         factor_weights = {
-            "sharpe": 0.25, "calmar": 0.20, "ann_ret": 0.15,
-            "consistency": 0.15, "max_dd": -0.15, "volatility": -0.10,
+            "sharpe": 0.25,
+            "calmar": 0.20,
+            "ann_ret": 0.15,
+            "consistency": 0.15,
+            "max_dd": -0.15,
+            "volatility": -0.10,
         }
     else:
         print("需要 --funds 或 --from-ir")
@@ -1205,6 +1469,7 @@ def main() -> None:
     # 基准对比
     try:
         from core.benchmark import run_full_benchmark, print_benchmark_report
+
         bench = run_full_benchmark(
             dividend_funds=fund_codes,
             sector_sample_size=args.sector_sample,
@@ -1223,7 +1488,9 @@ def main() -> None:
         print(f"  {'-' * 42}")
         for r in results:
             if r.trades or abs(r.daily_return) > 0.001:
-                trade_str = ",".join(f"{t.action[0]}{t.code[-4:]}" for t in r.trades[:3])
+                trade_str = ",".join(
+                    f"{t.action[0]}{t.code[-4:]}" for t in r.trades[:3]
+                )
                 print(
                     f"  {r.date:<12} {r.portfolio_value:>10,.0f} "
                     f"{r.daily_return:>+7.2%} {len(r.trades):>4} {len(r.positions):>4}  {trade_str}"

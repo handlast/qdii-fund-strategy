@@ -3,14 +3,25 @@
 与 ga_factor_combine.py（权重优化）不同，本脚本通过 +,-,×,÷,sqrt,log,abs,neg
 组合原始因子，进化出新的数学表达式作为自定义因子。
 
+口径（2026-08 起）：
+- 候选因子与方向来自注册表 + IC 文件合并（load_ga_candidates），仅可计算家族。
+- 评估池默认 approved（与 IC 文件同口径），--pool all 退回旧逻辑。
+- forward 为 T+0 月末口径：因子只用 <=t 的 NAV，收益 nav[t+20]/nav[t]-1，
+  无未来信息；与回测框架月度口径一致。
+- 多种子（--seeds "7,42,2024"）：每窗口跑多随机种子 GP，按表达式合并去重，
+  作为窗口内多样性约束（同窗口重复表达式只计一次，top3/跨窗口计数不再被
+  收敛重复项淹没）。
+
 用法：
     python scripts/gp_factor_evolve.py
     python scripts/gp_factor_evolve.py --top-n 8 --gen 20 --pop 1000 --max-funds 300
+    python scripts/gp_factor_evolve.py --seeds "7,42,2024"
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import sys
@@ -26,12 +37,78 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
 from core.config import DATA_DIR
+from core.factor_promotion import build_review_manifest
 from core.factor_utils import FACTOR_DIRECTION, NAV_DIR, compute_nav_factors
 from core.ic_engine import compute_cross_section_ic_multi
-from scripts.ga_factor_combine import load_nav_data, load_viable_factors
+from scripts.ga_factor_combine import (
+    load_ga_candidates,
+    load_nav_data,
+    tsfresh_columns,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger("gp_evolve")
+
+CHECKPOINT_VERSION = 1
+
+
+def _checkpoint_signature(
+    factor_names: list[str],
+    monthly_dates: list[pd.Timestamp],
+    direction_map: dict[str, int],
+    *,
+    train_months: int,
+    test_months: int,
+    forward_days: int,
+    pop_size: int,
+    n_generations: int,
+    seeds: list[int],
+) -> str:
+    payload = {
+        "factor_names": factor_names,
+        "monthly_dates": [str(value.date()) for value in monthly_dates],
+        "direction_map": direction_map,
+        "train_months": train_months,
+        "test_months": test_months,
+        "forward_days": forward_days,
+        "pop_size": pop_size,
+        "n_generations": n_generations,
+        "seeds": seeds,
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _write_checkpoint(
+    path: Path,
+    *,
+    signature: str,
+    completed_starts: set[int],
+    all_expressions: list[dict],
+    oos_details: list[dict],
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "checkpoint_version": CHECKPOINT_VERSION,
+        "signature": signature,
+        "completed_starts": sorted(completed_starts),
+        "all_expressions": all_expressions,
+        "window_details": oos_details,
+    }
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _load_checkpoint(path: Path, signature: str) -> tuple[set[int], list[dict], list[dict]]:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if payload.get("checkpoint_version") != CHECKPOINT_VERSION:
+        raise ValueError(f"unsupported GP checkpoint version: {path}")
+    if payload.get("signature") != signature:
+        raise ValueError(f"GP checkpoint does not match the requested run: {path}")
+    return (
+        {int(value) for value in payload.get("completed_starts", [])},
+        list(payload.get("all_expressions", [])),
+        list(payload.get("window_details", [])),
+    )
 
 
 # ── 因子预计算（复用 ga_factor_combine 的逻辑）──────────────────────────────
@@ -46,8 +123,9 @@ def _build_factor_panels(
     from scripts.custom_factors import CUSTOM_FACTORS
     from scripts.ga_factor_combine import _batch_nav_factors
 
-    nav_factor_set = {f for f in factor_names if not f.startswith("tsf_") and "." not in f}
-    tsfresh_set = {f for f in factor_names if f.startswith("tsf_")}
+    _tsf_cols = tsfresh_columns()
+    nav_factor_set = {f for f in factor_names if f not in _tsf_cols and not f.startswith("tsf_") and "." not in f}
+    tsfresh_set = {f for f in factor_names if f in _tsf_cols or f.startswith("tsf_")}
     custom_factor_set = {f for f in nav_factor_set if f in CUSTOM_FACTORS}
     pure_nav_set = nav_factor_set - custom_factor_set
     custom_funcs = {name: func for name, (func, _dir) in CUSTOM_FACTORS.items() if name in custom_factor_set}
@@ -180,12 +258,16 @@ def _build_xy(
             valid = True
             for fname in factor_names:
                 val = panel.get(fname, {}).get(code, np.nan)
-                if np.isnan(val):
+                try:
+                    finite_val = float(val)
+                except (TypeError, ValueError):
+                    finite_val = float("nan")
+                if not np.isfinite(finite_val):
                     valid = False
                     break
                 direction = direction_map.get(fname, 1)
-                row.append(val * direction)
-            if valid and not np.isnan(fwd_ret[fi]):
+                row.append(finite_val * direction)
+            if valid and np.isfinite(fwd_ret[fi]):
                 X_rows.append(row)
                 y_rows.append(fwd_ret[fi])
 
@@ -208,8 +290,14 @@ def run_gp(
     n_components: int = 10,
     parsimony: float = 0.01,
     verbose: int = 1,
+    random_state: int = 42,
+    n_jobs: int = -1,
 ) -> tuple[list[str], list[float], SymbolicTransformer]:
-    """运行gplearn进化，返回 (表达式列表, 适应度列表, fitted transformer)。"""
+    """运行gplearn进化，返回 (表达式列表, 适应度列表, fitted transformer)。
+
+    random_state 固定时结果可复现；多种子调用方传入不同 seed 获取不同
+    收敛轨迹。
+    """
     gp = SymbolicTransformer(
         population_size=pop_size,
         generations=n_generations,
@@ -226,8 +314,8 @@ def run_gp(
         p_point_replace=0.05,
         feature_names=factor_names,
         verbose=verbose,
-        n_jobs=-1,
-        random_state=42,
+        n_jobs=n_jobs,
+        random_state=random_state,
     )
     gp.fit(X_train, y_train)
 
@@ -248,15 +336,29 @@ def walk_forward_gp(
     nav_data: dict[str, pd.DataFrame],
     nav_wide: pd.DataFrame,
     monthly_dates: list[pd.Timestamp],
+    direction_map: dict[str, int] | None = None,
     train_months: int = 24,
     test_months: int = 6,
     forward_days: int = 20,
     pop_size: int = 1000,
     n_generations: int = 20,
     stream: bool = True,
+    seeds: list[int] | None = None,
+    n_jobs: int = -1,
+    checkpoint_path: Path | None = None,
+    resume: bool = False,
 ) -> dict:
-    """Walk-forward GP 因子进化。"""
-    direction_map = {f: FACTOR_DIRECTION.get(f, 1) for f in factor_names}
+    """Walk-forward GP 因子进化。
+
+    seeds：每窗口的随机种子列表（默认 [42]）。多种子时各 seed 独立进化，
+    按表达式字符串合并去重（窗口内多样性约束）：同一表达式只保留一次，
+    OOS IC 以该表达式实际计算值为准（同表达式在多种子下输出一致）。
+    """
+    seeds = seeds if seeds else [42]
+    direction_map = {
+        f: (direction_map or {}).get(f, FACTOR_DIRECTION.get(f, 1))
+        for f in factor_names
+    }
 
     log.info("Precomputing factor panels...")
     panels = _build_factor_panels(factor_names, nav_data, monthly_dates)
@@ -268,18 +370,52 @@ def walk_forward_gp(
     direction_map = {f: direction_map[f] for f in factor_names}
     log.info("Available factors: %d / %d", len(factor_names), len(direction_map))
 
+    signature = _checkpoint_signature(
+        factor_names,
+        monthly_dates,
+        direction_map,
+        train_months=train_months,
+        test_months=test_months,
+        forward_days=forward_days,
+        pop_size=pop_size,
+        n_generations=n_generations,
+        seeds=seeds,
+    )
+
     n_periods = len(monthly_dates)
-    total_windows = max(1, (n_periods - train_months - test_months + 1) // test_months)
+    total_windows = max(1, (n_periods - train_months - test_months) // test_months + 1)
 
     all_expressions: list[dict] = []
     oos_details: list[dict] = []
-    window_idx = 0
+    completed_starts: set[int] = set()
+    if resume:
+        if checkpoint_path is None or not checkpoint_path.exists():
+            raise FileNotFoundError(f"GP checkpoint not found: {checkpoint_path}")
+        completed_starts, all_expressions, oos_details = _load_checkpoint(
+            checkpoint_path, signature
+        )
+        log.info("Resuming GP checkpoint: %d completed windows", len(completed_starts))
+    window_idx = len(completed_starts)
+
+    def checkpoint() -> None:
+        if checkpoint_path is not None:
+            _write_checkpoint(
+                checkpoint_path,
+                signature=signature,
+                completed_starts=completed_starts,
+                all_expressions=all_expressions,
+                oos_details=oos_details,
+            )
 
     for start_idx in range(0, n_periods - train_months - test_months + 1, test_months):
+        if start_idx in completed_starts:
+            continue
         train_dates = monthly_dates[start_idx:start_idx + train_months]
         test_dates = monthly_dates[start_idx + train_months:start_idx + train_months + test_months]
 
         if len(test_dates) < 3:
+            completed_starts.add(start_idx)
+            checkpoint()
             continue
 
         window_idx += 1
@@ -293,45 +429,67 @@ def walk_forward_gp(
             panels, nav_wide, factor_names, train_dates, forward_days, direction_map)
         if len(X_train) < 100:
             log.warning("  Skipped: only %d training samples", len(X_train))
+            completed_starts.add(start_idx)
+            checkpoint()
             continue
 
         log.info("  Training: %d samples x %d factors", X_train.shape[0], X_train.shape[1])
-
-        # GP 进化
-        expressions, fitnesses, gp = run_gp(
-            X_train, y_train, factor_names,
-            pop_size=pop_size, n_generations=n_generations, verbose=0)
 
         # 测试集：对每个表达式计算截面IC
         X_test, y_test, fund_codes = _build_xy(
             panels, nav_wide, factor_names, test_dates, forward_days, direction_map)
         if len(X_test) < 50:
             log.warning("  Skipped test: only %d samples", len(X_test))
+            completed_starts.add(start_idx)
+            checkpoint()
             continue
 
-        # 用 fitted transformer transform 测试集
-        X_evolved = gp.transform(X_test)  # (n_test, n_components)
-        window_oos_ics: list[float] = []
+        # 多种子进化 + 按表达式合并去重（窗口内多样性约束）
+        seed_results: dict[str, tuple[float, float]] = {}  # expr -> (train_fitness, oos_ic)
+        for seed in seeds:
+            expressions, fitnesses, gp = run_gp(
+                X_train, y_train, factor_names,
+                pop_size=pop_size, n_generations=n_generations, verbose=0,
+                random_state=seed,
+                n_jobs=n_jobs,
+            )
+            X_evolved = gp.transform(X_test)  # (n_test, n_components)
+            for ci, expr in enumerate(expressions):
+                if expr in seed_results:
+                    continue  # 同表达式在多种子下输出一致，只保留一次
+                evolved_vals = X_evolved[:, ci]
+                finite = np.isfinite(evolved_vals) & np.isfinite(y_test)
+                valid_values = evolved_vals[finite]
+                valid_returns = y_test[finite]
+                if len(valid_values) < 3 or np.std(valid_values) < 1e-10:
+                    ic = 0.0
+                else:
+                    ic_val, _ = spearmanr(valid_values, valid_returns)
+                    ic = float(ic_val) if np.isfinite(ic_val) else 0.0
+                seed_results[expr] = (fitnesses[ci], ic)
 
-        for ci in range(X_evolved.shape[1]):
-            evolved_vals = X_evolved[:, ci]
-            if np.std(evolved_vals) < 1e-10:
-                window_oos_ics.append(0.0)
-            else:
-                ic, _ = spearmanr(evolved_vals, y_test)
-                window_oos_ics.append(float(ic) if np.isfinite(ic) else 0.0)
+        if not seed_results:
+            log.warning("  Skipped: no expressions evolved")
+            completed_starts.add(start_idx)
+            checkpoint()
+            continue
+        expressions = list(seed_results.keys())
+        fitnesses = [seed_results[e][0] for e in expressions]
+        window_oos_ics = [seed_results[e][1] for e in expressions]
 
-        best_ic = max(window_oos_ics) if window_oos_ics else 0.0
-        best_idx = window_oos_ics.index(best_ic) if window_oos_ics else 0
+        # 窗口代表表达式按训练适应度选择（OOS 只评估、不参与选择，
+        # 避免多候选下用测试集挑最优造成的选择偏差/未来函数）。
+        best_fit = max(fitnesses) if fitnesses else 0.0
+        best_idx = fitnesses.index(best_fit) if fitnesses else 0
         best_expr = expressions[best_idx] if best_idx < len(expressions) else "?"
-        best_fit = fitnesses[best_idx] if best_idx < len(fitnesses) else 0.0
-        if not np.isfinite(best_fit):
-            best_fit = 0.0
+        best_ic = window_oos_ics[best_idx] if best_idx < len(window_oos_ics) else 0.0
+        if not np.isfinite(best_ic):
+            best_ic = 0.0
 
         # top3 表达式
         ranked_exprs = sorted(
             zip(expressions, fitnesses, window_oos_ics),
-            key=lambda x: abs(x[2]), reverse=True)
+            key=lambda x: x[1], reverse=True)
         top3 = [{
             "expression": e, "oos_ic": round(ic, 6),
             "fitness": round(f, 6), "complexity": e.count("("),
@@ -347,6 +505,8 @@ def walk_forward_gp(
             "train_fitness": round(best_fit, 6),
             "all_oos_ics": [round(ic, 6) for ic in window_oos_ics],
             "top3_expressions": top3,
+            "n_unique_expressions": len(expressions),
+            "seeds": seeds,
         })
 
         # 收集所有表达式
@@ -359,9 +519,12 @@ def walk_forward_gp(
                 "complexity": expr.count("("),  # 粗略复杂度
             })
 
+        completed_starts.add(start_idx)
+        checkpoint()
+
         if stream:
             print(json.dumps({
-                "type": "ga_window",
+                "type": "gp_window",
                 "window": window_idx,
                 "total_windows": total_windows,
                 "test_start": str(test_dates[0].date()),
@@ -370,6 +533,8 @@ def walk_forward_gp(
                 "fitness": round(best_fit, 6),
                 "best_expression": best_expr,
                 "n_expressions": len(expressions),
+                "n_unique_expressions": len(expressions),
+                "seeds": seeds,
                 "top3_expressions": top3,
             }), flush=True)
 
@@ -421,9 +586,13 @@ def walk_forward_gp(
         "top_expressions": ranked[:20],
         "window_details": oos_details,
         "total_expressions_evolved": len(all_expressions),
+        "n_unique_expressions": len(expr_counter),
+        "n_seeds": len(seeds),
+        "seeds": seeds,
         "factor_names": factor_names,
         "best_expression": best_expr_str,
         "best_oos_ic": round(float(best_expr_oos), 6),
+        "window_selection": "train_fitness_only_oos_evaluation_only",
     }
 
     return result
@@ -444,10 +613,39 @@ def main() -> None:
     parser.add_argument("--test-months", type=int, default=6)
     parser.add_argument("--min-nav", type=int, default=252)
     parser.add_argument("--max-funds", type=int, default=300)
+    parser.add_argument("--pool", type=str, default="approved",
+                        choices=["approved", "all"],
+                        help="评估池：approved=来源身份池（与 IC 文件同口径，默认）；all=历史最长 top-N")
+    parser.add_argument("--registry", type=str, default="",
+                        help="注册表 JSON（默认 data/factor/registered_factors.json；传空禁用）")
     parser.add_argument("--pop", type=int, default=1000)
     parser.add_argument("--gen", type=int, default=20)
+    parser.add_argument("--n-jobs", type=int, default=1,
+                        help="每个GP进化任务的并行worker数（默认1，Windows更稳）")
+    parser.add_argument("--seeds", type=str, default="42",
+                        help="逗号分隔的随机种子列表，如 \"7,42,2024\"（默认 42）")
+    parser.add_argument("--checkpoint", type=str, default="",
+                        help="checkpoint路径；默认写入data/factor/ic")
+    parser.add_argument("--resume", action="store_true",
+                        help="从checkpoint继续，且要求运行参数与checkpoint一致")
     parser.add_argument("--stream", action="store_true", default=True)
     args = parser.parse_args()
+    try:
+        seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
+    except ValueError:
+        log.error("Invalid --seeds: %s (expect comma-separated ints)", args.seeds)
+        return
+    if not seeds:
+        seeds = [42]
+    if args.n_jobs == 0:
+        log.error("--n-jobs cannot be 0")
+        return
+
+    suffix = "_multiseed" if len(seeds) > 1 else ""
+    out_dir = DATA_DIR / "factor" / "ic"
+    checkpoint_path = Path(args.checkpoint) if args.checkpoint else (
+        out_dir / f"gp_evolve_{_date.today()}{suffix}.checkpoint.json"
+    )
 
     # 找IC文件
     ic_file = Path(args.ic_file) if args.ic_file else None
@@ -460,8 +658,13 @@ def main() -> None:
         ic_file = candidates[0]
     log.info("IC file: %s", ic_file.name)
 
-    # 加载viable因子
-    viable = load_viable_factors(ic_file, args.min_n, args.min_abs_ic, args.top_n, args.source)
+    # 加载viable因子（IC 文件 + 注册表合并）
+    registry_path = Path(args.registry) if args.registry else None
+    viable = load_ga_candidates(
+        ic_file, registry_path=registry_path,
+        min_n=args.min_n, min_abs_ic=args.min_abs_ic, top_n=args.top_n,
+        source_filter=args.source,
+    )
     if not viable:
         log.error("No viable factors")
         return
@@ -471,8 +674,8 @@ def main() -> None:
         log.info("  %2d. %s", i + 1, f)
 
     # 加载NAV
-    log.info("Loading NAV data...")
-    nav_data = load_nav_data(args.min_nav, args.max_funds)
+    log.info("Loading NAV data (pool=%s)...", args.pool)
+    nav_data = load_nav_data(args.min_nav, args.max_funds, pool=args.pool)
     frames = {c: df.set_index("date")["nav"] for c, df in nav_data.items()}
     nav_wide = pd.DataFrame(frames).sort_index().ffill()
     log.info("  Funds: %d", len(nav_data))
@@ -491,13 +694,15 @@ def main() -> None:
              monthly_dates[0].date(), monthly_dates[-1].date())
 
     # GP walk-forward
-    log.info("GP walk-forward  pop=%d  gen=%d  train=%dm  test=%dm",
-             args.pop, args.gen, args.train_months, args.test_months)
+    log.info("GP walk-forward  pop=%d  gen=%d  train=%dm  test=%dm  seeds=%s",
+             args.pop, args.gen, args.train_months, args.test_months, seeds)
     result = walk_forward_gp(
         factor_names, nav_data, nav_wide, monthly_dates,
+        direction_map={f["name"]: f["direction"] for f in viable},
         train_months=args.train_months, test_months=args.test_months,
         forward_days=args.forward, pop_size=args.pop, n_generations=args.gen,
-        stream=args.stream,
+        stream=args.stream, seeds=seeds, n_jobs=args.n_jobs,
+        checkpoint_path=checkpoint_path, resume=args.resume,
     )
 
     # 输出结果
@@ -517,6 +722,9 @@ def main() -> None:
             "type": "ga_result",
             "mode": "gp",
             "date": str(_date.today()),
+            "research_only": True,
+            "production_allowed": False,
+            "gate_unlock": False,
             "params": {
                 "top_n": args.top_n,
                 "pop": args.pop,
@@ -524,27 +732,48 @@ def main() -> None:
                 "train_months": args.train_months,
                 "test_months": args.test_months,
                 "max_funds": args.max_funds,
+                "pool": args.pool,
+                "registry": str(registry_path) if registry_path else None,
+                "seeds": seeds,
+                "n_jobs": args.n_jobs,
+                "checkpoint": str(checkpoint_path),
             },
             "result": result,
         }
         print(json.dumps(out, ensure_ascii=False), flush=True)
 
     # 保存结果
-    out_dir = DATA_DIR / "factor" / "ic"
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_file = out_dir / f"gp_evolve_{_date.today()}.json"
+    out_file = out_dir / f"gp_evolve_{_date.today()}{suffix}.json"
     out_data = {
         "date": str(_date.today()),
         "mode": "gp",
+        "status": "research_only",
+        "research_only": True,
+        "production_allowed": False,
+        "gate_unlock": False,
         "params": {
             "top_n": args.top_n, "pop": args.pop, "gen": args.gen,
             "train_months": args.train_months, "test_months": args.test_months,
             "forward": args.forward, "max_funds": args.max_funds,
+            "pool": args.pool,
+            "seeds": seeds,
+            "n_jobs": args.n_jobs,
+            "checkpoint": str(checkpoint_path),
         },
         "result": result,
     }
     out_file.write_text(json.dumps(out_data, ensure_ascii=False, indent=2), encoding="utf-8")
     log.info("Saved: %s", out_file)
+
+    # GP 结果自动生成待审核清单；这一步不注册因子，也不改变 Gate。
+    review_file = out_dir / f"gp_review_{_date.today()}{suffix}.json"
+    review = build_review_manifest(out_data, source_path=out_file)
+    review_file.write_text(
+        json.dumps(review, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    log.info("Review manifest: %s (%d candidates)", review_file, review["candidate_count"])
 
 
 if __name__ == "__main__":

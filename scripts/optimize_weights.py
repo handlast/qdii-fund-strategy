@@ -527,6 +527,63 @@ def compute_ic(scores: np.ndarray, returns: np.ndarray) -> float:
     return float(ic) if not np.isnan(ic) else 0.0
 
 
+def _compute_ic_columns(scores: np.ndarray, returns: np.ndarray) -> np.ndarray:
+    """Compute one IC per score column without a Python loop over candidates."""
+    scores = np.asarray(scores, dtype=float)
+    returns = np.asarray(returns, dtype=float)
+    if scores.ndim != 2:
+        raise ValueError("scores must be a 2-D array")
+
+    result = np.zeros(scores.shape[1], dtype=float)
+    if len(returns) < 5 or np.std(returns) < 1e-10:
+        return result
+
+    valid = np.all(np.isfinite(scores), axis=0)
+    valid &= np.std(scores, axis=0) >= 1e-10
+    if not np.any(valid):
+        return result
+
+    ranked_scores = stats.rankdata(scores[:, valid], axis=0)
+    ranked_returns = stats.rankdata(returns)
+    centered_returns = ranked_returns - ranked_returns.mean()
+    returns_norm = np.linalg.norm(centered_returns)
+    if returns_norm <= 0:
+        return result
+
+    centered_scores = ranked_scores - ranked_scores.mean(axis=0)
+    denominator = np.linalg.norm(centered_scores, axis=0) * returns_norm
+    numerators = centered_scores.T @ centered_returns
+    correlations = np.zeros(numerators.shape, dtype=float)
+    np.divide(numerators, denominator, out=correlations, where=denominator > 0)
+    correlations[~np.isfinite(correlations)] = 0.0
+    result[valid] = correlations
+    return result
+
+
+def _evaluate_weight_vectors_fast(
+    windows: list[PrecomputedWindow],
+    weight_vectors: np.ndarray,
+    factor_names: list[str],
+) -> tuple[np.ndarray, list[list[float]], int]:
+    """Evaluate many weight vectors while traversing each window once."""
+    weight_vectors = np.asarray(weight_vectors, dtype=np.float64)
+    if weight_vectors.ndim != 2 or weight_vectors.shape[1] != len(factor_names):
+        raise ValueError("weight_vectors must have shape (n_candidates, n_factors)")
+
+    n_candidates = weight_vectors.shape[0]
+    ic_matrix = np.zeros((n_candidates, len(windows)), dtype=np.float64)
+    for window_idx, window in enumerate(windows):
+        scores = window.factor_matrix @ weight_vectors.T
+        ic_matrix[:, window_idx] = _compute_ic_columns(
+            scores,
+            window.forward_returns,
+        )
+
+    mean_ic = ic_matrix.mean(axis=1) if windows else np.zeros(n_candidates)
+    ic_values = [ic_matrix[i].tolist() for i in range(n_candidates)]
+    return mean_ic, ic_values, len(windows)
+
+
 def evaluate_weights_fast(
     windows: list[PrecomputedWindow],
     weights: dict[str, float],
@@ -534,27 +591,43 @@ def evaluate_weights_fast(
 ) -> tuple[float, list[float], int]:
     """快速评估：预计算数据 + 矩阵乘法。"""
     weight_vec = np.array([weights.get(f, 0) for f in factor_names], dtype=np.float64)
-    ic_values: list[float] = []
-
-    for w in windows:
-        scores = w.factor_matrix @ weight_vec  # shape (n_funds,)
-        ic = compute_ic(scores, w.forward_returns)
-        ic_values.append(ic)
-
-    mean_ic = float(np.mean(ic_values)) if ic_values else 0.0
-    return mean_ic, ic_values, len(ic_values)
+    mean_ic, ic_values, n_windows = _evaluate_weight_vectors_fast(
+        windows,
+        weight_vec[None, :],
+        factor_names,
+    )
+    return float(mean_ic[0]), ic_values[0], n_windows
 
 
 def compute_random_baseline_fast(
     windows: list[PrecomputedWindow],
     n_trials: int = 200,
+    batch_size: int = 256,
 ) -> dict[str, float]:
     """随机基线（快速版）。"""
-    ics: list[float] = []
-    for _ in range(n_trials):
-        weights = generate_random_weights(SCREEN_FACTORS)
-        mean_ic, _, _ = evaluate_weights_fast(windows, weights, SCREEN_FACTORS)
-        ics.append(mean_ic)
+    if n_trials <= 0:
+        raise ValueError("n_trials must be positive")
+    if batch_size <= 0:
+        raise ValueError("batch_size must be positive")
+
+    mean_ic_batches: list[np.ndarray] = []
+    for start in range(0, n_trials, batch_size):
+        batch_weights = [
+            generate_random_weights(SCREEN_FACTORS)
+            for _ in range(min(batch_size, n_trials - start))
+        ]
+        weight_vectors = np.array([
+            [weights.get(f, 0) for f in SCREEN_FACTORS]
+            for weights in batch_weights
+        ], dtype=np.float64)
+        batch_means, _, _ = _evaluate_weight_vectors_fast(
+            windows,
+            weight_vectors,
+            SCREEN_FACTORS,
+        )
+        mean_ic_batches.append(batch_means)
+
+    ics = np.concatenate(mean_ic_batches)
     arr = np.array(ics)
     return {
         "mean": float(arr.mean()),
@@ -574,11 +647,10 @@ def diagnose_factors_fast(
     """诊断每个单因子的 IC（向量化版）。"""
     factor_ic_history: dict[str, list[float]] = {f: [] for f in factor_names}
 
-    for w in windows:
+    for window in windows:
+        ics = _compute_ic_columns(window.factor_matrix, window.forward_returns)
         for j, f in enumerate(factor_names):
-            scores = w.factor_matrix[:, j]
-            ic = compute_ic(scores, w.forward_returns)
-            factor_ic_history[f].append(ic)
+            factor_ic_history[f].append(float(ics[j]))
 
     result: dict[str, dict[str, float]] = {}
     for f, ics in factor_ic_history.items():
@@ -651,23 +723,46 @@ def evaluate_by_type_fast(
 def run_optimization_fast(
     windows: list[PrecomputedWindow],
     iterations: int = 2000,
+    batch_size: int = 256,
 ) -> list[WeightSet]:
-    """随机搜索最优权重组合（快速版：预计算数据 + 矩阵乘法）。"""
+    """随机搜索最优权重组合（预计算数据 + 批量矩阵乘法）。"""
+    if iterations < 0:
+        raise ValueError("iterations must be non-negative")
+    if batch_size <= 0:
+        raise ValueError("batch_size must be positive")
+
     results: list[WeightSet] = []
     best_ic = -1.0
 
-    for i in range(iterations):
-        weights = generate_random_weights(SCREEN_FACTORS)
-        mean_ic, ic_list, n_win = evaluate_weights_fast(windows, weights, SCREEN_FACTORS)
+    for start in range(0, iterations, batch_size):
+        batch_weights = [
+            generate_random_weights(SCREEN_FACTORS)
+            for _ in range(min(batch_size, iterations - start))
+        ]
+        weight_vectors = np.array([
+            [weights.get(f, 0) for f in SCREEN_FACTORS]
+            for weights in batch_weights
+        ], dtype=np.float64)
+        mean_ics, ic_lists, n_win = _evaluate_weight_vectors_fast(
+            windows,
+            weight_vectors,
+            SCREEN_FACTORS,
+        )
 
-        ws = WeightSet(weights=weights, mean_ic=mean_ic, ic_values=ic_list, n_windows=n_win)
-        results.append(ws)
+        for offset, weights in enumerate(batch_weights):
+            index = start + offset + 1
+            ws = WeightSet(
+                weights=weights,
+                mean_ic=float(mean_ics[offset]),
+                ic_values=ic_lists[offset],
+                n_windows=n_win,
+            )
+            results.append(ws)
 
-        if mean_ic > best_ic:
-            best_ic = mean_ic
-            if (i + 1) % 100 == 0:
-                icir = ws.icir
-                print(f"  [{i+1}/{iterations}] 最优 IC={best_ic:.4f} ICIR={icir:.2f}")
+            if ws.mean_ic > best_ic:
+                best_ic = ws.mean_ic
+                if index % 100 == 0:
+                    print(f"  [{index}/{iterations}] 最优 IC={best_ic:.4f} ICIR={ws.icir:.2f}")
 
     results.sort(key=lambda x: x.mean_ic, reverse=True)
     return results

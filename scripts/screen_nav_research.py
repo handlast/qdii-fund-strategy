@@ -16,6 +16,7 @@ from core.nav_research_catalog import (  # noqa: E402
     DEFAULT_FUNDS_UNIVERSE_PATH,
     DEFAULT_MANIFEST_PATH,
     DEFAULT_NAV_DIR,
+    select_research_only_cohort,
     ScreeningConfig,
     build_run_manifest,
     create_run_directory,
@@ -86,11 +87,18 @@ def main(argv: list[str] | None = None) -> int:
             funds_universe_path=funds_universe_path,
             fund_names_path=fund_names_path,
         )
+        cohort = select_research_only_cohort(
+            result.catalog,
+            input_files=result.input_files,
+            input_hash=str(result.summary.get("input_hash") or ""),
+        )
+        screening_summary = dict(result.summary)
+        screening_summary["research_only_cohort"] = cohort.to_dict()
         run_id, run_dir = create_run_directory(args.output_root)
         write_catalog_csv(result.catalog, run_dir / "catalog.csv")
         write_catalog_json(result.catalog, run_dir / "catalog.json")
         write_catalog_csv(result.audit_queue, run_dir / "audit_queue.csv")
-        write_summary(result.summary, run_dir / "screening_summary.json")
+        write_summary(screening_summary, run_dir / "screening_summary.json")
         run_manifest = build_run_manifest(
             result,
             run_id=run_id,
@@ -100,6 +108,7 @@ def main(argv: list[str] | None = None) -> int:
             funds_universe_path=funds_universe_path,
             fund_names_path=fund_names_path,
             config=config,
+            cohort=cohort.to_dict(),
         )
         write_summary(run_manifest, run_dir / "run_manifest.json")
     except (OSError, RuntimeError, ValueError) as exc:
@@ -111,6 +120,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"research_candidates={result.summary['research_candidate_count']}")
     print(f"blocked={result.summary['blocked_count']}")
     print(f"advanced_audit_queue={len(result.audit_queue)}")
+    print(f"research_only_cohort={cohort.cohort_count}/{cohort.required_cohort_size}")
+    print(f"cohort_status={cohort.cohort_status}")
     return 0
 
 

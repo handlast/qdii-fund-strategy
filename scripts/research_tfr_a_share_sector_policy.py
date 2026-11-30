@@ -23,6 +23,8 @@ import pandas as pd
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
+from tools.policy_mine import aggregate_daily
+
 DATA_DIR = _ROOT / "data"
 RESULTS_DIR = _ROOT / "results" / "research"
 NAV_DIR = DATA_DIR / "historical" / "nav"
@@ -473,21 +475,32 @@ def policy_item_score(item: dict[str, Any]) -> float:
 def load_policy_signals(data_dir: Path, signals: dict[tuple[pd.Timestamp, str], dict[str, object]]) -> JsonLoadStats:
     rows, stats = iter_date_json_payloads(data_dir / "factor" / "daily", "policy_daily")
     for date_value, payload in rows:
-        active_text = "|".join(split_sector_value(payload.get("active_sectors")))
+        items = payload.get("items")
+        if isinstance(items, list):
+            policy_items = [
+                item for item in items
+                if isinstance(item, dict) and item.get("source") != "研报聚合"
+            ]
+            # 对旧日文件按当前政策聚合规则重算，避免历史研报伪项污染 policy_score。
+            policy_agg = aggregate_daily(policy_items)
+            active_text = policy_agg.get("active_sectors", "")
+            top_score = 0.6 * finite_float(policy_agg.get("policy_composite_score")) + 0.4 * finite_float(
+                policy_agg.get("policy_total_score")
+            )
+        else:
+            policy_items = []
+            active_text = "|".join(split_sector_value(payload.get("active_sectors")))
+            top_score = 0.6 * finite_float(payload.get("policy_composite_score")) + 0.4 * finite_float(
+                payload.get("policy_total_score")
+            )
         active_routes = matching_routes_from_text(active_text)
-        top_score = 0.6 * finite_float(payload.get("policy_composite_score")) + 0.4 * finite_float(
-            payload.get("policy_total_score")
-        )
         if top_score:
             for route in active_routes:
                 add_signal(signals, date_value, route.route_id, "policy_score", top_score)
 
-        items = payload.get("items")
         if not isinstance(items, list):
             continue
-        for item in items:
-            if not isinstance(item, dict):
-                continue
+        for item in policy_items:
             if str(item.get("classification") or "") != "confirmed_real":
                 continue
             item_text = " ".join(

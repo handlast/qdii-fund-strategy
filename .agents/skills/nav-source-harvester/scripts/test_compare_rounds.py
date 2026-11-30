@@ -165,6 +165,47 @@ class CompareRoundsTests(unittest.TestCase):
         self.assertEqual(result["current"]["scorecard_status"], "LEGACY_SCORECARD_NOT_DECLARED")
         self.assertEqual(result["scorecard_delta"], {"scalar": {}, "counters": {}})
 
+    def test_parser_diagnostic_counters_are_compared_without_admission(self) -> None:
+        delta = compare_rounds._scorecard_delta(
+            {
+                "interface_response_hash_status_counts": {"VERIFIED": 1},
+                "interface_observation_nav_field_counts": {"unit_nav": 2},
+            },
+            {
+                "interface_response_hash_status_counts": {
+                    "VERIFIED": 1,
+                    "MISMATCH": 1,
+                },
+                "interface_observation_nav_field_counts": {
+                    "unit_nav": 2,
+                    "acc_nav": 2,
+                },
+            },
+        )
+        self.assertEqual(
+            delta["counters"]["interface_response_hash_status_counts"],
+            {"MISMATCH": 1, "VERIFIED": 0},
+        )
+        self.assertEqual(
+            delta["counters"]["interface_observation_nav_field_counts"],
+            {"acc_nav": 2, "unit_nav": 0},
+        )
+
+    def test_enabled_research_control_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            current = Path(temp) / "current"
+            _write_run(
+                current,
+                [_record("000001:fund", "FETCHED_HOST_VERIFIED")],
+                run_id="unsafe",
+            )
+            manifest_path = current / "run_manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["optimization_allowed"] = True
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "optimization_allowed"):
+                compare_rounds.load_run(current)
+
 
 if __name__ == "__main__":
     unittest.main()

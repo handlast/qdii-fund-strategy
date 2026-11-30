@@ -61,6 +61,7 @@ logger = logging.getLogger("pipeline")
 
 FACTOR_DAILY_DIR = DATA_DIR / "factor" / "daily"
 NEWS_DAILY_DIR = DATA_DIR / "news" / "daily"
+LEGACY_REPORT_SOURCE = "研报聚合"
 REGIME_POSITION: dict[str, float] = {
     "normal": 1.0,
     "strong_bull": 0.7,
@@ -165,8 +166,13 @@ def _load_items_by_date(factor_dir: Path, news_dir: Path, start_dt: pd.Timestamp
             if dt < start_dt or dt > end_dt:
                 continue
             items = data.get("items", [])
-            if isinstance(items, list) and items:
-                by_date[file_date] = items
+            if isinstance(items, list):
+                policy_items = [
+                    item for item in items
+                    if not isinstance(item, dict) or item.get("source") != LEGACY_REPORT_SOURCE
+                ]
+                if policy_items:
+                    by_date[file_date] = policy_items
 
     # 2. news/daily 回退（关键词 sectors，用于 factor/daily 无 items 的日期）
     if news_dir.exists():
@@ -185,8 +191,13 @@ def _load_items_by_date(factor_dir: Path, news_dir: Path, start_dt: pd.Timestamp
             if dt < start_dt or dt > end_dt:
                 continue
             items = data.get("items", [])
-            if isinstance(items, list) and items:
-                by_date[file_date] = items
+            if isinstance(items, list):
+                policy_items = [
+                    item for item in items
+                    if not isinstance(item, dict) or item.get("source") != LEGACY_REPORT_SOURCE
+                ]
+                if policy_items:
+                    by_date[file_date] = policy_items
 
     return by_date
 
@@ -233,7 +244,11 @@ def extract_policy_signals(
             )
         agg = monthly[month_key]
         # 只用 confirmed_real items（factor/daily 现在保存全量，需过滤）
-        real_items = [it for it in items if it.get("classification") in ("confirmed_real", None)]
+        real_items = [
+            it for it in items
+            if it.get("source") != LEGACY_REPORT_SOURCE
+            and it.get("classification") in ("confirmed_real", None)
+        ]
         for item in real_items:
             agg.total_items += 1
             item_sectors: list[str] = item.get("sectors", [])

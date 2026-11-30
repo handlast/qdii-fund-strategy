@@ -175,8 +175,11 @@ def test_walkforward_fixed_cli_skips_factor_dependency_and_preserves_gate(
     assert [row["scheme"] for row in payload["results"]] == ["fixed"]
     result = payload["results"][0]
     assert result["n_factors"] == 0
-    assert result["period_returns"] == result["period_benchmark_returns"]
-    assert result["alpha_total"] == 0.0
+    assert result["period_returns"][0] == pytest.approx(
+        result["period_benchmark_returns"][0] - 0.002
+    )
+    assert result["period_returns"][1:] == result["period_benchmark_returns"][1:]
+    assert result["alpha_total"] < 0.0
     assert payload["status"] == "BACKTEST_CREDIBILITY_BLOCKED"
     assert payload["research_only"] is True
     assert payload["production_allowed"] is False

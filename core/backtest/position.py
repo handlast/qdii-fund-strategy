@@ -231,6 +231,12 @@ def apply_regime(
             PositionedFund(
                 code=f.code, name=f.name, sector=f.sector,
                 quality_score=f.quality_score, position_pct=1.0,
+                score_status=getattr(f, "score_status", "scored"),
+                route=getattr(f, "route", None), model_id=getattr(f, "model_id", None),
+                reason_codes=getattr(f, "reason_codes", ()),
+                valid_factors=getattr(f, "valid_factors", ()),
+                not_applicable_factors=getattr(f, "not_applicable_factors", ()),
+                missing_factors=getattr(f, "missing_factors", ()),
             )
             for f in funds if f.quality_score >= 0
         ], "normal"
@@ -246,6 +252,12 @@ def apply_regime(
             code=f.code, name=f.name, sector=f.sector,
             quality_score=f.quality_score,
             position_pct=position_pct,
+            score_status=getattr(f, "score_status", "scored"),
+            route=getattr(f, "route", None), model_id=getattr(f, "model_id", None),
+            reason_codes=getattr(f, "reason_codes", ()),
+            valid_factors=getattr(f, "valid_factors", ()),
+            not_applicable_factors=getattr(f, "not_applicable_factors", ()),
+            missing_factors=getattr(f, "missing_factors", ()),
         ))
 
     log.info("市场状态: %s, 仓位: %.0f%%, %d只基金", regime, position_pct * 100, len(result))
@@ -269,6 +281,12 @@ def apply_equal_weight(funds: list[ScoredFund]) -> tuple[list[PositionedFund], s
             code=f.code, name=f.name, sector=f.sector,
             quality_score=f.quality_score,
             position_pct=1.0,
+            score_status=getattr(f, "score_status", "scored"),
+            route=getattr(f, "route", None), model_id=getattr(f, "model_id", None),
+            reason_codes=getattr(f, "reason_codes", ()),
+            valid_factors=getattr(f, "valid_factors", ()),
+            not_applicable_factors=getattr(f, "not_applicable_factors", ()),
+            missing_factors=getattr(f, "missing_factors", ()),
         ))
     return result, "normal"
 
@@ -298,5 +316,11 @@ def apply_quality_weight(funds: list[ScoredFund]) -> tuple[list[PositionedFund],
             code=f.code, name=f.name, sector=f.sector,
             quality_score=f.quality_score,
             position_pct=weight,
+            score_status=getattr(f, "score_status", "scored"),
+            route=getattr(f, "route", None), model_id=getattr(f, "model_id", None),
+            reason_codes=getattr(f, "reason_codes", ()),
+            valid_factors=getattr(f, "valid_factors", ()),
+            not_applicable_factors=getattr(f, "not_applicable_factors", ()),
+            missing_factors=getattr(f, "missing_factors", ()),
         ))
     return result, "normal"

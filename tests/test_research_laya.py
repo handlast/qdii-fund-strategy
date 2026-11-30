@@ -35,6 +35,38 @@ def test_industry_input_rows_keeps_only_reports() -> None:
     ]
 
 
+def test_report_audit_input_uses_title_excerpt_and_policy_points_only() -> None:
+    body = json.dumps(
+        {
+            "items": [
+                {
+                    "report_id": "report-audit-1",
+                    "title": "行业月报：订单增长",
+                    "excerpt": "新增订单 10 亿元，同比增长 20%。",
+                    "published_at": "2026-11-27",
+                    "broker": "某证券",
+                    "sw_industry": "电池",
+                    "raw_industry": "电池",
+                    "source_url": "https://pdf.dfcfw.com/pdf/H3_report-audit-1_1.pdf",
+                    "policy_verify_signals": ["招标量增加"],
+                }
+            ]
+        }
+    )
+
+    rows = list(research_laya.input_rows("report-audit", body, Path(".")))
+
+    assert len(rows) == 1
+    report_id, text, meta = rows[0]
+    assert report_id == "report-audit-1"
+    assert "报告标题：行业月报：订单增长" in text
+    assert "核心摘要：新增订单 10 亿元" in text
+    assert "参考政策验证点：招标量增加" in text
+    assert meta["broker"] == "某证券"
+    assert meta["sw_industry"] == "电池"
+    assert "summary" not in meta
+
+
 def test_t_signal_input_rows_preserves_fund_code_for_multi_fund_bridge() -> None:
     body = (
         "date,fund_code,baseline_ready,signal_status,action,trend_score\n"
@@ -223,3 +255,105 @@ def test_industry_run_keeps_research_gate_closed(
     assert report["production_allowed"] is False
     assert report["gate_unlock"] is False
     assert captured["request"]["questions"] == research_laya.QUESTIONS["industry"]
+
+
+def test_report_audit_run_maps_continuous_score_without_summary_or_hype(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "report-audit.json"
+    path.write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "report_id": "report-audit-2",
+                        "title": "行业月报：订单增长",
+                        "excerpt": "新增订单 10 亿元，同比增长 20%。",
+                        "published_at": "2026-11-27",
+                        "broker": "某证券",
+                        "sw_industry": "电池",
+                        "raw_industry": "电池",
+                        "source_url": "https://pdf.dfcfw.com/pdf/H3_report-audit-2_1.pdf",
+                        "policy_verify_signals": ["招标量增加"],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    captured: dict = {}
+
+    def fake_subprocess(command, *, input, **kwargs):
+        captured["request"] = json.loads(input)
+        return SimpleNamespace(
+            stdout=json.dumps(
+                {
+                    "predictions": [
+                        {
+                            "answers": {
+                                "evidence_score": {
+                                    "type": "score",
+                                    "score": 3.2,
+                                    "probabilities": {
+                                        "0": 0.0,
+                                        "1": 0.0,
+                                        "2": 0.1,
+                                        "3": 0.3,
+                                        "4": 0.6,
+                                    },
+                                },
+                                "trend_direction": {
+                                    "type": "choice",
+                                    "choice": "改善",
+                                    "probabilities": {
+                                        "恶化": 0.1,
+                                        "持平": 0.2,
+                                        "改善": 0.7,
+                                    },
+                                },
+                                "hit_policy_signal": {
+                                    "type": "choice",
+                                    "choice": "true",
+                                    "probabilities": {"true": 0.8, "false": 0.2},
+                                },
+                                "risk_alert": {
+                                    "type": "choice",
+                                    "choice": "false",
+                                    "probabilities": {"true": 0.05, "false": 0.95},
+                                },
+                            },
+                            "usage": {"truncated": False},
+                        }
+                    ],
+                    "laya_version": "0.5.5",
+                    "torch_version": "2.15.0+cpu",
+                }
+            )
+        )
+
+    monkeypatch.setattr(research_laya.subprocess, "run", fake_subprocess)
+    args = SimpleNamespace(
+        input=path,
+        raw_root=tmp_path,
+        mode="report-audit",
+        limit=None,
+        target_industry=None,
+        start=None,
+        end=None,
+    )
+
+    report = research_laya.run(args, Path("python"), Path("model"))
+    row = report["rows"][0]
+
+    assert captured["request"]["questions"] == research_laya.QUESTIONS["report-audit"]
+    assert row["evidence_score"] == 4
+    assert row["evidence_raw_score"] == 4.2
+    assert row["laya_native_raw_score"] == 3.2
+    assert row["trend_direction"] == "改善"
+    assert row["hit_policy_signal"] is True
+    assert row["risk_alert"] is False
+    assert "is_hype" not in row
+    assert "is_hype" not in research_laya.QUESTIONS["report-audit"]
+    assert "summary" not in row
+    assert report["summary_field"] == "excluded"
+    assert report["trade_execution"] is False

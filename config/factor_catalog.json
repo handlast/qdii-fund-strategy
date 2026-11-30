@@ -1,0 +1,1363 @@
+{
+  "schema_version": 1,
+  "description": "Policy/report factor definitions. This catalog is extensible; it is not a list of approved or optimal factors.",
+  "authoritative_sources": [
+    "policy",
+    "heat",
+    "sector",
+    "momentum",
+    "industry_llm",
+    "market"
+  ],
+  "families": {
+    "policy": [
+      "event",
+      "dimensions",
+      "temporal",
+      "sector",
+      "fund_mapping"
+    ],
+    "report": [
+      "attention",
+      "breadth",
+      "confirmation",
+      "stance_expectation",
+      "temporal_rotation"
+    ],
+    "industry_llm": [
+      "semantic_direction",
+      "attention"
+    ],
+    "market": [
+      "momentum",
+      "volatility",
+      "breadth",
+      "activity",
+      "risk"
+    ]
+  },
+  "factors": [
+    {
+      "name": "policy.policy_total_score",
+      "source": "policy",
+      "domain": "policy",
+      "family": "event",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "tools.policy_mine.aggregate_daily",
+      "inputs": [
+        "confirmed_real.adjusted_score",
+        "confirmed_real.direction"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "signed sum of confirmed-real policy adjusted scores"
+    },
+    {
+      "name": "policy.policy_composite_score",
+      "source": "policy",
+      "domain": "policy",
+      "family": "event",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "tools.policy_mine.aggregate_daily",
+      "inputs": [
+        "policy_total_score",
+        "policy dimensions"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "signed policy score weighted by five policy dimensions"
+    },
+    {
+      "name": "policy.policy_real_count",
+      "source": "policy",
+      "domain": "policy",
+      "family": "event",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "tools.policy_mine.aggregate_daily",
+      "inputs": [
+        "classification"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "count of confirmed-real policy items"
+    },
+    {
+      "name": "policy.policy_fake_count",
+      "source": "policy",
+      "domain": "policy",
+      "family": "event",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "tools.policy_mine.aggregate_daily",
+      "inputs": [
+        "classification"
+      ],
+      "direction": -1,
+      "expected_direction": -1,
+      "computation": "count of confirmed-fake policy items"
+    },
+    {
+      "name": "policy.policy_scored_count",
+      "source": "policy",
+      "domain": "policy",
+      "family": "event",
+      "entity_level": "market",
+      "kind": "diagnostic",
+      "producer": "tools.policy_mine.aggregate_daily",
+      "inputs": [
+        "dimensions"
+      ],
+      "direction": 0,
+      "computation": "count of confirmed-real items with five-dimensional scoring"
+    },
+    {
+      "name": "policy.policy_report_count",
+      "source": "policy",
+      "domain": "policy",
+      "family": "event",
+      "entity_level": "market",
+      "kind": "diagnostic",
+      "producer": "tools.policy_mine.aggregate_daily",
+      "inputs": [
+        "legacy source=研报聚合"
+      ],
+      "direction": 0,
+      "computation": "legacy mixed-file report count; never a policy factor"
+    },
+    {
+      "name": "policy.policy_fund_scale",
+      "source": "policy",
+      "domain": "policy",
+      "family": "dimensions",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "tools.policy_mine.aggregate_daily",
+      "inputs": [
+        "dimensions.fund_scale"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "mean policy fund-scale dimension, 0-10"
+    },
+    {
+      "name": "policy.policy_landing_speed",
+      "source": "policy",
+      "domain": "policy",
+      "family": "dimensions",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "tools.policy_mine.aggregate_daily",
+      "inputs": [
+        "dimensions.landing_speed"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "mean policy landing-speed dimension, 0-10"
+    },
+    {
+      "name": "policy.policy_duration",
+      "source": "policy",
+      "domain": "policy",
+      "family": "dimensions",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "tools.policy_mine.aggregate_daily",
+      "inputs": [
+        "dimensions.duration"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "mean policy duration dimension, 0-10"
+    },
+    {
+      "name": "policy.policy_certainty",
+      "source": "policy",
+      "domain": "policy",
+      "family": "dimensions",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "tools.policy_mine.aggregate_daily",
+      "inputs": [
+        "dimensions.certainty"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "mean policy certainty dimension, 0-10"
+    },
+    {
+      "name": "policy.policy_surprise",
+      "source": "policy",
+      "domain": "policy",
+      "family": "dimensions",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "tools.policy_mine.aggregate_daily",
+      "inputs": [
+        "dimensions.surprise"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "mean policy surprise dimension, 0-10"
+    },
+    {
+      "name": "policy.policy_fund_scale_7d_max",
+      "source": "policy",
+      "domain": "policy",
+      "family": "temporal",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "tools.policy_mine.compute_rolling_policy_factors",
+      "inputs": [
+        "policy.policy_fund_scale"
+      ],
+      "parameters": {
+        "window": 7,
+        "aggregation": "max"
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "seven-day rolling maximum of fund-scale dimension"
+    },
+    {
+      "name": "policy.policy_fund_scale_7d_ema",
+      "source": "policy",
+      "domain": "policy",
+      "family": "temporal",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "tools.policy_mine.compute_rolling_policy_factors",
+      "inputs": [
+        "policy.policy_fund_scale"
+      ],
+      "parameters": {
+        "halflife": 4
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "exponentially weighted fund-scale dimension"
+    },
+    {
+      "name": "policy.policy_landing_speed_7d_max",
+      "source": "policy",
+      "domain": "policy",
+      "family": "temporal",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "tools.policy_mine.compute_rolling_policy_factors",
+      "inputs": [
+        "policy.policy_landing_speed"
+      ],
+      "parameters": {
+        "window": 7,
+        "aggregation": "max"
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "seven-day rolling maximum of landing-speed dimension"
+    },
+    {
+      "name": "policy.policy_landing_speed_7d_ema",
+      "source": "policy",
+      "domain": "policy",
+      "family": "temporal",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "tools.policy_mine.compute_rolling_policy_factors",
+      "inputs": [
+        "policy.policy_landing_speed"
+      ],
+      "parameters": {
+        "halflife": 4
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "exponentially weighted landing-speed dimension"
+    },
+    {
+      "name": "policy.policy_duration_7d_max",
+      "source": "policy",
+      "domain": "policy",
+      "family": "temporal",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "tools.policy_mine.compute_rolling_policy_factors",
+      "inputs": [
+        "policy.policy_duration"
+      ],
+      "parameters": {
+        "window": 7,
+        "aggregation": "max"
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "seven-day rolling maximum of duration dimension"
+    },
+    {
+      "name": "policy.policy_duration_7d_ema",
+      "source": "policy",
+      "domain": "policy",
+      "family": "temporal",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "tools.policy_mine.compute_rolling_policy_factors",
+      "inputs": [
+        "policy.policy_duration"
+      ],
+      "parameters": {
+        "halflife": 4
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "exponentially weighted duration dimension"
+    },
+    {
+      "name": "policy.policy_certainty_7d_max",
+      "source": "policy",
+      "domain": "policy",
+      "family": "temporal",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "tools.policy_mine.compute_rolling_policy_factors",
+      "inputs": [
+        "policy.policy_certainty"
+      ],
+      "parameters": {
+        "window": 7,
+        "aggregation": "max"
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "seven-day rolling maximum of certainty dimension"
+    },
+    {
+      "name": "policy.policy_certainty_7d_ema",
+      "source": "policy",
+      "domain": "policy",
+      "family": "temporal",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "tools.policy_mine.compute_rolling_policy_factors",
+      "inputs": [
+        "policy.policy_certainty"
+      ],
+      "parameters": {
+        "halflife": 4
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "exponentially weighted certainty dimension"
+    },
+    {
+      "name": "policy.policy_surprise_7d_max",
+      "source": "policy",
+      "domain": "policy",
+      "family": "temporal",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "tools.policy_mine.compute_rolling_policy_factors",
+      "inputs": [
+        "policy.policy_surprise"
+      ],
+      "parameters": {
+        "window": 7,
+        "aggregation": "max"
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "seven-day rolling maximum of surprise dimension"
+    },
+    {
+      "name": "policy.policy_surprise_7d_ema",
+      "source": "policy",
+      "domain": "policy",
+      "family": "temporal",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "tools.policy_mine.compute_rolling_policy_factors",
+      "inputs": [
+        "policy.policy_surprise"
+      ],
+      "parameters": {
+        "halflife": 4
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "exponentially weighted surprise dimension"
+    },
+    {
+      "name": "policy.policy_fund_scale_zscore",
+      "source": "policy",
+      "domain": "policy",
+      "family": "temporal",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "tools.policy_mine.compute_rolling_policy_factors",
+      "inputs": [
+        "policy.policy_fund_scale"
+      ],
+      "parameters": {
+        "window": 60,
+        "clip": 3
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "rolling 60-day z-score of fund-scale dimension"
+    },
+    {
+      "name": "policy.policy_landing_speed_zscore",
+      "source": "policy",
+      "domain": "policy",
+      "family": "temporal",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "tools.policy_mine.compute_rolling_policy_factors",
+      "inputs": [
+        "policy.policy_landing_speed"
+      ],
+      "parameters": {
+        "window": 60,
+        "clip": 3
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "rolling 60-day z-score of landing-speed dimension"
+    },
+    {
+      "name": "policy.policy_duration_zscore",
+      "source": "policy",
+      "domain": "policy",
+      "family": "temporal",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "tools.policy_mine.compute_rolling_policy_factors",
+      "inputs": [
+        "policy.policy_duration"
+      ],
+      "parameters": {
+        "window": 60,
+        "clip": 3
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "rolling 60-day z-score of duration dimension"
+    },
+    {
+      "name": "policy.policy_certainty_zscore",
+      "source": "policy",
+      "domain": "policy",
+      "family": "temporal",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "tools.policy_mine.compute_rolling_policy_factors",
+      "inputs": [
+        "policy.policy_certainty"
+      ],
+      "parameters": {
+        "window": 60,
+        "clip": 3
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "rolling 60-day z-score of certainty dimension"
+    },
+    {
+      "name": "policy.policy_surprise_zscore",
+      "source": "policy",
+      "domain": "policy",
+      "family": "temporal",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "tools.policy_mine.compute_rolling_policy_factors",
+      "inputs": [
+        "policy.policy_surprise"
+      ],
+      "parameters": {
+        "window": 60,
+        "clip": 3
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "rolling 60-day z-score of surprise dimension"
+    },
+    {
+      "name": "heat.report_count",
+      "source": "heat",
+      "domain": "report",
+      "family": "attention",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_daily_heat",
+      "inputs": [
+        "report records"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "daily number of industry reports"
+    },
+    {
+      "name": "heat.bull_count",
+      "source": "heat",
+      "domain": "report",
+      "family": "stance_expectation",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_daily_heat",
+      "inputs": [
+        "rating"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "daily bullish report count"
+    },
+    {
+      "name": "heat.bear_count",
+      "source": "heat",
+      "domain": "report",
+      "family": "stance_expectation",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_daily_heat",
+      "inputs": [
+        "rating"
+      ],
+      "direction": -1,
+      "expected_direction": -1,
+      "computation": "daily bearish report count"
+    },
+    {
+      "name": "heat.bull_ratio",
+      "source": "heat",
+      "domain": "report",
+      "family": "stance_expectation",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_daily_heat",
+      "inputs": [
+        "bull_count",
+        "bear_count"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "bullish reports divided by rated reports"
+    },
+    {
+      "name": "heat.eps_mean",
+      "source": "heat",
+      "domain": "report",
+      "family": "stance_expectation",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_daily_heat",
+      "inputs": [
+        "eps"
+      ],
+      "direction": 0,
+      "computation": "mean reported EPS estimate"
+    },
+    {
+      "name": "heat.pe_mean",
+      "source": "heat",
+      "domain": "report",
+      "family": "stance_expectation",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_daily_heat",
+      "inputs": [
+        "pe"
+      ],
+      "direction": 0,
+      "computation": "mean reported PE estimate; direction requires separate hypothesis"
+    },
+    {
+      "name": "heat.unique_stocks",
+      "source": "heat",
+      "domain": "report",
+      "family": "breadth",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_daily_heat",
+      "inputs": [
+        "stock_code"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "unique stocks covered by daily reports"
+    },
+    {
+      "name": "heat.unique_brokers",
+      "source": "heat",
+      "domain": "report",
+      "family": "confirmation",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_daily_heat",
+      "inputs": [
+        "broker"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "unique brokers publishing daily reports"
+    },
+    {
+      "name": "heat.consensus_score",
+      "source": "heat",
+      "domain": "report",
+      "family": "confirmation",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_daily_heat",
+      "inputs": [
+        "bull_count",
+        "report_count"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "bullish ratio weighted by report volume"
+    },
+    {
+      "name": "sector.sector_count",
+      "source": "sector",
+      "domain": "report",
+      "family": "breadth",
+      "entity_level": "market",
+      "kind": "diagnostic",
+      "producer": "scripts.report_fetch.save_density",
+      "inputs": [
+        "sector rows"
+      ],
+      "direction": 0,
+      "computation": "number of sector rows in the daily envelope"
+    },
+    {
+      "name": "sector.report_count",
+      "source": "sector",
+      "domain": "report",
+      "family": "attention",
+      "entity_level": "sector",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "report records",
+        "industry"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "daily sector report count"
+    },
+    {
+      "name": "sector.report_attention_surge",
+      "source": "sector",
+      "domain": "report",
+      "family": "attention",
+      "entity_level": "sector",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "report_count"
+      ],
+      "parameters": {
+        "lookback": 60,
+        "multiple": 2.0,
+        "min_count": 5
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "report count reaches two times its prior 60-report-day mean"
+    },
+    {
+      "name": "sector.report_attention_surprise",
+      "source": "sector",
+      "domain": "report",
+      "family": "attention",
+      "entity_level": "sector",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "report share"
+      ],
+      "parameters": {
+        "lookback": 60,
+        "scale": "MAD"
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "positive robust surprise of sector report share"
+    },
+    {
+      "name": "sector.report_attention_breadth",
+      "source": "sector",
+      "domain": "report",
+      "family": "breadth",
+      "entity_level": "sector",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "stock_count"
+      ],
+      "parameters": {
+        "lookback": 60
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "current covered-stock count relative to prior rolling median"
+    },
+    {
+      "name": "sector.report_attention_confirmation",
+      "source": "sector",
+      "domain": "report",
+      "family": "confirmation",
+      "entity_level": "sector",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "broker_count",
+        "broker_concentration"
+      ],
+      "parameters": {
+        "lookback": 60
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "broker expansion plus concentration relief"
+    },
+    {
+      "name": "sector.bull_count",
+      "source": "sector",
+      "domain": "report",
+      "family": "stance_expectation",
+      "entity_level": "sector",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "rating",
+        "industry"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "daily bullish report count by sector"
+    },
+    {
+      "name": "sector.bear_count",
+      "source": "sector",
+      "domain": "report",
+      "family": "stance_expectation",
+      "entity_level": "sector",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "rating",
+        "industry"
+      ],
+      "direction": -1,
+      "expected_direction": -1,
+      "computation": "daily bearish report count by sector"
+    },
+    {
+      "name": "sector.bull_ratio",
+      "source": "sector",
+      "domain": "report",
+      "family": "stance_expectation",
+      "entity_level": "sector",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "bull_count",
+        "bear_count"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "sector bullish ratio"
+    },
+    {
+      "name": "sector.eps_mean",
+      "source": "sector",
+      "domain": "report",
+      "family": "stance_expectation",
+      "entity_level": "sector",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "eps",
+        "industry"
+      ],
+      "direction": 0,
+      "computation": "mean reported EPS estimate by sector"
+    },
+    {
+      "name": "sector.pe_mean",
+      "source": "sector",
+      "domain": "report",
+      "family": "stance_expectation",
+      "entity_level": "sector",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "pe",
+        "industry"
+      ],
+      "direction": 0,
+      "computation": "mean reported PE estimate by sector"
+    },
+    {
+      "name": "sector.stock_count",
+      "source": "sector",
+      "domain": "report",
+      "family": "breadth",
+      "entity_level": "sector",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "stock_code",
+        "industry"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "number of covered stocks by sector"
+    },
+    {
+      "name": "sector.heat_7d",
+      "source": "sector",
+      "domain": "report",
+      "family": "attention",
+      "entity_level": "sector",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "report_count"
+      ],
+      "parameters": {
+        "window": 7
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "seven-day sector reports divided by market report volume"
+    },
+    {
+      "name": "sector.momentum",
+      "source": "sector",
+      "domain": "report",
+      "family": "temporal_rotation",
+      "entity_level": "sector",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "report_count"
+      ],
+      "parameters": {
+        "window": 7,
+        "method": "linear_slope"
+      },
+      "direction": 0,
+      "computation": "seven-day report-count slope"
+    },
+    {
+      "name": "sector.eps_revision",
+      "source": "sector",
+      "domain": "report",
+      "family": "stance_expectation",
+      "entity_level": "sector",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "eps_mean"
+      ],
+      "parameters": {
+        "window": 7
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "today EPS mean minus recent EPS mean"
+    },
+    {
+      "name": "sector.rotation_signal",
+      "source": "sector",
+      "domain": "report",
+      "family": "temporal_rotation",
+      "entity_level": "sector",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "top5 sector membership"
+      ],
+      "parameters": {
+        "window": 7,
+        "top_n": 5
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "consecutive days in the daily top-five sectors"
+    },
+    {
+      "name": "sector.breadth",
+      "source": "sector",
+      "domain": "report",
+      "family": "breadth",
+      "entity_level": "sector",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "stock_count"
+      ],
+      "parameters": {
+        "lookback": 60,
+        "normalization": "rolling_max"
+      },
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "covered-stock count divided by rolling maximum"
+    },
+    {
+      "name": "sector.eps_upgrade_rate",
+      "source": "sector",
+      "domain": "report",
+      "family": "stance_expectation",
+      "entity_level": "sector",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "eps history",
+        "eps"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "share of covered stocks with EPS upgrades"
+    },
+    {
+      "name": "sector.new_coverage_count",
+      "source": "sector",
+      "domain": "report",
+      "family": "breadth",
+      "entity_level": "sector",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "stock first-seen date"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "stocks covered for the first time in the sector"
+    },
+    {
+      "name": "sector.broker_concentration",
+      "source": "sector",
+      "domain": "report",
+      "family": "confirmation",
+      "entity_level": "sector",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "broker"
+      ],
+      "parameters": {
+        "top_n": 3
+      },
+      "direction": 0,
+      "computation": "top-three broker share of sector reports"
+    },
+    {
+      "name": "sector.report_share_chg",
+      "source": "sector",
+      "domain": "report",
+      "family": "temporal_rotation",
+      "entity_level": "sector",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_sector_density",
+      "inputs": [
+        "sector report share"
+      ],
+      "parameters": {
+        "window": 7
+      },
+      "direction": 0,
+      "computation": "sector report share minus prior-window share"
+    },
+    {
+      "name": "momentum.rating_upgrades",
+      "source": "momentum",
+      "domain": "report",
+      "family": "stance_expectation",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_report_momentum",
+      "inputs": [
+        "rating history"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "daily stock rating upgrade count"
+    },
+    {
+      "name": "momentum.rating_downgrades",
+      "source": "momentum",
+      "domain": "report",
+      "family": "stance_expectation",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_report_momentum",
+      "inputs": [
+        "rating history"
+      ],
+      "direction": -1,
+      "expected_direction": -1,
+      "computation": "daily stock rating downgrade count"
+    },
+    {
+      "name": "momentum.new_coverage_count",
+      "source": "momentum",
+      "domain": "report",
+      "family": "breadth",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_report_momentum",
+      "inputs": [
+        "stock first-seen date"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "daily newly covered stock count"
+    },
+    {
+      "name": "momentum.consensus_count",
+      "source": "momentum",
+      "domain": "report",
+      "family": "confirmation",
+      "entity_level": "market",
+      "kind": "derived",
+      "producer": "scripts.report_mine.build_report_momentum",
+      "inputs": [
+        "same-day multi-broker ratings"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "stocks with multi-broker consensus"
+    },
+    {
+      "name": "momentum.coverage_count",
+      "source": "momentum",
+      "domain": "report",
+      "family": "breadth",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.report_mine.build_report_momentum",
+      "inputs": [
+        "stock_code"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "daily covered stock count"
+    },
+    {
+      "name": "industry.bull_ratio_llm",
+      "source": "industry_llm",
+      "domain": "report",
+      "family": "semantic_direction",
+      "entity_level": "industry",
+      "kind": "base",
+      "producer": "scripts.industry_report_l3_agg",
+      "inputs": [
+        "L3 direction",
+        "看多/中性/看空 counts"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "share of LLM-classified bullish industry reports among rated reports",
+      "ic_note": "H20 IC 0.054 ICIR 0.28 pos 62%; by_year all positive (2026 0.139); see data/factor/industry_ic/industry_llm_ic.json"
+    },
+    {
+      "name": "industry.net_signal",
+      "source": "industry_llm",
+      "domain": "report",
+      "family": "semantic_direction",
+      "entity_level": "industry",
+      "kind": "base",
+      "producer": "scripts.industry_report_l3_agg",
+      "inputs": [
+        "L3 direction",
+        "看多/看空 counts"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "(bull - bear) / rated among LLM-classified industry reports",
+      "ic_note": "H20 IC 0.051 ICIR 0.26 pos 63%; by_year all positive (2026 0.131)"
+    },
+    {
+      "name": "industry.rev60_llm_bull",
+      "source": "industry_llm",
+      "domain": "report",
+      "family": "semantic_direction",
+      "entity_level": "industry",
+      "kind": "derived",
+      "producer": "scripts.industry_factor_llm_check",
+      "inputs": [
+        "rev60",
+        "bull_count_z"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "cross-sectional rank equal-weight of -mom_60 and z-scored LLM bull count",
+      "ic_note": "H20 IC 0.065 ICIR 0.28 pos 60%; 2023-2025 positive, 2026 negative (reversal regime decay)"
+    },
+    {
+      "name": "industry.rev60_llm_net",
+      "source": "industry_llm",
+      "domain": "report",
+      "family": "semantic_direction",
+      "entity_level": "industry",
+      "kind": "derived",
+      "producer": "scripts.industry_factor_llm_check",
+      "inputs": [
+        "rev60",
+        "net_signal_z"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "cross-sectional rank equal-weight of -mom_60 and z-scored LLM net signal",
+      "ic_note": "H20 IC 0.062 ICIR 0.26 pos 59%; 2023-2025 positive, 2026 negative"
+    },
+    {
+      "name": "industry.f7_comborev",
+      "source": "industry_llm",
+      "domain": "report",
+      "family": "semantic_direction",
+      "entity_level": "industry",
+      "kind": "derived",
+      "producer": "scripts.research_industry_factor_mine2",
+      "inputs": [
+        "rev60",
+        "bull_ratio_llm"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "rolling-252 pct rank (only up to t) equal-weight of -mom_60 and LLM bull ratio (NaN 补 0 rank); full-sample pct rank forbidden (leak)",
+      "ic_note": "H20 IC 0.035 pos 58%; by_year 2023 0.078/2024 0.005/2025 0.049/2026 0.006 (rolling-pct 2026-08-16; old full-sample-pct 0.086/69% was inflated by distribution leak); see results/research/industry_factor_mine2_ic.json"
+    },
+    {
+      "name": "industry.f1_nweight",
+      "source": "industry_llm",
+      "domain": "report",
+      "family": "semantic_direction",
+      "entity_level": "industry",
+      "kind": "derived",
+      "producer": "scripts.research_industry_factor_mine2",
+      "inputs": [
+        "bull_ratio_llm",
+        "n_llm"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "LLM bull ratio weighted by log(1 + report count)",
+      "ic_note": "H20 IC 0.066 pos 64%; by_year all positive (2024 0.041); full-period strong but 2024 weak, complements f7"
+    },
+    {
+      "name": "market.momentum_5d",
+      "source": "market",
+      "domain": "market",
+      "family": "momentum",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.market_mine.build_market_factors",
+      "inputs": [
+        "hs300_close",
+        "stock_daily_klines"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "沪深300 5日收益率"
+    },
+    {
+      "name": "market.momentum_20d",
+      "source": "market",
+      "domain": "market",
+      "family": "momentum",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.market_mine.build_market_factors",
+      "inputs": [
+        "hs300_close",
+        "stock_daily_klines"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "沪深300 20日收益率"
+    },
+    {
+      "name": "market.volatility_20d",
+      "source": "market",
+      "domain": "market",
+      "family": "volatility",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.market_mine.build_market_factors",
+      "inputs": [
+        "hs300_close",
+        "stock_daily_klines"
+      ],
+      "direction": 0,
+      "expected_direction": null,
+      "computation": "沪深300 20日波动率（非方向性风险）"
+    },
+    {
+      "name": "market.volume_chg",
+      "source": "market",
+      "domain": "market",
+      "family": "activity",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.market_mine.build_market_factors",
+      "inputs": [
+        "hs300_close",
+        "stock_daily_klines"
+      ],
+      "direction": 0,
+      "expected_direction": null,
+      "computation": "沪深300 成交量/7日均量（非方向性）"
+    },
+    {
+      "name": "market.max_drawdown_20d",
+      "source": "market",
+      "domain": "market",
+      "family": "risk",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.market_mine.build_market_factors",
+      "inputs": [
+        "hs300_close",
+        "stock_daily_klines"
+      ],
+      "direction": -1,
+      "expected_direction": -1,
+      "computation": "沪深300 20日最大回撤（越大越差）"
+    },
+    {
+      "name": "market.advance_ratio",
+      "source": "market",
+      "domain": "market",
+      "family": "breadth",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.market_mine.build_market_factors",
+      "inputs": [
+        "hs300_close",
+        "stock_daily_klines"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "上涨股票占比（市场宽度）"
+    },
+    {
+      "name": "market.pct_chg_mean",
+      "source": "market",
+      "domain": "market",
+      "family": "breadth",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.market_mine.build_market_factors",
+      "inputs": [
+        "hs300_close",
+        "stock_daily_klines"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "全市场平均涨跌幅"
+    },
+    {
+      "name": "market.limit_up_count",
+      "source": "market",
+      "domain": "market",
+      "family": "breadth",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.market_mine.build_market_factors",
+      "inputs": [
+        "hs300_close",
+        "stock_daily_klines"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "涨停数"
+    },
+    {
+      "name": "market.limit_down_count",
+      "source": "market",
+      "domain": "market",
+      "family": "breadth",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.market_mine.build_market_factors",
+      "inputs": [
+        "hs300_close",
+        "stock_daily_klines"
+      ],
+      "direction": -1,
+      "expected_direction": -1,
+      "computation": "跌停数"
+    },
+    {
+      "name": "market.high_turnover_count",
+      "source": "market",
+      "domain": "market",
+      "family": "activity",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.market_mine.build_market_factors",
+      "inputs": [
+        "hs300_close",
+        "stock_daily_klines"
+      ],
+      "direction": 0,
+      "expected_direction": null,
+      "computation": "高换手(>5%)股票数（非方向性）"
+    },
+    {
+      "name": "market.pct_above_ma20",
+      "source": "market",
+      "domain": "market",
+      "family": "breadth",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.market_mine.build_market_factors",
+      "inputs": [
+        "hs300_close",
+        "stock_daily_klines"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "收盘价>20日均线的股票占比"
+    },
+    {
+      "name": "market.volume_price_div",
+      "source": "market",
+      "domain": "market",
+      "family": "activity",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.market_mine.build_market_factors",
+      "inputs": [
+        "hs300_close",
+        "stock_daily_klines"
+      ],
+      "direction": 1,
+      "expected_direction": 1,
+      "computation": "上涨股均量/下跌股均量"
+    },
+    {
+      "name": "market.market_rsi",
+      "source": "market",
+      "domain": "market",
+      "family": "momentum",
+      "entity_level": "market",
+      "kind": "base",
+      "producer": "scripts.market_mine.build_market_factors",
+      "inputs": [
+        "hs300_close",
+        "stock_daily_klines"
+      ],
+      "direction": 0,
+      "expected_direction": null,
+      "computation": "市场级RSI（14日，均值回归非单调）"
+    }
+  ]
+}

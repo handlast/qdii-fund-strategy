@@ -1,0 +1,429 @@
+{
+  "chain_id": "pure_indicator_t_v1",
+  "cost_scenarios_bps": {
+    "base_cost": {
+      "buy": 20,
+      "sell": 50
+    },
+    "stress_cost": {
+      "buy": 40,
+      "sell": 100
+    },
+    "zero_cost": {
+      "buy": 0,
+      "sell": 0
+    }
+  },
+  "data_historical_nav_modified": false,
+  "equal_weight_base_cost": {
+    "metrics": {
+      "annualized_volatility": 0.0563819450593014,
+      "common_real_nav_date_count": 5405,
+      "final_value": 151342.02488308388,
+      "initial_cash": 100000.0,
+      "max_drawdown": -0.21026161141635857,
+      "per_fund_initial_cash": 50000.0,
+      "sell_trade_count": 150,
+      "sharpe_zero_rf": 0.3713284642425718,
+      "total_return": 0.5134202488308388,
+      "trade_count": 301,
+      "win_rate": null
+    },
+    "portfolio_sha256": "7bb3f057503acbfdb5e24316de0793226ed8f1ee585394346ac2504827c4a12e"
+  },
+  "execution_rule": "t_close_signal_then_first_real_nav_strictly_later",
+  "factor_cache_modified": false,
+  "forbidden_input_columns": [
+    "acc_nav",
+    "adjusted_nav"
+  ],
+  "fund_codes": [
+    "121002",
+    "162201"
+  ],
+  "funds": {
+    "121002": {
+      "indicator_non_null_counts": {
+        "bollinger_width_20": 5385,
+        "bollinger_z_20": 5385,
+        "downside_volatility_60": 5344,
+        "drawdown_252": 5404,
+        "drawdown_60": 5404,
+        "ema_12": 5393,
+        "ema_26": 5379,
+        "macd": 5379,
+        "macd_signal": 5371,
+        "momentum_20": 5384,
+        "momentum_60": 5344,
+        "return_consistency_60": 5346,
+        "roc_12": 5392,
+        "rsi_14": 5390,
+        "volatility_20": 5384,
+        "volatility_60": 5344
+      },
+      "quality": {
+        "baseline_ready_start": "2005-07-13",
+        "coverage_end": "2026-08-21",
+        "coverage_start": "2004-04-29",
+        "excluded_leading_gap": true,
+        "full_history_quality": "blocked_leading_gap",
+        "internal_gap_count": 0,
+        "leading_gap_days": 62,
+        "max_internal_gap_days": 0,
+        "row_count": 5405,
+        "usable_start": "2004-06-30"
+      },
+      "risk_indicators_diagnostic_only": true,
+      "scenario_results": {
+        "base_cost": {
+          "assumptions": {
+            "buy_cost_bps": 20.0,
+            "execution_rule": "signal_date_then_first_real_nav_strictly_later",
+            "fills_missing_nav": false,
+            "sell_cost_bps": 50.0,
+            "trade_fraction": 0.25,
+            "uses_same_day_execution": false
+          },
+          "ledger_sha256": "c646cdbacefe84c3bdd8fa5ad8204b02f01f24881de4d2efdc293c840d69d3a6",
+          "metrics": {
+            "annualized_volatility": 0.057161282433947525,
+            "final_value": 57053.04570018542,
+            "initial_cash": 50000.0,
+            "max_drawdown": -0.25554147901279045,
+            "sell_trade_count": 73,
+            "sharpe_zero_rf": 0.1383071568777562,
+            "total_return": 0.14106091400370846,
+            "trade_count": 147,
+            "win_rate": 0.3013698630136986
+          },
+          "portfolio_sha256": "11a35459afed55e9c5fd93dcb3ff3d91bdd30e596b74e5eb55d80dcb10cd0b14"
+        },
+        "stress_cost": {
+          "assumptions": {
+            "buy_cost_bps": 40.0,
+            "execution_rule": "signal_date_then_first_real_nav_strictly_later",
+            "fills_missing_nav": false,
+            "sell_cost_bps": 100.0,
+            "trade_fraction": 0.25,
+            "uses_same_day_execution": false
+          },
+          "ledger_sha256": "4b6ccec42dae4f2f76e5e122427dcad45aa585a3e4082f692282588c4b7c52da",
+          "metrics": {
+            "annualized_volatility": 0.05736688867778571,
+            "final_value": 50129.67510524015,
+            "initial_cash": 50000.0,
+            "max_drawdown": -0.26143307389536274,
+            "sell_trade_count": 73,
+            "sharpe_zero_rf": 0.032858061017689816,
+            "total_return": 0.002593502104803136,
+            "trade_count": 147,
+            "win_rate": 0.2465753424657534
+          },
+          "portfolio_sha256": "5f73bde247b6298590711a29929143af15f897396152ac75f0bb800b48df1cab"
+        },
+        "zero_cost": {
+          "assumptions": {
+            "buy_cost_bps": 0.0,
+            "execution_rule": "signal_date_then_first_real_nav_strictly_later",
+            "fills_missing_nav": false,
+            "sell_cost_bps": 0.0,
+            "trade_fraction": 0.25,
+            "uses_same_day_execution": false
+          },
+          "ledger_sha256": "e4ff24863ea36417c72d0537c09ce69bc97d0ec54b50067c88afb98218b354a5",
+          "metrics": {
+            "annualized_volatility": 0.05706355022619338,
+            "final_value": 64917.805822652976,
+            "initial_cash": 50000.0,
+            "max_drawdown": -0.25191920463967976,
+            "sell_trade_count": 73,
+            "sharpe_zero_rf": 0.2439804678057284,
+            "total_return": 0.2983561164530595,
+            "trade_count": 147,
+            "win_rate": 0.410958904109589
+          },
+          "portfolio_sha256": "a7d0b96a99ad7f00ae1abb81ea0bd71d812bd1de85a1583469fad6ffe3b75561"
+        }
+      },
+      "sha256": {
+        "indicators": "79ac30efb03d6281084558ecd1879f6d221a8d33ad17ddaa760dc720c9491697",
+        "signals": "3d1166ecc09860d6f85d302780c329a974bce5ae6467356ad6d6e93d474d1ce5",
+        "unit_nav": "0ca8934771ddaaaff49d83caceea900c933748dbf70b88a8e53969d62b1b3bca"
+      },
+      "source": {
+        "body_sha256": "96af40188b6d9c1f2878dd67ca9bded0af88bf556a79b4ac575d016280c40dfe",
+        "final_host": "fund.eastmoney.com",
+        "interface_date_end": "2026-08-21",
+        "interface_date_start": "2004-04-29",
+        "interface_observation_status": "INTERFACE_EXPLICIT_OBSERVED",
+        "interface_response_hash_status": "VERIFIED",
+        "interface_response_sha256": [
+          "96af40188b6d9c1f2878dd67ca9bded0af88bf556a79b4ac575d016280c40dfe"
+        ],
+        "latest_unit_nav": 2.0022,
+        "latest_unit_nav_date": "2026-08-21",
+        "observation_count": 5405,
+        "selected_url": "https://fund.eastmoney.com/pingzhongdata/121002.js",
+        "source_id": "eastmoney_pingzhongdata_javascript",
+        "source_kind": "vendor_public_interface"
+      }
+    },
+    "162201": {
+      "indicator_non_null_counts": {
+        "bollinger_width_20": 5642,
+        "bollinger_z_20": 5642,
+        "downside_volatility_60": 5601,
+        "drawdown_252": 5661,
+        "drawdown_60": 5661,
+        "ema_12": 5650,
+        "ema_26": 5636,
+        "macd": 5636,
+        "macd_signal": 5628,
+        "momentum_20": 5641,
+        "momentum_60": 5601,
+        "return_consistency_60": 5603,
+        "roc_12": 5649,
+        "rsi_14": 5647,
+        "volatility_20": 5641,
+        "volatility_60": 5601
+      },
+      "quality": {
+        "baseline_ready_start": "2004-06-23",
+        "coverage_end": "2026-08-21",
+        "coverage_start": "2003-04-25",
+        "excluded_leading_gap": true,
+        "full_history_quality": "blocked_leading_gap",
+        "internal_gap_count": 0,
+        "leading_gap_days": 47,
+        "max_internal_gap_days": 0,
+        "row_count": 5662,
+        "usable_start": "2003-06-11"
+      },
+      "risk_indicators_diagnostic_only": true,
+      "scenario_results": {
+        "base_cost": {
+          "assumptions": {
+            "buy_cost_bps": 20.0,
+            "execution_rule": "signal_date_then_first_real_nav_strictly_later",
+            "fills_missing_nav": false,
+            "sell_cost_bps": 50.0,
+            "trade_fraction": 0.25,
+            "uses_same_day_execution": false
+          },
+          "ledger_sha256": "7baee30fc9024ffd7c1e16e06bee116f139e441e773a6ee20b39e883820f5207",
+          "metrics": {
+            "annualized_volatility": 0.0728434730438326,
+            "final_value": 94288.97918289845,
+            "initial_cash": 50000.0,
+            "max_drawdown": -0.27067466509557525,
+            "sell_trade_count": 77,
+            "sharpe_zero_rf": 0.4244819060530927,
+            "total_return": 0.8857795836579689,
+            "trade_count": 154,
+            "win_rate": 0.35064935064935066
+          },
+          "portfolio_sha256": "46afc2528af532e84aa0ed66f4d959df6082d6ed72d87bb4fc7cc271b9c36640"
+        },
+        "stress_cost": {
+          "assumptions": {
+            "buy_cost_bps": 40.0,
+            "execution_rule": "signal_date_then_first_real_nav_strictly_later",
+            "fills_missing_nav": false,
+            "sell_cost_bps": 100.0,
+            "trade_fraction": 0.25,
+            "uses_same_day_execution": false
+          },
+          "ledger_sha256": "7946c7598d77762fe9b307ff8ea53a66b1b86de45302fb820dba2734b1d3d328",
+          "metrics": {
+            "annualized_volatility": 0.07302316315014452,
+            "final_value": 82186.36038575623,
+            "initial_cash": 50000.0,
+            "max_drawdown": -0.2935609432739169,
+            "sell_trade_count": 77,
+            "sharpe_zero_rf": 0.33986543349295834,
+            "total_return": 0.6437272077151246,
+            "trade_count": 154,
+            "win_rate": 0.2987012987012987
+          },
+          "portfolio_sha256": "76c2b187d0c9c50483ea302a9549911491edcfad2ec6d7691ac9aa26ce9f1015"
+        },
+        "zero_cost": {
+          "assumptions": {
+            "buy_cost_bps": 0.0,
+            "execution_rule": "signal_date_then_first_real_nav_strictly_later",
+            "fills_missing_nav": false,
+            "sell_cost_bps": 0.0,
+            "trade_fraction": 0.25,
+            "uses_same_day_execution": false
+          },
+          "ledger_sha256": "cefae8af2046cefbdb376705ec1e470687bc7d399907b4f1c88e5ee251849bc9",
+          "metrics": {
+            "annualized_volatility": 0.07275223998684288,
+            "final_value": 108147.19125667986,
+            "initial_cash": 50000.0,
+            "max_drawdown": -0.24865951058407354,
+            "sell_trade_count": 77,
+            "sharpe_zero_rf": 0.5088378902227991,
+            "total_return": 1.1629438251335973,
+            "trade_count": 154,
+            "win_rate": 0.37662337662337664
+          },
+          "portfolio_sha256": "a0f3163166ffc3c32aac42e8763407dd47f3fd13d4b44512e61c2f7f42a33f0c"
+        }
+      },
+      "sha256": {
+        "indicators": "9b3236f55c726bf0e8c30111f86c52bac3bc902a72b37d887cddf4a17f402688",
+        "signals": "1a44bd4fcd08f8eced0d5ec2a4c7310842227a624ca2ae714d317a957a3c14e2",
+        "unit_nav": "398d61b6259b5d93a7c515d869123d968457784b6ee0f675f172477afc9be06f"
+      },
+      "source": {
+        "body_sha256": "ec9d445575d41ffa18414dd6270dc17c46eab6658e7e576ae0bc8ceef1a9c6d0",
+        "final_host": "fund.eastmoney.com",
+        "interface_date_end": "2026-08-21",
+        "interface_date_start": "2003-04-25",
+        "interface_observation_status": "INTERFACE_EXPLICIT_OBSERVED",
+        "interface_response_hash_status": "VERIFIED",
+        "interface_response_sha256": [
+          "ec9d445575d41ffa18414dd6270dc17c46eab6658e7e576ae0bc8ceef1a9c6d0"
+        ],
+        "latest_unit_nav": 6.9019,
+        "latest_unit_nav_date": "2026-08-21",
+        "observation_count": 5662,
+        "selected_url": "https://fund.eastmoney.com/pingzhongdata/162201.js",
+        "source_id": "eastmoney_pingzhongdata_javascript",
+        "source_kind": "vendor_public_interface"
+      }
+    }
+  },
+  "gate_unlock": false,
+  "indicator_set": {
+    "core": [
+      "rsi_14",
+      "macd",
+      "macd_signal",
+      "ema_12",
+      "ema_26",
+      "roc_12",
+      "momentum_20",
+      "momentum_60",
+      "bollinger_z_20",
+      "bollinger_width_20"
+    ],
+    "risk_diagnostic_only": [
+      "volatility_20",
+      "volatility_60",
+      "downside_volatility_60",
+      "drawdown_60",
+      "drawdown_252",
+      "return_consistency_60"
+    ],
+    "unavailable": {
+      "adx": "unavailable: high/low prices are absent from unit NAV input",
+      "efi": "unavailable: volume is absent from unit NAV input",
+      "jdx": "unavailable: high/low prices are absent from unit NAV input"
+    }
+  },
+  "input_columns": [
+    "date",
+    "unit_nav"
+  ],
+  "optimization_allowed": false,
+  "production_allowed": false,
+  "research_only": true,
+  "run_id": "phase1_20260822_r2",
+  "run_manifest_sha256": "5af35d6f59c42085c656b84d660cdceeb9383e8bfd844e76c3d3c24a6ecf0a6d",
+  "schema": "pure_indicator_t_v1/1",
+  "shadow_allowed": false,
+  "signal_rule": {
+    "risk_indicators_affect_action": false,
+    "rsi": {
+      "long_below": 30,
+      "short_above": 70
+    },
+    "score_buy": 3,
+    "score_sell": -3
+  },
+  "transport_root": "D:\\tmp\\phase1_20260822_r2\\fetch",
+  "transport_summary": {
+    "candidate_fallback_target_count": 0,
+    "exact_body_duplicate_count": 0,
+    "failure_count": 0,
+    "fetch_records_sha256": "57a8139c788cf20756135521c5f4c16d3aa2ab1ed2373dabe5b7ff9dbeb9f1df",
+    "gate_unlock": false,
+    "input_manifest_sha256": "8d912cc4db5edb9873be2d5160755ba26b10816943880cfec6358730f7e662e5",
+    "interface_observation_count": 11067,
+    "interface_observation_index_sha256": "4787ea5a59172048f7b63a009bfa2b7b0f49182bd25d86e0211c1fa9fee9ea26",
+    "interface_observation_jsonl_sha256": "1b77b49869395e8c2b4a54e7422274055f7dab7d757de4c49864162e025525c6",
+    "interface_observation_status_counts": {
+      "INTERFACE_EXPLICIT_OBSERVED": 2
+    },
+    "interface_observed_research_only": false,
+    "interface_unique_date_count": 11067,
+    "optimization_allowed": false,
+    "output_root": "D:\\tmp\\phase1_20260822_r2\\fetch",
+    "production_allowed": false,
+    "research_only": true,
+    "run_id": "phase1_20260822_r2_transport",
+    "scorecard": {
+      "as_of_coverage_status": "NOT_PARSED_BY_TRANSPORT_HELPER",
+      "attempted_target_count": 2,
+      "body_route_rejection_target_count": 0,
+      "candidate_attempt_count": 2,
+      "candidate_attempts_by_http_status": {
+        "200": 2
+      },
+      "candidate_attempts_by_outcome": {
+        "FETCHED_HOST_VERIFIED": 2
+      },
+      "candidate_body_route_rejection_count": 0,
+      "candidate_fallback_target_count": 0,
+      "candidate_transient_attempt_count": 0,
+      "declared_source_identity_target_count": 2,
+      "exact_body_duplicate_count": 0,
+      "failure_target_count": 0,
+      "field_semantics_status": "NOT_PARSED_BY_TRANSPORT_HELPER",
+      "final_outcome_counts": {
+        "FETCHED_HOST_VERIFIED": 2
+      },
+      "host_reject_target_count": 0,
+      "http_200_body_route_rejection_count": 0,
+      "http_status_counts": {
+        "200": 2
+      },
+      "interface_observation_count": 11067,
+      "interface_observation_nav_field_counts": {
+        "unit_nav": 11067
+      },
+      "interface_observation_status_counts": {
+        "INTERFACE_EXPLICIT_OBSERVED": 2
+      },
+      "interface_response_hash_status_counts": {
+        "VERIFIED": 2
+      },
+      "interface_unique_date_count": 11067,
+      "not_attempted_target_count": 0,
+      "not_selected_target_count": 0,
+      "permanent_failure_target_count": 0,
+      "selected_body_count": 2,
+      "selected_route_index_counts": {
+        "0": 2,
+        "not_selected": 0
+      },
+      "success_target_count": 2,
+      "target_count": 2,
+      "timeout_target_count": 0,
+      "transient_failure_target_count": 0,
+      "transport_attempt_count": 2,
+      "unexpected_host_candidate_count": 0,
+      "unique_response_count": 2,
+      "unverified_success_target_count": 0
+    },
+    "shadow_allowed": false,
+    "stable_evidence_sha256": "7ae9201f054d6d98aa7e7d600e65e614f740f64ad855ea0cb13585115d2930ef",
+    "status": "HARVEST_COMPLETED_NO_ADMISSION",
+    "target_count": 2,
+    "unverified_fetch_count": 0,
+    "verified_fetch_count": 2
+  },
+  "warmup_observations": 252
+}

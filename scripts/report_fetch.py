@@ -32,6 +32,12 @@ from core.schemas import (
     ReportRawItem,
     SectorReportDensity,
 )
+from scripts.report_mine import (
+    REPORT_ATTENTION_LOOKBACK,
+    REPORT_ATTENTION_MIN_COUNT,
+    REPORT_ATTENTION_MULTIPLE,
+    build_sector_density,
+)
 
 # ── 路径 ──────────────────────────────────────────────────────────────────
 
@@ -85,6 +91,8 @@ def fetch_reports_by_date(begin: str, end: str) -> list[ReportRawItem]:
 
         for row in rows:
             pub_date = str(row.get("publishDate", ""))[:10]
+            if not pub_date or not begin <= pub_date <= end:
+                continue
             item = ReportRawItem(
                 stock_code=str(row.get("stockCode", "")),
                 title=str(row.get("title", ""))[:120],
@@ -169,41 +177,6 @@ def build_daily_heat(
     return result
 
 
-def build_sector_density(
-    all_items: list[ReportRawItem],
-) -> dict[str, list[SectorReportDensity]]:
-    """按日期+行业聚合 → 行业密度因子。"""
-    by_pair: dict[tuple[str, str], list[ReportRawItem]] = {}
-    for item in all_items:
-        ind = item["industry"]
-        if not ind or ind in ("", "nan", "None"):
-            continue
-        by_pair.setdefault((item["date"], ind), []).append(item)
-
-    result: dict[str, list[SectorReportDensity]] = {}
-    for (dt, sector), items in sorted(by_pair.items()):
-        bull = sum(1 for it in items if it["rating"] in RATING_BULL)
-        bear = sum(1 for it in items if it["rating"] in RATING_BEAR)
-        rated = bull + bear
-        eps_vals = [it["eps"] for it in items if it["eps"] > 0]
-        pe_vals = [it["pe"] for it in items if it["pe"] > 0]
-        stocks = {it["stock_code"] for it in items}
-
-        entry = SectorReportDensity(
-            date=dt,
-            sector=sector,
-            report_count=len(items),
-            bull_count=bull,
-            bear_count=bear,
-            bull_ratio=round(bull / rated, 4) if rated > 0 else 0.0,
-            eps_mean=round(sum(eps_vals) / len(eps_vals), 4) if eps_vals else 0.0,
-            pe_mean=round(sum(pe_vals) / len(pe_vals), 2) if pe_vals else 0.0,
-            stock_count=len(stocks),
-        )
-        result.setdefault(dt, []).append(entry)
-    return result
-
-
 def save_raw(all_items: list[ReportRawItem]) -> None:
     """按日期分组保存raw数据。"""
     REPORT_RAW_DIR.mkdir(parents=True, exist_ok=True)
@@ -276,19 +249,25 @@ def save_density(density: dict[str, list[SectorReportDensity]]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="全市场研报批量拉取+量化因子")
-    parser.add_argument("--days", type=int, default=180, help="回溯天数")
+    parser.add_argument("--days", type=int, default=None, help="回溯天数（未指定--start时使用，默认180）")
+    parser.add_argument("--start", type=date.fromisoformat, help="明确起始日期，格式YYYY-MM-DD")
+    parser.add_argument("--end", type=date.fromisoformat, help="明确结束日期，格式YYYY-MM-DD（默认今天）")
     args = parser.parse_args()
 
-    end_date = date.today()
-    begin_date = end_date - timedelta(days=args.days)
-    print(f"全市场研报拉取: {begin_date} ~ {end_date} ({args.days}天)")
+    if args.start is not None and args.days is not None:
+        parser.error("--start 与 --days 不能同时使用")
+    end_date = args.end or date.today()
+    begin_date = args.start or (end_date - timedelta(days=args.days or 180))
+    if begin_date > end_date:
+        parser.error("起始日期不能晚于结束日期")
+    print(f"全市场研报拉取: {begin_date} ~ {end_date} ({(end_date - begin_date).days + 1}天)")
     print(f"API: {REPORT_API_URL}")
     print()
 
     # 按月分批拉取（API有条数限制）
     all_items: list[ReportRawItem] = []
     current = begin_date
-    while current < end_date:
+    while current <= end_date:
         month_end = (current.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
         if month_end > end_date:
             month_end = end_date

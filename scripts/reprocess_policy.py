@@ -59,6 +59,8 @@ def patch_sectors(start: str, end: str) -> int:
 
         changed = False
         for it in items:
+            if it.get("source") == "研报聚合":
+                continue
             if it.get("sectors"):
                 continue  # 已有，跳过
             title = it.get("title", "")
@@ -80,7 +82,6 @@ def run_llm_batch(start: str, end: str, force: bool = False) -> int:
     """批量运行 policy_mine LLM 分析。"""
     from tools.policy_mine import (
         fetch_policy_items,
-        fetch_report_policy_signals,
         fetch_macro_context,
         llm_analyze_with_votes,
         aggregate_daily,
@@ -109,8 +110,6 @@ def run_llm_batch(start: str, end: str, force: bool = False) -> int:
 
         # 读取 items（已补sectors）
         items = fetch_policy_items(file_date)
-        report_items = fetch_report_policy_signals(file_date)
-        items.extend(report_items)
 
         if not items:
             continue
@@ -122,16 +121,15 @@ def run_llm_batch(start: str, end: str, force: bool = False) -> int:
             macro = ""
 
         # LLM 分析
-        news_items = [it for it in items if it.get("source") != "研报聚合"]
         try:
-            analyzed = llm_analyze_with_votes(news_items, macro)
+            analyzed = llm_analyze_with_votes(items, macro)
         except Exception as e:
             log.warning("  LLM失败: %s", e)
             continue
 
         real_count = sum(1 for it in analyzed if it.get("classification") == "confirmed_real")
 
-        all_items = analyzed + report_items
+        all_items = analyzed
         agg = aggregate_daily(all_items)
 
         result: dict[str, object] = {"date": file_date.isoformat()}

@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "policy_id": "report_signal_policy_v1",
+  "research_only": true,
+  "trade_execution": false,
+  "gate_unlock": false,
+  "production_allowed": false,
+  "confirmation": {
+    "report_window_trading_days": 5,
+    "min_independent_brokers": 3,
+    "min_evidence_score": 4,
+    "policy_signal_required": true,
+    "etf_return_window_trading_days": 10,
+    "max_etf_return_pct": 12.0,
+    "turnover_average_days": 5,
+    "turnover_history_days": 252,
+    "max_turnover_percentile": 80.0
+  },
+  "overheat": {
+    "report_window_trading_days": 5,
+    "baseline_window_trading_days": 60,
+    "multiple": 2.0,
+    "etf_return_window_trading_days": 10,
+    "etf_return_threshold_pct": 15.0,
+    "turnover_average_days": 5,
+    "turnover_history_days": 252,
+    "turnover_percentile_threshold": 90.0
+  },
+  "risk": {
+    "industry_risk_reports_per_day": 2,
+    "top_holding_count": 3,
+    "nav_deviation_days": 5,
+    "daily_nav_error_pct": 1.5,
+    "cumulative_nav_error_pct": 3.0,
+    "stop_loss_pct": -20.0
+  }
+}

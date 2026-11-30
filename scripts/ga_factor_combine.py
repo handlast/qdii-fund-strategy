@@ -2,9 +2,18 @@
 
 快速版：用per-period IC向量做fitness评估（O(factors×periods)而非O(samples)）。
 
+口径（2026-08 起）：
+- 候选因子 = IC 文件实算记录 + 注册表（registered_factors.json）合并，仅保留
+  GA/GP 可计算家族（nav/custom/tsfresh；市场级时序因子与无求值实现的
+  composite/static 不参与截面框架）。
+- 评估池默认 approved（来源身份池，与 IC 文件同口径），--pool all 可退回旧逻辑。
+- forward 为 T+0 月末口径：因子 t 收盘确定（只用 <=t 的 NAV），收益
+  nav[t+20]/nav[t]-1，与回测框架月度口径一致；不含未来信息。
+
 用法：
     python scripts/ga_factor_combine.py
     python scripts/ga_factor_combine.py --top-n 15 --pop 100 --gen 50
+    python scripts/ga_factor_combine.py --pool all --top-n 30
 """
 
 from __future__ import annotations
@@ -30,6 +39,18 @@ from core.factor_utils import FACTOR_DIRECTION, NAV_DIR, compute_nav_factors
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger("ga_combine")
+
+TSFRESH_CSV = DATA_DIR / "factor" / "tsfresh" / "tsfresh_features.csv"
+REGISTRY_JSON = DATA_DIR / "factor" / "registered_factors.json"
+
+
+def tsfresh_columns(path: Path | None = None) -> frozenset[str]:
+    """tsfresh 特征列名集合（注册表 tsfresh 因子名与 CSV 列名一致，多数无 tsf_ 前缀）。"""
+    csv = Path(path) if path is not None else TSFRESH_CSV
+    if not csv.exists():
+        return frozenset()
+    cols = pd.read_csv(csv, index_col=0, nrows=1).columns
+    return frozenset(str(c) for c in cols)
 
 
 # ── 数据加载 ────────────────────────────────────────────────────────────────
@@ -66,7 +87,110 @@ def load_viable_factors(
     return viable
 
 
-def load_nav_data(min_len: int = 252, max_funds: int = 200) -> dict[str, pd.DataFrame]:
+def load_ga_candidates(
+    ic_file: Path,
+    registry_path: Path | None = None,
+    min_n: int = 20,
+    min_abs_ic: float = 0.01,
+    top_n: int = 15,
+    source_filter: str = "",
+    factor_subset: list[str] | None = None,
+) -> list[dict]:
+    """IC 文件 + 注册表合并候选因子（注册表驱动，覆盖 tsfresh/composite 等）。
+
+    IC 文件实算记录优先；注册表补齐不在 IC 文件内的因子（按 mean_ic/
+    wf_oos_ic 作排序键）。仅保留 GA/GP 可计算家族（nav/custom/tsfresh；
+    市场级时序因子与无求值实现的 composite/static 不在截面框架内）。
+    排序后取 top_n。
+    """
+    tsf_cols = tsfresh_columns()
+
+    def computable(name: str, source: str) -> bool:
+        if name in tsf_cols or name.startswith("tsf_"):
+            return True
+        if "." in name:
+            return False
+        return source in ("nav", "custom", "tsfresh") or source == "?"
+
+    by_name = {
+        f["name"]: f
+        for f in load_viable_factors(
+            ic_file, min_n=min_n, min_abs_ic=min_abs_ic, top_n=0,
+            source_filter=source_filter, factor_subset=factor_subset,
+        )
+        if computable(f["name"], f["source"])
+    }
+    reg_path = Path(registry_path) if registry_path is not None else REGISTRY_JSON
+    if reg_path.exists():
+        reg = json.loads(reg_path.read_text("utf-8")).get("factors", {})
+        subset_set = set(factor_subset) if factor_subset else None
+        for name, r in reg.items():
+            if subset_set and name not in subset_set:
+                continue
+            if name in by_name:
+                continue
+            if r.get("lifecycle") not in (None, "active", "candidate"):
+                continue
+            src = r.get("source", "?")
+            # GP candidates must pass the separate human-review promotion
+            # step before they can seed another research combination.
+            if src == "gp":
+                if r.get("research_approved") is not True:
+                    continue
+            elif not computable(name, src):
+                continue
+            if source_filter and src != source_filter:
+                continue
+            ic_val = r.get("mean_ic") or r.get("wf_oos_ic") or 0.0
+            if abs(ic_val) < min_abs_ic:
+                continue
+            # 注册表项已有完整样本期 IC（mean_ic 基于数百个月计算），
+            # 不再用 oos_months（OOS 验证窗口，如 tsfresh=5）当样本数门槛。
+            by_name[name] = {
+                "name": name,
+                "direction": 1 if str(r.get("direction", "+")) in ("+", "1") else -1,
+                "spearman_ic": float(ic_val),
+                "spearman_icir": float(r.get("icir") or 0),
+                "n_periods": int(r.get("oos_months") or r.get("n_periods") or 0),
+                "source": src,
+                "via_registry": True,
+            }
+    candidates = sorted(by_name.values(), key=lambda x: abs(x["spearman_ic"]), reverse=True)
+    if top_n > 0:
+        candidates = candidates[:top_n]
+    return candidates
+
+
+def load_nav_data(
+    min_len: int = 252,
+    max_funds: int = 200,
+    pool: str = "approved",
+) -> dict[str, pd.DataFrame]:
+    """加载 NAV 数据。
+
+    pool="approved"：来源身份池（与 IC 文件同口径，198 只；统一到
+    return_nav_selection 选定的 NAV 列，避免与 IC 评估 basis 不一致）。
+    pool="all"：旧逻辑，取历史最长的前 max_funds 只。
+    """
+    if pool == "approved":
+        from core.factor_utils import load_source_identified_nav_data
+
+        data = load_source_identified_nav_data(min_len)
+        out: dict[str, pd.DataFrame] = {}
+        for code, df in data.items():
+            df = df.copy()
+            sel = dict(df.attrs.get("return_nav_selection") or {})
+            col = str(sel.get("selected_column") or "nav")
+            if col not in df.columns:
+                col = "nav"
+            if col != "nav" and col in df.columns:
+                df["nav"] = df[col]
+            out[code] = df
+        if max_funds > 0 and len(out) > max_funds:
+            codes = sorted(out)[:max_funds]
+            out = {c: out[c] for c in codes}
+        return out
+
     # Pre-scan: count lines without parsing CSV, then only load the best max_funds
     candidates: list[tuple[str, int, Path]] = []
     for f in NAV_DIR.glob("*.csv"):
@@ -652,8 +776,12 @@ def compute_factor_ic_vectors(
     nav_wide: pd.DataFrame,
     forward_days: int = 20,
     stream: bool = False,
+    directions: dict[str, int] | None = None,
 ) -> tuple[dict[str, list[float]], list[pd.Timestamp]]:
     """计算每个因子的per-period IC向量。
+
+    directions：调用方提供的方向（注册表方向优先）；缺失时回退
+    FACTOR_DIRECTION / tsfresh_registry 快照。
 
     Returns:
         {factor_name: [ic_1, ic_2, ...]}, [date_1, date_2, ...]
@@ -667,8 +795,9 @@ def compute_factor_ic_vectors(
         if not fname.startswith("tsf_") and "." not in fname:
             nav_factor_set.add(fname)
 
-    # tsfresh因子
-    tsfresh_set = {f for f in factor_names if f.startswith("tsf_")}
+    # tsfresh因子（注册表因子名 = CSV 列名，多数无 tsf_ 前缀）
+    _tsf_cols = tsfresh_columns()
+    tsfresh_set = {f for f in factor_names if f in _tsf_cols or f.startswith("tsf_")}
     tsf_data: dict[str, dict[str, float]] = {}
     tsf_directions: dict[str, int] = {}
     tsf_reg_file = DATA_DIR / "factor" / "tsfresh" / "tsfresh_registry.json"
@@ -685,7 +814,10 @@ def compute_factor_ic_vectors(
             for fname, finfo in tsf_reg.get("factors", {}).items():
                 tsf_directions[fname] = finfo.get("direction", 1)
 
-    direction_map = {f: FACTOR_DIRECTION.get(f, 1) for f in factor_names}
+    direction_map = {
+        f: (directions or {}).get(f, FACTOR_DIRECTION.get(f, 1))
+        for f in factor_names
+    }
     if tsfresh_set and tsf_reg_file.exists():
         for f in tsfresh_set:
             direction_map[f] = tsf_directions.get(f, 1)
@@ -912,6 +1044,7 @@ def run_ga(
     elite_ratio: float = 0.1,
     verbose: bool = True,
     stream: bool = True,
+    seed: int | None = None,
 ) -> tuple[np.ndarray, float]:
     n_elite = max(1, int(pop_size * elite_ratio))
 
@@ -921,7 +1054,7 @@ def run_ga(
     else:
         corr_vals = np.array([])
 
-    rng = np.random.default_rng()
+    rng = np.random.default_rng(seed)
 
     # 初始化种群 (pop_size, n_factors)
     pop = rng.dirichlet(np.ones(n_factors), size=pop_size)
@@ -987,6 +1120,12 @@ def run_ga(
 # ── Walk-forward验证 ────────────────────────────────────────────────────────
 
 
+def _window_corr(ic_matrix: np.ndarray, train_slice: slice) -> np.ndarray:
+    """train 窗口内因子 IC 相关性矩阵（NaN 清零），避免测试期信息进入惩罚项。"""
+    corr = np.corrcoef(ic_matrix[train_slice].T)
+    return np.nan_to_num(corr, 0.0)
+
+
 def walk_forward_ga(
     ic_vectors: dict[str, list[float]],
     dates: list[pd.Timestamp],
@@ -1005,9 +1144,6 @@ def walk_forward_ga(
         ics = ic_vectors[fname]
         for i in range(min(len(ics), n_periods)):
             ic_matrix[i, j] = ics[i]
-
-    corr_matrix = np.corrcoef(ic_matrix.T)
-    corr_matrix = np.nan_to_num(corr_matrix, 0.0)
 
     oos_ics: list[float] = []
     oos_details: list[dict] = []
@@ -1036,7 +1172,7 @@ def walk_forward_ga(
 
         weights, fit = run_ga(
             ic_train, n_factors, factor_names=factor_names,
-            corr_matrix=corr_matrix,
+            corr_matrix=_window_corr(ic_matrix, train_slice),
             pop_size=pop_size, n_generations=n_generations,
             verbose=False, stream=False,
         )
@@ -1115,6 +1251,11 @@ def main() -> None:
     parser.add_argument("--forward", type=int, default=20)
     parser.add_argument("--min-nav", type=int, default=252)
     parser.add_argument("--max-funds", type=int, default=200)
+    parser.add_argument("--pool", type=str, default="approved",
+                        choices=["approved", "all"],
+                        help="评估池：approved=来源身份池（与 IC 文件同口径，默认）；all=历史最长 top-N")
+    parser.add_argument("--registry", type=str, default="",
+                        help="注册表 JSON（默认 data/factor/registered_factors.json；传空禁用）")
     args = parser.parse_args()
 
     # 找IC文件
@@ -1128,9 +1269,14 @@ def main() -> None:
         ic_file = candidates[0]
     log.info("IC file: %s", ic_file.name)
 
-    # load viable factors
+    # load viable factors（IC 文件 + 注册表合并）
     factor_subset = [f.strip() for f in args.factors.split(",") if f.strip()] if args.factors else None
-    viable = load_viable_factors(ic_file, args.min_n, args.min_abs_ic, args.top_n, args.source, factor_subset)
+    registry_path = Path(args.registry) if args.registry else None
+    viable = load_ga_candidates(
+        ic_file, registry_path=registry_path,
+        min_n=args.min_n, min_abs_ic=args.min_abs_ic, top_n=args.top_n,
+        source_filter=args.source, factor_subset=factor_subset,
+    )
     if not viable:
         log.error("No viable factors")
         return
@@ -1140,8 +1286,8 @@ def main() -> None:
         log.info("  %2d. %s", i + 1, f)
 
     # load NAV
-    log.info("Loading NAV data...")
-    nav_data = load_nav_data(args.min_nav, args.max_funds)
+    log.info("Loading NAV data (pool=%s)...", args.pool)
+    nav_data = load_nav_data(args.min_nav, args.max_funds, pool=args.pool)
     frames = {c: df.set_index("date")["nav"] for c, df in nav_data.items()}
     nav_wide = pd.DataFrame(frames).sort_index().ffill()
     log.info("  Funds: %d", len(nav_data))
@@ -1164,6 +1310,7 @@ def main() -> None:
     ic_vectors, valid_dates = compute_factor_ic_vectors(
         factor_names, nav_data, monthly_dates, nav_wide, args.forward,
         stream=args.stream,
+        directions={f["name"]: f["direction"] for f in viable},
     )
     log.info("  Valid dates: %d", len(valid_dates))
 
@@ -1230,6 +1377,8 @@ def main() -> None:
             "train_months": args.train_months, "test_months": args.test_months,
             "forward": args.forward, "min_n": args.min_n, "top_n": args.top_n,
             "source_filter": args.source,
+            "pool": args.pool,
+            "registry": str(registry_path) if registry_path else None,
             "factor_subset": factor_subset,
         },
         "result": {k: v for k, v in result.items() if k != "window_details"},

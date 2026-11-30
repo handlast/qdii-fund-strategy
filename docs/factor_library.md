@@ -16,6 +16,11 @@
 
 来源：CCTV新闻 → LLM评分 → 聚合
 
+边界：政策链路只处理政策新闻；行业研报链路独立处理 `report_heat`、
+`sector_density` 和 `report_momentum`。历史文件中的 `source="研报聚合"`
+仅作兼容诊断，不进入政策计数、政策分数或 `active_sectors`。两类信号如需
+联合，只能在下游策略/回测中显式组合。
+
 | 因子ID | 名称 | 计算方式 | 方向 | 数据路径 |
 |--------|------|----------|------|----------|
 | `policy_total_score` | 政策总分 | `Σ(adjusted_score × direction)`，仅confirmed_real | ↑ | `factor/daily/*.json` |
@@ -106,7 +111,7 @@
 
 | 因子ID | 名称 | 计算方式 | 方向 |
 |--------|------|----------|------|
-| `report_count` | 研报数 | `count(当日所有有评级研报)` | ↑ 机构关注度 |
+| `report_count` | 研报数 | `count(当日去重且有行业字段的研报)` | ↑ 机构关注度 |
 | `bull_count` | 看多数 | `count(rating ∈ {买入,强烈推荐,增持,推荐})` | ↑ |
 | `bear_count` | 看空数 | `count(rating ∈ {减持,卖出,回避})` | ↓ |
 | `bull_ratio` | 看多比 | `bull_count / (bull_count + bear_count)` | ↑ 评级共识 |
@@ -128,15 +133,19 @@
 | 因子ID | 名称 | 计算方式 | 方向 |
 |--------|------|----------|------|
 | `sector.report_count` | 行业研报数 | `count(该行业当日研报)` | ↑ 行业热度 |
-| `sector.bull_ratio` | 行业看多比 | `bull / (bull + bear)` | ↑ 行业共识 |
+| `sector.report_attention_surge` | 研报关注度激增 | `report_count >= max(5, 2 × 过去60个有研报日该行业日均研报数)`；历史窗口不足60日时为0 | ↑ 关注度事件 |
+| `sector.report_attention_surprise` | 研报关注度异常 | `max(0, (行业研报占比 - 过去60日中位数) / (1.4826 × MAD))`，截断到10；历史不足60日为0 | ↑ 关注度异常 |
+| `sector.report_attention_breadth` | 关注覆盖异常 | `stock_count / 过去60个有研报日覆盖数中位数`；历史不足60日为0 | ↑ 覆盖扩散 |
+| `sector.report_attention_confirmation` | 关注度确认 | `(券商数高于历史中位数 + Top3集中度低于历史中位数) / 2`；历史不足60日为0 | ↑ 多机构确认 |
+| `sector.bull_ratio` | 行业看多比 | `bull / (bull + bear)`；保留作诊断，不进入关注度排序 | 诊断 |
 | `sector.eps_mean` | 行业EPS | `mean(eps) where eps > 0` | ↑ |
 | `sector.pe_mean` | 行业PE | `mean(pe) where pe > 0` | ↓ |
 | `sector.stock_count` | 行业覆盖股数 | `count(distinct stock_code)` | ↑ |
 | `sector.heat_7d` | 行业7日热度 | `sum(report_count, 7d) / sum(all_report_count, 7d)` | ↑ 关注度趋势 |
-| `sector.momentum` | 行业研报动量 | `linreg_slope(report_count, 7d)` | ↑ 研报加速 |
+| `sector.momentum` | 行业研报动量 | `linreg_slope(report_count, 7d)`，行业缺席日按0计 | ↑ 研报加速 |
 | `sector.eps_revision` | 行业EPS修正 | `eps_mean_today - mean(eps_mean, 7d)` | ↑ 盈利上修 |
 | `sector.rotation_signal` | 轮动信号 | `连续出现在Top5行业的天数` | ↑ 轮动持续性 |
-| `sector.breadth` | 行业覆盖深度 | `stock_count / 该行业最大stock_count` | ↑ 覆盖率 |
+| `sector.breadth` | 行业覆盖深度 | `stock_count / 当前及之前59个有研报日的滚动最大覆盖数`，不使用未来样本 | ↑ 覆盖率 |
 | `sector.eps_upgrade_rate` | EPS上调率 | `EPS上调股票数 / 覆盖股票数` | ↑ 盈利修正方向 |
 | `sector.new_coverage_count` | 新覆盖数 | `该行业当日首次出现的股票数` | ↑ 机构新关注 |
 | `sector.broker_concentration` | 券商集中度 | `Top3券商研报数 / 该行业总研报数` | ↑ 共识强度 |
@@ -246,17 +255,18 @@ consensus_score = bull_ratio × ln(report_count + 1)
 
 ---
 
-## 七、因子统计（2025-12-31 ~ 2026-06-29）
+## 七、因子统计（2023-01-01 ~ 2026-08-07）
 
 | 因子 | 有数据天 | 日均值 | 说明 |
 |------|----------|--------|------|
-| report_count | 171 | 29.8 | 全市场日均研报数 |
-| bull_ratio | 171 | 100% | 看多占比（含评级报告多为正面） |
-| consensus_score | 171 | 2.90 | 共识度 |
-| rating_upgrades | 171 | 3.4/天 | 评级升级 |
-| rating_downgrades | 171 | 3.5/天 | 评级降级 |
-| new_coverage_count | 171 | 10.5/天 | 新覆盖股票 |
-| consensus_count | 171 | 1.9/天 | 共识股票 |
+| report_count | 1226 | 49.6 | 全市场日均研报数（去重且有行业字段） |
+| bull_ratio | 1226 | 100% | 看多占比（含评级报告多为正面） |
+| consensus_score | 1226 | 3.25 | 共识度 |
+| rating_upgrades | 1226 | 6.7/天 | 评级升级 |
+| rating_downgrades | 1226 | 6.8/天 | 评级降级 |
+| new_coverage_count | 1226 | 2.7/天 | 新覆盖股票 |
+| report_attention_surge | 362 | - | 至少一个行业出现关注度激增的日期数；行业事件共2428次 |
+| consensus_count | 1226 | 5.7/天 | 共识股票 |
 
 ---
 

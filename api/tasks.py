@@ -42,6 +42,15 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
         "args": [],
         "progress_re": [re.compile(r"(\d{4}-\d{2}-\d{2})")],
     },
+    "industry_daily": {
+        "script": "scripts/industry_report_daily.py",
+        "desc": "行业研报每日增量采集 + L2 热力重算（args=--l3 追加 9B 分类）",
+        "args": [],
+        "progress_re": [
+            re.compile(r"增量拉取: ok=(\d+) skip=(\d+)"),
+            re.compile(r"输出 (\d+) 天 / (\d+) 行"),
+        ],
+    },
     "daily_fetch": {
         "script": "scripts/daily_fetch.py",
         "desc": "每日抓取流水线",

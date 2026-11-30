@@ -25,11 +25,11 @@ import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, Mapping
 
 import numpy as np
 
-from core.config import DATA_DIR
+from core.config import DATA_DIR, ROOT
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +51,198 @@ class FactorDef:
     wf_oos_icir: float = 0.0  # walk-forward样本外ICIR
     wf_oos_decay: float = 0.0 # walk-forward衰减率
     compute_fn: Callable[[np.ndarray], float] | None = field(default=None, repr=False)
+    # 可扩展注册协议。旧因子未提供这些字段时保持兼容；政策/研报因子
+    # 通过 config/factor_catalog.json 显式填写，避免从任意数值列猜测含义。
+    domain: str = ""                 # policy/report/fusion/nav/other
+    family: str = ""                 # event/attention/temporal/sector/...
+    entity_level: str = "fund"       # market/sector/stock/fund/event
+    kind: str = "derived"            # base/derived/diagnostic/fusion
+    producer: str = ""               # 生成该因子的程序或函数
+    inputs: tuple[str, ...] = ()
+    depends_on: tuple[str, ...] = ()
+    parameters: tuple[tuple[str, Any], ...] = ()
+    expected_direction: int | None = None
+    timing_status: str = "not_established"
+    lifecycle: str = "active"        # candidate/active/retired
+    validation_status: str = "untested"
+    selection_status: str = "unselected"
+    version: int = 1
+    aliases: tuple[str, ...] = ()
+    retired_reason: str = ""
+    # Proposal metadata is empty for legacy/formal definitions.  A proposal
+    # view is always read-only and starts with candidate/untested statuses.
+    proposal_id: str = ""
+    proposal_origin: str = ""
+    candidate_stage: str = ""
+    claim_refs: tuple[str, ...] = ()
+    target_selector: tuple[tuple[str, Any], ...] = ()
+    availability_rule: tuple[tuple[str, Any], ...] = ()
+    oos_validation_status: str = "untested"
+    version_frozen: bool = False
+    selection_eligible: bool = False
+
+    def __post_init__(self) -> None:
+        # 旧注册器只填写 source/category；在运行时补齐新维度，保持兼容。
+        if not self.domain:
+            object.__setattr__(self, "domain", _infer_domain(self.source, self.category))
+        if not self.family and self.category:
+            object.__setattr__(self, "family", self.category)
+        if self.expected_direction is None and self.direction in (-1, 1):
+            object.__setattr__(self, "expected_direction", self.direction)
+
+
+FACTOR_CATALOG_PATH = ROOT / "config" / "factor_catalog.json"
+
+
+def _infer_domain(source: str, category: str = "") -> str:
+    """从旧 source/category 推断域；显式 catalog 的 domain 优先。"""
+    if source == "policy" or category.startswith("policy"):
+        return "policy"
+    if source in {"heat", "sector", "momentum", "report"} or category == "report":
+        return "report"
+    if source == "fusion" or category == "fusion":
+        return "fusion"
+    if source in {"nav", "custom", "static", "finta", "composite", "market", "tsfresh", "gp"}:
+        return source
+    return ""
+
+
+def _string_tuple(value: object) -> tuple[str, ...]:
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(str(item) for item in value if str(item).strip())
+
+
+def _parameter_tuple(value: object) -> tuple[tuple[str, Any], ...]:
+    if not isinstance(value, dict):
+        return ()
+    return tuple(sorted((str(key), item) for key, item in value.items()))
+
+
+def _int_or_default(value: object, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _register_catalog_factors(
+    catalog_path: Path | None = None,
+) -> dict[str, FactorDef]:
+    """加载显式因子目录，保留候选和退休定义。"""
+    path = catalog_path or FACTOR_CATALOG_PATH
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        log.warning("因子目录读取失败 %s: %s", path, exc)
+        return {}
+
+    raw_factors = data.get("factors", []) if isinstance(data, dict) else []
+    if isinstance(raw_factors, dict):
+        raw_factors = [
+            {"name": name, **info}
+            for name, info in raw_factors.items()
+            if isinstance(info, dict)
+        ]
+    if not isinstance(raw_factors, list):
+        log.warning("因子目录 factors 必须是 list/dict: %s", path)
+        return {}
+
+    result: dict[str, FactorDef] = {}
+    for raw in raw_factors:
+        if not isinstance(raw, dict):
+            continue
+        name = str(raw.get("name") or raw.get("factor_id") or "").strip()
+        if not name:
+            log.warning("跳过无名称因子目录项: %s", path)
+            continue
+        if name in result:
+            log.warning("跳过重复因子目录项: %s", name)
+            continue
+        source = str(raw.get("source") or raw.get("domain") or "").strip()
+        category = str(raw.get("category") or raw.get("family") or "").strip()
+        expected = raw.get("expected_direction")
+        expected_direction = None if expected is None else _int_or_default(expected)
+        direction = _int_or_default(
+            raw.get("direction", expected_direction if expected_direction is not None else 0)
+        )
+        result[name] = FactorDef(
+            name=name,
+            source=source,
+            direction=direction,
+            computation=str(raw.get("computation") or ""),
+            category=category,
+            mean_ic=float(raw.get("mean_ic", 0.0) or 0.0),
+            icir=float(raw.get("icir", 0.0) or 0.0),
+            positive_pct=float(raw.get("positive_pct", 0.0) or 0.0),
+            wf_oos_ic=float(raw.get("wf_oos_ic", 0.0) or 0.0),
+            wf_oos_icir=float(raw.get("wf_oos_icir", 0.0) or 0.0),
+            wf_oos_decay=float(raw.get("wf_oos_decay", 0.0) or 0.0),
+            domain=str(raw.get("domain") or _infer_domain(source, category)),
+            family=str(raw.get("family") or category),
+            entity_level=str(raw.get("entity_level") or "fund"),
+            kind=str(raw.get("kind") or "derived"),
+            producer=str(raw.get("producer") or ""),
+            inputs=_string_tuple(raw.get("inputs")),
+            depends_on=_string_tuple(raw.get("depends_on")),
+            parameters=_parameter_tuple(raw.get("parameters")),
+            expected_direction=expected_direction,
+            timing_status=str(raw.get("timing_status") or "not_established"),
+            lifecycle=str(raw.get("lifecycle") or "candidate"),
+            validation_status=str(raw.get("validation_status") or "untested"),
+            selection_status=str(raw.get("selection_status") or "unselected"),
+            version=max(1, _int_or_default(raw.get("version"), 1)),
+            aliases=_string_tuple(raw.get("aliases")),
+            retired_reason=str(raw.get("retired_reason") or ""),
+        )
+    return result
+
+
+def factor_to_dict(factor: FactorDef) -> dict[str, object]:
+    """将注册定义转换成稳定的 API/前端元数据。"""
+    return {
+        "name": factor.name,
+        "source": factor.source,
+        "direction": factor.direction,
+        "computation": factor.computation,
+        "category": factor.category,
+        "domain": factor.domain,
+        "family": factor.family,
+        "entity_level": factor.entity_level,
+        "kind": factor.kind,
+        "producer": factor.producer,
+        "inputs": list(factor.inputs),
+        "depends_on": list(factor.depends_on),
+        "parameters": dict(factor.parameters),
+        "expected_direction": factor.expected_direction,
+        "timing_status": factor.timing_status,
+        "lifecycle": factor.lifecycle,
+        "validation_status": factor.validation_status,
+        "selection_status": factor.selection_status,
+        "version": factor.version,
+        "aliases": list(factor.aliases),
+        "retired_reason": factor.retired_reason,
+        "proposal_id": factor.proposal_id,
+        "proposal_origin": factor.proposal_origin,
+        "proposal_source": factor.proposal_origin,
+        # `origin` is a compact API alias used by proposal consumers.
+        "origin": factor.proposal_origin,
+        "candidate_stage": factor.candidate_stage,
+        "claim_refs": list(factor.claim_refs),
+        "target_selector": dict(factor.target_selector),
+        "availability_rule": dict(factor.availability_rule),
+        "oos_validation_status": factor.oos_validation_status,
+        "version_frozen": factor.version_frozen,
+        "selection_eligible": factor.selection_eligible,
+        "mean_ic": factor.mean_ic,
+        "icir": factor.icir,
+        "positive_pct": factor.positive_pct,
+        "wf_oos_ic": factor.wf_oos_ic,
+        "wf_oos_icir": factor.wf_oos_icir,
+        "wf_oos_decay": factor.wf_oos_decay,
+    }
 
 
 # ── 来源注册函数 ──────────────────────────────────────────────────────────────
@@ -271,6 +463,46 @@ def _register_finta() -> dict[str, FactorDef]:
     return result
 
 
+def _register_kline_proxy() -> dict[str, FactorDef]:
+    """Register explicit benchmark-OHLCV factors as research-only market factors.
+
+    These definitions must not be mistaken for fund factors: the actual
+    producer requires a separately identified benchmark proxy and records its
+    coverage metadata.  ``entity_level=market`` also keeps them out of the
+    fund-level registration path.
+    """
+
+    definitions = {
+        "kline_proxy.atr_pct_14": (-1, "14日真实波幅/收盘价（基准K线proxy）"),
+        "kline_proxy.adx_14": (1, "14日ADX趋势强度（基准K线proxy）"),
+        "kline_proxy.obv_ratio_60": (1, "OBV/60日OBV均值（基准K线proxy）"),
+    }
+    return {
+        name: FactorDef(
+            name=name,
+            source="kline_proxy",
+            direction=direction,
+            computation=description,
+            category="market_technical_proxy",
+            domain="market",
+            family="kline_proxy",
+            entity_level="market",
+            # Diagnostic registration only; it is not eligible for selection
+            # until proxy coverage and out-of-sample validation are approved.
+            kind="diagnostic",
+            producer="core.kline_proxy.compute_kline_proxy_factors",
+            timing_status="not_established",
+            lifecycle="candidate",
+            validation_status="untested",
+            selection_status="research_only",
+            oos_validation_status="untested",
+            selection_eligible=False,
+            version_frozen=False,
+        )
+        for name, (direction, description) in definitions.items()
+    }
+
+
 def _register_mined() -> dict[str, FactorDef]:
     """注册从政策新闻挖掘的因子（关键词密度+跨日模式）。"""
     result: dict[str, FactorDef] = {}
@@ -377,7 +609,7 @@ def _register_tsfresh(registry_path: Path | None = None) -> dict[str, FactorDef]
 
 
 def _register_gp(registry_path: Path | None = None) -> dict[str, FactorDef]:
-    """从gp_factors.json注册GP进化因子。"""
+    """读取 GP 研究注册表；未显式晋级的候选永远保持 research-only。"""
     path = registry_path or DATA_DIR / "factor" / "gp" / "gp_factors.json"
     result: dict[str, FactorDef] = {}
 
@@ -389,22 +621,57 @@ def _register_gp(registry_path: Path | None = None) -> dict[str, FactorDef]:
     except (json.JSONDecodeError, OSError):
         return result
 
-    for item in data.get("factors", []):
+    factors = data.get("factors", [])
+    if not isinstance(factors, list):
+        return result
+    for item in factors:
+        if not isinstance(item, dict):
+            continue
         name = item.get("name", "")
         if not name:
             continue
+        try:
+            direction = 1 if int(item.get("direction", 1)) >= 0 else -1
+        except (TypeError, ValueError):
+            direction = 1
+        source_factors = item.get("source_factors", item.get("inputs", []))
+        if not isinstance(source_factors, (list, tuple)):
+            source_factors = []
+        lifecycle = str(item.get("lifecycle") or "candidate")
+        validation_status = str(item.get("validation_status") or "untested")
+        oos_status = str(item.get("oos_validation_status") or "untested")
         result[name] = FactorDef(
             name=name, source="gp",
-            direction=int(item.get("direction", 1)),
+            direction=direction,
             computation=item.get("expression", ""),
             category="evolved",
-            mean_ic=float(item.get("oos_ic", 0)),
+            domain="nav",
+            family="gp_expression",
+            entity_level="fund",
+            kind="derived",
+            producer=item.get("producer", "scripts/factor_promotion.py"),
+            inputs=tuple(str(value) for value in source_factors),
+            lifecycle=lifecycle,
+            validation_status=validation_status,
+            selection_status=str(item.get("selection_status") or "research_only"),
+            oos_validation_status=oos_status,
+            version_frozen=bool(item.get("version_frozen", False)),
+            selection_eligible=bool(item.get("selection_eligible", False)),
+            mean_ic=float(item.get("oos_ic", 0) or 0),
+            wf_oos_ic=float(item.get("oos_ic", 0) or 0),
+            candidate_stage="research_registered",
         )
     return result
 
 
-def save_gp_factor(name: str, expression: str, direction: int = 1, oos_ic: float = 0.0) -> None:
-    """保存GP进化因子到gp_factors.json。"""
+def save_gp_factor(
+    name: str,
+    expression: str,
+    direction: int = 1,
+    oos_ic: float = 0.0,
+    metadata: Mapping[str, object] | None = None,
+) -> None:
+    """保存一个 research-only GP 候选，兼容旧调用方。"""
     gp_dir = DATA_DIR / "factor" / "gp"
     gp_dir.mkdir(parents=True, exist_ok=True)
     path = gp_dir / "gp_factors.json"
@@ -424,7 +691,20 @@ def save_gp_factor(name: str, expression: str, direction: int = 1, oos_ic: float
         "expression": expression,
         "direction": direction,
         "oos_ic": round(oos_ic, 6),
+        "lifecycle": "candidate",
+        "validation_status": "untested",
+        "oos_validation_status": "untested",
+        "selection_status": "research_only",
+        "version_frozen": False,
+        "selection_eligible": False,
     }
+    if metadata:
+        allowed = {
+            "candidate_id", "oos_windows", "oos_positive_pct", "source_factors",
+            "source_artifact", "source_artifact_sha256", "research_approved",
+            "approved_by", "approved_at", "decision_note",
+        }
+        entry.update({key: value for key, value in metadata.items() if key in allowed})
     if existing:
         factors[existing[0]] = entry
     else:
@@ -439,12 +719,81 @@ def save_gp_factor(name: str, expression: str, direction: int = 1, oos_ic: float
     log.info("GP因子已保存: %s", name)
 
 
+def _register_proposal_factors(
+    proposal_path: Path | None = None,
+    existing_names: set[str] | None = None,
+) -> dict[str, FactorDef]:
+    """Load proposal records as read-only candidate definitions.
+
+    This adapter never executes ``operator_spec``.  It only exposes metadata
+    to research/API consumers; calculation and promotion are later stages.
+    """
+    try:
+        from core.policy_store import load_factor_proposals
+
+        proposals = load_factor_proposals(proposal_path) if proposal_path else load_factor_proposals()
+    except Exception as exc:
+        log.warning("因子提案池读取失败: %s", exc)
+        return {}
+
+    from core.policy_contracts import canonical_json
+
+    result: dict[str, FactorDef] = {}
+    for proposal in proposals:
+        status = proposal.status
+        lifecycle = "candidate" if status == "research_candidate" else "retired"
+        validation_status = "untested"
+        if status == "rejected":
+            validation_status = "rejected"
+        candidate_stage = status
+        direction = proposal.expected_direction if proposal.expected_direction in (-1, 1) else 0
+        name = proposal.factor_name
+        # A formal/catalog definition must never be overwritten.  A later
+        # proposal version gets a stable versioned candidate key instead.
+        key = name
+        if key in result or key in (existing_names or set()):
+            key = f"{name}@v{proposal.version}"
+        candidate = FactorDef(
+            name=key,
+            source=proposal.domain,
+            direction=direction,
+            computation=canonical_json(proposal.operator_spec),
+            category=proposal.family,
+            domain=proposal.domain,
+            family=proposal.family,
+            entity_level=proposal.entity_level,
+            kind="derived",
+            producer=f"proposal:{proposal.proposal_id}",
+            inputs=tuple(proposal.inputs),
+            depends_on=tuple(proposal.claim_refs),
+            parameters=_parameter_tuple(proposal.parameters),
+            expected_direction=proposal.expected_direction,
+            timing_status="not_established",
+            lifecycle=lifecycle,
+            validation_status=validation_status,
+            selection_status="research_only",
+            version=proposal.version,
+            proposal_id=proposal.proposal_id,
+            proposal_origin=proposal.origin,
+            candidate_stage=candidate_stage,
+            claim_refs=tuple(proposal.claim_refs),
+            target_selector=_parameter_tuple(proposal.target_selector),
+            availability_rule=_parameter_tuple(proposal.availability_rule),
+            oos_validation_status="untested",
+            version_frozen=False,
+            selection_eligible=False,
+        )
+        result[key] = candidate
+    return result
+
+
 # ── 注册表构建 ────────────────────────────────────────────────────────────────
 
 
 def build_registry(
     include_tsfresh: bool = False,
     tsfresh_min_ic: float = 0.0,
+    proposal_path: Path | None = None,
 ) -> dict[str, FactorDef]:
     """构建完整因子注册表。
 
@@ -466,7 +815,26 @@ def build_registry(
     # 静态因子 (11)
     registry.update(_register_static())
 
-    # JSON因子 (policy/heat/sector/momentum/market)
+    # 政策/研报使用显式目录。目录只控制定义，不代表已通过IC或已被模型选中。
+    catalog = _register_catalog_factors()
+    registry.update(catalog)
+    catalog_sources = {
+        factor.source
+        for factor in catalog.values()
+        if factor.domain in {"policy", "report", "fusion", "market"}
+    }
+
+    proposal_factors = _register_proposal_factors(proposal_path, existing_names=set(registry))
+    for name, factor in proposal_factors.items():
+        # Keep catalog/legacy definitions authoritative.  Only a genuinely
+        # new proposal name is admitted to the candidate view.
+        if name in registry:
+            log.warning("跳过会覆盖现有因子的提案: %s", name)
+            continue
+        registry[name] = factor
+
+    # JSON因子。旧 source 没有显式目录时保留自动发现兼容路径；政策/研报
+    # 一旦进入目录，新增字段必须显式登记，避免诊断列被误当成因子。
     factor_daily = DATA_DIR / "factor" / "daily"
     json_sources: list[tuple[str, Path, str]] = [
         ("policy", factor_daily, "policy"),
@@ -476,11 +844,16 @@ def build_registry(
         ("market", factor_daily / "market", "market"),
     ]
     for source, path, cat in json_sources:
+        if source in catalog_sources:
+            continue
         if path.exists():
             registry.update(_register_json_factors(source, path, cat))
 
     # finta技术指标因子 (15)
     registry.update(_register_finta())
+
+    # Explicit benchmark OHLCV proxy factors (research-only; not fund NAV).
+    registry.update(_register_kline_proxy())
 
     # 二阶组合因子 (8)
     registry.update(_register_composite())
@@ -498,14 +871,20 @@ def build_registry(
     # GP进化因子
     registry.update(_register_gp())
 
-    log.info("因子注册表: %d 个因子 (nav=%d custom=%d static=%d finta=%d composite=%d json=%d mined=%d tsfresh=%d gp=%d)",
+    log.info("因子注册表: %d 个因子 (nav=%d custom=%d static=%d finta=%d composite=%d catalog=%d json=%d mined=%d tsfresh=%d gp=%d)",
              len(registry),
              sum(1 for f in registry.values() if f.source == "nav"),
              sum(1 for f in registry.values() if f.source == "custom"),
              sum(1 for f in registry.values() if f.source == "static"),
              sum(1 for f in registry.values() if f.source == "finta"),
              sum(1 for f in registry.values() if f.source == "composite"),
-             sum(1 for f in registry.values() if f.source in ("policy", "heat", "sector", "momentum", "market")),
+             len(catalog),
+             sum(
+                 1
+                 for f in registry.values()
+                 if f.source in ("policy", "heat", "sector", "momentum", "market")
+                 and f.source not in catalog_sources
+             ),
              sum(1 for f in registry.values() if f.source == "mined"),
              sum(1 for f in registry.values() if f.source == "tsfresh"),
              sum(1 for f in registry.values() if f.source == "gp"),
@@ -543,6 +922,52 @@ def factors_by_source(registry: dict[str, FactorDef], source: str) -> dict[str, 
 def factors_by_category(registry: dict[str, FactorDef], category: str) -> dict[str, FactorDef]:
     """按分类筛选因子。"""
     return {k: v for k, v in registry.items() if v.category == category}
+
+
+def factors_by_domain(registry: dict[str, FactorDef], domain: str) -> dict[str, FactorDef]:
+    """按政策/研报/融合等业务域筛选因子。"""
+    return {k: v for k, v in registry.items() if v.domain == domain}
+
+
+def factors_by_lifecycle(
+    registry: dict[str, FactorDef],
+    lifecycle: str,
+) -> dict[str, FactorDef]:
+    """按 candidate/active/retired 生命周期筛选因子。"""
+    return {k: v for k, v in registry.items() if v.lifecycle == lifecycle}
+
+
+def selectable_factors(registry: dict[str, FactorDef]) -> dict[str, FactorDef]:
+    """返回不属于诊断列且未退休/拒绝的候选集合。"""
+    return {
+        k: v
+        for k, v in registry.items()
+        if v.kind != "diagnostic"
+        and v.lifecycle != "retired"
+        and v.validation_status != "rejected"
+    }
+
+
+def selection_eligible_factors(registry: dict[str, FactorDef]) -> dict[str, FactorDef]:
+    """Return only definitions that passed timing/OOS checks and are frozen.
+
+    ``selectable_factors`` retains its historical broad candidate semantics.
+    This stricter view is the only one intended for formal factor selection.
+    """
+    passed = {"pass", "passed", "validated", "verified"}
+    timing_passed = {"established", "validated", "verified", "passed"}
+    return {
+        name: factor
+        for name, factor in registry.items()
+        if factor.kind != "diagnostic"
+        and factor.lifecycle == "active"
+        and factor.validation_status in passed
+        and factor.oos_validation_status in passed
+        and factor.timing_status in timing_passed
+        and factor.selection_status in {"eligible", "selection_eligible"}
+        and factor.version_frozen
+        and (factor.selection_eligible or not factor.proposal_id)
+    }
 
 
 def top_ic_factors(registry: dict[str, FactorDef], n: int = 20) -> list[FactorDef]:

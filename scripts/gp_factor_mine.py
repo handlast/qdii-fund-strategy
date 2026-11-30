@@ -23,6 +23,8 @@ sys.path.insert(0, str(_ROOT))
 
 import numpy as np
 import pandas as pd
+
+from core.factor_promotion import stable_candidate_id
 from scipy.stats import spearmanr, kendalltau, pearsonr
 from sklearn.linear_model import LinearRegression
 from sklearn.feature_selection import mutual_info_regression
@@ -458,7 +460,7 @@ def register_gp_factors(
     min_ic_methods: int = 3,
     min_abs_ic: float = 0.02,
 ) -> list[dict]:
-    """筛选并注册GP因子。
+    """筛选 GP 候选；这里只生成待审核记录，不写正式注册表。
 
     要求至少min_ic_methods种IC方法的|IC| >= min_abs_ic。
     """
@@ -472,16 +474,22 @@ def register_gp_factors(
                 valid_methods += 1
 
         if valid_methods >= min_ic_methods:
-            factor_id = f"gp_{len(registered)+1:03d}"
+            expression = str(r["expression"])
+            factor_id = stable_candidate_id(expression)
             direction = 1 if r.get("spearman_mean", 0) >= 0 else -1
             registered.append({
                 "factor_id": factor_id,
-                "expression": r["expression"],
+                "candidate_id": factor_id,
+                "expression": expression,
                 "direction": direction,
                 "depth": r["depth"],
                 "length": r["length"],
                 "n_months": r["n_months"],
                 "valid_ic_methods": valid_methods,
+                "status": "candidate",
+                "decision": "pending",
+                "evidence_scope": "in_sample_ic_only",
+                "promotion_blockers": ["oos_validation_missing"],
                 **{k: v for k, v in r.items()
                    if k in ["spearman_mean", "spearman_icir", "spearman_positive_pct",
                             "kendall_mean", "kendall_icir",
@@ -521,6 +529,11 @@ def save_results(
         json.dumps({
             "mined_at": pd.Timestamp.now().isoformat(),
             "n_registered": len(registered),
+            "n_candidates": len(registered),
+            "registration_status": "pending_review",
+            "research_only": True,
+            "production_allowed": False,
+            "gate_unlock": False,
             "factors": {r["factor_id"]: r for r in registered},
         }, ensure_ascii=False, indent=2, default=str),
         encoding="utf-8",

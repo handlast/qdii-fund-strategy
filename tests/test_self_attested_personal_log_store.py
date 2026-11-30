@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from dataclasses import FrozenInstanceError
 from decimal import Decimal
 from pathlib import Path
@@ -15,6 +18,8 @@ from strategies.self_attested_personal_log import (
     REJECTED,
     SELF_ATTESTED,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _submission(**changes: object) -> dict[str, object]:
@@ -77,7 +82,9 @@ def test_initial_append_without_balance_is_self_attested(tmp_path: Path) -> None
     assert path.exists()
 
 
-def test_initial_append_with_exact_balance_is_consistency_checked(tmp_path: Path) -> None:
+def test_initial_append_with_exact_balance_is_consistency_checked(
+    tmp_path: Path,
+) -> None:
     path = tmp_path / "personal-log.json"
 
     result = store.append_self_attested_submission(
@@ -126,9 +133,11 @@ def test_json_envelope_and_decimal_strings_are_exact(tmp_path: Path) -> None:
     assert record["actual_cash_flow_c"] == "100"
     assert record["balance_before"] == "1000"
     assert record["balance_after"] == "900"
-    assert all("e" not in record[field].lower() for field in (
-        "actual_cash_flow_c", "balance_before", "balance_after"
-    ) if record[field] is not None)
+    assert all(
+        "e" not in record[field].lower()
+        for field in ("actual_cash_flow_c", "balance_before", "balance_after")
+        if record[field] is not None
+    )
 
 
 def test_result_is_immutable_and_appended_is_local_only(tmp_path: Path) -> None:
@@ -140,7 +149,9 @@ def test_result_is_immutable_and_appended_is_local_only(tmp_path: Path) -> None:
         result.appended = False  # type: ignore[misc]
 
 
-def test_exact_replay_returns_already_recorded_without_byte_change(tmp_path: Path) -> None:
+def test_exact_replay_returns_already_recorded_without_byte_change(
+    tmp_path: Path,
+) -> None:
     path = tmp_path / "personal-log.json"
     first = store.append_self_attested_submission(path, _submission())
     before = _read(path)
@@ -224,11 +235,52 @@ def test_corrupt_json_is_rejected_without_change(
 @pytest.mark.parametrize(
     "envelope, reason",
     [
-        ({"format_id": "OTHER", "format_version": 1, "namespace": NAMESPACE, "records": []}, "STORE_FORMAT_ID_INVALID"),
-        ({"format_id": store.FORMAT_ID, "format_version": 2, "namespace": NAMESPACE, "records": []}, "STORE_FORMAT_VERSION_INVALID"),
-        ({"format_id": store.FORMAT_ID, "format_version": 1, "namespace": "OTHER", "records": []}, "STORE_NAMESPACE_INVALID"),
-        ({"format_id": store.FORMAT_ID, "format_version": 1, "namespace": NAMESPACE, "records": [], "extra": 1}, "STORE_ROOT_FIELDS_INVALID"),
-        ({"format_id": store.FORMAT_ID, "format_version": 1, "namespace": NAMESPACE, "records": {}}, "STORE_RECORDS_INVALID"),
+        (
+            {
+                "format_id": "OTHER",
+                "format_version": 1,
+                "namespace": NAMESPACE,
+                "records": [],
+            },
+            "STORE_FORMAT_ID_INVALID",
+        ),
+        (
+            {
+                "format_id": store.FORMAT_ID,
+                "format_version": 2,
+                "namespace": NAMESPACE,
+                "records": [],
+            },
+            "STORE_FORMAT_VERSION_INVALID",
+        ),
+        (
+            {
+                "format_id": store.FORMAT_ID,
+                "format_version": 1,
+                "namespace": "OTHER",
+                "records": [],
+            },
+            "STORE_NAMESPACE_INVALID",
+        ),
+        (
+            {
+                "format_id": store.FORMAT_ID,
+                "format_version": 1,
+                "namespace": NAMESPACE,
+                "records": [],
+                "extra": 1,
+            },
+            "STORE_ROOT_FIELDS_INVALID",
+        ),
+        (
+            {
+                "format_id": store.FORMAT_ID,
+                "format_version": 1,
+                "namespace": NAMESPACE,
+                "records": {},
+            },
+            "STORE_RECORDS_INVALID",
+        ),
     ],
 )
 def test_wrong_root_is_rejected_without_change(
@@ -266,7 +318,9 @@ def test_wrong_existing_record_fails_closed(
     _write_json(path, _valid_envelope(_stored_record(**changes)))
     before = _read(path)
 
-    result = store.append_self_attested_submission(path, _submission(event_id="event-2"))
+    result = store.append_self_attested_submission(
+        path, _submission(event_id="event-2")
+    )
 
     assert result.validation.status == REJECTED
     assert result.validation.reason == reason
@@ -279,7 +333,9 @@ def test_duplicate_existing_event_is_rejected_without_change(tmp_path: Path) -> 
     _write_json(path, _valid_envelope(_stored_record(), _stored_record()))
     before = _read(path)
 
-    result = store.append_self_attested_submission(path, _submission(event_id="event-2"))
+    result = store.append_self_attested_submission(
+        path, _submission(event_id="event-2")
+    )
 
     assert result.validation.status == REJECTED
     assert result.validation.reason == "STORE_EVENT_ID_CONFLICT"
@@ -298,7 +354,9 @@ def test_duplicate_existing_receipt_is_rejected_without_change(tmp_path: Path) -
     )
     before = _read(path)
 
-    result = store.append_self_attested_submission(path, _submission(event_id="event-3"))
+    result = store.append_self_attested_submission(
+        path, _submission(event_id="event-3")
+    )
 
     assert result.validation.status == REJECTED
     assert result.validation.reason == "STORE_RECEIPT_REFERENCE_CONFLICT"
@@ -334,7 +392,9 @@ def test_existing_lock_returns_store_locked_and_preserves_file(tmp_path: Path) -
     lock_path = Path(f"{path}.lock")
     lock_path.mkdir()
 
-    result = store.append_self_attested_submission(path, _submission(event_id="event-2"))
+    result = store.append_self_attested_submission(
+        path, _submission(event_id="event-2")
+    )
 
     assert result.validation.status == REJECTED
     assert result.validation.reason == "STORE_LOCKED"
@@ -411,7 +471,9 @@ def test_write_failure_cleans_temp_and_lock_and_preserves_original(
         raise OSError("simulated replace failure")
 
     monkeypatch.setattr(store.os, "replace", fail_replace)
-    result = store.append_self_attested_submission(path, _submission(event_id="event-2", user_receipt_reference=None))
+    result = store.append_self_attested_submission(
+        path, _submission(event_id="event-2", user_receipt_reference=None)
+    )
 
     assert result.validation.status == REJECTED
     assert result.validation.reason == "STORE_WRITE_FAILED"
@@ -423,8 +485,28 @@ def test_write_failure_cleans_temp_and_lock_and_preserves_original(
 
 
 def test_store_module_imports_only_allowed_dependency_surfaces() -> None:
+    isolated = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; "
+                "import strategies.self_attested_personal_log_store as store; "
+                "assert 'strategies.ledger' not in sys.modules; "
+                "assert not ({'sqlite3','requests','urllib','subprocess','socket',"
+                "'network','database','ledger','daily_strategy','Gate'} "
+                "& set(store.__dict__)); "
+                "assert store.append_self_attested_submission.__module__ == store.__name__"
+            ),
+        ],
+        cwd=ROOT,
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert isolated.returncode == 0, isolated.stderr
     imported = set(store.__dict__)
-    assert "strategies.ledger" not in __import__("sys").modules
     assert not any(
         name in imported
         for name in (

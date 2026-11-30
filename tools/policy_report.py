@@ -90,7 +90,10 @@ def generate_report(target_date: str | None = None, save: bool = False) -> str:
     # 从news/raw读取详细信号（因子文件只有聚合值）
     raw_path = DATA_DIR / "news" / "raw" / f"{report_date}.json"
     raw_data = json.loads(raw_path.read_text("utf-8")) if raw_path.exists() else {}
-    items = raw_data.get("items", [])
+    items = [
+        item for item in raw_data.get("items", [])
+        if item.get("source") != "研报聚合"
+    ]
     dynamic_codes = load_dynamic_pool()
     fund_names = load_fund_names()
 
@@ -109,7 +112,6 @@ def generate_report(target_date: str | None = None, save: bool = False) -> str:
         f"| 综合分 | {data.get('policy_composite_score', 0):.1f} |",
         f"| 真政策 | {data.get('policy_real_count', 0)} 条 |",
         f"| 假政策 | {data.get('policy_fake_count', 0)} 条 |",
-        f"| 研报聚合 | {data.get('policy_report_count', 0)} 条 |",
         f"| 活跃行业 | {data.get('active_sectors', '')} |",
         "",
     ]

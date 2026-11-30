@@ -21,11 +21,13 @@
   .header h1 { font-size: 18px; font-weight: 600; }
   .tabs { display: flex; gap: 4px; flex-wrap: wrap; }
   .tab { padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--text2); }
+  .tab-group { display: flex; align-items: center; padding: 6px 2px 6px 12px; font-size: 11px; color: var(--text2); opacity: .72; letter-spacing: .08em; white-space: nowrap; user-select: none; }
   .tab.active { background: var(--accent); color: #fff; }
   .tab:hover { background: var(--border); }
   .content { padding: 20px 24px; }
   .grid { display: grid; gap: 16px; }
   .grid-2 { grid-template-columns: 1fr 1fr; }
+  .grid-3 { grid-template-columns: 1fr 1fr 1fr; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
   .card h3 { font-size: 14px; color: var(--accent); margin-bottom: 12px; }
   .chart { width: 100%; height: 420px; }
@@ -131,7 +133,7 @@
   .cred-raw pre { white-space: pre-wrap; word-break: break-word; font-size: 11px; color: var(--text2); max-height: 240px; overflow: auto; }
   .content { overflow-x: hidden; max-width: 100%; }
   body { overflow-x: hidden; }
-  @media (max-width: 1100px) { .header { padding: 12px 14px; } .gate-bar { padding: 8px 14px; } .content { padding: 14px; } .grid-2 { grid-template-columns: 1fr; } .search-input { width: 100%; max-width: 100%; } .chart, .chart-lg, .chart-xl { height: 320px; } }
+  @media (max-width: 1100px) { .header { padding: 12px 14px; } .gate-bar { padding: 8px 14px; } .content { padding: 14px; } .grid-2, .grid-3 { grid-template-columns: 1fr; } .search-input { width: 100%; max-width: 100%; } .chart, .chart-lg, .chart-xl { height: 320px; } }
   @media (max-width: 480px) { .header h1 { font-size: 15px; width: 100%; } .tabs { gap: 2px; } .tab { padding: 6px 10px; font-size: 12px; } .kpi-item .value { font-size: 18px; } }
 
 </style>
@@ -142,23 +144,27 @@
   <h1>QDII 因子仪表盘</h1>
   <div class="tabs">
     <div class="tab active" data-tab="overview">总览</div>
+    <span class="tab-group">因子研究</span>
     <div class="tab" data-tab="factors">因子库</div>
-    <div class="tab" data-tab="nav">NAV 曲线</div>
-    <div class="tab" data-tab="backtest">回测</div>
-    <div class="tab" data-tab="portfolio">组合验证</div>
-    <div class="tab" data-tab="policy">政策因子</div>
-    <div class="tab" data-tab="candidates">候选基金</div>
-    <div class="tab" data-tab="ga">GA 因子挖掘</div>
+    <div class="tab" data-tab="ic">IC 测试</div>
+    <div class="tab" data-tab="rolling">滚动 IC</div>
+    <div class="tab" data-tab="eval">因子评价</div>
+    <div class="tab" data-tab="ga">GA 挖掘</div>
+    <div class="tab" data-tab="industry">行业特异性</div>
+    <span class="tab-group">回测研究</span>
+    <div class="tab" data-tab="backtest">单基金回测</div>
     <div class="tab" data-tab="wf">Walk-Forward</div>
     <div class="tab" data-tab="unified">统一回测</div>
-    <div class="tab" data-tab="ic">IC 测试</div>
-    <div class="tab" data-tab="daily">每日信号</div>
-    <div class="tab" data-tab="fetch">每日拉取</div>
-    <div class="tab" data-tab="rolling">滚动 IC</div>
-    <div class="tab" data-tab="engine">策略引擎</div>
-    <div class="tab" data-tab="eval">因子评价</div>
     <div class="tab" data-tab="dual">双策略</div>
     <div class="tab" data-tab="compare">策略对比</div>
+    <div class="tab" data-tab="portfolio">组合验证</div>
+    <span class="tab-group">每日运营</span>
+    <div class="tab" data-tab="daily">每日信号</div>
+    <div class="tab" data-tab="fetch">每日拉取</div>
+    <span class="tab-group">数据与研究</span>
+    <div class="tab" data-tab="nav">NAV 曲线</div>
+    <div class="tab" data-tab="policy">政策因子</div>
+    <div class="tab" data-tab="candidates">候选基金</div>
   </div>
 </div>
 
@@ -173,6 +179,9 @@
     <div class="grid grid-2">
       <div class="card"><h3>因子 IC Top 20</h3><div class="chart" id="chartIcTop"></div></div>
       <div class="card"><h3>IC 分布</h3><div class="chart" id="chartIcDist"></div></div>
+      <div class="card"><h3>OOS IC Top 10 <span style="color:var(--text2);font-size:12px">（walk-forward）</span></h3><div class="chart" id="chartIcOosTop"></div></div>
+      <div class="card"><h3>因子来源分布 <span style="color:var(--text2);font-size:12px">（注册表）</span></h3><div class="chart" id="chartSourceDist"></div></div>
+      <div class="card" style="grid-column:1 / -1"><h3>随机因子 IC 基线 <span style="color:var(--text2);font-size:12px">（置换随机因子 |IC| 零分布 vs 真实因子，研究用途）</span></h3><div class="chart" id="chartRandomBase" style="height:300px"></div></div>
     </div>
   </div>
 
@@ -182,10 +191,11 @@
       <h3 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">因子注册表 <span id="factorCount" style="color:var(--text2)"></span> <button class="btn" id="factor-batch-test" onclick="factorBatchTest()" style="font-size:12px;padding:2px 10px">一键检测</button> <span id="factor-batch-progress" style="color:var(--text2);font-size:12px"></span> <span id="cacheStatus" style="color:var(--text2);font-size:12px;margin-left:8px"></span> <button class="btn btn-sm" onclick="openCacheModal()" style="font-size:11px;padding:2px 8px">更新缓存</button> <button class="btn btn-sm btn-warn" onclick="clearCache()" style="font-size:11px;padding:2px 8px">清空缓存</button> <button class="btn btn-sm" onclick="loadCorrelationMatrix()" style="font-size:11px;padding:2px 8px;background:var(--border);color:var(--text)">相关性矩阵</button></h3>
       <div style="margin-bottom:12px">
         <label for="factorSource" style="font-size:12px;color:#8b949e;margin-right:4px">数据源</label><select id="factorSource"><option value="all">全部来源</option></select>
-        <label for="factorSort" style="font-size:12px;color:#8b949e;margin-right:4px">排序</label><select id="factorSort"><option value="ic">按 |IC|</option><option value="icir">按 |ICIR|</option></select>
+        <label for="factorSort" style="font-size:12px;color:#8b949e;margin-right:4px">排序</label><select id="factorSort"><option value="ic">按 |IC|</option><option value="icir">按 |ICIR|</option><option value="oos_ic">按 |OOS IC|</option></select>
+        <label for="factorHasOos" style="font-size:12px;color:#8b949e;margin-right:4px;margin-left:10px;cursor:pointer"><input type="checkbox" id="factorHasOos" onchange="renderFactorTable()" style="vertical-align:-2px"> 仅看有OOS证据</label>
       </div>
       <div style="max-height:600px;overflow:auto"><table id="factorTable" class="sticky-table"><thead><tr>
-        <th>因子</th><th>来源</th><th>类别</th><th>计算</th><th>IC</th><th>ICIR</th><th>正IC%</th><th>方向</th>
+        <th>因子</th><th>来源</th><th>类别</th><th>计算</th><th>IC</th><th>ICIR</th><th>正IC%</th><th>OOS IC</th><th>OOS月</th><th>方向</th>
       </tr></thead><tbody></tbody></table></div>
     </div>
     <!-- 相关性矩阵 -->
@@ -228,6 +238,19 @@
     <div class="grid grid-2" style="margin-top:16px">
       <div class="card"><h3>滚动30日收益率</h3><div class="chart" id="chartNavDist"></div></div>
       <div class="card"><h3>回撤曲线</h3><div class="chart" id="chartDrawdown"></div></div>
+    </div>
+  </div>
+
+  <!-- 行业特异性 -->
+  <div class="section" id="sec-industry">
+    <div class="kpi" id="indKpiRow"></div>
+    <div class="card">
+      <h3>行业因子 × 行业基金子池 IC 热力图 <span style="color:var(--text2);font-size:12px">（h10，60 行业；对角=自家子池，非对角=其他行业子池；来源 research_industry_fund_ic_specificity，研究用途）</span></h3>
+      <div class="chart" id="chartIndHeatmap" style="height:780px"></div>
+    </div>
+    <div class="card">
+      <h3>代表性行业：自家 vs 其他子池 IC（base，h10）<span style="color:var(--text2);font-size:12px">（农业/汽车/电池/半导体池）</span></h3>
+      <div class="chart" id="chartIndShowcase" style="height:340px"></div>
     </div>
   </div>
 
@@ -315,6 +338,8 @@
         <span id="factorCoverage" style="color:var(--text2)">加载中...</span>
         <button onclick="backfillToday()" id="btnBackfill" class="btn btn-run">补全今日</button>
         <span id="backfillStatus" style="font-size:13px;color:var(--text2)"></span>
+        <button onclick="runIndustryDaily()" id="btnIndustryDaily" class="btn btn-run">行业研报增量</button>
+        <span id="industryDailyStatus" style="font-size:13px;color:var(--text2)"></span>
       </div>
     </div>
     <!-- 五维雷达图 + 趋势 -->
@@ -858,51 +883,6 @@
         </tr></thead><tbody></tbody></table>
       </div>
       <div class="chart" id="chart-gi-heatmap" style="margin-top:12px"></div>
-    </div>
-  </div>
-
-  <!-- 策略引擎 -->
-  <div class="section" id="sec-engine">
-    <div class="grid grid-2" style="margin-bottom:16px">
-      <div class="task-card" id="task-daily_signal">
-        <div class="task-header">
-          <h4>每日信号</h4>
-          <span class="status-badge status-pending" id="st-daily_signal">空闲</span>
-        </div>
-        <div class="task-desc">运行每日策略引擎 → <a href="#" onclick="document.querySelector('[data-tab=daily]').click();return false" style="color:var(--accent)">前往专用页面</a></div>
-      </div>
-
-      <div class="task-card" id="task-ic_full">
-        <div class="task-header">
-          <h4>IC 全量测试</h4>
-          <span class="status-badge status-pending" id="st-ic_full">空闲</span>
-        </div>
-        <div class="task-desc">跨截面 IC 分析 → <a href="#" onclick="document.querySelector('[data-tab=ic]').click();return false" style="color:var(--accent)">前往专用页面</a></div>
-      </div>
-
-      <div class="task-card" id="task-walkforward">
-        <div class="task-header">
-          <h4>Walk-Forward 回测</h4>
-          <span class="status-badge status-pending" id="st-walkforward">空闲</span>
-        </div>
-        <div class="task-desc">滚动窗口选基回测 → <a href="#" onclick="document.querySelector('[data-tab=wf]').click();return false" style="color:var(--accent)">前往专用页面</a></div>
-      </div>
-
-      <div class="task-card" id="task-factor_mine">
-        <div class="task-header">
-          <h4>GA 因子挖掘</h4>
-          <span class="status-badge status-pending" id="st-factor_mine">空闲</span>
-        </div>
-        <div class="task-desc">遗传算法优化因子组合权重 → <a href="#" onclick="document.querySelector('[data-tab=ga]').click();return false" style="color:var(--accent)">前往专用页面</a></div>
-      </div>
-
-      <div class="task-card" id="task-ic_rolling">
-        <div class="task-header">
-          <h4>滚动 IC 审计</h4>
-          <span class="status-badge status-pending" id="st-ic_rolling">空闲</span>
-        </div>
-        <div class="task-desc">滚动窗口 IC 稳定性检验 → <a href="#" onclick="document.querySelector('[data-tab=rolling]').click();return false" style="color:var(--accent)">前往专用页面</a></div>
-      </div>
     </div>
   </div>
 

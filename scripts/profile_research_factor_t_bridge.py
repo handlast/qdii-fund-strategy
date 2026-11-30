@@ -87,6 +87,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--manifest", type=Path, default=bridge.DEFAULT_MANIFEST_PATH)
     parser.add_argument("--nav-dir", type=Path, default=bridge.DEFAULT_NAV_DIR)
     parser.add_argument(
+        "--cohort",
+        type=Path,
+        default=None,
+        help="explicit READY_FOR_RESEARCH cohort used by the bounded diagnostic",
+    )
+    parser.add_argument(
         "--funds-universe",
         type=Path,
         default=bridge.DEFAULT_FUNDS_UNIVERSE_PATH,
@@ -356,6 +362,7 @@ def _profile_single_fold(
                     cost_bps=config.cost_bps,
                     return_basis=config.return_basis,
                     executor=bridge.run_t_trading,
+                    nav_data=nav_data,
                 ),
             )
     finally:
@@ -392,6 +399,7 @@ def run_profile(args: argparse.Namespace) -> dict[str, object]:
             manifest_path=args.manifest,
             nav_dir=args.nav_dir,
             funds_universe_path=args.funds_universe,
+            cohort_path=args.cohort,
             required_size=bridge.MIN_COHORT_SIZE,
             minimum_history_years=bridge.BridgeConfig().minimum_history_years,
             minimum_observations=bridge.MIN_COHORT_OBSERVATIONS,

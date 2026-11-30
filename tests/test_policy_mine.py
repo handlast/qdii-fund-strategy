@@ -73,6 +73,29 @@ class TestKeywordsSchema:
 class TestPolicyMineCurrentFlow:
     """当前 LLM + 五维评分流程的接口契约。"""
 
+    def test_fetch_policy_items_excludes_legacy_report_items(self, tmp_path, monkeypatch):
+        import tools.policy_mine as ps
+
+        raw_dir = tmp_path / "raw"
+        raw_dir.mkdir()
+        (raw_dir / "2026-07-04.json").write_text(
+            json.dumps(
+                {
+                    "items": [
+                        {"source": "央视新闻", "title": "政策落地"},
+                        {"source": "研报聚合", "title": "研报热度"},
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(ps, "SIGNAL_POLICY_DIR", raw_dir)
+
+        items = ps.fetch_policy_items(date(2026, 7, 4))
+
+        assert [item["title"] for item in items] == ["政策落地"]
+
     def test_llm_analyze_policy_batch_parses_and_normalizes(self, monkeypatch):
         import tools.policy_mine as ps
 
@@ -177,15 +200,37 @@ class TestPolicyMineCurrentFlow:
 
         agg = aggregate_daily(items)
 
-        assert agg["policy_real_count"] == 3
+        assert agg["policy_real_count"] == 2
         assert agg["policy_fake_count"] == 1
         assert agg["policy_report_count"] == 1
         assert agg["policy_scored_count"] == 2
-        assert agg["policy_total_score"] == 7
-        assert agg["policy_composite_score"] == 7.9
+        assert agg["policy_total_score"] == 5
+        assert agg["policy_composite_score"] == 6.5
         assert agg["active_sectors"] == "银行|非银金融"
         assert agg["policy_fund_scale"] == 7.5
         assert agg["policy_landing_speed"] == 7.5
+
+    def test_neutral_direction_does_not_contribute_to_aggregate(self):
+        from tools.policy_mine import aggregate_daily
+
+        dims = {
+            key: {"value": 10, "reason": ""}
+            for key in ("fund_scale", "landing_speed", "duration", "certainty", "surprise")
+        }
+        agg = aggregate_daily(
+            [
+                {
+                    "classification": "confirmed_real",
+                    "adjusted_score": 7,
+                    "direction": "neutral",
+                    "sectors": ["银行"],
+                    "dimensions": dims,
+                }
+            ]
+        )
+
+        assert agg["policy_total_score"] == 0
+        assert agg["policy_composite_score"] == 0
 
     def test_run_daily_policy_writes_factor_real_items_and_raw_all_items(self, tmp_path, monkeypatch):
         import tools.policy_mine as ps
@@ -225,20 +270,10 @@ class TestPolicyMineCurrentFlow:
                 "classify_reason": "传闻",
             },
         ]
-        report_item = {
-            "source": "研报聚合",
-            "title": "研报热度",
-            "classification": "confirmed_real",
-            "adjusted_score": 2,
-            "sectors": [],
-            "classify_reason": "研报聚合",
-        }
-
         monkeypatch.setattr(ps, "date", FixedDate)
         monkeypatch.setattr(ps, "DATA_DIR", tmp_path)
         monkeypatch.setattr(ps, "DAILY_FACTOR_DIR", tmp_path / "factor" / "daily")
         monkeypatch.setattr(ps, "fetch_policy_items", lambda target_date: list(source_items))
-        monkeypatch.setattr(ps, "fetch_report_policy_signals", lambda target_date: [dict(report_item)])
         monkeypatch.setattr(ps, "fetch_macro_context", lambda: "无宏观数据")
         monkeypatch.setattr(ps, "llm_analyze_with_votes", lambda items, macro: [dict(it) for it in analyzed_items])
         monkeypatch.setattr(ps, "run_fundamental_llm", lambda target_date: None)
@@ -251,16 +286,60 @@ class TestPolicyMineCurrentFlow:
         factor = json.loads(factor_path.read_text(encoding="utf-8"))
         raw = json.loads(raw_path.read_text(encoding="utf-8"))
 
-        assert factor["item_count"] == 3
-        assert factor["policy_real_count"] == 2
-        assert [it["classification"] for it in factor["items"]] == ["confirmed_real", "confirmed_real"]
-        assert [it["title"] for it in factor["items"]] == ["财政补贴落地", "研报热度"]
-        assert raw["item_count"] == 3
+        assert factor["item_count"] == 2
+        assert factor["policy_real_count"] == 1
+        assert factor["policy_report_count"] == 0
+        assert [it["classification"] for it in factor["items"]] == ["confirmed_real"]
+        assert [it["title"] for it in factor["items"]] == ["财政补贴落地"]
+        assert raw["item_count"] == 2
         assert [it["classification"] for it in raw["items"]] == [
             "confirmed_real",
             "confirmed_fake",
-            "confirmed_real",
         ]
+
+    def test_extract_policy_signals_ignores_legacy_report_items(self, tmp_path):
+        from scripts.pipeline import extract_policy_signals
+
+        factor_dir = tmp_path / "factor" / "daily"
+        factor_dir.mkdir(parents=True)
+        (factor_dir / "2026-07-04.json").write_text(
+            json.dumps(
+                {
+                    "date": "2026-07-04",
+                    "items": [
+                        {
+                            "source": "央视新闻",
+                            "classification": "confirmed_real",
+                            "adjusted_score": 6,
+                            "direction": "positive",
+                            "sectors": ["电子"],
+                        },
+                        {
+                            "source": "研报聚合",
+                            "classification": "confirmed_real",
+                            "adjusted_score": 99,
+                            "direction": "positive",
+                            "sectors": ["银行"],
+                        },
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+        signals = extract_policy_signals(
+            factor_dir,
+            ("2026-07-01", "2026-07-31"),
+            min_confidence=0.0,
+            news_dir=tmp_path / "news" / "daily",
+        )
+
+        signal = signals["2026-07"]
+        assert signal.item_count == 1
+        assert "科技" in signal.sectors
+        assert "金融" not in signal.sectors
+        assert signal.sentiment == 6
 
 
 # ── Schema校验 ─────────────────────────────────────────────────────────────

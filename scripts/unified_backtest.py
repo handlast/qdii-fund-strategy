@@ -41,6 +41,7 @@ from scripts._backtest_common import (
 
 DAILY_FACTOR_DIR = DATA_DIR / "factor" / "daily"
 SECTOR_DENSITY_DIR = DAILY_FACTOR_DIR / "sector_density"
+LEGACY_REPORT_SOURCE = "研报聚合"
 
 # 市场状态仓位系数
 REGIME_POSITION: dict[str, float] = {
@@ -69,6 +70,8 @@ def get_policy_sectors(month_str: str) -> list[str]:
         try:
             data = json.loads(f.read_text("utf-8"))
             for item in data.get("items", []):
+                if item.get("source") == LEGACY_REPORT_SOURCE:
+                    continue
                 cls = item.get("classification", "")
                 if cls in ("confirmed_real", "likely_real"):
                     sectors.update(item.get("sectors", []))
@@ -245,6 +248,8 @@ def run_unified_backtest(
             month_str = dt[:7]
             sectors: set[str] = set()
             for item in data.get("items", []):
+                if item.get("source") == LEGACY_REPORT_SOURCE:
+                    continue
                 cls = item.get("classification", "")
                 if cls in ("confirmed_real", "likely_real"):
                     sectors.update(item.get("sectors", []))

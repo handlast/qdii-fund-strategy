@@ -180,18 +180,36 @@ def numerical_gradient(
     w: np.ndarray,
     eps: float = 1e-4,
     l2_lambda: float = 0.01,
+    batch_size: int = 64,
 ) -> np.ndarray:
-    """数值梯度（中心差分）。"""
-    grad = np.zeros_like(w)
-    f0 = compute_objective(X_list, Y_list, w, l2_lambda)
+    """中心差分梯度，按特征批量评估以避免重复遍历窗口。
 
-    for i in range(len(w)):
-        w_plus = w.copy()
-        w_plus[i] += eps
-        w_minus = w.copy()
-        w_minus[i] -= eps
-        grad[i] = (compute_objective(X_list, Y_list, w_plus, l2_lambda)
-                    - compute_objective(X_list, Y_list, w_minus, l2_lambda)) / (2 * eps)
+    ``batch_size`` 限制一次构造的候选权重数，避免特征数较大时把所有
+    ``2 * n_features`` 个候选同时放进矩阵；现有调用不传该参数时保持
+    原有接口和数值定义。
+    """
+    w = np.asarray(w, dtype=float)
+    if w.ndim != 1:
+        raise ValueError("w must be a 1-D array")
+    if eps <= 0:
+        raise ValueError("eps must be positive")
+    if batch_size <= 0:
+        raise ValueError("batch_size must be positive")
+
+    grad = np.zeros_like(w, dtype=float)
+    for start in range(0, len(w), batch_size):
+        stop = min(start + batch_size, len(w))
+        indices = np.arange(start, stop)
+        candidates = np.repeat(w[None, :], 2 * len(indices), axis=0)
+        pair_indices = np.arange(len(indices))
+        candidates[2 * pair_indices, indices] += eps
+        candidates[2 * pair_indices + 1, indices] -= eps
+
+        icirs, _ = _compute_icir_batch(X_list, Y_list, candidates)
+        objectives = icirs - l2_lambda * np.sum(candidates ** 2, axis=1)
+        grad[start:stop] = (
+            objectives[0::2] - objectives[1::2]
+        ) / (2 * eps)
 
     return grad
 
@@ -269,8 +287,10 @@ class Momentum:
         if self.v is None:
             self.v = np.zeros_like(w)
 
-        self.v = self.momentum * self.v + grad + self.wd * w
-        return w - self.lr * self.v
+        self.v = self.momentum * self.v + grad - self.wd * w
+        # The objective is maximized.  Adam/AdamW already move along +grad;
+        # Momentum must use the same convention instead of minimizing it.
+        return w + self.lr * self.v
 
 
 class SimulatedAnnealing:
@@ -332,6 +352,80 @@ def normalize_weights(w: np.ndarray) -> np.ndarray:
     return w
 
 
+def _spearman_ic_batch(scores: np.ndarray, returns: np.ndarray) -> np.ndarray:
+    """Return one Spearman IC per score column.
+
+    ``scipy.stats.spearmanr`` is convenient for one vector, but calling it for
+    every finite-difference candidate makes the optimizer spend most of its
+    time in Python dispatch. Ranking all candidates in one call preserves the
+    same tie handling while making the expensive part column-wise.
+    Invalid or constant columns remain ``nan`` so the caller can apply the
+    same minimum-valid-window rule as :func:`compute_icir`.
+    """
+    scores = np.asarray(scores, dtype=float)
+    returns = np.asarray(returns, dtype=float)
+    if scores.ndim != 2:
+        raise ValueError("scores must be a 2-D array")
+
+    result = np.full(scores.shape[1], np.nan, dtype=float)
+    if scores.shape[0] < 5 or not np.all(np.isfinite(returns)):
+        return result
+
+    valid = np.all(np.isfinite(scores), axis=0)
+    if not np.any(valid):
+        return result
+
+    ranked_scores = stats.rankdata(scores[:, valid], axis=0)
+    ranked_returns = stats.rankdata(returns)
+    centered_returns = ranked_returns - ranked_returns.mean()
+    returns_norm = np.linalg.norm(centered_returns)
+    if returns_norm <= 0:
+        return result
+
+    centered_scores = ranked_scores - ranked_scores.mean(axis=0)
+    denominator = np.linalg.norm(centered_scores, axis=0) * returns_norm
+    numerators = centered_scores.T @ centered_returns
+    correlations = np.full(numerators.shape, np.nan, dtype=float)
+    np.divide(numerators, denominator, out=correlations, where=denominator > 0)
+    result[valid] = correlations
+    return result
+
+
+def _compute_icir_batch(
+    X_list: list[np.ndarray],
+    Y_list: list[np.ndarray],
+    weights_batch: np.ndarray,
+) -> tuple[np.ndarray, list[list[float]]]:
+    """Compute ICIR for several weight vectors in one window pass."""
+    weights_batch = np.asarray(weights_batch, dtype=float)
+    if weights_batch.ndim != 2:
+        raise ValueError("weights_batch must be a 2-D array")
+
+    n_candidates = weights_batch.shape[0]
+    ic_matrix = np.full((n_candidates, len(X_list)), np.nan, dtype=float)
+    for window_idx, (X, Y) in enumerate(zip(X_list, Y_list)):
+        if X.shape[0] < 10:
+            continue
+        scores = X @ weights_batch.T
+        ic_matrix[:, window_idx] = _spearman_ic_batch(scores, Y)
+
+    ic_values: list[list[float]] = []
+    icirs = np.zeros(n_candidates, dtype=float)
+    for candidate_idx in range(n_candidates):
+        values = ic_matrix[candidate_idx]
+        values = values[np.isfinite(values)]
+        values_list = values.tolist()
+        ic_values.append(values_list)
+        if len(values_list) < 3:
+            continue
+        mean_ic = float(values.mean())
+        std_ic = float(values.std())
+        if std_ic > 1e-10:
+            icirs[candidate_idx] = mean_ic / std_ic
+
+    return icirs, ic_values
+
+
 def run_optimization(
     X_list: list[np.ndarray],
     Y_list: list[np.ndarray],
@@ -343,8 +437,25 @@ def run_optimization(
     l2_lambda: float = 0.01,
 ) -> dict:
     """运行优化，返回最优权重和训练历史。"""
+    if not X_list or len(X_list) != len(Y_list):
+        raise ValueError("X_list and Y_list must be non-empty and have equal length")
+    first_X = np.asarray(X_list[0])
+    if first_X.ndim != 2 or first_X.shape[1] == 0:
+        raise ValueError("each X array must be a non-empty 2-D feature matrix")
+    n_features = first_X.shape[1]
+    if len(feature_names) != n_features:
+        raise ValueError("feature_names length must match X feature dimension")
+    for X, Y in zip(X_list, Y_list):
+        if X.ndim != 2 or Y.ndim != 1 or X.shape[0] != Y.shape[0]:
+            raise ValueError("each X/Y pair must have shapes (n_funds, n_features)/(n_funds,)")
+        if X.shape[1] != n_features:
+            raise ValueError("all X arrays must have the same feature dimension")
+    if epochs <= 0:
+        raise ValueError("epochs must be positive")
+    if optimizer_name not in {"adam", "adamw", "momentum", "sa"}:
+        raise ValueError(f"unknown optimizer: {optimizer_name}")
+
     np.random.seed(seed)
-    n_features = X_list[0].shape[1]
 
     # 初始化权重
     w = np.random.randn(n_features) * 0.01
@@ -366,33 +477,36 @@ def run_optimization(
 
     t0 = time.time()
     for epoch in range(epochs):
+        current_w = w.copy()
         # 计算梯度
         grad = numerical_gradient(X_list, Y_list, w, l2_lambda=l2_lambda)
 
         # 当前分数
-        score = compute_objective(X_list, Y_list, w, l2_lambda)
         icir, ics = compute_icir(X_list, Y_list, w)
+        # ``compute_objective`` would calculate ICIR a second time here.
+        score = icir - l2_lambda * np.sum(w ** 2)
+
+        # Keep the weights that actually produced ``score``.  Previously the
+        # post-update vector was stored with the pre-update score.
+        if score > best_score:
+            best_w = current_w
+            best_score = score
+            best_icir = icir
 
         # 更新权重
         if optimizer_name == "sa":
-            w_new = opt.step(w, grad)
-            new_score = compute_objective(X_list, Y_list, w_new, l2_lambda)
+            w_new = normalize_weights(opt.step(w, grad))
+            new_icir, _ = compute_icir(X_list, Y_list, w_new)
+            new_score = new_icir - l2_lambda * np.sum(w_new ** 2)
             if opt.accept(score, new_score):
                 w = w_new
             # 记录全局最优
             if new_score > best_score:
                 best_w = w_new.copy()
                 best_score = new_score
-                best_icir = compute_icir(X_list, Y_list, w_new)[0]
+                best_icir = new_icir
         else:
-            w = opt.step(w, grad)
-            if score > best_score:
-                best_w = w.copy()
-                best_score = score
-                best_icir = icir
-
-        # 归一化（防止权重爆炸）
-        w = normalize_weights(w)
+            w = normalize_weights(opt.step(w, grad))
 
         history.append({
             "epoch": epoch,
@@ -410,6 +524,14 @@ def run_optimization(
                      np.std(ics) if ics else 0, score)
 
     elapsed = time.time() - t0
+
+    # Include the final post-update state in the best-candidate comparison.
+    final_icir = compute_icir(X_list, Y_list, w)[0]
+    final_score = final_icir - l2_lambda * np.sum(w ** 2)
+    if final_score > best_score:
+        best_w = w.copy()
+        best_score = final_score
+        best_icir = final_icir
 
     # 最优权重的详细IC
     final_icir, final_ics = compute_icir(X_list, Y_list, best_w)

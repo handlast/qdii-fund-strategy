@@ -120,7 +120,7 @@ def main() -> None:
         direction = direction_map_raw.get(fname, 1)
         result = compute_panel_ic_multi(
             panels, nav_wide, direction, args.forward_days,
-            min_periods=3, return_series=True,
+            return_series=True,
         )
         entry = result.get(method_key)
         if entry and entry.get("ic_series"):

@@ -33,10 +33,18 @@ OUT_DIR = DATA_DIR / "factor"
 # ── 数据加载 ──────────────────────────────────────────────────────────────────
 
 def load_tsfresh_matrix() -> pd.DataFrame:
-    """加载tsfresh特征矩阵。"""
-    feat_file = DATA_DIR / "factor" / "tsfresh" / "tsfresh_features.csv"
+    """加载tsfresh特征矩阵（优先最新按月 as-of 快照，无前视）。
+
+    旧 tsfresh_features.csv 是全历史静态截面，特征本身含未来信息，
+    只用于相关性结构时也不应再作为首选；as-of 快照按滚动窗口逐月
+    生成，截至截面日的数据计算，与 tsfresh IC 同源。
+    """
+    asof_dir = DATA_DIR / "factor" / "tsfresh" / "asof"
+    asof_files = sorted(asof_dir.glob("tsfresh_features_*.csv"), reverse=True)
+    feat_file = asof_files[0] if asof_files else DATA_DIR / "factor" / "tsfresh" / "tsfresh_features.csv"
     if not feat_file.exists():
         return pd.DataFrame()
+    log.info("tsfresh 特征矩阵来源: %s", feat_file.name)
     df = pd.read_csv(feat_file, index_col=0)
     df.index = df.index.astype(str).str.zfill(6)
     return df
@@ -181,7 +189,8 @@ def main() -> None:
         tsfresh_cols = [n.replace("tsf_", "") for n in tsfresh_names if n.replace("tsf_", "") in tsfresh.columns]
         if tsfresh_cols:
             tsfresh_subset = tsfresh[tsfresh_cols]
-            tsfresh_subset.columns = [f"tsf_{c}" for c in tsfresh_cols]
+            # 保持与注册表一致的原始特征名（不再加 tsf_ 前缀），
+            # 否则 IC/来源查找和 factor_walkforward 消费端全部失配。
             frames.append(tsfresh_subset)
             log.info("  tsfresh: %d因子", len(tsfresh_cols))
 

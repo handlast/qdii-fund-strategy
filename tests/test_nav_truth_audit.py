@@ -6,11 +6,25 @@ from pathlib import Path
 
 from core.nav_truth_audit import (
     AuditConfig,
+    _read_records,
     audit_nav_directory,
     audit_nav_file,
     classify_field_semantics,
     write_audit_report,
 )
+
+
+def test_cohort_selected_codes_are_accepted_as_target_list(tmp_path: Path) -> None:
+    target_path = tmp_path / "cohort.json"
+    target_path.write_text(
+        json.dumps({"selected_codes": ["1", "000002"]}),
+        encoding="utf-8",
+    )
+
+    records, errors = _read_records(target_path, "target_list")
+
+    assert errors == []
+    assert sorted(records) == ["000001", "000002"]
 
 
 def _write_nav(
@@ -101,6 +115,27 @@ def _complete_transport() -> dict[str, object]:
     }
 
 
+def _complete_coverage() -> dict[str, object]:
+    return {
+        "calendar": {
+            "status": "PASS",
+            "evidence_locator": "official calendar: fixture business-day rule",
+        },
+        "pagination": {
+            "termination_status": "PASS",
+            "total_pages": 1,
+            "observed_pages": [1],
+            "evidence_locator": "official history: one-page termination",
+            "single_page": True,
+        },
+        "coverage": {
+            "start": "2026-01-01",
+            "end": "2026-01-04",
+            "evidence_locator": "official history: fixture interval",
+        },
+    }
+
+
 def test_raw_field_mapping_keeps_dwjz_ljjz_and_adjusted_strict() -> None:
     result = classify_field_semantics(["FSRQ", "DWJZ", "LJJZ", "adjusted_nav"])
 
@@ -147,6 +182,7 @@ def test_complete_offline_evidence_can_be_ready_without_network(tmp_path: Path) 
         official=_complete_official(),
         transport=_complete_transport(),
         as_of={"checks": [{"signal_date": "2026-01-03", "visible_nav_date": "2026-01-02"}]},
+        coverage_record=_complete_coverage(),
         config=AuditConfig(min_history_years=0),
     )
 
@@ -210,6 +246,60 @@ def test_missing_metadata_duplicates_and_invalid_values_fail_closed(tmp_path: Pa
     assert invalid["coverage"]["status"] == "FAIL"
 
 
+def test_coverage_stays_unknown_without_official_calendar_and_pagination_evidence(tmp_path: Path) -> None:
+    csv_path, sidecar_path = _write_nav(tmp_path, "000010", metadata=_complete_metadata())
+    missing = audit_nav_file(
+        "000010",
+        csv_path,
+        sidecar_path=sidecar_path,
+        config=AuditConfig(min_history_years=0),
+    )
+    assert missing["coverage"]["status"] == "UNKNOWN"
+    assert "OFFICIAL_CALENDAR_NOT_PROVEN" in missing["coverage"]["reason"]
+    assert "PAGINATION_TERMINATION_NOT_PROVEN" in missing["coverage"]["reason"]
+
+    incomplete = audit_nav_file(
+        "000010",
+        csv_path,
+        sidecar_path=sidecar_path,
+        coverage_record={
+            "calendar": {
+                "status": "PASS",
+                "evidence_locator": "official calendar fixture",
+            },
+            "pagination": {
+                "termination_status": "PASS",
+                "total_pages": 2,
+                "observed_pages": [1],
+                "evidence_locator": "only page 1",
+            },
+            "coverage": {
+                "start": "2026-01-01",
+                "end": "2026-01-04",
+                "evidence_locator": "official interval fixture",
+            },
+        },
+        config=AuditConfig(min_history_years=0),
+    )
+    assert incomplete["coverage"]["status"] == "UNKNOWN"
+    assert "PAGINATION_TERMINATION_NOT_PROVEN" in incomplete["coverage"]["reason"]
+
+
+def test_verified_official_calendar_explains_date_gaps(tmp_path: Path) -> None:
+    csv_path, sidecar_path = _write_nav(tmp_path, "000010", metadata=_complete_metadata())
+    coverage = _complete_coverage()
+    coverage["calendar"]["status"] = "VERIFIED"
+    result = audit_nav_file(
+        "000010",
+        csv_path,
+        sidecar_path=sidecar_path,
+        coverage_record=coverage,
+        config=AuditConfig(min_history_years=0),
+    )
+    assert result["coverage"]["status"] == "PASS"
+    assert "CALENDAR_GAPS_NOT_EXPLAINED" not in result["coverage"]["reason"]
+
+
 def test_conflicting_aliases_are_reported_not_repaired(tmp_path: Path) -> None:
     csv_path, sidecar_path = _write_nav(
         tmp_path,
@@ -262,6 +352,7 @@ def test_directory_report_is_repeatable_and_writes_only_report_outputs(tmp_path:
     official_path = tmp_path / "official.json"
     transport_path = tmp_path / "transport.json"
     as_of_path = tmp_path / "as_of.json"
+    coverage_path = tmp_path / "coverage.json"
     target_path.write_text(json.dumps([{"fund_code": "000008"}]), encoding="utf-8")
     official = _complete_official()
     official["fund_code"] = "000008"
@@ -272,6 +363,10 @@ def test_directory_report_is_repeatable_and_writes_only_report_outputs(tmp_path:
         json.dumps([{"fund_code": "000008", "checks": [{"signal_date": "2026-01-03", "visible_nav_date": "2026-01-02"}]}]),
         encoding="utf-8",
     )
+    coverage_path.write_text(
+        json.dumps([dict(_complete_coverage(), fund_code="000008")]),
+        encoding="utf-8",
+    )
     before = {path: path.read_bytes() for path in (csv_path, sidecar_path)}
 
     kwargs = {
@@ -280,6 +375,7 @@ def test_directory_report_is_repeatable_and_writes_only_report_outputs(tmp_path:
         "official_records_path": official_path,
         "transport_records_path": transport_path,
         "as_of_records_path": as_of_path,
+        "coverage_records_path": coverage_path,
         "config": AuditConfig(min_history_years=0, required_cohort_size=1),
     }
     first = audit_nav_directory(nav_dir, **kwargs)
@@ -292,3 +388,23 @@ def test_directory_report_is_repeatable_and_writes_only_report_outputs(tmp_path:
     assert first_paths["audit_report"].read_bytes() == second_paths["audit_report"].read_bytes()
     assert first_paths["run_manifest"].read_bytes() == second_paths["run_manifest"].read_bytes()
     assert {path: path.read_bytes() for path in (csv_path, sidecar_path)} == before
+
+
+def test_directory_rejects_evidence_code_outside_fixed_target_list(tmp_path: Path) -> None:
+    nav_dir = tmp_path / "nav"
+    nav_dir.mkdir()
+    _write_nav(nav_dir, "000001", metadata=_complete_metadata())
+    target_path = tmp_path / "targets.json"
+    coverage_path = tmp_path / "coverage.json"
+    target_path.write_text(json.dumps({"selected_codes": ["000001"]}), encoding="utf-8")
+    coverage_path.write_text(
+        json.dumps([dict(_complete_coverage(), fund_code="000002")]),
+        encoding="utf-8",
+    )
+    report = audit_nav_directory(
+        nav_dir,
+        target_list_path=target_path,
+        coverage_records_path=coverage_path,
+        config=AuditConfig(min_history_years=0),
+    )
+    assert "coverage_records:CODE_OUTSIDE_FIXED_TARGET_LIST:000002" in report.summary["input_errors"]

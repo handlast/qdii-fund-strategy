@@ -98,6 +98,44 @@ def _format_counts(counts: dict[str, int]) -> str:
     return ", ".join(f"{key}:{counts[key]}" for key in sorted(counts))
 
 
+def _finite_float(value: object) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if np.isfinite(number) else None
+
+
+def _format_pct(value: object) -> str:
+    number = _finite_float(value)
+    return "N/A" if number is None else f"{number * 100:+.2f}%"
+
+
+def _csv_number(value: object) -> float | str:
+    number = _finite_float(value)
+    return "N/A" if number is None else number
+
+
+def _result_return_month(result: MonthResult) -> str:
+    if result.selected_funds:
+        return str(result.selected_funds[0].return_month)
+    holding_month = _result_metadata(result).get("holding_month")
+    return str(holding_month) if holding_month not in (None, "") else "N/A"
+
+
+def _compound_return(values: list[object]) -> float | None:
+    numbers = [_finite_float(value) for value in values]
+    if not numbers or any(value is None for value in numbers):
+        return None
+    return float(np.prod(1 + np.asarray(numbers, dtype=float)) - 1)
+
+
+def _annualized_return(cumulative: float | None, periods: int) -> float | None:
+    if cumulative is None or periods <= 0 or 1 + cumulative < 0:
+        return None
+    return float((1 + cumulative) ** (12 / periods) - 1)
+
+
 def _nav_basis_summary(results: list[MonthResult]) -> str:
     parts = []
     for label, count_key, row_key in (
@@ -129,7 +167,10 @@ def print_summary(results: list[MonthResult], config: BacktestConfig) -> None:
     print(f"\n{'='*70}")
     print(f"  {config.name} — 回测汇总")
     print(f"{'='*70}")
-    print(f"  期间: {results[0].month} ~ {results[-1].month}")
+    print(
+        f"  信号月: {results[0].month} ~ {results[-1].month} | "
+        f"收益月: {_result_return_month(results[0])} ~ {_result_return_month(results[-1])}"
+    )
     print(f"  选基: Top-{config.top_k}, 成本: {config.cost_bps}bps")
     print(
         "  Credibility: "
@@ -147,51 +188,76 @@ def print_summary(results: list[MonthResult], config: BacktestConfig) -> None:
         print(f"  NAV basis: {nav_summary}")
     print(f"{'='*70}")
 
-    # 月度汇总
-    print(f"\n  {'月份':<10} {'策略':>8} {'基准':>8} {'超额':>8} {'状态':>8} {'候选':>6}")
-    print(f"  {'-'*55}")
+    # 月度汇总：决策发生在信号月，收益属于下一个持有月。
+    print(f"\n  {'信号月':<10} {'收益月':<10} {'策略':>8} {'基准':>8} {'超额':>8} {'状态':>8} {'候选':>6}")
+    print(f"  {'-'*67}")
 
-    strategy_rets = []
-    benchmark_rets = []
+    strategy_rets: list[object] = []
+    benchmark_rets: list[object] = []
 
     for r in results:
-        s_ret = r.strategy_return * 100
-        b_ret = r.benchmark_return * 100
-        excess = s_ret - b_ret
+        strategy = _finite_float(r.strategy_return)
+        benchmark = _finite_float(r.benchmark_return)
+        excess = strategy - benchmark if strategy is not None and benchmark is not None else None
         strategy_rets.append(r.strategy_return)
         benchmark_rets.append(r.benchmark_return)
 
-        print(f"  {r.month:<10} {s_ret:>+7.2f}% {b_ret:>+7.2f}% {excess:>+7.2f}% {r.regime:>8} {r.n_candidates:>5}")
+        print(
+            f"  {r.month:<10} {_result_return_month(r):<10} "
+            f"{_format_pct(strategy):>8} {_format_pct(benchmark):>8} "
+            f"{_format_pct(excess):>8} {r.regime:>8} {r.n_candidates:>5}"
+        )
 
     # 统计
-    s_arr = np.array(strategy_rets)
-    b_arr = np.array(benchmark_rets)
-    excess_arr = s_arr - b_arr
+    s_cum = _compound_return(strategy_rets)
+    b_cum = _compound_return(benchmark_rets)
+    excess_cum = (
+        s_cum - b_cum
+        if s_cum is not None and b_cum is not None
+        else None
+    )
 
     print(f"\n  {'统计':<10} {'策略':>8} {'基准':>8} {'超额':>8}")
     print(f"  {'-'*40}")
 
     # 累计收益
-    s_cum = (1 + s_arr).prod() - 1
-    b_cum = (1 + b_arr).prod() - 1
-    print(f"  {'累计收益':<10} {s_cum*100:>+7.2f}% {b_cum*100:>+7.2f}% {(s_cum-b_cum)*100:>+7.2f}%")
+    print(
+        f"  {'累计收益':<10} {_format_pct(s_cum):>8} {_format_pct(b_cum):>8} "
+        f"{_format_pct(excess_cum):>8}"
+    )
 
     # 年化收益
     n_months = len(results)
-    s_ann = (1 + s_cum) ** (12 / max(n_months, 1)) - 1
-    b_ann = (1 + b_cum) ** (12 / max(n_months, 1)) - 1
-    print(f"  {'年化收益':<10} {s_ann*100:>+7.2f}% {b_ann*100:>+7.2f}% {(s_ann-b_ann)*100:>+7.2f}%")
+    s_ann = _annualized_return(s_cum, n_months)
+    b_ann = _annualized_return(b_cum, n_months)
+    excess_ann = s_ann - b_ann if s_ann is not None and b_ann is not None else None
+    print(
+        f"  {'年化收益':<10} {_format_pct(s_ann):>8} {_format_pct(b_ann):>8} "
+        f"{_format_pct(excess_ann):>8}"
+    )
 
     # 月度胜率
-    win_rate = (excess_arr > 0).mean()
-    print(f"  {'月度胜率':<10} {win_rate*100:>7.1f}%")
+    finite_pairs = all(
+        _finite_float(s) is not None and _finite_float(b) is not None
+        for s, b in zip(strategy_rets, benchmark_rets)
+    )
+    if finite_pairs:
+        excess_arr = np.asarray(strategy_rets, dtype=float) - np.asarray(benchmark_rets, dtype=float)
+        win_rate = float((excess_arr > 0).mean())
+    else:
+        excess_arr = np.asarray([], dtype=float)
+        win_rate = None
+    win_text = "N/A" if win_rate is None else f"{win_rate * 100:>7.1f}%"
+    print(f"  {'月度胜率':<10} {win_text}")
 
     # 最大超额回撤
-    excess_cum = np.cumprod(1 + excess_arr)
-    peak = np.maximum.accumulate(excess_cum)
-    dd = (excess_cum - peak) / peak
-    max_dd = float(np.min(dd))
-    print(f"  {'超额最大回撤':<10} {max_dd*100:>+7.2f}%")
+    if finite_pairs and len(excess_arr):
+        excess_curve = np.cumprod(1 + excess_arr)
+        peak = np.maximum.accumulate(excess_curve)
+        max_dd = float(np.min((excess_curve - peak) / peak))
+    else:
+        max_dd = None
+    print(f"  {'超额最大回撤':<10} {_format_pct(max_dd):>8}")
 
     print(f"{'='*70}\n")
 
@@ -214,7 +280,10 @@ def print_fund_details(results: list[MonthResult]) -> None:
 
         # 从 fund_detail 获取 return_month
         return_month = r.selected_funds[0].return_month if r.selected_funds else "?"
-        print(f"\n  {r.month} → {return_month} (信号行业: {', '.join(sorted(sectors)) if sectors else 'N/A'})")
+        print(
+            f"\n  信号月: {r.month} | 收益月: {return_month} "
+            f"(信号行业: {', '.join(sorted(sectors)) if sectors else 'N/A'})"
+        )
         print(f"  {'#':<3} {'代码':<8} {'名称':<30} {'行业':<8} {'质量分':>6} {'仓位':>5} {'涨幅':>8} {'重仓股'}")
         print(f"  {'-'*100}")
 
@@ -233,11 +302,22 @@ def save_csv(results: list[MonthResult], out_dir: Path | str) -> None:
     summary_rows = []
     for r in results:
         state = _report_state(r)
+        strategy_return = _csv_number(r.strategy_return)
+        benchmark_return = _csv_number(r.benchmark_return)
+        strategy_number = _finite_float(r.strategy_return)
+        benchmark_number = _finite_float(r.benchmark_return)
+        excess_return = (
+            _csv_number(strategy_number - benchmark_number)
+            if strategy_number is not None and benchmark_number is not None
+            else "N/A"
+        )
         summary_rows.append({
             "month": r.month,
-            "strategy_return": r.strategy_return,
-            "benchmark_return": r.benchmark_return,
-            "excess_return": r.strategy_return - r.benchmark_return,
+            "signal_month": r.month,
+            "return_month": _result_return_month(r),
+            "strategy_return": strategy_return,
+            "benchmark_return": benchmark_return,
+            "excess_return": excess_return,
             "regime": r.regime,
             "n_candidates": r.n_candidates,
             "n_selected": len(r.selected_funds),
@@ -272,6 +352,13 @@ def save_csv(results: list[MonthResult], out_dir: Path | str) -> None:
                 "position_pct": f.position_pct,
                 "forward_return": f.forward_return,
                 "top_holdings": f.top_holdings,
+                "score_status": f.score_status,
+                "route": f.route,
+                "model_id": f.model_id,
+                "reason_codes": ",".join(f.reason_codes),
+                "valid_factors": ",".join(f.valid_factors),
+                "not_applicable_factors": ",".join(f.not_applicable_factors),
+                "missing_factors": ",".join(f.missing_factors),
             }
             basis = basis_by_code.get(str(f.code))
             if basis:
@@ -301,23 +388,39 @@ def compare_strategies(
     for results, name in zip(results_list, names):
         if not results:
             continue
-        s_rets = [r.strategy_return for r in results]
-        b_rets = [r.benchmark_return for r in results]
-        excess = [s - b for s, b in zip(s_rets, b_rets)]
+        s_rets: list[object] = [r.strategy_return for r in results]
+        b_rets: list[object] = [r.benchmark_return for r in results]
+        pairs_complete = all(
+            _finite_float(s) is not None and _finite_float(b) is not None
+            for s, b in zip(s_rets, b_rets)
+        )
+        excess = [
+            float(s) - float(b)
+            for s, b in zip(s_rets, b_rets)
+            if _finite_float(s) is not None and _finite_float(b) is not None
+        ]
 
-        s_cum = np.prod([1 + r for r in s_rets]) - 1
-        b_cum = np.prod([1 + r for r in b_rets]) - 1
+        s_cum = _compound_return(s_rets)
+        b_cum = _compound_return(b_rets) if pairs_complete else None
         n_months = len(results)
-        s_ann = (1 + s_cum) ** (12 / max(n_months, 1)) - 1
+        s_ann = _annualized_return(s_cum, n_months)
 
         rows.append({
             "strategy": name,
             "months": n_months,
-            "cum_return": round(s_cum * 100, 2),
-            "ann_return": round(s_ann * 100, 2),
-            "excess_cum": round((s_cum - b_cum) * 100, 2),
-            "win_rate": round(sum(1 for e in excess if e > 0) / max(len(excess), 1) * 100, 1),
-            "max_excess_dd": round(_max_drawdown(excess) * 100, 2),
+            "cum_return": round(s_cum * 100, 2) if s_cum is not None else np.nan,
+            "ann_return": round(s_ann * 100, 2) if s_ann is not None else np.nan,
+            "excess_cum": (
+                round((s_cum - b_cum) * 100, 2)
+                if s_cum is not None and b_cum is not None
+                else np.nan
+            ),
+            "win_rate": (
+                round(sum(1 for e in excess if e > 0) / len(excess) * 100, 1)
+                if pairs_complete and excess
+                else np.nan
+            ),
+            "max_excess_dd": round(_max_drawdown(excess) * 100, 2) if pairs_complete and excess else np.nan,
         })
 
     return pd.DataFrame(rows)

@@ -46,6 +46,7 @@ SECTOR_CACHE_FILE = DATA_DIR / "stock_sector_map.json"
 
 # Legacy alias
 POLICY_DIR = DAILY_FACTOR_DIR
+LEGACY_REPORT_SOURCE = "研报聚合"
 
 # ══════════════════════════════════════════════════════════════════════════════
 # 行业关键词（与 policy_mine.py 的 POLICY_SECTOR_MAP 一致）
@@ -613,6 +614,8 @@ def get_active_sectors_from_policy(policy_json_path: Path | None = None) -> list
 
     active_sectors: set[str] = set()
     for item in data.get("items", []):
+        if item.get("source") == LEGACY_REPORT_SOURCE:
+            continue
         cls = item.get("classification", "")
         llm_v = item.get("llm_verdict", "")
         # confirmed_real/likely_real 直接取，gray_zone 需要 LLM 判真政策

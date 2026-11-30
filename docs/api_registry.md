@@ -1,6 +1,6 @@
 # 数据接口注册表
 
-> 最后更新: 2026-07-07
+> 最后更新: 2026-08-17
 
 ## 目录
 
@@ -21,6 +21,12 @@
 | 13 | 社保持仓 | akshare | `scripts/fetch_10y_data.py` | `data/raw/social_security/` | 2文件 | 季频 |
 | 14 | 雪球评分 | akshare | `scripts/fetch_qstock_factors.py` | `data/historical/xq_factors.csv` | ~1900只 | 快照 |
 | 15 | finta因子 | 本地计算 | `scripts/finta_factors.py` | `data/historical/factor/finta_factors.csv` | 1210天 | 日频 |
+| 16 | 行业研报 | 东方财富reportapi | `scripts/industry_report_fetch.py` / `scripts/industry_report_daily.py` | `data/reports/industry_raw_json/` | 1318天/112,455条 | 日频 |
+| 17 | 行业热力因子 | 行业研报 | `scripts/industry_report_mine.py` | `data/factor/{daily,weekly,monthly}/industry_heat/` | 日1252/周189/月44 | 日频 |
+| 18 | 行业指数行情 | 同花顺行业指数 | `scripts/industry_market_fetch.py` | `data/raw/market/industry_ths/{code}.csv` | 90个/78,390行 | 日频 |
+| 19 | 因子注册表 | 本地计算 | `scripts/_register_factors.py` | `data/factor/registered_factors.json` (+ `registered_factors_decorrelated.json`) | 784 | 重注册时 |
+| 20 | tsfresh as-of IC | 本地计算 | `scripts/tsfresh_asof_snapshots.py` | `data/factor/tsfresh/tsfresh_ic_asof_*.json` | 732特征/17月 | 月频快照 |
+| 21 | 逐因子 OOS IC | 本地计算 | `scripts/factor_oos_ic.py` | `data/factor/oos/factor_oos_ic_*.json` | 776 | 重算时 |
 
 ---
 
@@ -270,6 +276,10 @@
 | date | str | 日期 |
 | sector | str | 行业名 |
 | report_count | int | 该行业研报数 |
+| report_attention_surge | int | 研报关注度激增标记（0/1） |
+| report_attention_surprise | float | 行业研报占比相对过去60日中位数/MAD的正向异常度 |
+| report_attention_breadth | float | 覆盖股票数相对过去60日中位数 |
+| report_attention_confirmation | float | 券商参与增加与集中度下降的确认分（0/0.5/1） |
 | bull_count | int | 看多数 |
 | bear_count | int | 看空数 |
 | bull_ratio | float | 看多比例 |
@@ -455,6 +465,55 @@
 
 ---
 
+## 16. 行业研报
+
+- **数据源**: 东方财富 reportapi（q1 行业研报 + q2 策略研报）
+- **脚本**: 全量回拉 `scripts/industry_report_fetch.py`；每日增量 `scripts/industry_report_daily.py`（差集模式，幂等可重跑）
+- **存储**: `data/reports/industry_raw_json/`（按日 JSON，断点续跑）
+- **覆盖**: 2023-01-01 起 1318 天 / 112,455 条（行业 68,666 + 策略 43,789），0 hits 失配
+- **限流**: 东财 HTTP 567 → 3 并发 + 5 次重试退避
+- **前端入口**: 「政策因子」页「行业研报增量」按钮 → `POST /api/task/start/industry_daily`（任务注册 `api/tasks.py` TASK_REGISTRY，不走 formal gate）
+- **L3 9B 分类（可选）**: `scripts/industry_report_l3.py` 或 daily `--l3`，输出
+  `data/reports/industry_l3/{date}.jsonl`（direction/signals/logic + L2 后处理，
+  按 infoCode 断点续跑；key 走环境变量不落盘）
+
+---
+
+## 17. 行业热力因子 (L2)
+
+- **数据源**: 行业研报 JSON
+- **脚本**: `scripts/industry_report_mine.py`（每日增量由 `industry_report_daily.py` 触发全量重算）
+- **存储**: `data/factor/daily/industry_heat/`（1252 天/36,498 行）+ `data/factor/weekly/industry_heat/`（189/14,136 行）+ `data/factor/monthly/industry_heat/`（44/4,749 行）
+- **字段**:
+
+| 字段 | 含义 |
+|------|------|
+| report_count | 当日行业研报数 |
+| org_count | 当日覆盖机构数 |
+| bull_ratio | 看多占比 |
+| new_coverage_count | 首次覆盖数 |
+| deep_count | 深度报告数 |
+| top_broker_count | 头部券商数 |
+| kw_bull / kw_bear | 关键词看多/看空信号 |
+| heat_30d | API 近30日滚动报告数 |
+| heat_7d | 7日报告占比 |
+| heat_7d_z | 60日 z 值（稀疏行业<5 置 None） |
+| heat_rank_pct | 横截面排名分位 |
+
+---
+
+## 18. 行业指数行情
+
+- **数据源**: 同花顺行业指数（881xxx，`d.10jqka.com.cn/v4/line/bk_{code}/01/{year}.js`）
+- **背景**: 东财板块 K 线主机 push2his 实测不可达，v1 用同花顺行业指数做行情侧
+- **脚本**: `scripts/industry_market_fetch.py`（幂等，2023-01-01 起，按年拉取合并）
+- **存储**: `data/raw/market/industry_ths/{code}.csv`，90 个行业 × 871 天 = 78,390 行
+- **映射**: `data/reports/industry_ths_map.json`（研报行业名 → THS，归一化 + 人工别名，
+  132/135 匹配）；THS 清单快照 `data/reports/ths_industry_list.json`
+- **字段**: date, open, high, low, close, volume, amount
+
+---
+
 ## 二阶因子 (计算产物)
 
 | 因子 | 输入 | 脚本 | 存储 |
@@ -463,6 +522,7 @@
 | 政策因子 | CCTV JSON | `tools/news_fetch.py` | `data/factor/daily/{date}.json` |
 | 研报热力因子 | 研报JSON | `scripts/report_fetch.py` | `data/factor/daily/report_heat/{date}.json` |
 | 行业密度因子 | 研报JSON | `scripts/report_fetch.py` | `data/factor/daily/sector_density/{date}.json` |
+| 行业热力因子(L2) | 行业研报 | `scripts/industry_report_mine.py` | `data/factor/{daily,weekly,monthly}/industry_heat/` |
 | 市场因子 | 指数K线 | `scripts/market_mine.py` | `data/factor/daily/market/{date}.json` |
 | 研报动量因子 | 研报JSON | `scripts/report_mine.py` | `data/factor/daily/report_momentum/{date}.json` |
 | Custom因子(8个) | NAV+静态 | `scripts/custom_factors.py` | 运行时计算 |
@@ -477,3 +537,32 @@
 | 业绩报表 | 1190天 | 1210天 | 20天 | 中 |
 | 业绩预告 | 1163天 | 1210天 | 47天 | 中 |
 | A股K线 | 680只 | 1749只 | 1069只 | 低(研报覆盖股) |
+
+
+---
+
+## 因子注册表与 IC 前端接口（只读）
+
+> 全部响应经 `_research_result_payload` 包裹：`research_only=true`、
+> `gate_status=BACKTEST_CREDIBILITY_BLOCKED`、`production_allowed=false`。
+> 注册表/IC 产物为研究级证据，不构成生产收益证明。
+
+| 端点 | 说明 |
+|------|------|
+| `GET /api/factors` | 注册表全量快照（无参数）。支持过滤：`source`、`entity_level`（含 catalog 的 market/sector/industry 定义）、`q`（名称/说明搜索）、`min_abs_ic`、`min_wf_oos_ic`、`has_wf_oos`（`oos_months>0`）、`sort`（ic/icir/oos_ic/name）、`order`、`limit`、`offset` |
+| `GET /api/factors/{name}` | 单因子：注册信息 + 最新全源 IC（tsfresh 走 as-of 兜底）+ 逐因子 OOS IC + 审计（`ic_source`/`oos_source`/`registered_at`） |
+| `GET /api/ic?source=all` | 最新 `ic_all_sources_*.json`（gate 合规 panel IC，90 因子） |
+| `GET /api/ic?source=tsfresh` | 最新 `tsfresh_ic_asof_*.json`（732 特征，无前视） |
+| `GET /api/ic?source=oos` | 最新 `factor_oos_ic_*.json`（776 因子 walk-forward OOS IC） |
+| `GET /api/ic/detail?factor=` | 单因子 IC 详情；tsfresh 因子自动兜底 as-of IC，含 `wf_oos_*`、`oos_months`、`ic_source` |
+| `GET /api/ic/factors` | 因子库全量 + IC 检验状态 |
+| `GET /api/factor_sources` | 来源/域计数（GA 下拉框） |
+
+产物文件：
+
+| 产物 | 内容 |
+|------|------|
+| `data/factor/registered_factors.json` | 784 因子（nav 30/custom 7/composite 9/static 6/tsfresh 732），含 `mean_ic`/`wf_oos_*`/`lifecycle`/`oos_validation_status`/`oos_months`/`producer` 与 `ic_source`/`oos_source` 审计 |
+| `data/factor/registered_factors_decorrelated.json` | 去相关标注（贪心，threshold=0.7，默认 top 30），`factor_walkforward.py` 优先消费 |
+| `data/factor/tsfresh/tsfresh_ic_asof_*.json` | tsfresh 按月 as-of 快照 IC（滚动 504 交易日窗口，无前视） |
+| `data/factor/oos/factor_oos_ic_*.json` | 逐因子 walk-forward OOS IC（train=12 月，OOS 只记录不拟合） |

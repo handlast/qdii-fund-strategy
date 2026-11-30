@@ -22,7 +22,7 @@ python tools\codex_option_popup\popup.py -o "1|同意" -o "2|拒绝" --format js
 推荐命令模板：
 
 ```powershell
-python "D:\CLAUDE工作区\金融\tools\codex_option_popup\popup.py" --title "Codex 需要你确认" --prompt "<一句话问题>" --option "1|<选项A>|<说明>" --option "!2|<选项B>|<推荐说明>" --option "3|<选项C>" --format id
+python ".\tools\codex_option_popup\popup.py" --title "Codex 需要你确认" --prompt "<一句话问题>" --option "1|<选项A>|<说明>" --option "!2|<选项B>|<推荐说明>" --option "3|<选项C>" --format id
 ```
 
 `!` 前缀表示推荐项（高亮，Enter 默认选中）。

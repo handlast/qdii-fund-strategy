@@ -53,6 +53,7 @@ FORMAL_GATE_SCOPES = frozenset({
     "ic_test",
     "factor_eval",
     "register",
+    "industry_daily",
 })
 FORMAL_GATE_PERMISSION_FIELDS = (
     "factor_mining_allowed",

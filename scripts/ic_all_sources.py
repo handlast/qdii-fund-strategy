@@ -34,6 +34,12 @@ from core.factor_utils import (
     load_universe,
 )
 from core.metrics import DEFAULT_RETURN_BASIS, NavBasisError, resolve_nav_basis
+from core.backtest.fund_profile import (
+    DOMESTIC_FUND,
+    QDII_FUND,
+    FundProfileRegistry,
+    PROFILE_TABLE,
+)
 from scripts.custom_factors import CUSTOM_FACTORS, compute_custom_factors
 from scripts._backtest_common import (
     build_research_run_manifest,
@@ -67,6 +73,9 @@ _GATE_SNAPSHOT = {
     "gate_unlock": False,
     "production_allowed": False,
 }
+
+ROUTE_ALL = "all"
+ROUTE_CHOICES = (ROUTE_ALL, DOMESTIC_FUND, QDII_FUND)
 
 
 def _finite_float(value: object) -> float | None:
@@ -320,6 +329,8 @@ def run_factor_ic_multi(
     panels: dict[pd.Timestamp, dict[str, float]],
     nav_wide: pd.DataFrame,
     forward_days: int = 20,
+    min_obs: int = 30,
+    min_periods: int = 12,
 ) -> dict | None:
     """因子IC分析，用统一 core.ic_engine 的日期感知实现。"""
     from core.ic_engine import compute_panel_ic_multi
@@ -329,10 +340,14 @@ def run_factor_ic_multi(
         nav_wide,
         direction,
         forward_days,
-        min_periods=3,
+        min_periods=min_periods,
         return_series=True,
+        min_obs=min_obs,
     )
-    valid = {method: entry for method, entry in stats.items() if entry and entry.get("n_valid", 0) > 0}
+    valid = {
+        method: entry for method, entry in stats.items()
+        if entry and entry.get("n_valid", 0) >= min_periods
+    }
     if not valid:
         return None
     result: dict[str, object] = {
@@ -368,15 +383,82 @@ def main() -> None:
     parser.add_argument("--min-nav", type=int, default=252, help="最少NAV天数")
     parser.add_argument("--forward", type=int, default=20, help="前瞻天数")
     parser.add_argument("--min-funds", type=int, default=30, help="最少基金数")
+    parser.add_argument("--min-obs", type=int, default=30,
+                        help="每个日期截面的最少有效基金数")
+    parser.add_argument("--min-periods", type=int, default=12,
+                        help="因子至少需要的有效截面月份数；正式候选建议传24")
+    parser.add_argument("--route", choices=ROUTE_CHOICES, default=ROUTE_ALL,
+                        help="基金画像路由；国内/QDII只接受approved画像，all保留混合研究池")
+    parser.add_argument("--profile-as-of", type=str, default=None,
+                        help="画像解析日期（默认今天）")
+    parser.add_argument("--profile-table", type=str, default=str(PROFILE_TABLE),
+                        help="版本化基金画像CSV")
     parser.add_argument("--max-months", type=int, default=18, help="最多月截面数（从最近算起）")
     parser.add_argument("--max-funds", type=int, default=200, help="最多基金数（按历史长度排序取前N）")
     args = parser.parse_args()
+    if args.min_obs < 1 or args.min_periods < 1:
+        parser.error("--min-obs and --min-periods must be positive")
+
+    profile_as_of = args.profile_as_of or pd.Timestamp.now().strftime("%Y-%m-%d")
+    profile_registry = FundProfileRegistry.from_csv(args.profile_table)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
 
     # ── 1. 加载NAV数据 ──
     log.info("加载NAV数据...")
     nav_data = load_nav_data(args.min_nav)
+    profile_exclusions: dict[str, str] = {}
+    if args.route != ROUTE_ALL:
+        approved_codes: list[str] = []
+        for code in nav_data:
+            resolution = profile_registry.resolve(code, profile_as_of)
+            if resolution.status == "approved" and resolution.profile and resolution.profile.route == args.route:
+                approved_codes.append(code)
+            else:
+                profile_exclusions[str(code)] = ",".join(resolution.reason_codes) or resolution.status
+        nav_data = {code: nav_data[code] for code in approved_codes}
+        log.info("画像路由=%s, approved基金=%d, 排除=%d, as_of=%s",
+                 args.route, len(nav_data), len(profile_exclusions), profile_as_of)
+        if not nav_data:
+            run_id, run_dir = versioned_research_output_dir("ic_all_sources", root=IC_OUT_DIR)
+            result_path = IC_OUT_DIR / f"{run_id}.json"
+            result_path.parent.mkdir(parents=True, exist_ok=True)
+            result_path.write_text(json.dumps({
+                "run_id": run_id,
+                "test_date": pd.Timestamp.now().strftime("%Y-%m-%d"),
+                "route": args.route,
+                "profile_as_of": profile_as_of,
+                "profile_table": str(args.profile_table),
+                "profile_status": "no_approved_profiles",
+                "profile_exclusion_counts": {
+                    str(reason): int(count)
+                    for reason, count in pd.Series(profile_exclusions).value_counts().items()
+                },
+                "min_cross_section_obs": args.min_obs,
+                "min_valid_periods": args.min_periods,
+                "funds_tested": 0,
+                "factors_tested": 0,
+                "results": {},
+                "gate_snapshot": dict(_GATE_SNAPSHOT),
+                "research_only": True,
+                "production_allowed": False,
+                "gate_unlock": False,
+                "status": "BACKTEST_CREDIBILITY_BLOCKED",
+                "calculation_status": "profile_route_rejected",
+                "profile_route_rejected": True,
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
+            write_research_run_manifest(
+                run_dir,
+                build_research_run_manifest(
+                    run_id=run_id,
+                    return_basis=DEFAULT_RETURN_BASIS,
+                    input_paths=[],
+                    sidecar_paths=[],
+                    exclusions={"profile_route_rejected": profile_exclusions},
+                ),
+            )
+            log.warning("没有可用approved画像，拒绝计算路由IC: %s", args.route)
+            return
     # 按历史长度排序，取前max_funds只
     if len(nav_data) > args.max_funds:
         sorted_codes = sorted(nav_data.keys(), key=lambda c: len(nav_data[c]), reverse=True)
@@ -570,7 +652,10 @@ def main() -> None:
     results: list[dict] = []
     for fname, panels in all_panels.items():
         direction = direction_map.get(fname, 1)
-        r = run_factor_ic_multi(fname, direction, panels, nav_wide, args.forward)
+        r = run_factor_ic_multi(
+            fname, direction, panels, nav_wide, args.forward,
+            min_obs=args.min_obs, min_periods=args.min_periods,
+        )
         if r:
             results.append(r)
 
@@ -602,7 +687,10 @@ def main() -> None:
         fname = r["factor"]
         panels = all_panels.get(fname, {})
         direction = direction_map.get(fname, 1)
-        panel_result = compute_panel_ic(panels, nav_wide, direction, args.forward)
+        panel_result = compute_panel_ic(
+            panels, nav_wide, direction, args.forward,
+            min_periods=args.min_periods, min_obs=args.min_obs,
+        )
         if panel_result:
             panel_ic = _finite_float(panel_result.get("mean_ic"))
             if panel_ic is not None:
@@ -743,6 +831,11 @@ def main() -> None:
         "run_id": run_id,
         "test_date": today,
         "forward_days": args.forward,
+        "min_cross_section_obs": args.min_obs,
+        "min_valid_periods": args.min_periods,
+        "route": args.route,
+        "profile_as_of": profile_as_of,
+        "profile_table": str(args.profile_table),
         "min_nav": args.min_nav,
         "funds_tested": len(nav_data),
         "nav_basis_by_code": basis_by_code,

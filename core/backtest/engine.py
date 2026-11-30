@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 import inspect
@@ -39,6 +40,11 @@ from core.metrics import (
     validate_research_nav_aggregation_contract,
 )
 from core.backtest.personal_research import DEFAULT_PERSONAL_RESEARCH_CONTRACT, PersonalResearchContract
+from core.backtest.contract import (
+    BACKTEST_CREDIBILITY_BLOCKED,
+    input_manifest_sha256_for_nav,
+    research_contract_fields,
+)
 from scripts._backtest_common import classify_market_regime
 
 log = logging.getLogger(__name__)
@@ -75,6 +81,7 @@ class BacktestConfig:
     # 基准
     benchmark: str = "equal_weight"              # equal_weight | all_funds
     return_basis: str = DEFAULT_RETURN_BASIS
+    min_nav_days: int = 60
     # Optional metadata/profile for the personal research contract.  The
     # monthly engine remains an auxiliary monthly path and does not replace
     # the daily lot model.
@@ -94,7 +101,7 @@ class MonthResult:
     regime: str
     n_candidates: int
     metadata: dict[str, object] = field(default_factory=dict)
-    backtest_credibility: str = "blocked"
+    backtest_credibility: str = BACKTEST_CREDIBILITY_BLOCKED
     gate_unlock: bool = False
     source_approval_status: str = "not_approved"
     production_allowed: bool = False
@@ -273,6 +280,15 @@ def run_backtest(
     if config.cost_bps < 0:
         log.error("cost_bps < 0: %f", config.cost_bps)
         return []
+    if not math.isfinite(float(config.cost_bps)):
+        log.error("cost_bps must be finite: %r", config.cost_bps)
+        return []
+    if config.benchmark not in {"equal_weight", "all_funds"}:
+        log.error("unsupported benchmark: %s", config.benchmark)
+        return []
+    if int(config.min_nav_days) != config.min_nav_days or config.min_nav_days < 0:
+        log.error("min_nav_days must be a non-negative integer: %r", config.min_nav_days)
+        return []
 
     try:
         nav_contract = validate_research_nav_aggregation_contract(
@@ -323,6 +339,36 @@ def run_backtest(
         return []
 
     signals = data.load_signals(config.date_range, config.min_confidence)
+    frozen_universe = {
+        str(code): str(name)
+        for code, name in sorted(data.load_universe().items(), key=lambda item: str(item[0]))
+    }
+    input_manifest_hash = input_manifest_sha256_for_nav(
+        data.nav_cache,
+        config={
+            "name": config.name,
+            "date_range": list(config.date_range),
+            "top_k": config.top_k,
+            "cost_bps": float(config.cost_bps),
+            "benchmark": config.benchmark,
+            "min_nav_days": int(config.min_nav_days),
+            "return_basis": expected_basis,
+        },
+        extra={"universe": frozen_universe},
+    )
+    timing_contract = {
+        "signal_timing": "signal_month_start",
+        "decision_timing": "last_real_nav_before_holding_month",
+        "execution_timing": "decision_date_model_execution",
+        "valuation_timing": "last_real_nav_at_holding_month_end",
+        "publication_timing": "not_proven",
+        "available_timing": "not_proven",
+    }
+    common_contract = research_contract_fields(
+        input_manifest_sha256=input_manifest_hash,
+        return_basis=expected_basis,
+        timing_contract=timing_contract,
+    )
 
     # 月份范围：即使信号字典非空，也要保留范围内的空月。
     # 稀疏信号月不能跳过空周期，否则上一期持仓会错误地跨越未决策月份。
@@ -336,7 +382,9 @@ def run_backtest(
     log.info("回测 %s: %d 月 (%s ~ %s)", config.name, len(months), months[0], months[-1])
 
     results: list[MonthResult] = []
-    prev_codes: set[str] = set()  # 上月持仓，用于计算换手成本
+    previous_weights: dict[str, float] = {}
+    previous_codes: set[str] = set()
+    prev_codes: set[str] = set()  # compatibility alias for legacy diagnostics
 
     def _basis_counts(rows: list[dict[str, object]], key: str) -> dict[str, int]:
         counts: dict[str, int] = {}
@@ -346,57 +394,104 @@ def run_backtest(
                 counts[value] = counts.get(value, 0) + 1
         return counts
 
+    def _validate_positions(positions: list[PositionedFund]) -> None:
+        seen: set[str] = set()
+        for position in positions:
+            code = str(position.code)
+            if code in seen:
+                raise ValueError(f"duplicate positioned fund code: {code}")
+            seen.add(code)
+            weight = float(position.position_pct)
+            if not math.isfinite(weight) or not 0.0 <= weight <= 1.0:
+                raise ValueError(
+                    f"position_pct must be finite and between 0 and 1: {code}={position.position_pct!r}"
+                )
+
     def _append_cash_month(
         month_str: str,
         reason: str,
         n_candidates: int = 0,
         *,
         excluded_codes: dict[str, str] | None = None,
+        candidate_codes: list[str] | None = None,
         previous_holdings: set[str] | None = None,
+        score_audit: list[dict[str, object]] | None = None,
     ) -> None:
-        benchmark_ret, benchmark_diagnostics = _compute_benchmark_details(data, month_str)
-        prior_codes = sorted(str(code) for code in (previous_holdings or set()))
+        nonlocal previous_weights, previous_codes
+        benchmark_ret, benchmark_diagnostics = _compute_benchmark_details(
+            data,
+            month_str,
+            benchmark=config.benchmark,
+            candidate_codes=candidate_codes or [],
+            universe_snapshot=frozen_universe,
+        )
+        prior_weights = dict(sorted(previous_weights.items()))
+        turnover = float(sum(abs(value) for value in prior_weights.values()))
+        cost_return = -(float(config.cost_bps) / 10000.0) * turnover
+        previous_weights = {}
+        previous_codes = set()
+        prior_codes = sorted(prior_weights)
+        holding_month = _next_month(month_str)
+        decision_date = (pd.Timestamp(f"{month_str}-01") - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+        common = dict(common_contract)
         metadata: dict[str, object] = {
-            "backtest_credibility": "blocked",
-            "gate_unlock": False,
             "source_approval_status": "not_approved",
-            "production_allowed": False,
-            "research_only": True,
             "cycle_status": "cash",
             "cash_reason": reason,
-            "decision_date": (pd.Timestamp(f"{month_str}-01") - pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
-            "holding_month": _next_month(month_str),
-            "holding_start": f"{_next_month(month_str)}-01",
-            "holding_end": str(_month_end(_next_month(month_str)).date()),
+            "decision_date": decision_date,
+            "holding_month": holding_month,
+            "holding_start": f"{holding_month}-01",
+            "holding_end": str(_month_end(holding_month).date()),
             "n_valid_members": 0,
             "excluded_funds": excluded_codes or {},
+            "score_audit": score_audit or [],
             "previous_holdings": prior_codes,
             "current_holdings": [],
             "new_holdings": [],
+            "previous_weights": prior_weights,
+            "current_weights": {},
+            "cash_weight": 1.0,
+            "turnover": round(turnover, 12),
             "cost_basis": {
-                "method": "no_investment_cash_cycle",
+                "method": "full_weight_turnover",
                 "cost_bps": float(config.cost_bps),
-                "new_weight": 0.0,
-                "cost_return": 0.0,
+                "turnover": round(turnover, 12),
+                "cost_return": round(cost_return, 12),
             },
             "benchmark": benchmark_diagnostics,
             "nav_contract": nav_contract,
-            "return_basis": expected_basis,
             "return_basis_counts": {},
             "nav_basis_used_counts": {},
             "degraded_reason_counts": {},
             "basis_metadata_missing_codes": [],
+            "period_ledger": {
+                "signal_date": f"{month_str}-01",
+                "decision_date": decision_date,
+                "execution_date": decision_date,
+                "return_start_nav_date": decision_date,
+                "return_end_nav_date": str(_month_end(holding_month).date()),
+                "weights": {},
+                "cash_weight": 1.0,
+                "gross_return": 0.0,
+                "cost_return": round(cost_return, 12),
+                "net_return": round(cost_return, 12),
+                "turnover": round(turnover, 12),
+                "return_basis": expected_basis,
+            },
+            "lots": [],
+            "daily_ledger": [],
         }
+        metadata.update(common)
         metadata.update(contract_metadata)
         results.append(MonthResult(
             month=month_str,
-            strategy_return=0.0,
+            strategy_return=round(cost_return, 6),
             benchmark_return=benchmark_ret,
             selected_funds=[],
             regime="cash",
             n_candidates=n_candidates,
             metadata=metadata,
-            backtest_credibility="blocked",
+            backtest_credibility=BACKTEST_CREDIBILITY_BLOCKED,
             gate_unlock=False,
             source_approval_status="not_approved",
             production_allowed=False,
@@ -421,7 +516,12 @@ def run_backtest(
             log.info("%s: 无候选基金", month_str)
             previous_holdings = set(prev_codes)
             prev_codes = set()
-            _append_cash_month(month_str, "no_candidates", previous_holdings=previous_holdings)
+            _append_cash_month(
+                month_str,
+                "no_candidates",
+                candidate_codes=[],
+                previous_holdings=previous_holdings,
+            )
             continue
 
         # Step 2: 评分（信号月初触发，只能用上月末数据，避免前视偏差）
@@ -429,7 +529,25 @@ def run_backtest(
         scored = config.score_fn(candidates, data, as_of, **config.score_kwargs)
 
         # 取 Top-K
-        valid_scored = [f for f in scored if f.quality_score >= 0]
+        score_audit = [
+            {
+                "code": str(fund.code),
+                "name": fund.name,
+                "score_status": getattr(fund, "score_status", "scored"),
+                "route": getattr(fund, "route", None),
+                "model_id": getattr(fund, "model_id", None),
+                "reason_codes": list(getattr(fund, "reason_codes", ())),
+                "valid_factors": list(getattr(fund, "valid_factors", ())),
+                "not_applicable_factors": list(getattr(fund, "not_applicable_factors", ())),
+                "missing_factors": list(getattr(fund, "missing_factors", ())),
+                "score": fund.quality_score if getattr(fund, "score_status", "scored") == "scored" else None,
+            }
+            for fund in scored
+        ]
+        valid_scored = [
+            fund for fund in scored
+            if getattr(fund, "score_status", "scored") == "scored" and fund.quality_score >= 0
+        ]
         valid_scored.sort(
             key=lambda f: (-float(f.quality_score), str(f.code)),
         )
@@ -443,7 +561,8 @@ def run_backtest(
                 month_str,
                 "no_valid_scores",
                 len(candidates),
-                previous_holdings=previous_holdings,
+                candidate_codes=[str(candidate.code) for candidate in candidates],
+                score_audit=score_audit,
             )
             continue
 
@@ -451,6 +570,7 @@ def run_backtest(
         positioned, regime = _call_position_fn(
             config.position_fn, top_funds, data, as_of, config.position_kwargs
         )
+        _validate_positions(positioned)
 
         if not positioned:
             previous_holdings = set(prev_codes)
@@ -459,14 +579,15 @@ def run_backtest(
                 month_str,
                 "no_positions",
                 len(candidates),
+                candidate_codes=[str(candidate.code) for candidate in candidates],
                 previous_holdings=previous_holdings,
+                score_audit=score_audit,
             )
             continue
 
         # Step 4: 计算收益。没有有效的两端 NAV 时，该基金是现金，不是
         # “收益为 0 的基金”；同时保留排除原因供审计。
         fund_details: list[FundDetail] = []
-        strategy_returns: list[float] = []
         selected_nav_basis: list[dict[str, object]] = []
         excluded_funds: dict[str, str] = {}
 
@@ -512,8 +633,14 @@ def run_backtest(
                 position_pct=round(p.position_pct, 2),
                 forward_return=round(ret * 100, 2),
                 top_holdings=_get_top_holdings(holdings, p.code),
+                score_status=getattr(p, "score_status", "scored"),
+                route=getattr(p, "route", None),
+                model_id=getattr(p, "model_id", None),
+                reason_codes=getattr(p, "reason_codes", ()),
+                valid_factors=getattr(p, "valid_factors", ()),
+                not_applicable_factors=getattr(p, "not_applicable_factors", ()),
+                missing_factors=getattr(p, "missing_factors", ()),
             ))
-            strategy_returns.append(ret * p.position_pct)
 
         if not valid_positioned:
             previous_holdings = set(prev_codes)
@@ -523,59 +650,101 @@ def run_backtest(
                 "no_valid_position_returns",
                 len(candidates),
                 excluded_codes=excluded_funds,
+                candidate_codes=[str(candidate.code) for candidate in candidates],
                 previous_holdings=previous_holdings,
+                score_audit=score_audit,
             )
             log.info("%s: 无有效持仓收益，现金周期 (%s)", month_str, list(excluded_funds))
             continue
 
-        cur_codes = {p.code for p in valid_positioned}
-        new_codes = cur_codes - prev_codes  # 本月新买入，需扣成本
-        previous_holdings = sorted(str(code) for code in prev_codes)
-        prev_codes = cur_codes
+        position_weights = {
+            str(position.code): float(position.position_pct)
+            for position in positioned
+        }
+        total_requested_weight = sum(position_weights.values())
+        if total_requested_weight <= 0:
+            _append_cash_month(
+                month_str,
+                "zero_total_position_weight",
+                len(candidates),
+                candidate_codes=[str(candidate.code) for candidate in candidates],
+                previous_holdings=set(previous_codes),
+                score_audit=score_audit,
+            )
+            continue
 
-        # 策略收益：加权平均，归一化后扣成本
-        gross_strategy_return = 0.0
-        new_weight = 0.0
-        cost_return = 0.0
-        if strategy_returns:
-            total_weight = sum(p.position_pct for p in valid_positioned)
-            gross_strategy_return = sum(strategy_returns) / max(total_weight, 0.01)
-            # 成本只计新增持仓，并按新增仓位权重计费。
-            new_weight = sum(
-                p.position_pct for p in valid_positioned if p.code in new_codes
-            ) / max(total_weight, 0.01)
-            cost_return = -(config.cost_bps / 10000) * new_weight
+        # position_pct 总和不超过 1 时表示绝对组合仓位，剩余部分保留为现金。
+        # 总和超过 1 时兼容 apply_equal_weight 等旧接口的相对权重语义。
+        if total_requested_weight <= 1.0:
+            current_weights = {
+                str(position.code): position_weights[str(position.code)]
+                for position in valid_positioned
+            }
+        else:
+            current_weights = {
+                str(position.code): position_weights[str(position.code)] / total_requested_weight
+                for position in valid_positioned
+            }
+        current_codes = set(current_weights)
+        prior_weights = dict(sorted(previous_weights.items()))
+        previous_holdings = sorted(str(code) for code in previous_weights)
+        new_codes = current_codes - set(previous_weights)
+        turnover_codes = set(previous_weights) | current_codes
+        turnover = float(
+            sum(
+                abs(current_weights.get(code, 0.0) - previous_weights.get(code, 0.0))
+                for code in turnover_codes
+            )
+        )
+        gross_strategy_return = float(
+            sum(
+                current_weights[str(position.code)] * float(_get_forward_return(data.nav_cache, position.code, month_str) or 0.0)
+                for position in valid_positioned
+            )
+        )
+        cost_return = -(float(config.cost_bps) / 10000.0) * turnover
         strategy_ret = gross_strategy_return + cost_return
+        cash_weight = max(0.0, 1.0 - sum(current_weights.values()))
+        previous_weights = dict(sorted(current_weights.items()))
+        previous_codes = current_codes
+        prev_codes = set(current_codes)
 
         # 基准收益：使用相同的决策日前→持有月末区间，只纳入有效成员。
-        benchmark_ret, benchmark_diagnostics = _compute_benchmark_details(data, month_str)
+        benchmark_ret, benchmark_diagnostics = _compute_benchmark_details(
+            data,
+            month_str,
+            benchmark=config.benchmark,
+            candidate_codes=[str(candidate.code) for candidate in candidates],
+            universe_snapshot=frozen_universe,
+        )
 
+        holding_month = _next_month(month_str)
         month_metadata: dict[str, object] = {
-            "backtest_credibility": "blocked",
-            "gate_unlock": False,
             "source_approval_status": "not_approved",
-            "production_allowed": False,
-            "research_only": True,
             "cycle_status": "invested",
             "decision_date": prev_month_end,
-            "holding_month": _next_month(month_str),
-            "holding_start": f"{_next_month(month_str)}-01",
-            "holding_end": str(_month_end(_next_month(month_str)).date()),
+            "holding_month": holding_month,
+            "holding_start": f"{holding_month}-01",
+            "holding_end": str(_month_end(holding_month).date()),
             "n_valid_members": len(valid_positioned),
             "excluded_funds": excluded_funds,
+            "score_audit": score_audit,
             "previous_holdings": previous_holdings,
-            "current_holdings": sorted(str(code) for code in cur_codes),
+            "current_holdings": sorted(str(code) for code in current_codes),
             "new_holdings": sorted(str(code) for code in new_codes),
+            "previous_weights": prior_weights,
+            "current_weights": dict(sorted(current_weights.items())),
+            "cash_weight": round(float(cash_weight), 12),
+            "turnover": round(float(turnover), 12),
             "gross_strategy_return": round(gross_strategy_return, 12),
             "cost_basis": {
-                "method": "new_holdings_position_weight",
+                "method": "full_weight_turnover",
                 "cost_bps": float(config.cost_bps),
-                "new_weight": round(float(new_weight), 12),
+                "turnover": round(float(turnover), 12),
                 "cost_return": round(float(cost_return), 12),
             },
             "benchmark": benchmark_diagnostics,
             "nav_contract": nav_contract,
-            "return_basis": expected_basis,
             "selected_fund_nav_basis": selected_nav_basis,
             "return_basis_by_code": {
                 str(row["code"]): str(row.get("return_basis") or "")
@@ -597,7 +766,25 @@ def run_backtest(
                 for row in selected_nav_basis
                 if not row.get("return_basis") or not row.get("nav_basis_used")
             ],
+            "period_ledger": {
+                "signal_date": f"{month_str}-01",
+                "decision_date": prev_month_end,
+                "execution_date": prev_month_end,
+                "return_start_nav_date": prev_month_end,
+                "return_end_nav_date": str(_month_end(holding_month).date()),
+                "weights": dict(sorted(current_weights.items())),
+                "cash_weight": round(float(cash_weight), 12),
+                "gross_return": round(float(gross_strategy_return), 12),
+                "cost_return": round(float(cost_return), 12),
+                "net_return": round(float(strategy_ret), 12),
+                "turnover": round(float(turnover), 12),
+                "return_basis": expected_basis,
+                "benchmark_membership": benchmark_diagnostics,
+            },
+            "lots": [],
+            "daily_ledger": [],
         }
+        month_metadata.update(common_contract)
         month_metadata.update(contract_metadata)
 
         results.append(MonthResult(
@@ -608,7 +795,7 @@ def run_backtest(
             regime=regime,
             n_candidates=len(candidates),
             metadata=month_metadata,
-            backtest_credibility="blocked",
+            backtest_credibility=BACKTEST_CREDIBILITY_BLOCKED,
             gate_unlock=False,
             source_approval_status="not_approved",
             production_allowed=False,
@@ -658,9 +845,24 @@ def _month_end(month_str: str) -> pd.Timestamp:
 def _compute_benchmark_details(
     data: BacktestData,
     month_str: str,
+    *,
+    benchmark: str = "all_funds",
+    candidate_codes: list[str] | None = None,
+    universe_snapshot: dict[str, str] | None = None,
 ) -> tuple[float, dict[str, object]]:
-    """Return benchmark and diagnostics for the exact strategy holding interval."""
-    universe = data.load_universe()
+    """Return benchmark and membership diagnostics for the same holding interval."""
+    if benchmark not in {"equal_weight", "all_funds"}:
+        raise ValueError(f"unsupported benchmark: {benchmark}")
+    frozen_universe = universe_snapshot or {
+        str(code): str(name)
+        for code, name in data.load_universe().items()
+    }
+    if benchmark == "equal_weight":
+        member_codes = sorted({str(code) for code in (candidate_codes or [])})
+        membership_source = "decision_date_candidate_pool"
+    else:
+        member_codes = sorted(frozen_universe, key=str)
+        membership_source = "frozen_universe"
     nav_cache = data.nav_cache
     valid_returns: list[float] = []
     included_codes: list[str] = []
@@ -668,7 +870,8 @@ def _compute_benchmark_details(
     holding_month = _next_month(month_str)
     parts = holding_month.split("-")
     holding_year, holding_month_num = int(parts[0]), int(parts[1])
-    for code in sorted(universe, key=str):
+    member_returns: dict[str, float] = {}
+    for code in member_codes:
         nav = nav_cache.get(code)
         if nav is None:
             excluded_codes[str(code)] = "missing_nav"
@@ -678,17 +881,26 @@ def _compute_benchmark_details(
             excluded_codes[str(code)] = "missing_or_stale_decision_or_month_end_nav"
             continue
         included_codes.append(str(code))
+        member_returns[str(code)] = float(ret)
         valid_returns.append(float(ret))
 
     diagnostics: dict[str, object] = {
+        "benchmark": benchmark,
+        "membership_source": membership_source,
         "holding_month": holding_month,
         "decision_date": (
             pd.Timestamp(f"{holding_month}-01") - pd.Timedelta(days=1)
         ).strftime("%Y-%m-%d"),
         "holding_start": f"{holding_month}-01",
         "holding_end": str(_month_end(holding_month).date()),
+        "members": member_codes,
+        "member_codes": member_codes,
         "included_codes": included_codes,
+        "valid_members": included_codes,
+        "member_returns": member_returns,
         "excluded_codes": excluded_codes,
+        "excluded_reasons": excluded_codes,
+        "n_members": len(member_codes),
         "n_valid_members": len(included_codes),
     }
     if not valid_returns:
@@ -697,7 +909,14 @@ def _compute_benchmark_details(
     return float(np.mean(valid_returns)), diagnostics
 
 
-def _compute_benchmark(data: BacktestData, month_str: str) -> float:
+def _compute_benchmark(
+    data: BacktestData,
+    month_str: str,
+    *,
+    benchmark: str = "all_funds",
+    candidate_codes: list[str] | None = None,
+    universe_snapshot: dict[str, str] | None = None,
+) -> float:
     """计算基准收益（全池有效成员等权）。
 
     Args:
@@ -707,7 +926,13 @@ def _compute_benchmark(data: BacktestData, month_str: str) -> float:
     Returns:
         基准收益率。
     """
-    return _compute_benchmark_details(data, month_str)[0]
+    return _compute_benchmark_details(
+        data,
+        month_str,
+        benchmark=benchmark,
+        candidate_codes=candidate_codes,
+        universe_snapshot=universe_snapshot,
+    )[0]
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
@@ -719,7 +944,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="统一回测引擎")
     parser.add_argument("--mode", type=str, default="pipeline",
-                        choices=["pipeline", "selection", "policy_pool", "factor_ic"],
+                        choices=["pipeline", "selection", "policy_pool", "factor_ic", "routed"],
                         help="回测模式")
     parser.add_argument("--start", type=str, default="2025-12-31")
     parser.add_argument("--end", type=str, default="2026-06-30")
@@ -788,6 +1013,19 @@ def main() -> None:
             score_fn=score_factors,
             position_fn=apply_regime,
             score_kwargs={"factor_weights": factor_weights},
+        )
+    elif args.mode == "routed":
+        from core.backtest.routing import score_routed
+        from core.backtest.select import select_all_universe
+        config = BacktestConfig(
+            name="基金画像路由严格评分",
+            date_range=(args.start, args.end),
+            top_k=args.top,
+            cost_bps=args.cost_bps,
+            min_confidence=args.min_confidence,
+            select_fn=select_all_universe,
+            score_fn=score_routed,
+            position_fn=apply_regime,
         )
     else:
         parser.error(f"未知模式: {args.mode}")

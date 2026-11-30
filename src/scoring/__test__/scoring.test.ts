@@ -171,6 +171,13 @@ console.log("=== aggregateDaily ===");
       classification: "confirmed_real", adjusted_score: 2,
       direction: "negative", duration_weight: 0.7, speed_weight: 0.7,
     },
+    {
+      source: "研报聚合", date: "2026-06-28", title: "legacy report",
+      sentiment: 0, bullish_count: 0, bearish_count: 0,
+      sectors: ["不应进入政策行业"], stock_codes: [],
+      classification: "confirmed_real", adjusted_score: 99,
+      direction: "positive", duration_weight: 1.0, speed_weight: 1.0,
+    },
   ];
   const agg = aggregateDaily(items);
   // total = 1*5 + (-1)*2 = 3
@@ -179,8 +186,10 @@ console.log("=== aggregateDaily ===");
   assertEq(agg.policy_composite_score, 3.02, "composite=4.0-0.98=3.02");
   assertEq(agg.policy_real_count, 2, "real=2");
   assertEq(agg.policy_fake_count, 0, "fake=0");
+  assertEq(agg.policy_report_count, 1, "legacy report diagnostic=1");
   assert(agg.active_sectors.includes("银行"), "has 银行");
   assert(agg.active_sectors.includes("电子"), "has 电子");
+  assert(!agg.active_sectors.includes("不应进入政策行业"), "legacy report sector excluded");
 }
 
 // ── 报告 ───────────────────────────────────────────────────────────────────

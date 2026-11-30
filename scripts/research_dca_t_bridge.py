@@ -23,8 +23,7 @@ if str(_ROOT) not in sys.path:
 
 from core.trading.engine import DayResult, load_fund_nav, run_t_trading
 
-DEFAULT_RESULTS_DIR = _ROOT / "results"
-DEFAULT_RESEARCH_DIR = DEFAULT_RESULTS_DIR / "research" / "dca_t_bridge_diagnostics"
+DEFAULT_RESEARCH_DIR = Path("D:/tmp/research_dca_t_bridge")
 DEFAULT_T_BUY_SCORE = 35.0
 DEFAULT_T_SELL_SCORE = 65.0
 DEFAULT_BUY_GRID = (50.0, 52.0, 55.0, 58.0)
@@ -33,6 +32,13 @@ DEFAULT_CASH_GRID = (10000.0, 100000.0, 1000000.0)
 DEFAULT_BUY_AMOUNT_GRID = (10.0, 100.0, 1000.0)
 DEFAULT_COST_BPS_GRID = (0.0, 20.0, 50.0)
 DEFAULT_SCALE_THRESHOLDS = ((50.0, 62.0), (55.0, 65.0), (58.0, 60.0))
+_RESEARCH_SAFETY_METADATA = {
+    "research_only": True,
+    "backtest_credibility": "blocked",
+    "source_approval_status": "not_approved",
+    "gate_unlock": False,
+    "production_allowed": False,
+}
 
 
 def dca_execution_score_to_research_t_score(dca_execution_score: float) -> float:
@@ -273,7 +279,7 @@ def build_research_t_score_diagnostics(
     score_nav_missing = score_in_range[~score_in_range["nav_available"]].copy()
 
     summary: dict[str, Any] = {
-        "research_only": True,
+        **_RESEARCH_SAFETY_METADATA,
         "fund_code": fund_code,
         "date_range": {"start": date_range[0], "end": date_range[1]},
         "thresholds": {"t_buy_score": t_buy_score, "t_sell_score": t_sell_score},
@@ -341,6 +347,141 @@ def add_trade_outcome_to_diagnostics(
     return summary
 
 
+def _annualized_return(total_return: float, n_days: int) -> float:
+    """Annualize a research return using 252 trading days."""
+    if n_days <= 0:
+        return 0.0
+    base = 1.0 + total_return
+    return -1.0 if base <= 0 else float(base ** (252.0 / n_days) - 1.0)
+
+
+def _summarize_result_metrics(
+    results: list[DayResult],
+    initial_cash: float,
+) -> dict[str, Any]:
+    """Return one consistent, research-only metric vocabulary for T results."""
+    values = [float(day.portfolio_value) for day in results]
+    trades = [trade for day in results for trade in day.trades]
+    daily_returns = [float(day.daily_return) for day in results]
+
+    if not values:
+        return {
+            "n_days": 0,
+            "start_date": "",
+            "end_date": "",
+            "initial_cash": float(initial_cash),
+            "final_value": float(initial_cash),
+            "pnl": 0.0,
+            "total_return": 0.0,
+            "annualized_return": 0.0,
+            "sharpe": 0.0,
+            "calmar": 0.0,
+            "max_drawdown": 0.0,
+            "win_rate": 0.0,
+            "positive_days": 0,
+            "negative_days": 0,
+            "flat_days": 0,
+            "mean_exposure": 0.0,
+            "mean_cash_ratio": 1.0,
+            "exposure_days": 0,
+            "position_days": 0,
+            "total_trade_amount": 0.0,
+            "turnover": 0.0,
+            "total_cost": 0.0,
+            "n_trades": 0,
+            "buy_trades": 0,
+            "sell_trades": 0,
+        }
+
+    final_value = values[-1]
+    total_return = final_value / initial_cash - 1.0 if initial_cash else 0.0
+    peak = values[0]
+    drawdowns: list[float] = []
+    for value in values:
+        peak = max(peak, value)
+        drawdowns.append(value / peak - 1.0 if peak else 0.0)
+    max_drawdown = min(drawdowns)
+
+    daily_std = (
+        float(pd.Series(daily_returns, dtype=float).std(ddof=1))
+        if len(daily_returns) > 1
+        else 0.0
+    )
+    sharpe = (
+        float(pd.Series(daily_returns, dtype=float).mean() / daily_std * (252.0 ** 0.5))
+        if daily_std > 1e-12
+        else 0.0
+    )
+    annualized = _annualized_return(total_return, len(values))
+
+    exposure_ratios: list[float] = []
+    cash_ratios: list[float] = []
+    exposure_days = 0
+    for day in results:
+        invested = sum(
+            float(getattr(position, "market_value", 0.0))
+            for position in day.positions.values()
+        )
+        value = float(day.portfolio_value)
+        exposure_ratios.append(invested / value if value > 0 else 0.0)
+        cash_ratios.append(float(day.cash) / value if value > 0 else 1.0)
+        if any(not position.is_empty for position in day.positions.values()):
+            exposure_days += 1
+
+    total_trade_amount = sum(abs(float(trade.amount)) for trade in trades)
+    total_cost = sum(float(trade.cost) for trade in trades)
+    positive_days = sum(ret > 0 for ret in daily_returns)
+    negative_days = sum(ret < 0 for ret in daily_returns)
+
+    return {
+        "n_days": len(results),
+        "start_date": results[0].date,
+        "end_date": results[-1].date,
+        "initial_cash": float(initial_cash),
+        "final_value": final_value,
+        "pnl": final_value - initial_cash,
+        "total_return": total_return,
+        "annualized_return": annualized,
+        "sharpe": sharpe,
+        "calmar": annualized / abs(max_drawdown) if abs(max_drawdown) > 1e-12 else 0.0,
+        "max_drawdown": max_drawdown,
+        "win_rate": positive_days / len(daily_returns) if daily_returns else 0.0,
+        "positive_days": positive_days,
+        "negative_days": negative_days,
+        "flat_days": len(daily_returns) - positive_days - negative_days,
+        "mean_exposure": sum(exposure_ratios) / len(exposure_ratios),
+        "mean_cash_ratio": sum(cash_ratios) / len(cash_ratios),
+        "exposure_days": exposure_days,
+        "position_days": exposure_days,
+        "total_trade_amount": total_trade_amount,
+        "turnover": total_trade_amount / initial_cash if initial_cash else 0.0,
+        "total_cost": total_cost,
+        "n_trades": len(trades),
+        "buy_trades": sum(trade.action == "buy" for trade in trades),
+        "sell_trades": sum(trade.action == "sell" for trade in trades),
+    }
+
+
+def _metric_ranges(
+    df: pd.DataFrame,
+    columns: tuple[str, ...],
+) -> dict[str, dict[str, float]]:
+    """Return min/median/max ranges for comparable research-grid metrics."""
+    ranges: dict[str, dict[str, float]] = {}
+    for column in columns:
+        if column not in df.columns:
+            continue
+        values = pd.to_numeric(df[column], errors="coerce").dropna()
+        if values.empty:
+            continue
+        ranges[column] = {
+            "min": float(values.min()),
+            "median": float(values.median()),
+            "max": float(values.max()),
+        }
+    return ranges
+
+
 def summarize_grid_results(
     results: list[DayResult],
     diagnostics_summary: dict[str, Any],
@@ -352,26 +493,13 @@ def summarize_grid_results(
     t_sell_score: float,
 ) -> dict[str, Any]:
     """Return one row for the research-only threshold grid."""
-    trades = [trade for day in results for trade in day.trades]
-    buy_trades = [trade for trade in trades if trade.action == "buy"]
-    sell_trades = [trade for trade in trades if trade.action == "sell"]
-    values = [float(day.portfolio_value) for day in results]
-    final_value = values[-1] if values else initial_cash
-    max_drawdown = 0.0
-    if values:
-        peak = values[0]
-        drawdowns = []
-        for value in values:
-            peak = max(peak, value)
-            drawdowns.append(value / peak - 1.0 if peak else 0.0)
-        max_drawdown = min(drawdowns)
-
-    exposure_days = sum(1 for day in results if any(not pos.is_empty for pos in day.positions.values()))
+    metrics = _summarize_result_metrics(results, initial_cash)
     coverage = diagnostics_summary["effective_trigger_coverage"]
     outcome = diagnostics_summary["trade_outcome"]
-    total_trade_amount = sum(float(trade.amount) for trade in trades)
 
     return {
+        **_RESEARCH_SAFETY_METADATA,
+        **metrics,
         "fund_code": fund_code,
         "start": date_range[0],
         "end": date_range[1],
@@ -382,17 +510,7 @@ def summarize_grid_results(
         "buy_trigger_rate": coverage["buy_trigger_ratio"],
         "sell_trigger_count": coverage["sell_trigger_count"],
         "sell_trigger_rate": coverage["sell_trigger_ratio"],
-        "n_trades": len(trades),
-        "buy_trades": len(buy_trades),
-        "sell_trades": len(sell_trades),
-        "final_value": final_value,
-        "total_return": final_value / initial_cash - 1.0 if initial_cash else 0.0,
-        "max_drawdown": max_drawdown,
-        "exposure_days": exposure_days,
-        "position_days": exposure_days,
-        "total_trade_amount": total_trade_amount,
-        "turnover": total_trade_amount / initial_cash if initial_cash else 0.0,
-        "no_trade_reason": "" if len(trades) else outcome["direct_cause"],
+        "no_trade_reason": "" if metrics["n_trades"] else outcome["direct_cause"],
         "diagnostic_reason": outcome["direct_cause"],
     }
 
@@ -410,30 +528,16 @@ def summarize_scale_sanity_results(
     t_sell_score: float,
 ) -> dict[str, Any]:
     """Return one row for the research-only scale sanity grid."""
-    trades = [trade for day in results for trade in day.trades]
-    buy_trades = [trade for trade in trades if trade.action == "buy"]
-    sell_trades = [trade for trade in trades if trade.action == "sell"]
-    values = [float(day.portfolio_value) for day in results]
-    final_value = values[-1] if values else initial_cash
-    pnl = final_value - initial_cash
-    max_drawdown = 0.0
-    if values:
-        peak = values[0]
-        drawdowns = []
-        for value in values:
-            peak = max(peak, value)
-            drawdowns.append(value / peak - 1.0 if peak else 0.0)
-        max_drawdown = min(drawdowns)
-
-    exposure_days = sum(1 for day in results if any(not pos.is_empty for pos in day.positions.values()))
-    total_trade_amount = sum(float(trade.amount) for trade in trades)
-    total_cost = sum(float(trade.cost) for trade in trades)
-    n_trades = len(trades)
+    metrics = _summarize_result_metrics(results, initial_cash)
     outcome = diagnostics_summary.get("trade_outcome", {})
-    no_trade_reason = "" if n_trades else str(outcome.get("direct_cause", ""))
-    diagnostic_reason = str(outcome.get("direct_cause", "trades_present" if n_trades else ""))
+    no_trade_reason = "" if metrics["n_trades"] else str(outcome.get("direct_cause", ""))
+    diagnostic_reason = str(
+        outcome.get("direct_cause", "trades_present" if metrics["n_trades"] else "")
+    )
 
     return {
+        **_RESEARCH_SAFETY_METADATA,
+        **metrics,
         "fund_code": fund_code,
         "start": date_range[0],
         "end": date_range[1],
@@ -443,19 +547,10 @@ def summarize_scale_sanity_results(
         "buy_amount_to_cash_pct": base_buy_amount / initial_cash if initial_cash else 0.0,
         "t_buy_score": t_buy_score,
         "t_sell_score": t_sell_score,
-        "n_trades": n_trades,
-        "buy_trades": len(buy_trades),
-        "sell_trades": len(sell_trades),
-        "exposure_days": exposure_days,
-        "turnover": total_trade_amount / initial_cash if initial_cash else 0.0,
-        "total_trade_amount": total_trade_amount,
-        "total_cost": total_cost,
-        "final_value": final_value,
-        "pnl": pnl,
-        "total_return": final_value / initial_cash - 1.0 if initial_cash else 0.0,
-        "max_drawdown": max_drawdown,
-        "return_per_trade": (final_value / initial_cash - 1.0) / n_trades if n_trades and initial_cash else 0.0,
-        "pnl_per_10k_cash": pnl / initial_cash * 10000.0 if initial_cash else 0.0,
+        "return_per_trade": metrics["total_return"] / metrics["n_trades"]
+        if metrics["n_trades"] and initial_cash
+        else 0.0,
+        "pnl_per_10k_cash": metrics["pnl"] / initial_cash * 10000.0 if initial_cash else 0.0,
         "no_trade_reason": no_trade_reason,
         "diagnostic_reason": diagnostic_reason,
     }
@@ -464,13 +559,14 @@ def summarize_scale_sanity_results(
 def summarize_scale_sanity_dataframe(df: pd.DataFrame) -> dict[str, Any]:
     """Summarize research-only scale/cost sensitivity diagnostics."""
     summary: dict[str, Any] = {
-        "research_only": True,
+        **_RESEARCH_SAFETY_METADATA,
         "purpose": "scale_sanity_check_amount_size_and_cost_sensitivity",
         "legal_combinations": int(len(df)),
         "nonzero_trade_combinations": int((df["n_trades"] > 0).sum()) if not df.empty else 0,
         "zero_trade_combinations": int((df["n_trades"] == 0).sum()) if not df.empty else 0,
         "cost_sensitivity": [],
         "scale_sensitivity": [],
+        "metric_ranges": {},
         "diagnostics": {
             "trade_count_varies_by_scale": False,
             "possible_min_buy_amount_nonlinearity": False,
@@ -484,6 +580,22 @@ def summarize_scale_sanity_dataframe(df: pd.DataFrame) -> dict[str, Any]:
     }
     if df.empty:
         return summary
+
+    summary["metric_ranges"] = _metric_ranges(
+        df,
+        (
+            "total_return",
+            "annualized_return",
+            "sharpe",
+            "calmar",
+            "max_drawdown",
+            "mean_exposure",
+            "mean_cash_ratio",
+            "turnover",
+            "total_cost",
+            "pnl_per_10k_cash",
+        ),
+    )
 
     threshold_cols = ["t_buy_score", "t_sell_score"]
     scale_cols = ["cash", "buy_amount", *threshold_cols]
@@ -621,17 +733,32 @@ def save_threshold_grid_outputs(
     grid_df.to_csv(grid_path, index=False, encoding="utf-8-sig")
 
     summary: dict[str, Any] = {
-        "research_only": True,
+        **_RESEARCH_SAFETY_METADATA,
         "fund_code": fund_code,
         "legal_combinations": int(len(grid_df)),
         "nonzero_trade_combinations": int((grid_df["n_trades"] > 0).sum()) if not grid_df.empty else 0,
         "zero_trade_combinations": int((grid_df["n_trades"] == 0).sum()) if not grid_df.empty else 0,
+        "metric_ranges": {},
     }
     if not grid_df.empty:
         summary["min_trade_count"] = int(grid_df["n_trades"].min())
         summary["max_trade_count"] = int(grid_df["n_trades"].max())
         summary["best_total_return"] = float(grid_df["total_return"].max())
         summary["worst_total_return"] = float(grid_df["total_return"].min())
+        summary["metric_ranges"] = _metric_ranges(
+            grid_df,
+            (
+                "total_return",
+                "annualized_return",
+                "sharpe",
+                "calmar",
+                "max_drawdown",
+                "mean_exposure",
+                "mean_cash_ratio",
+                "turnover",
+                "total_cost",
+            ),
+        )
 
     summary_path = out_dir / f"{fund_code}_threshold_grid_summary.json"
     summary_path.write_text(
@@ -728,35 +855,13 @@ def load_daily_suggestion(path: Path, fund_code: str) -> pd.DataFrame:
 
 
 def summarize_results(results: list[DayResult], initial_cash: float) -> pd.DataFrame:
-    """Return a compact research-only summary for the T backtest."""
-    if not results:
-        return pd.DataFrame(
-            [
-                {
-                    "research_only": True,
-                    "n_days": 0,
-                    "start_date": "",
-                    "end_date": "",
-                    "initial_cash": initial_cash,
-                    "final_value": initial_cash,
-                    "total_return": 0.0,
-                    "n_trades": 0,
-                }
-            ]
-        )
-
-    final_value = float(results[-1].portfolio_value)
+    """Return a complete, research-only summary for the T backtest."""
+    metrics = _summarize_result_metrics(results, initial_cash)
     return pd.DataFrame(
         [
             {
-                "research_only": True,
-                "n_days": len(results),
-                "start_date": results[0].date,
-                "end_date": results[-1].date,
-                "initial_cash": initial_cash,
-                "final_value": final_value,
-                "total_return": final_value / initial_cash - 1.0 if initial_cash else 0.0,
-                "n_trades": sum(len(r.trades) for r in results),
+                **_RESEARCH_SAFETY_METADATA,
+                **metrics,
             }
         ]
     )
@@ -952,6 +1057,11 @@ def main() -> None:
                         "t_sell_score",
                         "n_trades",
                         "total_return",
+                        "annualized_return",
+                        "sharpe",
+                        "calmar",
+                        "mean_exposure",
+                        "mean_cash_ratio",
                         "pnl_per_10k_cash",
                         "total_cost",
                         "turnover",
@@ -987,7 +1097,13 @@ def main() -> None:
                             "buy_trades",
                             "sell_trades",
                             "total_return",
+                            "annualized_return",
+                            "sharpe",
+                            "calmar",
                             "max_drawdown",
+                            "mean_exposure",
+                            "mean_cash_ratio",
+                            "total_cost",
                             "turnover",
                         ]
                     ].to_string(index=False)

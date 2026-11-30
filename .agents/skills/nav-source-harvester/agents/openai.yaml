@@ -1,6 +1,6 @@
 interface:
   display_name: "NAV Source Harvester"
-  short_description: "Batch-audit NAV sources safely"
-  default_prompt: "Use $nav-source-harvester to batch-audit and freeze reproducible NAV source evidence."
+  short_description: "Batch-audit NAV sources safely; refresh approved NAV files"
+  default_prompt: "Use $nav-source-harvester to batch-audit, freeze reproducible NAV source evidence, prepare source-approval material for human confirmation, or refresh already-approved NAV files (scripts/refresh_approved_nav.py, approved-source lane)."
 policy:
   allow_implicit_invocation: true

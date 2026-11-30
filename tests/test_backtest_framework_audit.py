@@ -38,7 +38,7 @@ def _engine_nav(values: dict[str, float]) -> pd.Series:
     return series
 
 
-def test_unified_engine_uses_decision_to_month_end_and_weighted_new_cost() -> None:
+def test_unified_engine_uses_decision_to_month_end_and_full_turnover_cost() -> None:
     nav = {
         "A": _engine_nav(
             {
@@ -106,9 +106,9 @@ def test_unified_engine_uses_decision_to_month_end_and_weighted_new_cost() -> No
     assert result.metadata["new_holdings"] == ["A", "B"]
     assert result.metadata["gross_strategy_return"] == pytest.approx(0.375)
     assert result.metadata["cost_basis"] == {
-        "method": "new_holdings_position_weight",
+        "method": "full_weight_turnover",
         "cost_bps": 100.0,
-        "new_weight": pytest.approx(1.0),
+        "turnover": pytest.approx(1.0),
         "cost_return": pytest.approx(-0.01),
     }
 
@@ -315,8 +315,11 @@ def test_walkforward_fixed_control_matches_benchmark_without_factor_ranking(
     )
 
     assert result["n_factors"] == 0
-    assert result["portfolio_returns"] == result["benchmark_returns"]
-    assert result["alpha_total"] == 0.0
+    assert result["portfolio_returns"][0] == pytest.approx(
+        result["benchmark_returns"][0] - 0.002
+    )
+    assert result["portfolio_returns"][1:] == result["benchmark_returns"][1:]
+    assert result["alpha_total"] < 0.0
     assert all(period["n_funds"] == len(codes) for period in result["periods"])
     assert all(period["included_codes"] == codes for period in result["periods"])
     assert all(period["omitted_codes"] == [] for period in result["periods"])
@@ -651,7 +654,6 @@ def test_walkforward_main_aligns_benchmark_to_each_scheme_period(
         "equal",
         "ic",
         "icir",
-        "dynamic",
     ]
     run_record = json.loads((output_dir / "walkforward_run_record.json").read_text(encoding="utf-8"))
     assert payload["research_only"] is True
@@ -659,9 +661,11 @@ def test_walkforward_main_aligns_benchmark_to_each_scheme_period(
     assert payload["gate_snapshot"]["gate_unlock"] is False
     assert "run_at" not in payload
     assert "run_at" in run_record
-    assert results["dynamic"]["n_periods"] == 3
     # Every scheme shares the canonical February+March+April benchmark.
-    assert results["dynamic"]["benchmark_return"] == pytest.approx(0.716, abs=1e-4)
+    assert results["ic"]["benchmark_return"] == pytest.approx(0.716, abs=1e-4)
     assert results["fixed"]["n_factors"] == 0
-    assert results["fixed"]["alpha_total"] == 0.0
-    assert results["fixed"]["period_returns"] == results["fixed"]["period_benchmark_returns"]
+    assert results["fixed"]["period_returns"][0] == pytest.approx(
+        results["fixed"]["period_benchmark_returns"][0] - 0.002
+    )
+    assert results["fixed"]["period_returns"][1:] == results["fixed"]["period_benchmark_returns"][1:]
+    assert results["fixed"]["alpha_total"] < 0.0

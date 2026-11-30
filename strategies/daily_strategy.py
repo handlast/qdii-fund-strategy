@@ -932,6 +932,15 @@ def _run_personal_research_strategy(
     result_daily.attrs["execution_nav_basis"] = "unit_nav"
     result_daily.attrs["research_only"] = True
     result_daily.attrs["production_allowed"] = False
+    result_daily.attrs["calculation_status"] = replay.get(
+        "calculation_status", "RESEARCH_CONTRACT_VERIFIED"
+    )
+    result_daily.attrs["source_evidence_status"] = replay.get(
+        "source_evidence_status", "not_proven"
+    )
+    result_daily.attrs["gate_snapshot"] = dict(replay.get("gate_snapshot") or {})
+    result_daily.attrs["input_manifest_sha256"] = replay.get("input_manifest_sha256")
+    result_daily.attrs["timing_contract"] = dict(replay.get("timing_contract") or {})
 
     summary = dict(replay["summary"])
     closed_or_marked = summary.get("net_proceeds")
@@ -971,6 +980,16 @@ def _run_personal_research_strategy(
             "production_allowed": False,
             "gate_unlock": False,
             "backtest_credibility": "BACKTEST_CREDIBILITY_BLOCKED",
+            "calculation_status": replay.get(
+                "calculation_status", "RESEARCH_CONTRACT_VERIFIED"
+            ),
+            "source_evidence_status": replay.get("source_evidence_status", "not_proven"),
+            "gate_snapshot": dict(replay.get("gate_snapshot") or {}),
+            "input_manifest_sha256": replay.get("input_manifest_sha256"),
+            "timing_contract": dict(replay.get("timing_contract") or {}),
+            "lots": list(replay.get("lots") or []),
+            "period_ledger": list(replay.get("period_ledger") or []),
+            "daily_ledger": list(replay.get("daily_ledger") or []),
         }
     )
     return summary, result_daily

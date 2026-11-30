@@ -192,3 +192,77 @@ def test_load_nav_data_attaches_return_basis_metadata(tmp_path, monkeypatch) -> 
 
     assert nav_data["000001"].attrs["return_basis"] == "adjusted_nav"
     assert nav_data["000001"].attrs["dividend_adjusted"] is True
+
+
+def test_compute_nav_factors_preserves_drawdown_and_monthly_segment_semantics() -> None:
+    values = np.ones(252, dtype=float)
+    values[20:22] = 0.90
+    values[40:43] = 0.94
+
+    factors = factor_utils.compute_nav_factors(
+        values,
+        min_nav=252,
+        hurst_value=0.5,
+    )
+
+    peak = np.maximum.accumulate(values)
+    drawdown = (values - peak) / np.clip(peak, 1e-10, None)
+    recovery_speeds: list[float] = []
+    i = 0
+    while i < len(values):
+        if drawdown[i] >= -0.03:
+            i += 1
+            continue
+        trough_idx = i
+        trough_value = drawdown[i]
+        while i < len(values) and drawdown[i] < -0.03:
+            if drawdown[i] < trough_value:
+                trough_value = drawdown[i]
+                trough_idx = i
+            i += 1
+        for recovery_idx in range(trough_idx, len(values)):
+            if values[recovery_idx] >= peak[trough_idx]:
+                recovery_speeds.append(
+                    abs(trough_value) / max(recovery_idx - trough_idx, 1)
+                )
+                break
+
+    monthly_starts = np.arange(0, len(values) - 20, 20)
+    monthly_returns = values[monthly_starts + 20] / values[monthly_starts] - 1
+    positive_runs: list[int] = []
+    run = 0
+    for value in monthly_returns:
+        if value > 0:
+            run += 1
+        else:
+            positive_runs.append(run)
+            run = 0
+    positive_runs.append(run)
+
+    assert factors["recovery_speed"] == pytest.approx(np.mean(recovery_speeds))
+    assert factors["dd_frequency"] == pytest.approx(2.0)
+    assert factors["max_dd_duration"] == pytest.approx(3.0)
+    assert factors["max_streak"] == pytest.approx(max(positive_runs))
+    assert factors["avg_monthly_ret"] == pytest.approx(np.mean(monthly_returns))
+    assert factors["positive_month_pct"] == pytest.approx(np.mean(monthly_returns > 0))
+
+
+def test_compute_nav_factors_finite_fast_path_matches_nonfinite_filtering() -> None:
+    finite_values = np.linspace(1.0, 1.8, 300, dtype=float)
+    nonfinite_values = finite_values.copy()
+    nonfinite_values[10] = np.nan
+    nonfinite_values[11] = np.inf
+    clean_values = nonfinite_values[np.isfinite(nonfinite_values)]
+
+    finite_factors = factor_utils.compute_nav_factors(
+        clean_values,
+        min_nav=252,
+        hurst_value=0.5,
+    )
+    nonfinite_factors = factor_utils.compute_nav_factors(
+        nonfinite_values,
+        min_nav=252,
+        hurst_value=0.5,
+    )
+
+    assert nonfinite_factors == finite_factors

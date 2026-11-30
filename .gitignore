@@ -47,6 +47,9 @@ _temp_*.txt
 results/
 reports/
 
+# Durable local research store (raw objects and SQLite catalog stay outside ordinary Git)
+data/research/persistent_store/
+
 # Local Codex/test runtime state
 .codex/
 _codex_pytest_tmp/
@@ -75,3 +78,54 @@ _build_resume_docx.py
 resume_zhang.html
 张某某_行政文职简历.docx
 张某某_行政文职简历.pdf
+
+# GitHub upload safety: model weights and training artifacts
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.gguf
+/reports/laya_finetune/runtime/checkpoints/
+
+# Local databases and private credentials
+*.db
+*.db-*
+*.sqlite*
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets*
+
+# Local PDF and research caches
+**/pdf_cache/
+**/pdf_text_cache/
+**/excerpt_pages/
+**/.cache/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+
+# Python environments and installed dependencies
+.venv/
+venv/
+site-packages/
+node_modules/
+
+# Temporary logs and scratch output
+*.log
+*.log.*
+/logs/
+/tmp/
+.codex_gp_tmp_*/
+_backtest_framework_review_tmp_*/
+_codex_pytest_tmp/
+_pytest_tmp_codex/
+
+# Large generated research directories
+data/research/fund_pool_coverage/
+
+# Local skill-evolution archives and evidence snapshots
+/工具与模板/

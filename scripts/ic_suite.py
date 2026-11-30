@@ -439,7 +439,7 @@ def run_regime(args: argparse.Namespace) -> None:
         direction = nav_dir.get(fname, 1)
         regime_ics = compute_panel_ic_by_regime(
             panels, nav_wide, direction, regimes,
-            forward_days=args.forward, min_periods=3,
+            forward_days=args.forward, min_periods=12,
         )
         row = {"factor": fname}
         for rn, ric in regime_ics.items():

@@ -1,0 +1,20 @@
+{
+  "source": "csv",
+  "source_path": "data\\staging\\sp500_valuation_candidate.csv",
+  "proxy": false,
+  "notes": "User-provided valuation CSV normalized by core.data_fetcher.",
+  "requested_start_date": "1871-01-01",
+  "requested_end_date": "2026-07-05",
+  "generated_at": "2026-07-05T10:51:05",
+  "output_path": "D:\\CLAUDE工作区\\金融\\data\\sp500_valuation.csv",
+  "row_count": 1864,
+  "start_date": "1871-01-31",
+  "end_date": "2026-05-31",
+  "columns": [
+    "date",
+    "sp500_pe",
+    "sp500_forward_pe",
+    "sp500_cape"
+  ],
+  "write_status": "written"
+}

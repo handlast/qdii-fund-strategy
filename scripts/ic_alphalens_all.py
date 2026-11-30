@@ -36,7 +36,14 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 
 from core.config import DATA_DIR
-from core.factor_utils import FACTOR_DIRECTION, NAV_DIR, compute_nav_factors
+from core.factor_utils import (
+    FACTOR_DIRECTION,
+    NAV_DIR,
+    compute_composite_factors,
+    compute_nav_factors,
+    load_nav_data as _load_nav_data,
+)
+from core.metrics import DEFAULT_RETURN_BASIS, MAX_NAV_GAP_DAYS
 from core.ic_engine import build_nav_factor_panels as _build_nav_panels
 from scripts.custom_factors import CUSTOM_FACTORS, compute_custom_factors
 
@@ -159,20 +166,49 @@ def _try_cache_panels(
 
 
 def load_nav_data(min_len: int = 252) -> dict[str, pd.DataFrame]:
-    data: dict[str, pd.DataFrame] = {}
-    for f in NAV_DIR.glob("*.csv"):
-        code = f.stem
-        try:
-            df = pd.read_csv(f, parse_dates=["date"]).sort_values("date")
-            if len(df) >= min_len:
-                data[code] = df
-        except Exception:
+    """加载NAV数据（统一走 core 校验链路，保留来源身份/选择元数据）。
+
+    仅保留具备显式来源身份（source_id + source_version）的基金；
+    缺失身份的一律 fail-closed 排除，不做默认推断。
+    """
+    data = _load_nav_data(min_len=min_len, return_basis=DEFAULT_RETURN_BASIS)
+    kept: dict[str, pd.DataFrame] = {}
+    dropped_identity = 0
+    dropped_gap = 0
+    for code, df in data.items():
+        source_metadata = df.attrs.get("source_metadata") or {}
+        if not (source_metadata.get("source_id") and source_metadata.get("source_version")):
+            dropped_identity += 1
+            log.debug("  排除 %s: 缺少NAV来源身份/版本元数据", code)
             continue
-    return data
+        # 与 NAV 聚合契约一致：最大日期缺口超过 MAX_NAV_GAP_DAYS 的基金 fail-closed 排除
+        dates = pd.to_datetime(df["date"]).dt.normalize()
+        max_gap = int(dates.diff().dt.days.dropna().max()) if len(dates) > 1 else 0
+        if max_gap > MAX_NAV_GAP_DAYS:
+            dropped_gap += 1
+            log.debug(
+                "  排除 %s: NAV 最大日期缺口 %d 天超过 %d 天上限",
+                code, max_gap, MAX_NAV_GAP_DAYS,
+            )
+            continue
+        kept[code] = df
+    if dropped_identity or dropped_gap:
+        log.info(
+            "  排除 %d 只基金 (来源身份缺失 %d, 数据缺口 %d)",
+            dropped_identity + dropped_gap, dropped_identity, dropped_gap,
+        )
+    return kept
 
 
 def build_nav_wide(nav_data: dict[str, pd.DataFrame]) -> pd.DataFrame:
-    frames = {c: df.set_index("date")["nav"] for c, df in nav_data.items()}
+    frames = {}
+    for code, df in nav_data.items():
+        attrs = df.attrs if isinstance(df.attrs, dict) else {}
+        selected = dict(attrs.get("return_nav_selection") or {})
+        col = str(selected.get("selected_column") or "nav")
+        if col not in df.columns:
+            col = "nav"
+        frames[code] = df.set_index("date")[col]
     return pd.DataFrame(frames).sort_index().ffill()
 
 
@@ -279,6 +315,8 @@ def load_sector_density_panels(
                 "momentum", "breadth", "eps_revision", "eps_upgrade_rate",
                 "report_count", "bull_count", "stock_count",
                 "rotation_signal", "broker_concentration", "report_share_chg",
+                "report_attention_surge", "report_attention_surprise",
+                "report_attention_breadth", "report_attention_confirmation",
             ]:
                 val = sec.get(field_name)
                 if val is not None and isinstance(val, (int, float)):
@@ -307,6 +345,65 @@ def build_custom_factor_panels(
             except Exception:
                 continue
     return panels
+
+
+def build_nav_custom_panels(
+    nav_data: dict[str, pd.DataFrame],
+    monthly_dates: list[pd.Timestamp],
+    min_nav: int = 60,
+) -> tuple[dict[str, dict[pd.Timestamp, dict[str, float]]], dict[str, int]]:
+    """按月构建 NAV + Composite + Custom 因子面板（逐基金，只用截至截面日的数据）。
+
+    与 scripts/ic_all_sources.py 同法（逐基金 compute_nav_factors），
+    不经过 core.ic_engine.build_nav_factor_panels 的全量聚合契约
+    （该契约要求各基金 coverage_start/coverage_end 一致，不适合
+    成立日不同的真实基金池）；NAV 来源身份/缺口预筛已在 load_nav_data 完成。
+    """
+    nav_factor_names = list(FACTOR_DIRECTION.keys())
+    try:
+        composite_names = list(compute_composite_factors({k: 0.0 for k in nav_factor_names}).keys())
+    except Exception:
+        composite_names = []
+    custom_names = list(CUSTOM_FACTORS.keys())
+    all_names = nav_factor_names + composite_names + custom_names
+    panels: dict[str, dict[pd.Timestamp, dict[str, float]]] = {f: {} for f in all_names}
+    direction_map: dict[str, int] = {f: FACTOR_DIRECTION[f] for f in nav_factor_names}
+
+    for di, dt in enumerate(monthly_dates):
+        for code, df in nav_data.items():
+            attrs = df.attrs if isinstance(df.attrs, dict) else {}
+            selected = dict(attrs.get("return_nav_selection") or {})
+            col = str(selected.get("selected_column") or "nav")
+            if col not in df.columns:
+                col = "nav"
+            series = df.set_index("date")[col]
+            visible = series[series.index <= dt]
+            if len(visible) < min_nav:
+                continue
+            nav_arr = visible.to_numpy(dtype=float)
+            factors = compute_nav_factors(nav_arr)
+            for fname, val in factors.items():
+                if fname in panels and np.isfinite(val):
+                    panels[fname].setdefault(dt, {})[code] = float(val)
+            if composite_names:
+                composites = compute_composite_factors(factors)
+                for fname, val in composites.items():
+                    if fname in panels and np.isfinite(val):
+                        panels[fname].setdefault(dt, {})[code] = float(val)
+            try:
+                sub_df = df[pd.to_datetime(df["date"]).dt.normalize() <= dt].copy()
+                sub_df["date"] = pd.to_datetime(sub_df["date"]).dt.normalize()
+                sub_df["nav"] = sub_df["date"].map(series)
+                sub_df = sub_df.dropna(subset=["nav"])
+                cfactors = compute_custom_factors(sub_df, dt)
+                for fname, val in cfactors.items():
+                    if fname in panels and np.isfinite(val):
+                        panels[fname].setdefault(dt, {})[code] = float(val)
+            except Exception:
+                continue
+        if (di + 1) % 6 == 0:
+            log.info("  %d/%d 月截面完成", di + 1, len(monthly_dates))
+    return panels, direction_map
 
 
 # ── IC 计算 ───────────────────────────────────────────────────────────────────
@@ -587,14 +684,19 @@ def main() -> None:
         log.info("NAV因子从缓存加载: %d 因子", len(nav_panels))
     else:
         log.info("计算NAV+Custom+Composite因子...")
-        nav_panels, nav_dir = _build_nav_panels(nav_data, monthly_dates)
+        nav_panels, nav_dir = build_nav_custom_panels(nav_data, monthly_dates)
     n_nav = len(nav_panels)
     for i, (fname, fpanels) in enumerate(nav_panels.items(), 1):
         print(f"IC {i}/{n_nav} {fname}", flush=True)
         r = compute_panel_ic(fpanels, nav_wide, args.forward)
         if r:
             r["factor"] = fname
-            r["source"] = "nav" if fname in FACTOR_DIRECTION else "custom"
+            if fname in FACTOR_DIRECTION:
+                r["source"] = "nav"
+            elif fname.startswith("composite_"):
+                r["source"] = "composite"
+            else:
+                r["source"] = "custom"
             all_results.append(r)
     log.info("  NAV+Custom+Composite: %d 因子", len(nav_panels))
 

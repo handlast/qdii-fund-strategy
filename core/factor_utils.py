@@ -13,6 +13,8 @@ import pandas as pd
 
 from core.config import DATA_DIR
 from core.metrics import (
+    DEFAULT_RETURN_BASIS,
+    MAX_NAV_GAP_DAYS,
     NAV_CANDIDATE_COLUMNS,
     load_nav_source_metadata,
     select_nav_series,
@@ -25,6 +27,45 @@ log = logging.getLogger(__name__)
 
 HISTORICAL_DIR = DATA_DIR / "historical"
 NAV_DIR = HISTORICAL_DIR / "nav"
+
+
+def load_source_identified_nav_data(
+    min_len: int = 252,
+    *,
+    max_gap_days: int = MAX_NAV_GAP_DAYS,
+    return_basis: str = DEFAULT_RETURN_BASIS,
+) -> dict[str, pd.DataFrame]:
+    """Load one source-identified NAV pool with the shared gap filter.
+
+    This is a research-pool filter, not source approval.  It deliberately
+    keeps the existing 252-observation default used by IC/as-of pipelines;
+    the stricter full-fund strategy cohort is frozen separately in
+    ``core.nav_quality_contract`` and ``ResearchCohortConfig``.
+    """
+
+    data = load_nav_data(min_len=min_len, return_basis=return_basis)
+    kept: dict[str, pd.DataFrame] = {}
+    dropped_identity = 0
+    dropped_gap = 0
+    for code, frame in data.items():
+        source_metadata = frame.attrs.get("source_metadata") or {}
+        if not (source_metadata.get("source_id") and source_metadata.get("source_version")):
+            dropped_identity += 1
+            continue
+        dates = pd.to_datetime(frame["date"]).dt.normalize()
+        observed_gap = int(dates.diff().dt.days.dropna().max()) if len(dates) > 1 else 0
+        if observed_gap > max_gap_days:
+            dropped_gap += 1
+            continue
+        kept[code] = frame
+    if dropped_identity or dropped_gap:
+        log.info(
+            "source-identified NAV pool: dropped=%d identity_missing=%d gap_exceeded=%d",
+            dropped_identity + dropped_gap,
+            dropped_identity,
+            dropped_gap,
+        )
+    return kept
 
 
 def load_nav_data(
@@ -172,7 +213,10 @@ def compute_nav_factors(
     else:
         nav_arr = np.asarray(nav, dtype=float)
 
-    nav = nav_arr[np.isfinite(nav_arr)]
+    finite_mask = np.isfinite(nav_arr)
+    # Research snapshots are normally finite; avoid copying the full prefix
+    # while preserving the existing NaN/Inf filtering path.
+    nav = nav_arr if finite_mask.all() else nav_arr[finite_mask]
     n = len(nav)
     if n < min_nav:
         return {}
@@ -211,50 +255,43 @@ def compute_nav_factors(
         pain = float(np.mean(np.abs(dd[in_dd])) * np.sum(in_dd) / max(years, 0.5))
 
     # recovery_speed
+    in_dd = dd < -0.03
+    padded = np.concatenate(([False], in_dd, [False]))
+    changes = np.diff(padded.astype(np.int8))
+    starts = np.flatnonzero(changes == 1)
+    ends = np.flatnonzero(changes == -1)
     recovery_speeds: list[float] = []
-    i = 0
-    while i < len(nav):
-        if dd[i] >= -0.03:
-            i += 1
-            continue
-        trough_idx = i
-        trough_val = dd[i]
-        while i < len(nav) and dd[i] < -0.03:
-            if dd[i] < trough_val:
-                trough_val = dd[i]
-                trough_idx = i
-            i += 1
-        for j in range(trough_idx, len(nav)):
-            if nav[j] >= peak[trough_idx]:
-                recovery_speeds.append(abs(trough_val) / max(j - trough_idx, 1))
-                break
+    for start, end in zip(starts, ends):
+        trough_local = int(np.argmin(dd[start:end]))
+        trough_idx = int(start) + trough_local
+        trough_val = dd[trough_idx]
+        recovered = np.flatnonzero(nav[trough_idx:] >= peak[trough_idx])
+        if recovered.size:
+            recovery_speeds.append(abs(trough_val) / max(int(recovered[0]), 1))
     recovery_speed = float(np.mean(recovery_speeds)) if recovery_speeds else 0.0
 
     # dd_frequency
-    dd_count = 0
-    i = 0
-    while i < len(nav):
-        if dd[i] >= -0.05:
-            i += 1
-            continue
-        dd_count += 1
-        while i < len(nav) and dd[i] < -0.05:
-            i += 1
+    dd_below_05 = dd < -0.05
+    dd_padded = np.concatenate(([False], dd_below_05, [False]))
+    dd_changes = np.diff(dd_padded.astype(np.int8))
+    dd_count = int(np.count_nonzero(dd_changes == 1))
     dd_frequency = dd_count / max(years, 0.5)
 
     # ulcer_index
     ulcer = float(np.sqrt(np.mean(dd ** 2)))
 
     # 连胜
-    monthly_ret = np.array([nav[min(i + 20, n - 1)] / nav[i] - 1 for i in range(0, n - 20, 20)])
+    monthly_starts = np.arange(0, n - 20, 20)
+    monthly_ret = nav[monthly_starts + 20] / nav[monthly_starts] - 1
     streak = 0
     max_streak = 0
-    for r in monthly_ret:
-        if r > 0:
-            streak += 1
-            max_streak = max(max_streak, streak)
-        else:
-            streak = 0
+    monthly_positive = monthly_ret > 0
+    if monthly_positive.any():
+        monthly_padded = np.concatenate(([False], monthly_positive, [False]))
+        monthly_changes = np.diff(monthly_padded.astype(np.int8))
+        positive_starts = np.flatnonzero(monthly_changes == 1)
+        positive_ends = np.flatnonzero(monthly_changes == -1)
+        max_streak = int(np.max(positive_ends - positive_starts))
 
     # consistency（月收益>0的月占比）
     consistency = float(np.mean(monthly_ret > 0)) if len(monthly_ret) > 3 else 0.0
@@ -276,14 +313,16 @@ def compute_nav_factors(
     hit_rate = float(np.mean(dr > 0))
 
     # max_dd_duration
-    max_dd_dur = 0
-    cur_dur = 0
-    for d in dd:
-        if d < -0.01:
-            cur_dur += 1
-            max_dd_dur = max(max_dd_dur, cur_dur)
-        else:
-            cur_dur = 0
+    in_dd_01 = dd < -0.01
+    dd_01_padded = np.concatenate(([False], in_dd_01, [False]))
+    dd_01_changes = np.diff(dd_01_padded.astype(np.int8))
+    dd_01_starts = np.flatnonzero(dd_01_changes == 1)
+    dd_01_ends = np.flatnonzero(dd_01_changes == -1)
+    max_dd_dur = (
+        int(np.max(dd_01_ends - dd_01_starts))
+        if len(dd_01_starts) > 0
+        else 0
+    )
 
     # return_autocorr
     autocorr = float(np.corrcoef(dr[:-1], dr[1:])[0, 1]) if len(dr) > 60 else 0.0

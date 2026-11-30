@@ -16,12 +16,13 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
 
 _ROOT = Path(__file__).resolve().parents[4]
 if str(_ROOT) not in sys.path:
@@ -43,6 +44,7 @@ MAX_BODY_BYTES = 8 * 1024 * 1024
 TRANSIENT_HTTP_STATUSES = {429, 500, 502, 503, 504}
 TARGET_ID_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 MAX_CANDIDATE_URLS = 8
+EASTMONEY_DATE_TIMEZONE = ZoneInfo("Asia/Shanghai")
 DEFAULT_BODY_ROUTE_REJECT_MARKERS = (
     "aliyun_waf_aa",
     "acw_sc__v2",
@@ -70,6 +72,60 @@ DEFAULT_INTERFACE_FIELD_MAP = {
     "acc_nav": "acc_nav",
     "adjusted_nav": "adjusted_nav",
 }
+
+
+def _validate_interface_parser(parser: object, target_id: str) -> None:
+    """Validate a declared parser before any target request is sent."""
+
+    if parser is None:
+        return
+    if not isinstance(parser, Mapping):
+        raise ValueError(f"target {target_id}: interface_parser must be an object")
+
+    parser_format = str(parser.get("format") or "json").strip()
+    if parser_format not in {"json", "javascript_assignments"}:
+        raise ValueError(
+            f"target {target_id}: unsupported interface_parser.format {parser_format!r}"
+        )
+    if parser_format != "javascript_assignments":
+        return
+
+    assignment = str(parser.get("fund_code_assignment") or "").strip()
+    if not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", assignment):
+        raise ValueError(
+            f"target {target_id}: javascript fund_code_assignment must be an identifier"
+        )
+    field_map = parser.get("array_field_map")
+    if not isinstance(field_map, Mapping) or not field_map:
+        raise ValueError(
+            f"target {target_id}: javascript array_field_map must be a non-empty object"
+        )
+    for raw_assignment, raw_spec in field_map.items():
+        assignment_name = str(raw_assignment).strip()
+        if not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", assignment_name):
+            raise ValueError(
+                f"target {target_id}: invalid JavaScript array assignment {raw_assignment!r}"
+            )
+        spec = raw_spec if isinstance(raw_spec, Mapping) else {"nav_field": raw_spec}
+        nav_field = normalize_nav_field(spec.get("nav_field"))
+        if nav_field not in {"unit_nav", "acc_nav", "adjusted_nav"}:
+            raise ValueError(
+                f"target {target_id}: unknown NAV semantics for {assignment_name!r}"
+            )
+        for locator_name in ("date_index", "value_index"):
+            locator = spec.get(locator_name)
+            if locator is not None and (
+                not isinstance(locator, int) or isinstance(locator, bool)
+            ):
+                raise ValueError(
+                    f"target {target_id}: {locator_name} must be an integer"
+                )
+        for locator_name in ("date_field", "value_field"):
+            locator = spec.get(locator_name)
+            if locator is not None and not isinstance(locator, str):
+                raise ValueError(
+                    f"target {target_id}: {locator_name} must be a string"
+                )
 
 
 def _utc_now() -> str:
@@ -117,6 +173,11 @@ def _load_manifest(path: Path, max_targets: int) -> tuple[dict[str, Any], list[d
     run_id = str(manifest.get("run_id") or "").strip()
     if not run_id:
         raise ValueError("manifest.run_id is required")
+    scope = str(manifest.get("scope") or "").strip()
+    if scope not in {"discovery_only", "packet_preparation"}:
+        raise ValueError(
+            "manifest.scope must be discovery_only or packet_preparation"
+        )
     targets = manifest.get("targets")
     if not isinstance(targets, list) or not targets:
         raise ValueError("manifest.targets must be a non-empty list")
@@ -192,6 +253,7 @@ def _load_manifest(path: Path, max_targets: int) -> tuple[dict[str, Any], list[d
             raise ValueError(
                 f"target {target_id}: body_reject_markers must be a list of at most 10 non-empty strings"
             )
+        _validate_interface_parser(target.get("interface_parser"), target_id)
         target["target_id"] = target_id
         target["fund_code"] = fund_code
         target["source_kind"] = source_kind
@@ -314,6 +376,162 @@ def _interface_body_is_waf_or_error(
     return None
 
 
+def _javascript_assignment_value(text: str, assignment: str) -> object:
+    if not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", str(assignment)):
+        raise ValueError(f"invalid JavaScript assignment name: {assignment!r}")
+    match = re.search(
+        rf"\b(?:var|let|const)\s+{re.escape(str(assignment))}\s*=\s*",
+        text,
+    )
+    if match is None:
+        raise ValueError(f"missing JavaScript assignment: {assignment}")
+    start = match.end()
+    while start < len(text) and text[start].isspace():
+        start += 1
+
+    def reject_non_json_constant(value: str) -> object:
+        raise ValueError(f"non-JSON constant in JavaScript assignment: {value}")
+
+    try:
+        value, _ = json.JSONDecoder(parse_constant=reject_non_json_constant).raw_decode(
+            text, start
+        )
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid JSON literal in JavaScript assignment: {assignment}") from exc
+    return value
+
+
+def _javascript_row_value(
+    row: object,
+    *,
+    field: object = None,
+    index: object = None,
+) -> object:
+    if isinstance(row, Mapping):
+        return row.get(str(field)) if field is not None else None
+    if isinstance(row, list) and isinstance(index, int) and not isinstance(index, bool):
+        return row[index] if -len(row) <= index < len(row) else None
+    return None
+
+
+def _parse_javascript_date(value: object) -> str | None:
+    text = str(value or "").strip()
+    if text and re.fullmatch(r"[+-]?\d+(?:\.\d+)?", text):
+        try:
+            timestamp = float(text)
+            if abs(timestamp) < 100_000_000:
+                return None
+            if abs(timestamp) >= 100_000_000_000:
+                timestamp /= 1000
+            # Eastmoney's JavaScript timestamps are epoch milliseconds.  Keep
+            # the conversion identical to AKShare: interpret the epoch in UTC,
+            # convert to China Standard Time, then take the calendar date.
+            parsed_date = (
+                datetime.fromtimestamp(timestamp, tz=timezone.utc)
+                .astimezone(EASTMONEY_DATE_TIMEZONE)
+                .date()
+            )
+            if not date(1900, 1, 1) <= parsed_date <= date(2100, 12, 31):
+                return None
+            return parsed_date.isoformat()
+        except (OverflowError, OSError, ValueError):
+            return None
+    return parse_observation_date(value)
+
+
+def _parse_javascript_interface_response(
+    raw_body: bytes,
+    *,
+    target_code: object,
+    base: Mapping[str, Any],
+    parser: Mapping[str, Any],
+) -> dict[str, Any]:
+    try:
+        code_assignment = str(parser.get("fund_code_assignment") or "").strip()
+        raw_field_map = parser.get("array_field_map")
+        if not code_assignment or not isinstance(raw_field_map, Mapping) or not raw_field_map:
+            raise ValueError("javascript_assignments requires fund_code_assignment and array_field_map")
+
+        text = raw_body.decode("utf-8")
+        raw_code = _javascript_assignment_value(text, code_assignment)
+        normalized_code = normalize_fund_code(raw_code)
+        target_code_normalized = normalize_fund_code(target_code)
+        if normalized_code != target_code_normalized:
+            return {
+                **base,
+                "interface_observation_status": INTERFACE_NOT_OBSERVED,
+                "observations": [],
+                "reasons": ["TARGET_FUND_CODE_MISMATCH"],
+            }
+
+        observations: list[dict[str, Any]] = []
+        for assignment, raw_spec in raw_field_map.items():
+            spec = raw_spec if isinstance(raw_spec, Mapping) else {"nav_field": raw_spec}
+            nav_field = normalize_nav_field(spec.get("nav_field"))
+            if nav_field not in {"unit_nav", "acc_nav", "adjusted_nav"}:
+                raise ValueError(f"unknown NAV semantics for JavaScript assignment: {assignment}")
+            values = _javascript_assignment_value(text, str(assignment))
+            if not isinstance(values, list):
+                raise ValueError(f"JavaScript assignment is not an array: {assignment}")
+
+            date_field = spec.get("date_field", "x")
+            value_field = spec.get("value_field", "y")
+            date_index = spec.get("date_index")
+            value_index = spec.get("value_index")
+            if date_index is None and not isinstance(date_field, str):
+                date_index = date_field
+            if value_index is None and not isinstance(value_field, str):
+                value_index = value_field
+            value_locator = str(value_field) if value_index is None else f"[{value_index}]"
+
+            for row_index, row in enumerate(values):
+                raw_date = _javascript_row_value(row, field=date_field, index=date_index)
+                raw_value = _javascript_row_value(row, field=value_field, index=value_index)
+                parsed_date = _parse_javascript_date(raw_date)
+                parsed_value = parse_numeric_decimal(raw_value)
+                if parsed_date is None or parsed_value is None:
+                    continue
+                observations.append(
+                    {
+                        **base,
+                        "fund_code": normalized_code,
+                        "fund_code_raw": str(raw_code),
+                        "fund_code_match": True,
+                        "code_field_name": code_assignment,
+                        "date": parsed_date,
+                        "date_raw": str(raw_date),
+                        "date_match": True,
+                        "raw_field_name": f"{assignment}.{value_locator}",
+                        "field_position": f"$.{assignment}[{row_index}].{value_locator}",
+                        "raw_value": str(raw_value),
+                        "value": float(parsed_value),
+                        "nav_field": nav_field,
+                        "observation_status": INTERFACE_EXPLICIT_OBSERVED,
+                    }
+                )
+    except (UnicodeDecodeError, ValueError, TypeError, IndexError):
+        return {
+            **base,
+            "interface_observation_status": INTERFACE_UNKNOWN,
+            "observations": [],
+            "reasons": ["RESPONSE_PARSE_FAILED"],
+        }
+
+    if observations:
+        return {
+            **base,
+            "interface_observation_status": INTERFACE_EXPLICIT_OBSERVED,
+            "observations": observations,
+            "reasons": [],
+        }
+    return {
+        **base,
+        "interface_observation_status": INTERFACE_UNKNOWN,
+        "observations": [],
+        "reasons": ["TARGET_ROW_NOT_CONFIRMABLE"],
+    }
+
+
 def parse_interface_response(
     body: bytes | str,
     *,
@@ -327,17 +545,18 @@ def parse_interface_response(
     parser: Mapping[str, Any] | None = None,
     target: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Parse exact target rows from one successful JSON interface response.
+    """Parse exact target rows from a declared JSON or JavaScript response.
 
     A page title, header, current-value widget, or generic endpoint text never
-    creates an observation.  Only one JSON record containing the target code,
-    a parseable date, and a declared raw NAV field/value is emitted.
+    creates an observation.  Only a record or declared assignment containing
+    the target code, a parseable date, and a declared raw NAV field/value is
+    emitted.
     """
 
-    response_hash = str(response_sha256 or "").strip().lower()
-    if not response_hash:
-        raw_body = body.encode("utf-8") if isinstance(body, str) else body
-        response_hash = hashlib.sha256(raw_body).hexdigest()
+    raw_body = body.encode("utf-8") if isinstance(body, str) else body
+    actual_response_hash = hashlib.sha256(raw_body).hexdigest()
+    expected_response_hash = str(response_sha256 or "").strip().lower()
+    response_hash = actual_response_hash
     base = {
         "request_url": str(request_url),
         "request_params": request_params if request_params is not None else {},
@@ -348,8 +567,18 @@ def parse_interface_response(
         "final_host": final_host,
         "retrieved_at_utc": retrieved_at_utc,
         "response_sha256": response_hash,
+        "response_hash_status": "VERIFIED" if expected_response_hash else "COMPUTED",
         "target_fund_code": normalize_fund_code(target_code),
     }
+    if expected_response_hash and expected_response_hash != actual_response_hash:
+        return {
+            **base,
+            "response_sha256_expected": expected_response_hash,
+            "response_hash_status": "MISMATCH",
+            "interface_observation_status": INTERFACE_UNKNOWN,
+            "observations": [],
+            "reasons": ["RESPONSE_HASH_MISMATCH"],
+        }
     if http_status is None or not 200 <= int(http_status) < 300:
         return {"interface_observation_status": INTERFACE_UNKNOWN, "observations": [], "reasons": ["HTTP_NOT_SUCCESS"], **base}
     raw_body = body.encode("utf-8") if isinstance(body, str) else body
@@ -361,12 +590,20 @@ def parse_interface_response(
             "reasons": [f"WAF_OR_ERROR_BODY:{marker}"],
             **base,
         }
+    parser = dict(parser or {})
+    if parser.get("format") == "javascript_assignments":
+        return _parse_javascript_interface_response(
+            raw_body,
+            target_code=target_code,
+            base=base,
+            parser=parser,
+        )
+
     try:
         payload = json.loads(raw_body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return {"interface_observation_status": INTERFACE_UNKNOWN, "observations": [], "reasons": ["RESPONSE_PARSE_FAILED"], **base}
 
-    parser = dict(parser or {})
     field_map = _parser_field_map(parser)
     code_field_options = parser.get("fund_code_fields") or parser.get("code_fields") or (
         "fund_code", "fundCode", "code", "基金代码", "BZDM"
@@ -481,13 +718,19 @@ def _fetch_once(target: dict[str, Any], timeout: float, user_agent: str) -> tupl
         body = _read_limited(exc)
         status = int(exc.code)
         final_url = str(exc.geturl() or target["url"])
+        host_check = _host_check(target, final_url)
+        outcome = (
+            "FINAL_HOST_NOT_ALLOWED"
+            if host_check == "FAIL"
+            else ("HTTP_ERROR" if body is not None else "HTTP_ERROR_NO_BODY")
+        )
         return {
             "http_status": status,
             "final_url": final_url,
             "final_host": _normal_host(urlparse(final_url).hostname or ""),
             "content_type": str(exc.headers.get("Content-Type", "")) if exc.headers else "",
-            "host_check": _host_check(target, final_url),
-            "outcome": "HTTP_ERROR" if body is not None else "HTTP_ERROR_NO_BODY",
+            "host_check": host_check,
+            "outcome": outcome,
         }, body, status in TRANSIENT_HTTP_STATUSES
     except (TimeoutError, URLError, OSError) as exc:
         return {
@@ -658,6 +901,17 @@ def _attach_interface_result(
             "interface_date_start": dates[0] if dates else None,
             "interface_date_end": dates[-1] if dates else None,
             "interface_response_sha256": response_hashes,
+            "interface_response_hash_status": str(
+                interface_result.get("response_hash_status") or "UNKNOWN"
+            ),
+            "interface_observation_nav_field_counts": dict(
+                sorted(
+                    Counter(
+                        str(item.get("nav_field") or "UNKNOWN")
+                        for item in observations
+                    ).items()
+                )
+            ),
             "interface_observations": observations,
             # This is an observation flag, not a CSV-bound admission decision.
             "interface_observed_research_only": bool(
@@ -901,6 +1155,26 @@ def _scorecard(
         "interface_unique_date_count": sum(
             int(record.get("interface_unique_date_count") or 0) for record in records
         ),
+        "interface_response_hash_status_counts": dict(
+            sorted(
+                Counter(
+                    str(record.get("interface_response_hash_status") or "UNKNOWN")
+                    for record in records
+                ).items()
+            )
+        ),
+        "interface_observation_nav_field_counts": dict(
+            sorted(
+                Counter(
+                    str(field)
+                    for record in records
+                    for field, count in (
+                        record.get("interface_observation_nav_field_counts") or {}
+                    ).items()
+                    for _ in range(int(count or 0))
+                ).items()
+            )
+        ),
         "declared_source_identity_target_count": sum(bool(record.get("source_id")) for record in records),
         "field_semantics_status": "NOT_PARSED_BY_TRANSPORT_HELPER",
         "as_of_coverage_status": "NOT_PARSED_BY_TRANSPORT_HELPER",
@@ -1023,6 +1297,8 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         "interface_observation_reasons",
         "interface_observation_count",
         "interface_unique_date_count",
+        "interface_response_hash_status",
+        "interface_observation_nav_field_counts",
         "interface_date_start",
         "interface_date_end",
         "interface_response_sha256",
@@ -1093,6 +1369,8 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         "failure_count": failures,
         "research_only": True,
         "gate_unlock": False,
+        "optimization_allowed": False,
+        "shadow_allowed": False,
         "production_allowed": False,
         "repo_writes": [],
         "scorecard": scorecard,
@@ -1125,6 +1403,8 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         "scorecard": scorecard,
         "research_only": True,
         "gate_unlock": False,
+        "optimization_allowed": False,
+        "shadow_allowed": False,
         "production_allowed": False,
     }
     return summary

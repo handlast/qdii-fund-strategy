@@ -1,17 +1,23 @@
 ---
 name: adjusted-nav-evidence
-description: "Explicitly invoke as `$adjusted-nav-evidence` for fail-closed adjusted-NAV evidence discovery for Chinese public funds (especially QDII): field semantics, event coverage, source identity/license, offline packet assembly, and pre-admission verdicts. It does not approve sources, unlock Gate, run backtests, or write production data."
+description: "Explicitly invoke as `$adjusted-nav-evidence` for bounded, iterative, fail-closed evidence discovery and strict research-audit handoff for Chinese public funds (especially QDII): identity, field semantics, event coverage, source identity/license, historical as-of, offline packet assembly, and pre-admission verdicts. It does not approve sources, unlock Gate, run backtests, or write production data."
 ---
 
 # Adjusted NAV Evidence Discovery
 
 ## Purpose
 
-This skill is explicit-only in this repository. Load it through
-`$adjusted-nav-evidence` when adjusted-NAV semantics, event coverage, evidence
-packets, or pre-admission verdicts are in scope.
+This skill is explicit-only and project-local. Load it through
+`$adjusted-nav-evidence` only for work rooted at
+`.agents\skills\adjusted-nav-evidence` in the current repository; never copy or
+install it under the global Codex skills directory. If the current project is
+not the finance repository, report the scope mismatch and stop.
 
-Run a **fail-closed** discovery / intake workflow that produces a temp-only offline packet for later source review. This skill does **not** approve sources, unlock Gate, run backtests, mine factors, optimize, shadow, or write production data.
+Run a **bounded, iterative** discovery / intake workflow that produces a
+temp-only offline packet for later source review. “Keep searching” means start
+another immutable round after comparing the previous round; it never means an
+unbounded crawler or daemon. This skill does **not** approve sources, unlock
+Gate, run backtests, mine factors, optimize, shadow, or write production data.
 
 ## Hard Rules
 
@@ -37,6 +43,25 @@ Run a **fail-closed** discovery / intake workflow that produces a temp-only offl
 16. Treat a public event response with no target row as `NO_EVENT_OBSERVED_IN_INTERFACE`, not as “确实无分红/拆分”. Use `NO_EVENT_OFFICIALLY_ESTABLISHED` only when an official source proves the target's full historical coverage, pagination termination, revision/as-of semantics, and event visibility window.
 17. For code-sorted event pages, sparse sampling (`p1`, `p10`, …) is not coverage. Use `pageinfo` plus the first/last code on each page to locate each target code; fetch every missing page needed to cover the target interval, and record adjacent boundaries when the target code is absent. Do not claim coverage from a total-page count alone.
 18. Keep supplier fields separate from adjusted NAV. An empty `unitMoney`, equal unit/acc series, an accumulated-NAV curve, or an investment objective containing “总回报” is not an adjusted-NAV formula or proof of event absence.
+19. Treat each evidence search as one immutable round with a fixed target
+    manifest, route list, timeout, retry budget, and `D:\tmp` output root. Do
+    not expand the target set or crawl a domain because the first route failed.
+20. After a round, compare evidence fingerprints, target-level coverage, field
+    loci, source identity, as-of records, and failure reasons. A higher row
+    count is not an improvement if provenance or as-of proof becomes weaker.
+21. Prioritize unresolved gaps in this order unless the manifest documents a
+    different dependency: target/share-class identity; official field
+    semantics; historical publication/available/as-of; event coverage; then
+    license/source-review material. Preserve `UNKNOWN` when a claim is not
+    proven.
+22. For bounded multi-URL transport collection, use the project-local
+    `.agents/skills/nav-source-harvester` workflow when available. Keep its
+    input manifest, `run_manifest.json`, `fetch_records.json`, and round
+    comparison under the current `*_work/` root; treat them as transport
+    provenance only. Do not duplicate its retry/crawl logic here, and do not
+    promote a harvester `200`, product description, or stable fingerprint into
+    adjusted-NAV semantics, historical as-of proof, source approval, or a
+    packet verdict.
 
 ## When To Load References
 
@@ -137,6 +162,76 @@ For supplier NAV scripts, record raw field names and semantics separately: `Data
 
 Freeze vendor **public** product/home and application/demo pages only. Rank candidates for the next human login. Field dictionaries behind login stay `UNKNOWN`. A public application page can change the next human entry without proving a source. Provide exact next-step instructions (product, menu keywords like “复权单位净值”, eight codes, terms PDF) while leaving submission, approval, and login to an authorized human.
 
+### 5a) Offline strict truth-audit handoff (research-only)
+
+Use this handoff when a fixed local or harvested `unit_nav` cohort must be
+assessed for research readiness. It is separate from adjusted-NAV approval and
+does not admit a source, unlock a Gate, or authorize optimization.
+
+1. Keep the target list, NAV CSVs, sidecars, transport records, and evidence
+   indexes immutable under a dated `D:\tmp` root. Do not repair CSVs or
+   sidecars, fill dates, copy NAV values, lower the five-year/45-day/cohort
+   thresholds, or write `data/**` / `results/**`.
+   Pass the frozen cohort directly with `--target-list`: the offline audit
+   accepts either a list of `{\"fund_code\": \"...\"}` records or the
+   repository cohort shape containing `selected_codes`. Do not omit the
+   target list when the staging directory contains extra diagnostic files.
+2. Reuse `scripts/audit_nav_truth.py` offline with separate
+   `--official-records` and `--as-of-records` inputs. Treat transport and hash
+   as independent categories: a harvester `200` proves transport only.
+3. For every fixed code, require an evidence-backed official record containing:
+   - an allowed official source type (`official_manager`, `fund_manager`,
+     `manager_official`, `csrc`, `official_csrc`, or `regulator`);
+   - matching `fund_code`, official name, share class, manager, and valid
+     `official_url`;
+   - an explicit raw-field mapping, normally
+     `Data_netWorthTrend/DWJZ -> unit_nav` and
+     `Data_ACWorthTrend/LJJZ -> acc_nav`; never map `LJJZ` to `adjusted_nav`;
+   - `first_visible_datetime` and a documented `revision_policy` with a
+     source locator;
+   - coverage-boundary/event/availability evidence and a license locator.
+4. Supply `as_of` checks as a list of `signal_date` and
+   `visible_nav_date`/`nav_date` pairs. Every checked visible date must be
+   strictly earlier than the signal date. Retrieval time is not publication or
+   as-of evidence.
+5. Complete the staging metadata fields
+   `source_id`, `source_family`, `source_version`, `currency`, `timezone`, and
+   `date_semantics` from evidence. Preserve an actual `public_aggregator` or
+   other supplier family when it is the transport source; never relabel it as
+   official merely to obtain `PASS`. Keep supplier transport and official
+   identity/semantics in separate records.
+6. A license is `PASS` only with a permitted/verified/documented-permission
+   status and a non-empty evidence URL or locator. Public reachability alone
+   remains `UNKNOWN`.
+
+The current audit implementation treats any raw date interval greater than one
+calendar day as `coverage=UNKNOWN` (`CALENDAR_GAPS_NOT_EXPLAINED`), even when
+the maximum gap is within 45 days. External prose about holidays or publication
+calendars does not change that result because the current function does not
+consume a calendar evidence record. Do not insert synthetic dates. Either use
+an actually gap-free series or make a separately reviewed code/contract change
+that consumes an explicit fund observation calendar, with focused tests; never
+lower the threshold to force `PASS`.
+
+Run the audit only after the evidence indexes exist, for example:
+
+```text
+rtk python scripts/audit_nav_truth.py \
+  --nav-dir D:\tmp\<run>\staging \
+  --transport-records D:\tmp\<run>\transport_records.json \
+  --official-records D:\tmp\<run>\official_records.json \
+  --as-of-records D:\tmp\<run>\as_of_records.json \
+  --required-cohort-size 50 \
+  --output-dir D:\tmp\<run>\truth_audit
+```
+
+Accept the research handoff only when every required category
+(`transport`, `identity`, `field_semantics`, `as_of`, `coverage`, `hash`, and
+`license`) is `PASS` for every target, `ready_count` equals the fixed cohort
+size, and the report records its input/result hashes. Any missing proof stays
+`UNKNOWN`/`NOT_READY`; even a complete research handoff remains
+`research_only=true` and `BACKTEST_CREDIBILITY_BLOCKED`.
+
 ### 6) Build package (strict boundary)
 
 Package root may contain **only**:
@@ -218,6 +313,27 @@ Report:
 - transport repair trail: browser error or success, dynamic endpoint method/status, fallback boundaries, and any `DYNAMIC_ENDPOINT_NOT_CALLED` or `INTERFACE_UNAVAILABLE_OR_EMPTY` label
 - per-code event coverage: target interval pages, first/last-code boundaries, exact target-row count, and the distinction between `NO_EVENT_OBSERVED_IN_INTERFACE` and `NO_EVENT_OFFICIALLY_ESTABLISHED`
 - residual risks
+
+### 9a) Repeat-and-improve loop
+
+For a request to continue searching, use this loop and close every round
+before beginning the next one:
+
+1. Load the frozen manifest, prior packet hashes, and `evidence_gap_log.md`.
+2. Select the highest-priority unresolved proof for the existing target set.
+3. Add only already-known, bounded URLs or official linked paths justified in
+   the round ledger. Keep the previous route for comparison.
+4. Fetch/read only the permitted public content, freeze successful bodies with
+   URL/locus/status/final-host/retrieval time, and classify every failure.
+5. Update the packet's matrix and gap log, run the packet validator and the
+   round comparison, and record the next finite action.
+6. Stop the route when it produces no new proof, requires credentials/license,
+   or reaches an explicit discovery stop. Do not turn a repeated unchanged
+   result into a stronger verdict.
+
+Only change this skill when a repeated round exposes a reusable procedural
+failure (for example, a stable response format or a missing validation rule).
+Keep round-specific facts in `D:\tmp` packet artifacts, not in the skill body.
 
 Execution agent max status: `finalized`. Only orchestrator may `accepted`.
 

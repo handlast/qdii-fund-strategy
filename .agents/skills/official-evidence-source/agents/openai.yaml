@@ -1,0 +1,6 @@
+interface:
+  display_name: "Official Evidence Source"
+  short_description: "Acquire bounded official evidence without Browser"
+  default_prompt: "Use $official-evidence-source in no-browser GET-only mode to collect bounded official pages, GET APIs, or JSON/XLS downloads for a frozen fund list without changing Gate state."
+policy:
+  allow_implicit_invocation: false

@@ -21,6 +21,7 @@ import sys
 from collections import defaultdict
 from datetime import date, timedelta
 from pathlib import Path
+from statistics import median
 
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
@@ -39,6 +40,11 @@ HEAT_DIR = DATA_DIR / "factor" / "daily" / "report_heat"
 SECTOR_DIR = DATA_DIR / "factor" / "daily" / "sector_density"
 MOMENTUM_DIR = DATA_DIR / "factor" / "daily" / "report_momentum"
 
+REPORT_ATTENTION_LOOKBACK = 60
+REPORT_ATTENTION_MULTIPLE = 2.0
+REPORT_ATTENTION_MIN_COUNT = 5
+REPORT_ATTENTION_SURPRISE_CAP = 10.0
+
 # ── 评级映射 ──────────────────────────────────────────────────────────────
 
 RATING_BULL = frozenset({"买入", "强烈推荐", "增持", "推荐"})
@@ -51,10 +57,20 @@ RATING_SCORE: dict[str, int] = {
 
 
 def load_all_raw() -> list[ReportRawItem]:
-    """加载所有raw数据，过滤无评级报告。"""
+    """加载有效行业研报，过滤回灌、重复和无行业记录。"""
     all_items: list[ReportRawItem] = []
+    seen: set[tuple[object, ...]] = set()
     skipped = 0
+    skipped_bad_date = 0
+    skipped_file_mismatch = 0
+    skipped_no_industry = 0
+    skipped_duplicate = 0
     for f in sorted(RAW_DIR.glob("*.json")):
+        try:
+            file_date = date.fromisoformat(f.stem)
+        except ValueError:
+            skipped_bad_date += 1
+            continue
         try:
             data = json.loads(f.read_text("utf-8"))
         except (json.JSONDecodeError, OSError) as e:
@@ -62,12 +78,46 @@ def load_all_raw() -> list[ReportRawItem]:
             skipped += 1
             continue
         for item in data.get("items", []):
-            rating = item.get("rating", "")
+            item_date = str(item.get("date", ""))[:10]
+            try:
+                date.fromisoformat(item_date)
+            except ValueError:
+                skipped_bad_date += 1
+                continue
+            if item_date != file_date.isoformat():
+                # save_raw按报告发布日期分文件；不一致通常是API历史回灌。
+                skipped_file_mismatch += 1
+                continue
+
+            rating = str(item.get("rating", "")).strip()
             if not rating or rating in ("", "nan", "None"):
                 skipped += 1
                 continue
+            industry = str(item.get("industry", "")).strip()
+            if not industry or industry in ("nan", "None"):
+                skipped_no_industry += 1
+                continue
+
+            item["date"] = item_date
+            item["rating"] = rating
+            item["industry"] = industry
+            key = (
+                item.get("date"),
+                item.get("stock_code"),
+                item.get("title"),
+                item.get("broker"),
+                item.get("pdf_url"),
+            )
+            if key in seen:
+                skipped_duplicate += 1
+                continue
+            seen.add(key)
             all_items.append(item)
-    log.info("加载: %d条有效研报, 跳过%d条无评级", len(all_items), skipped)
+    log.info(
+        "加载: %d条有效行业研报, 跳过无评级%d、无效日期%d、日期回灌%d、无行业%d、重复%d",
+        len(all_items), skipped, skipped_bad_date, skipped_file_mismatch,
+        skipped_no_industry, skipped_duplicate,
+    )
     return all_items
 
 
@@ -181,6 +231,7 @@ def build_sector_density(items: list[ReportRawItem]) -> dict[str, list[SectorRep
             "eps_upgrade_rate": eps_upgrade_rate,
             "new_coverage_count": new_cov,
             "broker_concentration": broker_conc,
+            "broker_count": len(broker_counts),
         }
 
     # 每日全市场研报总数（用于heat_7d, report_share_chg）
@@ -195,13 +246,6 @@ def build_sector_density(items: list[ReportRawItem]) -> dict[str, list[SectorRep
         day_sectors = [(s, base[(dt, s)]["report_count"]) for (d, s) in base if d == dt]
         day_sectors.sort(key=lambda x: -x[1])
         top5_by_date[dt] = {s for s, _ in day_sectors[:5]}
-
-    # 行业最大stock_count（用于breadth估算）
-    sector_max_stocks: dict[str, int] = defaultdict(int)
-    for (_, sector), vals in base.items():
-        sc = vals["stock_count"]
-        if sc > sector_max_stocks[sector]:
-            sector_max_stocks[sector] = sc
 
     # 7日滚动衍生因子
     def _slope(vals: list[float]) -> float:
@@ -221,6 +265,7 @@ def build_sector_density(items: list[ReportRawItem]) -> dict[str, list[SectorRep
         dt_idx = dates_with_data.index(dt)
         window_dates = dates_with_data[max(0, dt_idx - 6):dt_idx + 1]
         prev_window_dates = dates_with_data[max(0, dt_idx - 13):dt_idx - 6]
+        attention_dates = dates_with_data[max(0, dt_idx - REPORT_ATTENTION_LOOKBACK):dt_idx]
 
         for (_, sector), vals in sorted([(k, v) for k, v in base.items() if k[0] == dt]):
             # 该行业7日窗口数据
@@ -236,8 +281,11 @@ def build_sector_density(items: list[ReportRawItem]) -> dict[str, list[SectorRep
             market_7d_count = sum(by_date_total.get(wd, 0) for wd in window_dates)
             heat_7d = round(sector_7d_count / market_7d_count, 6) if market_7d_count > 0 else 0.0
 
-            # momentum: 7日report_count线性回归斜率
-            rc_series = [s["report_count"] for s in valid]
+            # momentum: 7日report_count线性回归斜率；行业缺席日补0，不能跳过。
+            rc_series = [
+                base.get((wd, sector), {}).get("report_count", 0)
+                for wd in window_dates
+            ]
             momentum = _slope(rc_series)
 
             # eps_revision: eps_mean_today - mean(eps_mean, 7d)
@@ -254,8 +302,15 @@ def build_sector_density(items: list[ReportRawItem]) -> dict[str, list[SectorRep
                 else:
                     break
 
-            # breadth
-            max_sc = sector_max_stocks.get(sector, 1)
+            # breadth：只使用当前日及之前59个有研报日，不能使用全样本未来最大值。
+            breadth_dates = dates_with_data[
+                max(0, dt_idx - REPORT_ATTENTION_LOOKBACK + 1):dt_idx + 1
+            ]
+            rolling_stock_counts = [
+                base.get((bd, sector), {}).get("stock_count", 0)
+                for bd in breadth_dates
+            ]
+            max_sc = max(rolling_stock_counts, default=1)
             breadth = round(vals["stock_count"] / max_sc, 4) if max_sc > 0 else 0.0
 
             # report_share_chg: 本期占比 - 前期占比
@@ -268,9 +323,82 @@ def build_sector_density(items: list[ReportRawItem]) -> dict[str, list[SectorRep
                 share_prev = 0.0
             report_share_chg = round(share_now - share_prev, 6)
 
+            # report_attention_surge: 当日研报数达到过去60个有研报日均值的2倍，且不少于5篇。
+            # 缺少完整历史窗口时不发信号，避免样本起点和新覆盖行业产生假激增。
+            attention_surge = 0
+            attention_surprise = 0.0
+            attention_breadth = 0.0
+            attention_confirmation = 0.0
+            if len(attention_dates) == REPORT_ATTENTION_LOOKBACK:
+                attention_counts = [
+                    base.get((ad, sector), {}).get("report_count", 0)
+                    for ad in attention_dates
+                ]
+                attention_mean = sum(attention_counts) / REPORT_ATTENTION_LOOKBACK
+                current_count = vals["report_count"]
+                attention_surge = int(
+                    current_count >= REPORT_ATTENTION_MIN_COUNT
+                    and current_count >= REPORT_ATTENTION_MULTIPLE * attention_mean
+                )
+
+                # 关注度异常：行业研报占全市场比例相对过去60个有研报日的
+                # 中位数/MAD，仅取正向异常，避免绝对市场研报量变化造成误判。
+                attention_shares = [
+                    base.get((ad, sector), {}).get("report_count", 0)
+                    / max(by_date_total.get(ad, 0), 1)
+                    for ad in attention_dates
+                ]
+                share_median = float(median(attention_shares))
+                share_mad = float(median(
+                    [abs(value - share_median) for value in attention_shares]
+                ))
+                share_scale = 1.4826 * share_mad
+                if share_scale <= 1e-6:
+                    share_scale = max(abs(share_median) * 0.5, 1e-6)
+                current_share = vals["report_count"] / max(by_date_total.get(dt, 0), 1)
+                attention_surprise = round(
+                    min(
+                        REPORT_ATTENTION_SURPRISE_CAP,
+                        max(0.0, (current_share - share_median) / share_scale),
+                    ),
+                    4,
+                )
+
+                # 覆盖广度异常：当前覆盖股票数相对过去60个有研报日中位数。
+                stock_median = max(
+                    float(median([
+                        base.get((ad, sector), {}).get("stock_count", 0)
+                        for ad in attention_dates
+                    ])),
+                    1.0,
+                )
+                attention_breadth = round(vals["stock_count"] / stock_median, 4)
+
+                # 确认度：券商参与数增加 + Top3集中度下降，各占一半。
+                broker_median = float(median([
+                    base.get((ad, sector), {}).get("broker_count", 0)
+                    for ad in attention_dates
+                ]))
+                concentration_median = float(median([
+                    base.get((ad, sector), {}).get("broker_concentration", 0.0)
+                    for ad in attention_dates
+                ]))
+                broker_expansion = int(vals["broker_count"] > broker_median)
+                concentration_relief = int(
+                    vals["broker_concentration"] < concentration_median
+                )
+                attention_confirmation = round(
+                    (broker_expansion + concentration_relief) / 2.0,
+                    4,
+                )
+
             entry = SectorReportDensity(
                 date=dt, sector=sector,
                 report_count=vals["report_count"],
+                report_attention_surge=attention_surge,
+                report_attention_surprise=attention_surprise,
+                report_attention_breadth=attention_breadth,
+                report_attention_confirmation=attention_confirmation,
                 bull_count=vals["bull_count"],
                 bear_count=vals["bear_count"],
                 bull_ratio=vals["bull_ratio"],
@@ -355,10 +483,24 @@ def save_all(
     start: date,
     end: date,
 ) -> None:
-    """保存所有因子，补齐180天日历。"""
+    """保存所有因子，补齐起止日期之间的日历。"""
     HEAT_DIR.mkdir(parents=True, exist_ok=True)
     SECTOR_DIR.mkdir(parents=True, exist_ok=True)
     MOMENTUM_DIR.mkdir(parents=True, exist_ok=True)
+
+    # 删除本次重算区间之外的旧日文件，避免历史回灌或旧样本被下游误读。
+    removed = 0
+    for output_dir in (HEAT_DIR, SECTOR_DIR, MOMENTUM_DIR):
+        for output_file in output_dir.glob("*.json"):
+            try:
+                output_date = date.fromisoformat(output_file.stem)
+            except ValueError:
+                continue
+            if output_date < start or output_date > end:
+                output_file.unlink()
+                removed += 1
+    if removed:
+        log.info("清理区间外旧因子文件: %d", removed)
 
     d = start
     while d <= end:
@@ -436,7 +578,9 @@ def print_stats(
     log.info("\n--- 可用因子 ---")
     for f in ["report_count", "bull_ratio", "consensus_score", "eps_mean", "pe_mean",
               "unique_stocks", "unique_brokers", "rating_upgrades", "rating_downgrades",
-              "new_coverage_count", "consensus_count"]:
+              "new_coverage_count", "consensus_count", "report_attention_surge",
+              "report_attention_surprise", "report_attention_breadth",
+              "report_attention_confirmation"]:
         log.info("  %s", f)
 
 

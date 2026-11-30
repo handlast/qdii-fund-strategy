@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.config import BacktestConfig
 from core.trading import engine as trading_engine
-from core.trading.position import Trade
+from core.trading.position import Position, Trade
 from scripts import research_dca_t_bridge as bridge
 from strategies import daily_strategy
 
@@ -46,6 +46,71 @@ def test_research_transform_does_not_change_buy_amount() -> None:
     bridge.build_research_t_scores_from_scored(scored, "TEST")
 
     pd.testing.assert_series_equal(scored["buy_amount"], before)
+
+
+def test_summarize_results_reports_complete_research_metrics() -> None:
+    trade = Trade(
+        date="2026-07-02",
+        code="TEST",
+        action="buy",
+        amount=100.0,
+        shares=100.0,
+        nav=10.0,
+        cost=0.2,
+        reason="buy",
+    )
+    position = Position(
+        code="TEST",
+        name="TEST",
+        shares=100.0,
+        cost_basis=10.0,
+        current_nav=10.0,
+        max_nav=10.0,
+    )
+    results = [
+        bridge.DayResult("2026-07-01", 1000.0, 1000.0, {}, [], 0.0, {}),
+        bridge.DayResult("2026-07-02", 1100.0, 100.0, {"TEST": position}, [trade], 0.1, {}),
+        bridge.DayResult("2026-07-03", 1050.0, 100.0, {"TEST": position}, [], -0.0454545, {}),
+    ]
+
+    row = bridge.summarize_results(results, 1000.0).iloc[0]
+
+    assert bool(row["research_only"]) is True
+    assert row["backtest_credibility"] == "blocked"
+    assert row["n_days"] == 3
+    assert row["pnl"] == 50.0
+    assert abs(row["total_return"] - 0.05) < 1e-12
+    assert row["annualized_return"] > row["total_return"]
+    assert row["sharpe"] > 0.0
+    assert row["max_drawdown"] < 0.0
+    assert row["win_rate"] == 1 / 3
+    assert row["exposure_days"] == 2
+    assert row["mean_exposure"] > 0.0
+    assert row["total_trade_amount"] == 100.0
+    assert row["turnover"] == 0.1
+    assert row["total_cost"] == 0.2
+
+
+def test_summarize_results_empty_and_single_day_are_finite() -> None:
+    empty = bridge.summarize_results([], 1000.0).iloc[0]
+    assert empty["n_days"] == 0
+    assert empty["total_return"] == 0.0
+    assert empty["annualized_return"] == 0.0
+    assert empty["sharpe"] == 0.0
+    assert empty["mean_cash_ratio"] == 1.0
+
+    single = bridge.summarize_results(
+        [bridge.DayResult("2026-07-01", 1010.0, 1010.0, {}, [], 0.01, {})],
+        1000.0,
+    ).iloc[0]
+    assert single["n_days"] == 1
+    assert single["sharpe"] == 0.0
+    assert pd.notna(single["annualized_return"])
+    assert pd.notna(single["calmar"])
+
+
+def test_default_research_output_is_tmp_only() -> None:
+    bridge.DEFAULT_RESEARCH_DIR.resolve().relative_to(Path("D:/tmp").resolve())
 
 
 def test_run_research_bridge_passes_transformed_t_scores(monkeypatch) -> None:
@@ -508,6 +573,11 @@ def test_scale_sanity_outputs_required_metrics(tmp_path: Path, monkeypatch) -> N
     assert abs(row["return_per_trade"] - 0.00001) < 1e-12
     assert row["total_trade_amount"] == 100.0
     assert row["total_cost"] == 0.2
+    assert {"annualized_return", "sharpe", "calmar"}.issubset(scale.columns)
+    assert {"mean_exposure", "mean_cash_ratio"}.issubset(scale.columns)
+    scale_summary = bridge.summarize_scale_sanity_dataframe(scale)
+    assert scale_summary["metric_ranges"]["total_return"]["min"] == row["total_return"]
+    assert scale_summary["metric_ranges"]["total_cost"]["max"] == row["total_cost"]
     assert (tmp_path / "TEST_scale_sanity.csv").exists()
     assert (tmp_path / "TEST_scale_sanity_summary.json").exists()
 

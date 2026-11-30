@@ -159,72 +159,11 @@ def fetch_policy_items(target_date: date | None = None) -> list[dict]:
         log.warning("%s 不存在，请先运行 news_fetch.py daily", path.name)
         return []
     data = json.loads(path.read_text(encoding="utf-8"))
-    return data.get("items", [])
-
-
-# ── 研报聚合信号 ─────────────────────────────────────────────────────────────
-
-REPORT_POLICY_DISCOUNT = 0.3
-
-
-def fetch_report_policy_signals(target_date: date | None = None) -> list[dict]:
-    """从研报因子缓存提取聚合信号。返回一条聚合记录。"""
-    signal_cache = _ROOT / "data" / "reports" / "stock_signals.csv"
-    if not signal_cache.exists():
+    items = data.get("items", [])
+    if not isinstance(items, list):
         return []
-
-    df = pd.read_csv(signal_cache, dtype={"code": str})
-    if df.empty:
-        return []
-
-    total_reports = 0
-    total_recent_30d = 0
-    total_eps_up = 0
-    total_signal = 0.0
-    count_with_signal = 0
-
-    for _, row in df.iterrows():
-        recent_30d = float(row.get("recent_30d", 0) or 0)
-        avg_signal = float(row.get("avg_signal", 0) or 0)
-        eps_revision = float(row.get("eps_revision_pct", 0) or 0)
-        report_count = int(row.get("report_count", 0) or 0)
-
-        total_reports += report_count
-        total_recent_30d += recent_30d
-        if eps_revision > 0:
-            total_eps_up += 1
-        if avg_signal > 0:
-            total_signal += avg_signal
-            count_with_signal += 1
-
-    if total_recent_30d <= 0:
-        return []
-
-    avg_signal_all = total_signal / count_with_signal if count_with_signal > 0 else 0
-    eps_up_ratio = total_eps_up / len(df) if len(df) > 0 else 0
-
-    raw_score = total_recent_30d * max(avg_signal_all, 0.1) * 0.3
-    if eps_up_ratio > 0.3:
-        raw_score += 1.0
-
-    discounted_score = round(raw_score * REPORT_POLICY_DISCOUNT, 2)
-
-    if discounted_score <= 0:
-        return []
-
-    return [{
-        "source": "研报聚合",
-        "title": f"全市场研报热度: {total_recent_30d}篇/30天, 平均信号{avg_signal_all:.2f}, EPS上调{eps_up_ratio:.0%}",
-        "content": "",
-        "classification": "confirmed_real",
-        "adjusted_score": min(discounted_score, 10.0),
-        "sectors": [],
-        "classify_reason": f"研报聚合信号: {total_recent_30d}篇/30天, EPS上调{eps_up_ratio:.0%}",
-        "report_total": total_reports,
-        "report_recent_30d": total_recent_30d,
-        "report_avg_signal": round(avg_signal_all, 2),
-        "report_eps_up_ratio": round(eps_up_ratio, 2),
-    }]
+    # 旧版本曾把研报聚合伪装成政策项写入同一文件；读取政策源时隔离它。
+    return [it for it in items if it.get("source") != "研报聚合"]
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1099,7 +1038,7 @@ def run_fundamental_llm(
 
 
 def aggregate_daily(items: list[NewsItem]) -> DailyAggregate:
-    """将一天的政策新闻聚合为数值因子。"""
+    """将政策新闻聚合为数值因子，旧研报项仅保留兼容诊断计数。"""
     if not items:
         return DailyAggregate(
             policy_total_score=0.0, policy_composite_score=0.0,
@@ -1108,18 +1047,21 @@ def aggregate_daily(items: list[NewsItem]) -> DailyAggregate:
             policy_fund_scale=0.0, policy_landing_speed=0.0,
             policy_duration=0.0, policy_certainty=0.0, policy_surprise=0.0,
         )
-    real = [it for it in items if it.get("classification") == "confirmed_real"]
-    fake = [it for it in items if it.get("classification") == "confirmed_fake"]
-    report_items = [it for it in items if it.get("source") == "研报聚合"]
+    policy_items = [it for it in items if it.get("source") != "研报聚合"]
+    real = [it for it in policy_items if it.get("classification") == "confirmed_real"]
+    fake = [it for it in policy_items if it.get("classification") == "confirmed_fake"]
+    legacy_report_items = [it for it in items if it.get("source") == "研报聚合"]
     sectors: set[str] = set()
     for it in real:
         sectors.update(it.get("sectors", []))
 
-    # direction修正: negative政策反向计分
+    # direction修正: negative反向计分，neutral不计分
     def _dir_mult(it: NewsItem) -> float:
         d = it.get("direction", "positive")
         if d == "negative":
             return -1.0
+        if d in {"neutral", "中性"}:
+            return 0.0
         return 1.0
 
     total_score = sum(_dir_mult(it) * it.get("adjusted_score", 0) for it in real)
@@ -1130,7 +1072,7 @@ def aggregate_daily(items: list[NewsItem]) -> DailyAggregate:
     def _dim_factor(it: NewsItem) -> float:
         dims = it.get("dimensions")
         if not isinstance(dims, dict):
-            return 0.7  # 兜底（旧格式或研报聚合）
+            return 0.7  # 旧格式兜底
         vals = []
         for k in _DIM_KEYS:
             d = dims.get(k)
@@ -1160,7 +1102,7 @@ def aggregate_daily(items: list[NewsItem]) -> DailyAggregate:
         for k in _DIM_KEYS
     }
 
-    # 有五维评分的真政策数（排除研报聚合）
+    # 有五维评分的真政策数
     scored_count = sum(1 for it in real if isinstance(it.get("dimensions"), dict))
 
     return DailyAggregate(
@@ -1168,7 +1110,8 @@ def aggregate_daily(items: list[NewsItem]) -> DailyAggregate:
         policy_composite_score=round(composite, 2),
         policy_real_count=len(real),
         policy_fake_count=len(fake),
-        policy_report_count=len(report_items),
+        # 仅用于识别尚未重算的旧文件，不参与任何政策因子。
+        policy_report_count=len(legacy_report_items),
         policy_scored_count=scored_count,
         active_sectors="|".join(sorted(sectors)),
         **dim_avgs,
@@ -1595,7 +1538,11 @@ def build_fund_policy_factor(
     # 5. 构建 per-fund-per-month 因子
     rows = []
     for month, items in sorted(monthly_items.items()):
-        real_items = [it for it in items if it.get("classification") == "confirmed_real"]
+        real_items = [
+            it for it in items
+            if it.get("source") != "研报聚合"
+            and it.get("classification") == "confirmed_real"
+        ]
         if not real_items:
             continue
 
@@ -1686,13 +1633,9 @@ def run_daily_policy() -> None:
     except Exception as e:
         log.error("读取news/raw失败: %s", e)
         items = []
-    try:
-        report_items = fetch_report_policy_signals(today)
-    except Exception as e:
-        log.error("读取研报聚合信号失败: %s", e)
-        report_items = []
-    items.extend(report_items)
-    log.info(f"    政策新闻{len(items) - len(report_items)}条, 研报{len(report_items)}条")
+    # 政策与行业研报分别采集、分别评分；研报因子由 scripts/report_mine.py 维护。
+    items = [it for it in items if it.get("source") != "研报聚合"]
+    log.info(f"    政策新闻{len(items)}条")
 
     if not items:
         log.info("  无政策新闻")
@@ -1707,19 +1650,18 @@ def run_daily_policy() -> None:
         macro = "无宏观数据"
     log.info(f"    {macro}")
 
-    # 3. LLM第1次：真伪+力度（研报聚合已有classification，跳过）
-    news_items = [it for it in items if it.get("source") != "研报聚合"]
-    log.info(f"  [LLM-1+X] 多数票分析 {len(news_items)} 条 ({_VOTE_COUNT}轮)...")
+    # 3. LLM第1次：真伪+力度
+    log.info(f"  [LLM-1+X] 多数票分析 {len(items)} 条 ({_VOTE_COUNT}轮)...")
     try:
-        analyzed = llm_analyze_with_votes(news_items, macro)
+        analyzed = llm_analyze_with_votes(items, macro)
     except Exception as e:
         log.error("LLM多数票分析失败，标记全部为fake: %s", e)
-        for it in news_items:
+        for it in items:
             it["classification"] = "confirmed_fake"
             it["adjusted_score"] = 0
             it["classify_reason"] = f"LLM失败: {e}"
-        analyzed = news_items
-    llm_calls = max(1, (len(news_items) + _BATCH_SIZE - 1) // _BATCH_SIZE) * _VOTE_COUNT * 2
+        analyzed = items
+    llm_calls = max(1, (len(items) + _BATCH_SIZE - 1) // _BATCH_SIZE) * _VOTE_COUNT * 2
     real_count = sum(1 for it in analyzed if it.get("classification") == "confirmed_real")
 
     # 3b. 标记处理链路
@@ -1732,12 +1674,8 @@ def run_daily_policy() -> None:
         else:
             steps += ["llm_analyze_policy_batch"]
         proc_log.append({"pipeline": "policy_mine.daily", "steps": steps, "at": now})
-    for it in report_items:
-        proc_log = it.setdefault("processing_log", [])
-        proc_log.append({"pipeline": "policy_mine.daily", "steps": ["fetch_report_policy_signals"], "at": now})
-
-    # 4. 合并（研报聚合 + LLM分析结果）
-    all_items = analyzed + report_items
+    # 4. 政策信号单独落盘；行业研报信号不写入政策文件。
+    all_items = analyzed
 
     # 5. 保存 — 因子文件：date在第一位，聚合值 + confirmed_real items
     agg = aggregate_daily(all_items)

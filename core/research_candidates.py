@@ -321,11 +321,15 @@ def _sector_rows(snapshot: Mapping[str, object]) -> list[dict[str, object]]:
     return []
 
 
-def _sector_score(row: Mapping[str, object]) -> tuple[float, float, float, str]:
+def _sector_score(
+    row: Mapping[str, object],
+) -> tuple[float, float, float, float, float, str]:
     return (
         _number(row.get("heat_7d"), _number(row.get("report_count"))),
         _number(row.get("momentum")),
-        _number(row.get("bull_ratio")),
+        _number(row.get("report_attention_surprise")),
+        _number(row.get("report_attention_breadth")),
+        _number(row.get("report_attention_confirmation")),
         _as_text(row.get("sector")),
     )
 

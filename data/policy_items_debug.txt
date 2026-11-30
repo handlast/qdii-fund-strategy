@@ -1,0 +1,29 @@
+  source: 央视新闻
+  title: 李强签署国务院令 公布《退役军人就业创业促进条例》
+  classification: confirmed_real
+  adjusted_score: 5.0
+  direction: positive
+  sectors: ['房地产', '建筑装饰', '建筑材料', '银行', '非银金融']
+  duration_weight: 1.0
+  speed_weight: 0.7
+---
+  source: 央视新闻
+  title: 【在希望的田野上】夏播粮食近八成 夏管全面展开
+  classification: confirmed_real
+  adjusted_score: 3.0
+  direction: positive
+  sectors: ['农林牧渔']
+  duration_weight: 0.4
+  speed_weight: 0.7
+---
+  source: 央视新闻
+  title: 国内联播快讯
+  classification: confirmed_real
+  adjusted_score: 2.0
+  direction: negative
+  sectors: ['交通运输', '食品饮料', '环保']
+  duration_weight: 0.4
+  speed_weight: 0.4
+---
+
+Total items: 5

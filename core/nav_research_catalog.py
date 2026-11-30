@@ -17,6 +17,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from core.backtest.canonical import canonical_json_sha256
 from core.interface_observations import (
     INTERFACE_EXPLICIT_OBSERVED,
     INTERFACE_NOT_OBSERVED,
@@ -24,6 +25,7 @@ from core.interface_observations import (
     audit_interface_observations,
     extract_observation_records,
 )
+from core.nav_quality_contract import FULL_FUND_RESEARCH_STANDARD
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -195,6 +197,97 @@ class ScreeningResult:
     audit_queue: list[dict[str, Any]]
     summary: dict[str, Any]
     input_files: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class ResearchCohortConfig:
+    """Frozen thresholds for the research-only unit-NAV cohort."""
+
+    required_cohort_size: int = 50
+    min_history_years: float = FULL_FUND_RESEARCH_STANDARD.min_history_years
+    min_observations: int = FULL_FUND_RESEARCH_STANDARD.min_observations
+    max_gap_days: int = FULL_FUND_RESEARCH_STANDARD.max_gap_days
+    return_basis: str = FULL_FUND_RESEARCH_STANDARD.return_basis
+
+    def __post_init__(self) -> None:
+        if self.required_cohort_size < 1:
+            raise ValueError("required_cohort_size must be positive")
+        if self.min_history_years < 0:
+            raise ValueError("min_history_years must be non-negative")
+        if self.min_observations < 1:
+            raise ValueError("min_observations must be positive")
+        if self.max_gap_days < 1:
+            raise ValueError("max_gap_days must be positive")
+        if self.return_basis != FULL_FUND_RESEARCH_STANDARD.return_basis:
+            raise ValueError("research-only cohort is frozen to unit_nav_unadjusted_research_only")
+
+
+@dataclass(frozen=True)
+class ResearchCohortResult:
+    """Deterministic, non-mutating selection result for a research-only cohort."""
+
+    selected_codes: tuple[str, ...]
+    eligible_codes: tuple[str, ...]
+    rejected_codes: dict[str, tuple[str, ...]]
+    selected_records: tuple[dict[str, Any], ...]
+    input_files: tuple[dict[str, Any], ...]
+    input_hash: str
+    cohort_count: int
+    eligible_count: int
+    required_cohort_size: int
+    min_history_years: float
+    min_observations: int
+    max_gap_days: int
+    cohort_status: str
+    result_hash: str
+
+    def _payload(self) -> dict[str, Any]:
+        return {
+            "schema_version": 1,
+            "artifact_type": "NAV_RESEARCH_ONLY_COHORT",
+            "selected_codes": list(self.selected_codes),
+            "eligible_codes": list(self.eligible_codes),
+            "rejected_codes": {
+                code: list(reasons)
+                for code, reasons in sorted(self.rejected_codes.items())
+            },
+            "selected_records": [dict(record) for record in self.selected_records],
+            "input_files": [dict(record) for record in self.input_files],
+            "input_hash": self.input_hash,
+            "cohort_count": self.cohort_count,
+            "eligible_count": self.eligible_count,
+            "required_cohort_size": self.required_cohort_size,
+            "minimum_history_years": self.min_history_years,
+            "minimum_observations": self.min_observations,
+            "max_gap_days": self.max_gap_days,
+            "criteria": {
+                "return_basis": "unit_nav_unadjusted_research_only",
+                "minimum_history_years": self.min_history_years,
+                "minimum_observations": self.min_observations,
+                "max_gap_days": self.max_gap_days,
+                "dates_strictly_increasing": True,
+                "nav_values_finite_positive": True,
+                "csv_hash_verified": True,
+                "mixed_acc_nav_rejected": True,
+                "mixed_adjusted_nav_rejected": True,
+            },
+            "cohort_status": self.cohort_status,
+            "selection_basis": "unit_nav_unadjusted_research_only",
+            "source_credibility": SOURCE_CREDIBILITY_UNVERIFIED,
+            "source_credibility_status": SOURCE_CREDIBILITY_UNVERIFIED,
+            "strict_evidence_status": "PENDING_STRICT_AUDIT",
+            "research_only": True,
+            "backtest_credibility": BACKTEST_CREDIBILITY_BLOCKED,
+            "gate_unlock": False,
+            "optimization_allowed": False,
+            "shadow_allowed": False,
+            "production_allowed": False,
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = self._payload()
+        payload["result_hash"] = self.result_hash
+        return payload
 
 
 @dataclass(frozen=True)
@@ -990,6 +1083,221 @@ def _rank_key(row: Mapping[str, Any]) -> tuple[Any, ...]:
     )
 
 
+def _cohort_flag(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "y"}
+
+
+def _cohort_sha256(value: object) -> bool:
+    text = str(value or "").strip().lower()
+    return len(text) == 64 and all(character in "0123456789abcdef" for character in text)
+
+
+def _cohort_number(value: object) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number and abs(number) != float("inf") else None
+
+
+def _cohort_row_reasons(
+    row: Mapping[str, Any],
+    config: ResearchCohortConfig,
+) -> list[str]:
+    reasons: list[str] = []
+
+    if row.get("selected_basis") != config.return_basis:
+        reasons.append("RETURN_BASIS_NOT_UNIT_NAV_UNADJUSTED_RESEARCH_ONLY")
+    if row.get("unit_nav_column") != "unit_nav":
+        reasons.append("UNIT_NAV_COLUMN_NOT_EXPLICIT")
+    if row.get("selected_nav_column") not in {None, "", "unit_nav"}:
+        reasons.append("SELECTED_NAV_COLUMN_NOT_UNIT_NAV")
+    if row.get("research_input_lane") not in {None, "", "strict_research"}:
+        reasons.append("RESEARCH_INPUT_LANE_NOT_STRICT")
+    if row.get("unit_nav_lane") != "PASS":
+        reasons.append("UNIT_NAV_LANE_NOT_PASS")
+    if row.get("unit_nav_status") not in {None, "", "AVAILABLE", "PASS"}:
+        reasons.append("NAV_VALUES_NOT_FINITE_POSITIVE")
+    if row.get("csv_parse_status") not in {None, "", "PASS"}:
+        reasons.append("CSV_PARSE_NOT_PASS")
+
+    columns = {str(value).strip() for value in (row.get("columns") or [])}
+    acc_column = _text(row.get("acc_nav_column"))
+    adjusted_column = _text(row.get("adjusted_nav_column"))
+    if "acc_nav" in columns or acc_column not in {"", UNKNOWN}:
+        reasons.append("MIXED_ACC_NAV_BASIS")
+    if "adjusted_nav" in columns or adjusted_column not in {"", UNKNOWN}:
+        reasons.append("MIXED_ADJUSTED_NAV_BASIS")
+    if _cohort_flag(row.get("has_acc_nav")):
+        reasons.append("MIXED_ACC_NAV_BASIS")
+    if _cohort_flag(row.get("has_adjusted_nav")):
+        reasons.append("MIXED_ADJUSTED_NAV_BASIS")
+    if "nav" in columns and "unit_nav" not in columns:
+        reasons.append("UNIT_NAV_COLUMN_NOT_EXPLICIT")
+
+    for field, reason in (
+        ("csv_exists", "CSV_MISSING"),
+        ("sidecar_exists", "SIDECAR_MISSING"),
+        ("sidecar_valid", "SIDECAR_INVALID"),
+        ("date_valid", "DATE_INVALID_OR_MISSING"),
+        ("date_unique", "DATE_DUPLICATE"),
+        ("date_monotonic", "DATE_NOT_STRICTLY_INCREASING"),
+    ):
+        if field not in row or not _cohort_flag(row[field]):
+            reasons.append(reason)
+
+    if row.get("hash_status") != "VERIFIED" or not _cohort_flag(row.get("hash_verified")):
+        reasons.append("CSV_SHA256_NOT_VERIFIED")
+    if not _cohort_sha256(row.get("csv_sha256")):
+        reasons.append("CSV_SHA256_MISSING_OR_INVALID")
+    if not _cohort_sha256(row.get("sidecar_sha256")):
+        reasons.append("SIDECAR_SHA256_MISSING_OR_INVALID")
+
+    observations = _cohort_number(row.get("unit_nav_observations"))
+    if observations is None or observations != int(observations):
+        reasons.append("NAV_OBSERVATIONS_NOT_INTEGER")
+    elif int(observations) < config.min_observations:
+        reasons.append("NAV_OBSERVATIONS_BELOW_MINIMUM")
+    selected_observations = row.get("selected_observations")
+    if selected_observations in {None, ""}:
+        reasons.append("SELECTED_OBSERVATIONS_MISSING")
+    else:
+        selected_count = _cohort_number(selected_observations)
+        if selected_count is None or int(selected_count) != selected_count:
+            reasons.append("SELECTED_OBSERVATIONS_NOT_INTEGER")
+        elif int(selected_count) < config.min_observations:
+            reasons.append("NAV_OBSERVATIONS_BELOW_MINIMUM")
+    csv_rows = row.get("csv_rows")
+    if csv_rows in {None, ""}:
+        reasons.append("CSV_ROW_COUNT_MISSING")
+    elif observations is not None:
+        csv_count = _cohort_number(csv_rows)
+        if csv_count is None or int(csv_count) != csv_count or int(csv_count) != int(observations):
+            reasons.append("NAV_OBSERVATION_COUNT_MISMATCH")
+
+    history_years = _cohort_number(row.get("coverage_years"))
+    if history_years is None or history_years < config.min_history_years:
+        reasons.append("HISTORY_BELOW_MINIMUM")
+    max_gap_days = _cohort_number(row.get("max_gap_days"))
+    if max_gap_days is None or max_gap_days > config.max_gap_days:
+        reasons.append("MAX_DATE_GAP_EXCEEDS_THRESHOLD")
+
+    # Preserve stable reason order even when a row contains duplicate indicators.
+    return list(dict.fromkeys(reasons))
+
+
+def select_research_only_cohort(
+    catalog: Iterable[Mapping[str, Any]],
+    *,
+    config: ResearchCohortConfig | None = None,
+    input_files: Iterable[Mapping[str, Any]] = (),
+    input_hash: str = "",
+) -> ResearchCohortResult:
+    """Select a frozen unit-NAV-only cohort without reading or mutating files.
+
+    The input is the catalog produced by :func:`screen_nav_directory`.  A row
+    is admitted only when its catalog evidence proves explicit unit NAV,
+    complete positive values, strict dates, the frozen coverage thresholds,
+    and a verified CSV/sidecar hash.  Accumulated or adjusted NAV columns are
+    never admitted to this cohort.
+    """
+
+    config = config or ResearchCohortConfig()
+    rows = list(catalog)
+    rejected: dict[str, list[str]] = {}
+    accepted: list[tuple[str, Mapping[str, Any]]] = []
+    seen_codes: set[str] = set()
+    for row in rows:
+        code = _normalize_code(row.get("code") or row.get("fund_code"))
+        if not code:
+            continue
+        if code in seen_codes:
+            rejected.setdefault(code, []).append("DUPLICATE_CODE")
+            continue
+        seen_codes.add(code)
+        reasons = _cohort_row_reasons(row, config)
+        if reasons:
+            rejected[code] = reasons
+        else:
+            accepted.append((code, row))
+
+    ordered = sorted(accepted, key=lambda item: _rank_key(item[1]))
+    selected = ordered[: config.required_cohort_size]
+    selected_codes = tuple(code for code, _ in selected)
+    eligible_codes = tuple(code for code, _ in ordered)
+    for code, _ in ordered[config.required_cohort_size :]:
+        rejected[code] = ["COHORT_RANKED_OUT"]
+
+    normalized_input_files = tuple(
+        dict(record)
+        for record in sorted(
+            (dict(record) for record in input_files),
+            key=lambda record: str(record.get("path") or ""),
+        )
+    )
+    aggregate_input_hash = str(input_hash or "").strip()
+    if not aggregate_input_hash and normalized_input_files:
+        aggregate_input_hash = canonical_json_sha256(list(normalized_input_files))
+    cohort_count = len(selected_codes)
+    cohort_status = (
+        "READY_FOR_RESEARCH"
+        if cohort_count >= config.required_cohort_size
+        else "BLOCKED_INSUFFICIENT_ACCEPTED_COHORT"
+    )
+    selected_records = tuple(
+        {
+            "code": code,
+            "csv_path": str(row.get("csv_path") or ""),
+            "sidecar_path": str(row.get("sidecar_path") or ""),
+            "csv_sha256": str(row.get("csv_sha256") or ""),
+            "sidecar_sha256": str(row.get("sidecar_sha256") or ""),
+            "coverage_start": str(row.get("coverage_start") or ""),
+            "coverage_end": str(row.get("coverage_end") or ""),
+            "coverage_years": row.get("coverage_years"),
+            "observations": row.get("unit_nav_observations"),
+            "quality_rank": rank,
+            "return_basis": config.return_basis,
+            "research_only": True,
+        }
+        for rank, (code, row) in enumerate(selected, start=1)
+    )
+    provisional = ResearchCohortResult(
+        selected_codes=selected_codes,
+        eligible_codes=eligible_codes,
+        rejected_codes={code: tuple(reasons) for code, reasons in sorted(rejected.items())},
+        selected_records=selected_records,
+        input_files=normalized_input_files,
+        input_hash=aggregate_input_hash,
+        cohort_count=cohort_count,
+        eligible_count=len(eligible_codes),
+        required_cohort_size=config.required_cohort_size,
+        min_history_years=config.min_history_years,
+        min_observations=config.min_observations,
+        max_gap_days=config.max_gap_days,
+        cohort_status=cohort_status,
+        result_hash="",
+    )
+    result_hash = canonical_json_sha256(provisional._payload())
+    return ResearchCohortResult(
+        selected_codes=provisional.selected_codes,
+        eligible_codes=provisional.eligible_codes,
+        rejected_codes=provisional.rejected_codes,
+        selected_records=provisional.selected_records,
+        input_files=provisional.input_files,
+        input_hash=provisional.input_hash,
+        cohort_count=provisional.cohort_count,
+        eligible_count=provisional.eligible_count,
+        required_cohort_size=provisional.required_cohort_size,
+        min_history_years=provisional.min_history_years,
+        min_observations=provisional.min_observations,
+        max_gap_days=provisional.max_gap_days,
+        cohort_status=provisional.cohort_status,
+        result_hash=result_hash,
+    )
+
+
 def select_audit_queue(
     catalog: Iterable[dict[str, Any]],
     *,
@@ -1073,6 +1381,7 @@ def _summary(catalog: list[dict[str, Any]], queue: list[dict[str, Any]], config:
             )
             for key in (INTERFACE_EXPLICIT_OBSERVED, INTERFACE_NOT_OBSERVED, INTERFACE_UNKNOWN)
         },
+        "full_fund_research_quality_standard": FULL_FUND_RESEARCH_STANDARD.as_dict(),
         "research_only": True,
         "backtest_credibility": BACKTEST_CREDIBILITY_BLOCKED,
         "gate_unlock": False,
@@ -1202,6 +1511,7 @@ def build_run_manifest(
     funds_universe_path: Path | None,
     fund_names_path: Path | None,
     config: ScreeningConfig,
+    cohort: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     input_hash = str(result.summary.get("input_hash") or "")
     return {
@@ -1225,6 +1535,7 @@ def build_run_manifest(
             "include_codes": list(config.include_codes),
             "research_input_lane": config.research_input_lane,
         },
+        "full_fund_research_quality_standard": FULL_FUND_RESEARCH_STANDARD.as_dict(),
         "input_file_count": len(result.input_files),
         "input_hash": input_hash,
         "input_files": result.input_files,
@@ -1234,6 +1545,7 @@ def build_run_manifest(
         == "interface_observed_research_only",
         "source_credibility_status": SOURCE_CREDIBILITY_UNVERIFIED,
         "source_approval_status": "not_approved",
+        "research_only_cohort": dict(cohort) if cohort is not None else None,
         "gate_unlock": False,
         "production_allowed": False,
         "research_only": True,
@@ -1265,11 +1577,14 @@ __all__ = [
     "DEFAULT_NAV_DIR",
     "ScreeningConfig",
     "ScreeningResult",
+    "ResearchCohortConfig",
+    "ResearchCohortResult",
     "build_catalog",
     "build_run_manifest",
     "create_run_directory",
     "screen_nav_directory",
     "select_audit_queue",
+    "select_research_only_cohort",
     "write_catalog_csv",
     "write_catalog_json",
     "write_summary",

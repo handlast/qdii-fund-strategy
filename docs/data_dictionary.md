@@ -1,7 +1,7 @@
 # 数据字典
 
 > LLM 读此文件即可理解所有数据结构，无需追代码。
-> 更新日期：2026-07-07
+> 更新日期：2026-08-08
 
 ---
 
@@ -9,6 +9,7 @@
 
 ```
 data/
+├── raw/policy/official/       # 官方政策原文快照（research-only，不直接作为因子）
 ├── positions.db              # SQLite 主库（交易/快照/因子/新闻/研报/基金评级/风险指标/经理）
 ├── positions/                # CSV 备份（每只基金一个ledger+一个position）
 ├── historical/               # 历史回测数据（全量historical/nav默认ignored）
@@ -51,6 +52,31 @@ data/
 ├── sp500_breadth.csv         # 标普500市场宽度（日频）
 └── shiller_ie_data.xls       # Shiller IE数据（CAPE原始源）
 ```
+
+### 官方政策原文快照 (`raw/policy/official/`)
+
+这是政策证据的固定原始材料路径，与现有 `news/raw/` 日频新闻输入和
+`factor/daily/` 派生政策因子严格分离。该目录只保存公开 HTTPS 响应的不可变
+快照，不自动生成 `PolicyDocument`、`PolicyClaim` 或正式因子。
+
+| 内容 | 固定位置/入口 |
+|------|--------------|
+| 原文文件 | `data/raw/policy/official/{source_id}/{sha256}.{ext}` |
+| 原文清单 | `data/raw/policy/official/official_snapshots.v1.jsonl` |
+| 候选清单 | `data/raw/policy/official/official_policy_candidates.v1.jsonl` |
+| 失败清单 | `data/raw/policy/official/official_batch_failures.v1.jsonl` |
+| 来源白名单 | `core/official_policy_sources.py` |
+| 农业农村部入口 | `core/official_policy_batch.py:MOA_POLICY_INDEXES` |
+| 批量采集命令 | `scripts/harvest_moa_policy_batch.py` |
+
+当前固定的农业农村部入口为“农业农村部文件”和“农业农村部办公厅文件”。
+新增来源必须显式加入 HTTPS 主机白名单；不得使用泛化的 `*.gov.cn`、搜索结果
+或未审计镜像。快照保持 `research_only=true`、`official_evidence=false`，通过
+主张抽取和时序审核后才可进入后续研究层。
+
+现有政策信号日频管线仍从 `data/news/raw/YYYY-MM-DD.json` 读取新闻原料，
+由 `tools/news_fetch.py` 获取、`tools/policy_mine.py` 分析；在证据抽取契约
+完成前，不把这条旧管线与官方原文快照目录混用。
 
 ---
 
@@ -389,6 +415,11 @@ regime分类逻辑：基于标普500动量+VIX+利率综合判断。
 
 LLM评分raw + 每日聚合分。文件名：`YYYY-MM-DD.json`
 
+政策日频文件只包含政策新闻及其评分。行业研报因子单独存放在
+`factor/daily/report_heat/`、`factor/daily/sector_density/` 和
+`factor/daily/report_momentum/`；历史旧文件中的 `source="研报聚合"` 不参与
+政策分数、计数或活跃行业汇总。
+
 | 字段 | 类型 | 含义 |
 |------|------|------|
 | date | str | 日期 |
@@ -408,6 +439,7 @@ LLM评分raw + 每日聚合分。文件名：`YYYY-MM-DD.json`
 | policy_composite_score | float | 加duration/speed权重后的综合分 |
 | policy_real_count | int | 真政策数量 |
 | policy_fake_count | int | 假信号数量 |
+| policy_report_count | int | 旧混合文件中的研报项数，仅兼容诊断，不参与政策因子；新文件为0 |
 | active_sectors | str | 活跃行业汇总 |
 
 **items 每条新闻字段（LLM评分后）：**
@@ -622,7 +654,7 @@ pickle格式，用于IC回测加速。
 
 | 字段 | 类型 | 含义 | 因子方向 |
 |------|------|------|----------|
-| report_count | int | 当日研报总数 | ↑ 机构关注度 |
+| report_count | int | 当日去重且有行业字段的研报总数 | ↑ 机构关注度 |
 | bull_count | int | 看多研报数 | ↑ |
 | bear_count | int | 看空研报数 | ↓ |
 | bull_ratio | float | 看多占比 | ↑ 评级共识 |
@@ -641,6 +673,10 @@ pickle格式，用于IC回测加速。
 |------|------|------|----------|
 | sector | str | 行业名称 | - |
 | report_count | int | 该行业当日研报数 | ↑ 行业热度 |
+| report_attention_surge | int | 研报关注度激增标记（0/1） | `report_count >= 5` 且达到过去60个有研报日该行业日均数的2倍；历史不足60日为0 |
+| report_attention_surprise | float | 行业研报占比相对过去60日中位数/MAD的正向异常度，最大10；历史不足60日为0 | ↑ 关注度异常 |
+| report_attention_breadth | float | 覆盖股票数 / 过去60个有研报日覆盖数中位数；历史不足60日为0 | ↑ 覆盖扩散 |
+| report_attention_confirmation | float | 券商数增加与Top3集中度下降两项确认的平均值（0/0.5/1） | ↑ 多机构确认 |
 | bull_count | int | 看多数 | ↑ |
 | bear_count | int | 看空数 | ↓ |
 | bull_ratio | float | 看多占比 | ↑ |
@@ -648,10 +684,10 @@ pickle格式，用于IC回测加速。
 | pe_mean | float | 行业平均PE | ↓ |
 | stock_count | int | 覆盖股票数 | ↑ |
 | heat_7d | float | 近7天研报数占全市场比例 | ↑ 关注度趋势 |
-| momentum | float | 近7天report_count线性回归斜率 | ↑ 研报加速 |
+| momentum | float | 近7天report_count线性回归斜率，行业缺席日按0计 | ↑ 研报加速 |
 | eps_revision | float | eps_mean_today - eps_mean_7d_avg | ↑ 盈利上修 |
 | rotation_signal | int | 连续出现在Top5行业的天数 | ↑ 轮动持续性 |
-| breadth | float | stock_count / 该行业最大stock_count | ↑ 覆盖深度 |
+| breadth | float | stock_count / 当前及之前59个有研报日的滚动最大覆盖数，不使用未来样本 | ↑ 覆盖深度 |
 | eps_upgrade_rate | float | EPS上调股票数 / 覆盖股票数 | ↑ 盈利修正方向 |
 | new_coverage_count | int | 该行业当日首次出现的股票数 | ↑ 机构新关注 |
 | broker_concentration | float | Top3券商研报数 / 该行业总研报数 | ↑ 共识强度 |

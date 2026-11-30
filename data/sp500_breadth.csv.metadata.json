@@ -1,0 +1,30 @@
+{
+  "source": "proxy_etf_rsp_spy",
+  "proxy": true,
+  "proxy_fields": [
+    "sp500_above_50dma_pct",
+    "sp500_above_200dma_pct",
+    "sp500_advance_decline_line",
+    "sp500_new_highs_new_lows"
+  ],
+  "source_symbols": [
+    "RSP",
+    "SPY"
+  ],
+  "notes": "Proxy breadth derived from RSP/SPY equal-weight relative strength. It is not true S&P 500 constituent breadth and should be treated as an approximation.",
+  "requested_start_date": "2021-01-01",
+  "requested_end_date": "2026-07-04",
+  "generated_at": "2026-07-04T19:12:45",
+  "output_path": "data\\sp500_breadth.csv",
+  "row_count": 1380,
+  "start_date": "2021-01-04",
+  "end_date": "2026-07-02",
+  "columns": [
+    "date",
+    "sp500_above_50dma_pct",
+    "sp500_above_200dma_pct",
+    "sp500_advance_decline_line",
+    "sp500_new_highs_new_lows"
+  ],
+  "write_status": "written"
+}

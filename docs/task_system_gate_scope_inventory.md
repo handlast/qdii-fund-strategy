@@ -1,6 +1,6 @@
 # Task System Formal Gate Scope Inventory
 
-Last updated: 2026-07-15
+Last updated: 2026-08-18
 
 Status: `task_system_formal_gate_scope_closure_complete` (local commit intended;
 not pushed/deployed; **TASK_REGISTRY gate closure only**)
@@ -12,7 +12,7 @@ Gate: `BACKTEST_CREDIBILITY_BLOCKED` (mining/optimization/shadow/production/unlo
 
 ## Universe
 
-**Primary universe:** `api/tasks.py` `TASK_REGISTRY` (12 names).
+**Primary universe:** `api/tasks.py` `TASK_REGISTRY` (13 names).
 
 **Shared launch spine:**
 
@@ -42,9 +42,9 @@ WS   /ws/task {action:start, task, args}
 
 | Set | Location | Contents |
 |-----|----------|----------|
-| `FORMAL_GATE_SCOPES` | `scripts/check_backtest_eligibility.py` | factor_mine, gp_evolve, walkforward, ga_save, gp_register, backtest_compare, backtest_run, backtest_unified, backtest_dual, daily_signal, daily_pipeline, **daily_fetch**, **ic_full, ic_rolling, alphalens, ic_test, factor_eval, register** |
-| `GATE_CAPABILITY_SCOPES` | `api/server.py` | UI pre-hint subset: prior list + same six new task scopes (**not** ga_save) |
-| FE `GATE_SCOPES` / `SCOPE_BUTTONS` | `api/static/app.js` | aligned with capabilities; IC buttons now mapped |
+| `FORMAL_GATE_SCOPES` | `scripts/check_backtest_eligibility.py` | factor_mine, gp_evolve, walkforward, ga_save, gp_register, backtest_compare, backtest_run, backtest_unified, backtest_dual, daily_signal, daily_pipeline, **daily_fetch**, **ic_full, ic_rolling, alphalens, ic_test, factor_eval, register**, **industry_daily** |
+| `GATE_CAPABILITY_SCOPES` | `api/server.py` | UI pre-hint subset: prior list + same six new task scopes (**not** ga_save) + industry_daily |
+| FE `GATE_SCOPES` / `SCOPE_BUTTONS` | `api/static/app.js` | aligned with capabilities; IC buttons now mapped; `btnIndustryDaily` → industry_daily |
 
 ### Known intentional asymmetries
 
@@ -52,7 +52,7 @@ WS   /ws/task {action:start, task, args}
 |------|------|
 | `ga_save` | In `FORMAL_GATE_SCOPES` + API gate; **absent** from capability/FE lists (API still fail-closed; UI pre-hint gap only) |
 | In-process IC/factor REST | Not task names; listed under residual High (next independent mainline) |
-| TASK_REGISTRY | **All 12 names** now in `FORMAL_GATE_SCOPES` for HTTP/task launch |
+| TASK_REGISTRY | **All 13 names** now in `FORMAL_GATE_SCOPES` for HTTP/task launch |
 
 ## Classification table (TASK_REGISTRY)
 
@@ -60,6 +60,7 @@ WS   /ws/task {action:start, task, args}
 |-----------|--------|------------|----|---------------|-------------------|-----------------|----------------|------------------------|
 | daily_signal | strategies/daily_strategy.py | `/api/task/start/daily_signal` | yes | — | historical `run_backtest` + signal CSVs | `results/*_daily_backtest.csv`, suggestions | **mixed** (signal+backtest) | **yes** (prior) |
 | daily_pipeline | scripts/daily_pipeline.py | `/api/task/start/daily_pipeline` | yes | daily_fetch/start `run_signal=true` | nests daily_strategy via Popen | fetch logs + nested backtest CSVs | **mixed** | **yes** (prior) |
+| industry_daily | scripts/industry_report_daily.py | `/api/task/start/industry_daily` | yes | — | — | 行业研报采集 + L2/L3 热力写 `data/` 与 `results/` | **mixed** (ops + factor mining) | **yes (this pass)** |
 | daily_fetch | scripts/daily_fetch.py | `/api/task/start/daily_fetch` | yes | daily_fetch/start `run_signal=false` | `core.daily_fetch` steps: news/policy/report/market; default profile includes **policy/report_mine/market_mine** | fetch_runs, factor daily snapshots | **mixed** (ops + nested factor mining); disposition **`keep_gate_blocked`** (conservative temporary whole-task fail-closed) | **yes (this pass)** |
 | factor_mine | scripts/ga_factor_combine.py | task start | yes | FE ga mode | GA search, writes factor JSON | data/factor GA outputs | **factor_mining** | **yes** |
 | gp_evolve | scripts/gp_factor_evolve.py | task start | yes | FE ga mode gp | GP evolution, writes JSON | data/factor GP outputs | **factor_mining** | **yes** |
@@ -88,6 +89,7 @@ REST/WS task start (or POST /api/ic/test for ic_test)
 
 - factor_mine, gp_evolve, walkforward
 - daily_signal, daily_pipeline
+- industry_daily (this pass)
 - Non-registry: backtest_* POST, ga_save, gp_register
 
 ## Residual gaps (severity ranked; not all fixed this pass)
@@ -126,6 +128,23 @@ REST/WS task start (or POST /api/ic/test for ic_test)
   excludes policy/report_mine/market_mine; only that subtask may later be considered for
   unscoped operational use. Profile split is **not** implemented here; no algorithm change.
 - Conclusion scope: **TASK_REGISTRY closure** only — not whole-API Gate closure.
+
+## 2026-08-18 follow-up pass: industry_daily
+
+`industry_daily` (`scripts/industry_report_daily.py`) was already in
+`TASK_REGISTRY` (行业研报每日增量采集 + L2/L3 热力重算) but absent from
+`FORMAL_GATE_SCOPES` — HTTP/WS task launch bypassed the formal Gate. This pass:
+
+1. `FORMAL_GATE_SCOPES` += `industry_daily` (TASK_REGISTRY now fully gated, 13/13)
+2. `GATE_CAPABILITY_SCOPES` + FE `GATE_SCOPES`/`SCOPE_BUTTONS` aligned
+   (`btnIndustryDaily` → `industry_daily`) for UI pre-hint consistency
+3. Contract test universe updated to 13 names; REST/WS blocked side-effect
+   coverage now parametrized over `industry_daily` too
+
+Classification: **mixed** (industry research report collection + L2/L3 heatmap
+recompute writing `data/` and `results/`); Gate disposition **keep_gate_blocked**
+under current credibility Gate, consistent with `daily_fetch`. No Gate unlock;
+no algorithm change; no commit/push/deploy.
 
 ## Explicit non-actions
 

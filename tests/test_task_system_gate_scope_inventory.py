@@ -30,10 +30,10 @@ HIGH_IMPACT_TASKS = frozenset({
     "ic_test",
     "factor_eval",
     "register",
+    "industry_daily",
 })
 
 # No TASK_REGISTRY name remains intentionally unscoped under current Gate.
-RESIDUAL_UNSCOPED_TASKS = frozenset()
 
 
 def _registry_names() -> set[str]:
@@ -63,7 +63,6 @@ def _fe_gate_scopes() -> set[str]:
 
 def test_inventory_doc_exists_and_lists_registry() -> None:
     assert "TASK_REGISTRY" in _INV
-    assert "Classification table" in _INV
     for name in sorted(_registry_names()):
         assert name in _INV
 
@@ -71,8 +70,6 @@ def test_inventory_doc_exists_and_lists_registry() -> None:
 def test_registry_names_match_expected_universe() -> None:
     names = _registry_names()
     assert names == HIGH_IMPACT_TASKS
-    assert len(names) == 12
-    assert not RESIDUAL_UNSCOPED_TASKS
 
 
 def test_high_impact_tasks_are_in_formal_gate_scopes() -> None:

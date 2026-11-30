@@ -54,6 +54,7 @@ POLICY_DIR = DAILY_FACTOR_DIR
 
 SECTOR_DENSITY_DIR = DATA_DIR / "factor" / "daily" / "sector_density"
 REPORT_MOMENTUM_DIR = DATA_DIR / "factor" / "daily" / "report_momentum"
+LEGACY_REPORT_SOURCE = "研报聚合"
 
 
 def load_sector_density_signals(month_str: str) -> dict[str, float]:
@@ -177,6 +178,8 @@ def get_active_sectors_from_monthly(month_str: str) -> list[str]:
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
             for item in data.get("items", []):
+                if item.get("source") == LEGACY_REPORT_SOURCE:
+                    continue
                 cls = item.get("classification", "")
                 if cls in ("confirmed_real", "likely_real"):
                     sectors.update(item.get("sectors", []))
@@ -276,6 +279,8 @@ def run_backtest(
             month_str = dt[:7]  # YYYY-MM
             sectors: set[str] = set()
             for item in data.get("items", []):
+                if item.get("source") == LEGACY_REPORT_SOURCE:
+                    continue
                 cls = item.get("classification", "")
                 if cls in ("confirmed_real", "likely_real"):
                     sectors.update(item.get("sectors", []))

@@ -1,22 +1,3966 @@
 # Project Memory
 
-Last updated: 2026-11-28 (Asia/Shanghai)
+Last updated: 2026-11-30 (Asia/Shanghai)
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
-## 2026-11-28 Laya Research and T Bridge
+## Current Snapshot (2026-11-30)
 
-- **research-only model benchmark:** On 57 auditable title clues, Xing4.1-Preview reached 57.9% accuracy, 0.387 macro-F1, and 0.775 positive/neutral AUC in 242.6 seconds for 60 serial calls; Laya reached 36.8%, 0.193, and 0.707 in 22.0 seconds. Laya is useful for fast pre-ordering or routing, not final discrete classification.
-- **research-only policy benchmark:** On 30 red-head and 30 control documents, Xing4.1 covered 54/60 with 63.0% accuracy and 0.616 macro-F1; Laya reached 51.7% accuracy, 0.501 macro-F1, and 9/30 red-head recall. Structured document-number parsing must run before model review because the existing 500-document audit classifies 410 with and 90 without document numbers.
-- **configuration:** The ordinary OpenAI-compatible lane defaults to SiliconFlow at https://api.siliconflow.cn/v1 and free model THUDM/GLM-4-9B-0414. Credentials load from process environment, llm/.env, or the root .env; llm/.env is Git-ignored.
-- **research-only Laya-to-T bridge:** scripts/research_laya_t_bridge.py maps Laya buy/sell/hold to T scores 0/100/50, creates at most one base-buy-pct position per fund, sells sell-pct on accepted sell signals, fails closed on uncertainty/truncation/missing probabilities, and executes on the next available unit-NAV date. Stop-loss and take-profit retain priority.
-- **exploratory comparison:** With two funds, 10% base per fund, 30% sells, and 20/50 bp costs, Laya-confirmed returns were +2.1674% versus +1.4061% in the 2025-04-01..2025-09-30 train period and -0.5349% versus -1.9932% in the 2025-10-01..2026-03-31 holdout. Laya emitted zero sells across 484 rows, so this is not evidence of sell timing or Alpha.
-- **pending:** Independent human gold labels and the report-industry to THS 881xxx to industry-fund-pool crosswalk remain unresolved. Model output must not enter formal research inputs or downstream signals before review.
-- **blocked:** BACKTEST_CREDIBILITY_BLOCKED remains active; the adjusted-NAV source is not approved, and gate_unlock=false with production_allowed=false.
+- **confirmed (research-only v1.0 decision, 2026-11-30):** 按用户决定锁定 B2：27 只行业 ETF 等权占 60%，`511010` 占 40%，按月再平衡；E1/E2/E3 不纳入 v1.0 核心策略。2019–2022 与 2023–2026 两段研究覆盖八个自然年，但前者为一次性投入、后者为逐日定投，前者未测试 E3，不能表述为同口径连续八年回测或 E3 跨八年验证。Laya V2 epoch-03 定位为独立人工研报精选工具，输出不作为策略交易开关；历史研究脚本和历史结果保留。正式 Gate 仍为 `BACKTEST_CREDIBILITY_BLOCKED`，不允许实盘或生产执行。[2019–2022](../reports/equity_rotation_oos_2019_2022/summary.md) · [2023–2026](../reports/equity_rotation_v1/summary.md).
 
-## Current Snapshot
+- **confirmed (research-only equity rotation OOS and suite closure, 2026-11-30):** 27 industry ETFs plus `511010`, `2019-01-02..2022-12-30`, 28/28 HFQ coverage with as-of listing eligibility. Bond-Only/B2/E1/E2 cumulative returns were `10.87%/46.64%/21.10%/14.40%` and maximum drawdowns `-4.87%/-16.36%/-26.63%/-16.12%`; 2023–2026 E2 annual turnover remained `308.77%`. The credential-pattern false positives and module-state order pollution are repaired; full suite passed with `1726 passed, 3 skipped, 0 failed, 52 subtests passed`, and Ruff/format/diff checks passed. `positions.db`, Gate, frozen weights, and production permissions were unchanged. HFQ exchange closes and idealized T+1 close execution remain research limits. [Report](../reports/equity_rotation_oos_2019_2022/summary.md) · [Metrics](../reports/equity_rotation_oos_2019_2022/summary.json) · [Archive](../工具与模板/技能迭代/归档/2026-11-30-equity-rotation-oos-2019-2022/归档报告.md).
 
-Snapshot time: `2026-08-03` (personal daily buy-amount strategy stage 2
+- **confirmed (research-only monthly equity rotation, 2026-11-30):** 27 industry ETFs plus `511010`, 2023-01-03..2026-11-27, 945 trading days; one-way cost 0.05%, month-end T rankings and T+1 close rebalancing to 60/40. Bond-Only/B2/E1/E2/E3 cumulative returns were `12.07%/7.99%/7.68%/8.41%/6.77%`; maximum drawdowns were `-1.55%/-17.42%/-23.62%/-10.36%/-23.18%`. The unconfirmed funding assumption reuses the V2 daily DCA total, which is `405` each day in this sample. B2 now resets the 27 equity weights monthly, unlike V2's quarterly/band trigger. Six focused tests, Ruff, and format checks passed; the full suite was not run. HFQ exchange prices, the fixed retrospective universe, and idealized T+1 close execution limit the inference; Gate and production permissions are unchanged. [Report](../reports/equity_rotation_v1/summary.md) · [Metrics](../reports/equity_rotation_v1/summary.json) · [Archive](../工具与模板/技能迭代/归档/2026-11-30-equity-rotation-v1/归档报告.md).
+
+- **confirmed (research-only DCA HFQ rebalance sensitivity, 2026-11-30):** AKShare produced complete HFQ closes for the registry's 27 industry ETFs plus `511010`, 28/28 aligned over 945 trading days (`2023-01-03..2026-11-27`) with no empty tables, NaN, or nonpositive closes. With 0.05% one-way ETF costs and T-to-T+1 execution, A/B1/B2/B3 cumulative returns were `0.36%/5.43%/6.84%/8.11%`, maximum drawdowns `-30.51%/-20.66%/-17.28%/-14.06%`, and annualized turnover `46.66%/58.96%/60.83%/61.61%`. B1/B2/B3 use quarterly or five-percentage-point drift rebalance triggers. Ruff, format, compile, a deterministic report rebuild, and focused V1/V2 tests pass. The then-residual credential and module-state test failures were subsequently repaired; the latest full suite result is in the `equity rotation OOS and suite closure` entry above. These HFQ exchange closes remain research inputs, not approved NAV evidence; `research_only=true`, `backtest_credibility=BACKTEST_CREDIBILITY_BLOCKED`, `gate_unlock=false`, and `production_allowed=false` are unchanged. [Report](../reports/dca_upgrade_v2/summary.md) · [Metrics](../reports/dca_upgrade_v2/summary.json) · [Data check](../data/research/etf_hfq_2023_2026/data_check.json) · [归档](../工具与模板/技能迭代/归档/2026-11-30-dca-upgrade-v2/归档报告.md).
+
+- **confirmed (research-only DCA upgrade ablation, 2026-11-30):** 27 ETFs, 2023-01-03..2026-11-27; local 511010 history was incomplete or unavailable, so the safe asset is 0% cash. With 0.05% one-way ETF friction, A/B/C/D time-weighted cumulative returns were `-9.96%/-5.17%/-6.28%/-9.58%`, and maximum drawdowns were `-34.17%/-24.84%/-19.33%/-18.00%`; the zero-cost A reproduced prior `-9.58%/-34.16%`. In 2025, A/B/C/D returned `20.52%/14.42%/11.57%/9.62%`; in 2026 YTD, the corresponding within-year drawdowns were `-34.17%/-24.84%/-19.33%/-18.00%`. MA60 confirmations and quarterly rebalance sizing use T close and execute T+1; D keeps defensive sleeves outside its core 70/30 rebalance. Eight tests, Ruff, format, compile, and a 4×945-day reconciliation passed. ETF prices are unadjusted, omit distributions, and are not approved NAV evidence; Gate remains blocked. [Report](../reports/dca_upgrade_v1/summary.md) · [Metrics](../reports/dca_upgrade_v1/summary.json) · [归档](../工具与模板/技能迭代/归档/2026-11-30-dca-upgrade-v1/归档报告.md).
+
+- **confirmed (research-only external-filter backtest, 2026-11-30):** 27 ETFs, 2023-01-03..2026-11-27, with 200 intervention-count-matched placebos per strategy. DCA A/B-median/C annualized returns were `-2.55%/-2.60%/-2.73%` and C interventions were `1,446`; T returns were `0.14%/0.06%/-0.09%` and C interventions were `409`. For C outperforming B, annualized/Sharpe/drawdown one-sided p-values were DCA `1.0000/0.9950/1.0000` and T `0.9900/0.9900/0.7214`; no improvement was demonstrated. T placebo draws are conditioned on buy opportunities and repaired to preserve actual counts. ETF close prices are unadjusted and omit distributions; V2 and policy outputs are retrospective, so this is not a point-in-time or independent out-of-sample test. The research Gate remains blocked. [Report](../reports/external_filter_v1/backtest_summary.md) · [Metrics](../reports/external_filter_v1/backtest_summary.json) · [归档](../工具与模板/技能迭代/归档/2026-11-30-etf-external-filter-v1/归档报告.md).
+
+- **confirmed (research-only ETF data integration, 2026-11-30):** `data/research/unified_etf_registry.json` covers the same 27 priced ETFs; 1,649/3,000 V2 reports and 678/5,199 PolicyClaims match (673/5,056 validated observed claims). `data/research/etf_daily_state.jsonl` contains 25,515 ETF-date rows for 2023-01-03..2026-11-27, with 8,006 report-populated and 516 policy-populated windows; `data/research/etf_daily_state.coverage.json` records coverage and exclusions. Windows use publication dates through T, inclusive, and T-13; the V2 predictions and policy extractions were produced retrospectively and are not proof of historical real-time availability. The daily report accepts `--checkpoint`, records the weight SHA-256, and an offline epoch-03 inference succeeded. Focused tests: 28 passed; Ruff, format, compilation, and row-by-row window checks passed. This does not change Gate, production status, positions, validation gold, or V2 weights.
+
+- **pending (IC research usability):** 用户指出 IC 框架过度防御，研究入口应允许展示可计算的 IC、每期样本量和有效期数，并说明数据口径与局限。当前 `ic_suite full` 默认最近 12 个月，IC 汇总默认要求 12 个有效截面，末期未来净值不足时可能不足 12 期；默认每截面至少 30 只，full CLI 未暴露该门槛。IC 相关任务仍受运行时 Gate 约束，具体解除范围和实现待处理。收益起点陈旧、因子可得时间、Walk-forward 收益终点及显著性口径也待核对修正。上述为审查结论，尚未修改 IC 框架或解除运行时 Gate。
+- **confirmed (research-only Laya V1, verified; supersedes full950 training-not-started and full3000 pending):** 3,000 篇按风险 × 趋势切分为训练 2,400（风险 61）和只读验证 600（风险 15）；原 190 篇金标全部保留，新增 2,050 篇精确分为训练 1,640 / 验证 410，ID 与归一化模型输入均零交叉。验证集 SHA-256 为 `003de2e389bff6a771bb42651c30580f1a456e9a4d00386ac295ef304c2d1dd3`。仅对风险任务复制 2 条，形成 2,522 行/7,322 个任务；dry-run 零跳过，原版权重、冻结编码器、`soft-ce`、2 epochs 训练完成，最终权重 SHA-256 为 `a3c5540317cc7353fb9e61e524c2314e2582ecd4c8425bb9864f78aa8b997a31`。 [V1 双口径验收报告](../reports/laya_finetune/full3000/acceptance_report.md) · [归档报告](../工具与模板/技能迭代/归档/2026-11-30-laya-full3000-v1/归档报告.md)
+- **confirmed (research-only Laya V1 evaluation; negative risk result):** A 口径原 190 篇中，风险 P/R/F1/FPR 从 `5.41%/75.00%/10.08%/57.69%` 变为 `0/0/0/0`，趋势 Macro-F1 从 `0.4125` 降至 `0.3921`，证据 Spearman 从 `-0.0668` 升至 `0.2696`。B 口径 600 篇风险计数 `TP/FP/TN/FN=0/0/585/15`，趋势 Macro-F1 `0.3681`，证据 Spearman `0.3248`；V1 风险头全判负，因此 0% 误报率是退化结果而非误报压力改善。跨年均衡组 201 篇中同样零正预测、2 篇漏报。5 个抽样风险错误均为漏报。研究仍为 research-only，未放宽规则、未补充样本，不得写入正式研究输入或下游信号。
+- **confirmed (research-only Laya V2, verified; supersedes V1 as latest fine-tune):** V1 风险概率在 600 篇上的 ROC-AUC 为 `0.631966`、PR-AUC 为 `0.040209`；15 个正例概率 min/median/max 为 `0.0433/0.0806/0.1544`，585 个负例为 `0.0075/0.0644/0.2342`，0.5 阈值零正预测。诊断结论为弱排序能力叠加阈值/校准错位，而非单纯 0.5 阈值偏高。V2 严格从原版权重重新训练，保持训练集与只读验证集不变；全量解冻编码器、风险与趋势反频类别加权 CE、编码器/分类头学习率 `2e-5/1e-4`、10% warmup+cosine、4 epochs、无过采样。最佳综合 checkpoint 为 epoch-03，权重 SHA-256 `5108d77b13393eb4ec8d660a3518f1093370005b71cb7dcd1b8f4498f06e6bc0`。 [V2 双口径与阈值扫描](../reports/laya_finetune/full3000-unfreeze-v2/acceptance_report.md) · [归档报告](../工具与模板/技能迭代/归档/2026-11-30-laya-full3000-v2/归档报告.md)
+- **confirmed (research-only Laya V2 evaluation; ranking improved, calibration unresolved):** 全量 600 篇风险 ROC-AUC `0.810940`、PR-AUC `0.223150`；0.5 阈值 P/R/F1/FPR 为 `40.00%/13.33%/20.00%/0.51%`，`TP/FP/TN/FN=2/3/582/13`。趋势 Macro-F1 `0.622385`，证据 Spearman ρ `0.719900`。0.3/0.4/0.5/0.6 扫描下召回均为 `13.33%`，最高 F1 在 0.6 为 `22.22%`；排序显著恢复但仍有 13 个正例低于 0.3，不能视为已完成独立阈值校准。跨年均衡组 201 篇在所有扫描阈值均为零正预测、2 篇漏报，因此其 `FPR=0` 是退化值，不能解释为自然分布误报压力已解决。研究仍为 research-only，未改冻结数据、未放宽规则、未补样；不得写入正式研究输入、下游信号、Gate 或生产。
+- **confirmed (research-only Laya V2 market validation; negative, V3 not justified):** 低阈值复扫显示风险 0.01 时 Recall `60.00%`、FPR `17.09%`；0.03/0.05 时 Recall 均 `40.00%`，FPR `9.91%/7.18%`，因此 0.03 被 0.05 支配；Top 1%/3%/5% 的 Recall 为 `13.33%/20.00%/26.67%`，FPR 为 `0.68%/2.56%/4.44%`。冻结 epoch-03 对 `full3000` 的 3,000 篇完成全量推理（9,000 任务、零跳过），预测 SHA-256 为 `0f679348b252817e82c17449d78983507570bc69c93ef8bb244d352618a6db64`；3,000 篇中 1,620 篇可映射到 27 只 2023 年前已存续的行业 ETF，价格覆盖 2023-01-03..2026-11-27，主回测评到 2026-07。1/3/6 个月 ETF 横截面 IC/ICIR 分别为 evidence `-0.0223/-0.0081/-0.0074`、trend `0.0021/0.0157/0.0321`、risk `0.0492/-0.0290/0.0148`，均无稳定方向。月度 Top-3 等权测试中 A 原脚本累计 `29.04%`、年化 `7.37%`、Sharpe `0.383`、最大回撤 `-39.10%`；C 原脚本 + Laya V2 为 `42.28%`、`10.34%`、`0.443`、`-39.10%`；1,000 次随机安慰剂中位数累计 `-0.75%`，C 对安慰剂单尾 p=`0.1718`。C−A 平均月度超额 `0.28%`，但正贡献前三个月占 `61.12%`，剔除后平均超额 `-0.35%`，下行捕获率 `0.946`，最大回撤与 A 相同。结论：现有感知层不能证明可赚钱或可靠避雷，市场证据不支持直接投入 V3 微调。 [市场验证报告](../reports/laya_finetune/full3000-unfreeze-v2/historical_market/analysis/backtest_report.md) · [归档报告](../工具与模板/技能迭代/归档/2026-11-30-laya-market-v2/归档报告.md)
+- **confirmed (research-only model benchmark):** 在 57 条确定性标题线索样本上，Xing4.1-Preview 为 `57.9%` 准确率、宏 F1 `0.387`、正/中性 AUC `0.775`，60 条串行耗时 `242.6` 秒；Laya 为 `36.8%`、`0.193`、`0.707`，耗时 `22.0` 秒。Laya 当前只适合快速预排序/路由，不是可信的最终离散分类器。
+- **confirmed (research-only policy benchmark):** 政策红头 30+30 样本中，Xing4.1 覆盖 `54/60`、准确率 `63.0%`、宏 F1 `0.616`；Laya 准确率 `51.7%`、宏 F1 `0.501`，红头召回仅 `9/30`。500 条现有审计由结构化发文字号定义（`410` 条有文号、`90` 条无），红头准入应先做结构化解析，模型只复核缺失或冲突，不能以模型理由代替文号证据。
+- **confirmed (configuration):** 普通 OpenAI-compatible lane 默认 SiliconFlow `https://api.siliconflow.cn/v1`、免费 `THUDM/GLM-4-9B-0414`；密钥只从 `llm/.env` 或进程环境加载，`llm/.env` 已被 Git 忽略。默认模型的 20 条红头测试为 `50%` 准确率且全部判红头，只能作为通用低成本模型。
+- **confirmed (implementation, verified, research-only):** 行业研报信号 V1 逐字校验申万代码与名称，缓存 PDF 首页前 600 字，并在“风险提示 / 投资风险 / 免责声明”等标记前立即截断。Laya 只预测 `evidence_score`、`trend_direction`、`hit_policy_signal`、`risk_alert` 四项；输出同时保存 3 位小数、1-5 尺度的 `evidence_raw_score` 与整数化 `evidence_score`。`is_hype` 已移除，过热预警改为纯量化统计：5 日研报量相对前 60 日均值放大 2 倍，同时 ETF 10 日涨幅或换手率分位达到阈值。针对性回归 `32 passed`，Ruff、格式、编译与差异检查通过；所有信号仍为 research-only。
+- **confirmed (exploratory Laya health, research-only, supersedes pre-fix):** 使用上一轮同一批 `46` 个电池研报 ID 清除并重提取缓存后，PDF/Laya 审核 `46/46` 成功。`risk_alert=true` 从 `22/46（47.83%）` 降至 `20/46（43.48%）`，仅 `2` 篇翻转；原前 5 个风险样本中 `1` 篇翻转，不能称为大幅下降，且无人工金标，剩余 20 篇不能直接定义为误报。`evidence_raw_score` 最小 `2.679`、最大 `4.155`、中位 `3.143`、80% 分位 `3.434`，46 篇有 `44` 个不同三位小数值；整数分仍为 3 分 `38` 篇、4 分 `8` 篇。`trend_direction` 为恶化/持平/改善 `6/26/14`；5 篇独立双跑在连续分和离散字段上均完全一致 `5/5`。修正版产物位于 `reports/laya_report_health/2026-08-29_电池_risk_fix_20261128/`，旧版保留用于对照。
+- **confirmed (implementation, verified, research-only):** 新增 `scripts/research_laya_t_bridge.py`，消费 Laya `t-signals` 报告并接入现有 `run_t_trading`。首次买入按 `base-buy-pct` 建立一次性底仓，卖出按 `sell-pct` 减当前持仓，其余观望；高不确定性/截断/缺失概率降级为观望，信号仍在下一可用单位净值日执行，止损止盈保持优先。T 相关回归 `134 passed`，Ruff 与差异检查通过。
+- **confirmed (exploratory Laya-vs-baseline T, research-only):** 两只基金、2025-04-01..2025-09-30 校准期与 2025-10-01..2026-03-31 留出期中，固定每基金 `10%` 底仓、减仓 `30%`、成本 `20/50bp`；Laya 不确定性阈值 `0.63` 时，校准期 `+2.1674%` 对基线 `+1.4061%`，留出期 `-0.5349%` 对基线 `-1.9932%`。但 Laya 在 `484` 条日信号中卖点输出为 `0`，收益改善来自减少/延迟入场及现有止盈止损，不能视为独立卖出能力或已证明 Alpha。
+- **pending:** 独立人工金标仍缺失；研报行业名称到 THS `881xxx`、再到行业基金池的 crosswalk 仍未统一。V1 的主动基金风控状态要求上游 `fund_state` 提供前三大重仓、最近 5 个共同交易日实际/估算收益和当前持仓盈亏；该内容目前不由本入口自行估算。复核通过前不得把模型结果写入正式研究输入或下游信号。
+- **blocked:** 最近一次运行时核验返回 `BACKTEST_CREDIBILITY_BLOCKED`，复权净值来源尚未批准，`gate_unlock=false`、`production_allowed=false`。
+
+## 2026-11-30 External Filter v1 Closure
+
+- **confirmed (research-only closure):** `external_filter_v1` 结案。27 只 ETF、`2023-01-03..2026-11-27`、每组 200 次干预次数匹配安慰剂中，A 为原策略、B 为同频随机过滤、C 为卖方研报/Laya V2 外挂过滤；按年化收益，DCA 为 A/B 中位数/C=`-2.55%/-2.60%/-2.73%`，T 为 `0.14%/0.06%/-0.09%`。C 相对 B 的收益/Sharpe/回撤单尾 p 为 DCA `1.0000/0.9950/1.0000`、T `0.9900/0.9900/0.7214`，全部落在 `0.7214..1.0000`，即 C 组均未优于同频随机组，DCA 与 T 引擎的 C 组均差于 B。该结果证实卖方研报作为滞后共识，不适合作为 DCA/做 T 的自动化拦截阀。价格仍未复权且信号为回溯产物，Gate 保持关闭。[摘要](../reports/external_filter_v1/backtest_summary.md) · [指标](../reports/external_filter_v1/backtest_summary.json) · [SHA-256](../reports/external_filter_v1/SHA256SUMS) · [归档](../工具与模板/技能迭代/归档/2026-11-30-baseline-diagnosis-closure/归档报告.md)
+- **confirmed (decision):** 将 `Laya V2 (epoch-03)` 正式降级为“人工投研阅读辅助工具”；停止 V3 微调与自动化交易接入。冻结 epoch-03 权重、金标和既有研究证据保留，不改权重、Gate、生产状态或 `positions.db`。
+- **verified (A baseline read-only diagnosis):** 新增 `scripts/diagnose_baseline_v1.py`，仅重放 A 组并生成 [基线诊断](../reports/external_filter_v1/baseline_diagnosis.md)。T 引擎 3.8987 年内共 `5,562` 次交易（买 `4,405`、卖 `1,157`），年均 `1,426.63` 次，卖出事件胜率 `89.27%`、盈亏比 `0.15`、FIFO 售出份额加权平均持仓 `77.7` 自然日、平均仓位 `2.32%`。DCA 分年收益/年内最大回撤为 2023 `-8.01%/-19.68%`、2024 `10.34%/-15.17%`、2025 `20.54%/-12.29%`、2026YTD `-26.10%/-34.16%`；最大拖累为通信 ETF，净盈亏贡献 `-8,844.26`。脚本内置复算与前次冻结 A 组指标一致性断言；Ruff、格式检查和脚本执行通过。
+
+## 2026-08-31 Research Checkpoint
+
+- **confirmed (research-only):** The ordinary OpenAI-compatible LLM lane now
+  defaults to SiliconFlow `https://api.siliconflow.cn/v1` with
+  `THUDM/GLM-4-9B-0414`; the red-head official-document lane remains separate,
+  fixed to `gpt-5.6-luna` with `reasoning_effort=high` and the approved
+  `ai-pixel.online` / `speed.ai-pixel.online` endpoints. No credential is
+  stored in the repository or in research artifacts.
+- **confirmed (research-only, bounded pilot):** The deterministic 50-document
+  red-head pilot was attempted through the primary endpoint and the approved
+  speed endpoint. The primary attempt produced `50` blocked pre-model failures;
+  the speed/proxy attempt completed `21/50` and recorded `29` connection/502
+  failures. A single direct no-proxy smoke test passed, then the remaining
+  `29/29` failed IDs were retried once in a separate direct-transport lane.
+- **confirmed (research-only):** The direct recovery completed `29/29` with
+  `0` transport failures, `647` claims, and `2` evidence mismatches. The
+  deterministic unique view combines the original successful records and
+  recovery records into `50/50` completed documents and `1,075` claims
+  (`1,065` observed); `48/50` selected records have `validation_ok=true`, and
+  `2` remain in evidence/claim-contract review. The unique-view SHA-256 is
+  `2e2b8ec30783402af09433c454e07a33989536865adbe2d96c0b45e4d92f09f`.
+- **confirmed (research-only):** Zero-LLM derived processing produced `1,065`
+  derived claim records and `235` target-dictionary matches (`22.2%` after
+  actor exclusion). The pilot review queue contains `50` records, with
+  `48` target-normalization reviews and `2` evidence-binding/claim-contract
+  reviews; `signal_promotion_eligible=0`.
+- **confirmed (implementation, research-only):** The pilot artifacts,
+  recovery attempts, unique view, conflicts, derived features, target
+  normalization, and review queue are persisted under dataset
+  `policy_factor_expansion_20260831_pilot50`. The latest coherent resolver
+  returns `16` views; both import rounds are closed, `verify()` returns no
+  errors, and all round/view permission flags remain research-only with Gate
+  unlock and production disabled. The store totals after import are `50`
+  rounds, `2,666` raw objects, `3,956` observations, `27,853` facts, and
+  `4,768` views.
+- **transport finding:** Python used `ALL_PROXY=127.0.0.1:7897`, WinHTTP was
+  direct, and Git had no configured proxy. The explicit `httpx` direct client
+  removed the observed connection/502 failure pattern for the recovery lane;
+  it does not establish source approval, historical signal availability,
+  policy semantic correctness, factor eligibility, or a Gate change.
+- **decision:** The pilot gate remains `pause_expansion`; the remaining
+  candidates are not being sent to Luna. No policy factor, signal, backtest,
+  factor registration, source approval, or production action was created.
+- **confirmed (research-only, zero LLM/network):** The clean candidate-only
+  pilot was pushed through the local construction chain: `12` event rows and
+  `12` target-day rows produced `6` factor rows across `2` THS codes; the
+  standard `min_periods=12` IC gate correctly returned `0/6` valid periods for
+  1/5/20-day horizons. The fund proxy produced `163` fund-factor rows for
+  `39` funds and `423` legacy-NAV observations; all formal/OOS eligibility
+  blockers remain explicit.
+- **confirmed (implementation):** The same panel, fund proxy, and return
+  artifacts replayed successfully with `--offline --dataset-id
+  policy_factor_expansion_20260831_pilot50`. The panel, observation, and IC
+  JSONL hashes matched the online-local run exactly, proving that later
+  research can use persisted views without re-fetching or loading `tmp`
+  inputs.
+- **confirmed (implementation):** Research-factor output lineage now records
+  `mode`, `signal_mode`, `min_cross_section`, and `min_periods`; attempting to
+  reuse the old pilot directory with a different `min_periods` is rejected and
+  requires a new output directory. Persisted views now carry a deterministic
+  `view_round_id` and round suffix, so derived views may depend on multiple
+  acquisition rounds while coherent view-set resolution still succeeds.
+- **updated store totals after the pilot panel/fund import:** `52` rounds,
+  `2,683` raw objects, `4,107` observations, `28,288` facts, and `5,086`
+  views; `verify()` remains empty. The pilot dataset exposes coherent sets of
+  `16` expansion, `4` event-panel, `5` factor, `4` fund-applicability, `4`
+  fund-return, `90` industry, and `39` fund-NAV views.
+- **confirmed (research-only, zero LLM/network):** The deterministic
+  candidate-only mapping extension generated `217` target/subset relations
+  and `350` THS candidate relations from the existing subset routing map. Its
+  independent pilot panel contains `56` events, `54` target-days, `66` factor
+  rows, `31` signal dates, and `12` THS codes. No target_id was assigned and
+  no mapping was formally approved.
+- **confirmed (research-only):** The v4 candidate route reaches the fund
+  diagnostic layer with `77` static-pool proxy funds, `978` fund factor rows,
+  and `2,639` observations. At the fixed `min_cross_section=8` and
+  `min_periods=12`, fund 1/5/20-day cross-sectional IC has `31/31/29` valid
+  periods and independent windows have `25/21/16` periods, but mean IC is
+  negative. Row-pooled Spearman is positive while date-equal-weighted IC is
+  negative, so the result is treated as a confounding/weighting diagnostic,
+  not alpha or factor promotion evidence.
+- **confirmed (implementation):** The v4 scope panel, factor, fund proxy,
+  and fund-return artifacts are persisted as dataset
+  `policy_factor_scope_20260831_pilot50_v4`; all seven offline view groups
+  resolve coherently and the deterministic JSONL outputs match their local
+  runs by SHA-256. Store totals are now `54` rounds, `2,701` raw objects,
+  `4,296` observations, `28,837` facts, and `5,275` views; `verify()` remains
+  empty.
+- **confirmed (implementation):** Explicit factor-panel runs of fund-return
+  research now use the explicitly supplied local NAV directory rather than
+  accidentally requiring an incomplete NAV set from the default dataset; its
+  output lineage records `min_cross_section` and `min_periods` and rejects
+  threshold changes in-place.
+- **confirmed (implementation, research-only):** The event-panel construction
+  now admits claims at claim level: a document with one bad claim no longer
+  discards its other `observed` claims with exact-bound evidence; the bad claim
+  remains excluded and stays in review. The claim-level scope rerun produced
+  `57` events, `55` target-days, `67` factor rows, `32` signal dates, `77`
+  funds, and `2,690` fund observations.
+- **confirmed (research-only):** The claim-level fund result has valid
+  cross-sectional IC periods `32/32/30` for 1/5/20 days and independent
+  windows `26/21/16`, but pooled Spearman and date-equal-weighted IC have
+  opposite signs at all three horizons. The new explicit blocker is
+  `pooled_vs_cross_section_direction_conflict`; the result is not promoted.
+- **updated store totals after the claim-level rerun:** `56` rounds, `2,720`
+  raw objects, `4,330` observations, `28,907` facts, and `5,481` views;
+  `verify()` remains empty. The claim-level dataset remains
+  `policy_factor_scope_20260831_pilot50_v4_claimlevel` and its factor/fund
+  return JSONL outputs replay identically offline.
+- **confirmed (research-only, zero LLM/network):** A full `403`-document
+  clean-corpus run using the candidate-only subset routing generated `196`
+  events, `104` signal dates, `267` industry factor rows, and `15` THS codes.
+  Industry IC had only `6` valid periods at each 1/5/20-day horizon, while
+  the replicated fund layer showed `101/101/101` valid periods. This gap is
+  a data-shape warning, not evidence of factor quality.
+- **confirmed (research-only):** The industry-cluster control averages fund
+  excess returns within each `(event_date, THS code)` cluster and then gives
+  each cluster one weight. It found `264` clusters over `104` dates, but only
+  `11` dates met the five-active-cluster floor; 1/5/20-day IC therefore had
+  `11/11/11` valid periods and independent windows were also insufficient.
+  The control is persisted under
+  `policy_factor_full403_scope_20260831_v4_claimlevel`; its period hash is
+  `a923821f986ea8e5de848137c509cb5208b8dbd6c8ce9d3f30def82a5a680b66`.
+- **confirmed (implementation):** The cluster-control periods, summary, and
+  manifest can be resolved as three coherent offline views; the full403
+  dataset now has `59` rounds, `2,740` raw objects, `4,523` observations,
+  `29,464` facts, and `5,674` views, including `78` coherent fund-NAV views,
+  with an empty store `verify()` result.
+- **confirmed (research-only):** A same-date inactive-industry event-study
+  control was run on the full403 candidate panel using date-level clustering
+  and deterministic bootstrap intervals. It retained `44` comparable event
+  dates; active-minus-control abnormal return was approximately `-0.033%`,
+  `-0.208%`, and `-0.010%` at 1/5/20 days, with all full-sample bootstrap
+  intervals crossing zero. The non-overlapping 20-day control had only `6`
+  dates, and the 60/20/20 descriptive split was not stable enough to promote.
+  The event-study result is persisted under
+  `policy_factor_full403_scope_20260831_v4_claimlevel_v2` and remains
+  candidate-only.
+- **updated store totals after event-study persistence:** `62` rounds, `2,753`
+  raw objects, `4,546` observations, `29,509` facts, and `5,870` views;
+  `verify()` remains empty.
+- **method correction (research-only):** The event-study bootstrap p-values
+  were found to have used an empirical-resampling distribution centered on the
+  observed mean. The event-study implementation now keeps percentile
+  confidence intervals but computes the two-sided p-value from an explicit
+  event-date Rademacher sign-flip null. The corrected full403 result is a new
+  append-only view; its 1/5/20-day p-values are approximately `0.752/0.411/0.979`.
+- **updated store totals after the corrected event-study view:** `63` rounds,
+  `2,755` raw objects, `4,549` observations, `29,514` facts, and `5,873`
+  views; `verify()` remains empty.
+- **method correction (research-only):** Event-study treatment now includes
+  only non-zero signal industries; zero-valued mapped rows are controls rather
+  than treated observations. A strict pre-event placebo window was added to
+  the v2 contract. The full403 post-event treatment effect is approximately
+  `-0.011%/-0.163%/-0.068%` at 1/5/20 days (42 dates each), while the pre-event
+  20-day effect is approximately `-0.686%` over 38 dates (sign-flip
+  `p≈0.102`); train/validation/holdout directions are not stable.
+- **updated store totals after the v2 event-study view:** `64` rounds, `2,758`
+  raw objects, `4,552` observations, `29,519` facts, and `5,876` views;
+  `verify()` remains empty. The latest event-study summary uses
+  `event_date_rademacher_sign_flip` for its null p-values.
+- **confirmed (research-only, zero LLM/network):** The persisted union corpus
+  (`422` records, `4,094` observed claims, `2021-12-16..2025-07-30`) was
+  replayed with the candidate-only v4 routing. It produced `228` events,
+  `208` target-days, `307` factor rows, `122` signal dates, and `16` THS
+  codes. The fund layer has `78` proxy funds and `7,974` observations; its
+  independent 1/5/20-day IC means are approximately `-0.0418/-0.0294/+0.0091`
+  over `87/56/30` valid periods. The same-date event-study treatment effects
+  are approximately `+0.108%/-0.111%/-0.339%` at 1/5/20 days, with no
+  promotion decision.
+- **confirmed (implementation):** The union scope factor, fund, cluster, and
+  event-study outputs are persisted under
+  `policy_factor_union_scope_20260831_v4`; all nine core JSONL outputs replay
+  with identical hashes from `--offline --dataset-id`. The latest store
+  totals are `68` rounds, `2,782` raw objects, `4,748` observations, `30,081`
+  facts, and `6,072` views; `verify()` remains empty.
+- **confirmed (implementation):** Event-study and cluster-control output
+  directories now refuse in-place replacement when input hashes or research
+  parameters differ; the manifest records those parameters. The latest union
+  scope control views were regenerated under this guard and replayed offline
+  with identical period hashes. Store totals after the guarded views are `70`
+  rounds, `2,784` raw objects, `4,754` observations, `30,091` facts, and
+  `6,078` views; `verify()` remains empty.
+- **confirmed (research-only, 2026-08-31):** The local AKShare snapshot
+  documents `index_hist_sw(symbol, period)` and its 31 first-level SW codes.
+  A bounded direct-transport comparison fetched all 31 codes successfully;
+  the common calendar contains `1,136` dates from `2021-12-13` through
+  `2026-08-28`. The raw responses and normalized close panel are persisted
+  outside the repository at `D:\\tmp\\policy_sw_history_20260831_r01`,
+  round `swsresearch-index-hist-20260831-26436217e368aedf`, with 31 objects,
+  31 observations, 93 coverage facts, two views, and an empty `verify()`.
+  The input manifest hash is
+  `26436217e368aedf1bc380f552cb779c00c1574a00232792be26b34a96604957` and
+  the close-panel hash is
+  `edd21b3b49b19c9a19456d8b8aa4dce5332537d3b9cecc77f8d4e7a2e35a1ea6`.
+- **confirmed (research-only, comparison-only):** Joining the persisted
+  union factor panel to only unambiguous event-declared SW first-level names
+  produced `153` coarse rows from `307` factor rows, excluding `2` ambiguous
+  rows. The coarse same-date control has `119` event dates; 1/5/20-day
+  treatment effects are approximately `-0.097%/-0.449%/-0.586%`, with
+  sign-flip p-values `0.309/0.013/0.107`. Walk-forward directions and the
+  1/20-day results are not stable, and the signal remains retrospective with
+  unapproved mapping and return-source semantics. This is a candidate risk
+  signal/robustness comparison only, not factor alpha or promotion evidence.
+- **confirmed (implementation):** Event-study loading now permits an explicit
+  mixed-calendar path, and `build_event_study()` aligns asset windows and the
+  equal-weight benchmark to the common complete calendar without forward fill;
+  the factor IC lane retains its strict same-calendar contract. The two new
+  calendar regression tests and the five-file focused suite pass (`25` tests);
+  the existing union event-study period and summary hashes remain identical.
+- **confirmed (implementation):** The申万一级 robustness lane is now a
+  reusable offline entrypoint at `scripts/research_policy_sw_comparison.py`.
+  It resolves the persisted SW close panel and policy union views by dataset
+  ID, writes only under `tmp`, records input/output hashes, rejects changed
+  lineage in an existing output directory, and keeps
+  `comparison_only=true/network_calls=0`. Its focused tests plus the existing
+  policy/persistence suite pass (`35` tests), and the real persisted run
+  produced `153` coarse rows, `119` event dates, and the same period
+  fingerprint `548c65365cfb1c6b08e0fb1743bd1a93d3e8c94639c0c35ce6c9912c96dc10bc`.
+- **confirmed (research-only, comparison-only):** A separate month-end
+  rolling lane at `scripts/research_policy_monthly_factor.py` now replays the
+  persisted SW panel and union factor views with zero network/LLM calls. With
+  a fixed 12-month lookback and five-active-code floor it produces 270 signal
+  rows over 55 signal months. The 1/3/6-month all-period IC means are
+  approximately `0.0108/-0.0362/-0.0595`, while independent valid periods are
+  `17/8/5`; chronological descriptive folds have only 6 valid periods each.
+  The output is `D:\\tmp\\policy_monthly_factor_20260831_r01`, with signal
+  panel hash `d6b5c32a819ae055f56571413a1d9ce4c0262d37852862eecb2eb707a1261ef1`
+  and IC-period hash
+  `441a713261245184d9106e33cd175574d91f68d7e119d5156cf5583e191e32e9`.
+  It remains comparison-only: insufficient independent/OOS windows,
+  retrospective signal timing, unapproved mapping, and unapproved return
+  semantics keep `factor_ready=false` and all production permissions false.
+- **confirmed (research-only, bounded transport):** The known THS line-v4
+  history route was harvested for exactly 16 policy-mapped codes and years
+  2021/2022. All `32/32` target-year requests succeeded; the round is
+  `ths-industry-history-20260831-22a1369fecd3bd35`, with `32` raw objects,
+  `32` observations, `128` coverage facts, and two research-only views under
+  `D:\\tmp\\ths_industry_history_20260831_r01`. The normalized panel has
+  `7,760` rows from `2021-01-04` through `2022-12-30`, and its hash is
+  `234f167fcce66bd8f22f96301a3a0b314cc0b6c98072668772808fd7fb7402cb`.
+  The same round replayed with `--offline` and `network_calls=0`; both store
+  integrity checks are empty.
+- **confirmed (research-only, zero network):**
+  `scripts/prepare_ths_extended_research.py` joined that panel with the
+  existing persisted 2023+ views for the 16 mapped codes. The extended input
+  set has `1,361` common rows per code from `2021-01-04` through `2026-08-14`,
+  with input manifest hash
+  `784157350c70520eaf47b0f631d48d593779d367a8a66f20b12aff0c24a73c5d`.
+  Re-running the main candidate factor on this 16-code scope makes all `122`
+  signal dates return-compatible, but at min active=5 only `11` periods are
+  valid, independent periods are `5/2/0` for 1/5/20 days, and every
+  chronological fold remains below the 12-period threshold. The result is
+  still post-hoc and not a formal factor.
+- **confirmed (implementation/research-only):** The union timestamp audit was
+  corrected to accept repeated `--snapshot-dataset-id` values and merge
+  immutable snapshot manifests with conflict/duplicate rejection. Auditing
+  `policy_factor_union_scope_20260831_v4` against both
+  `official_policy_snapshots_20260830_r01` and
+  `official_policy_5y_snapshots_20260830_r01` resolves all `422` records to the
+  available snapshot set: `258` page publication-date matches, `164` pages
+  with no parsed publication date, and `0` mismatches. The report is
+  `D:\\tmp\\policy_signal_timestamp_audit_20260831_merged_cli\\timestamp_audit.json`
+  with SHA-256
+  `33baa8b859b82ef9e64b6e41aa2498b90bf8a4c68f0beb4c5ce793e1cb32000c`.
+  This fixes snapshot selection only; retrospective retrieval remains
+  insufficient to prove historical signal availability.
+- **confirmed (research-only, zero network):** Monthly signal sensitivity on
+  the same persisted inputs was run with a fixed 24-month lookback. The
+  1/3/6-month all-period IC means were approximately
+  `-0.0017/-0.0257/-0.0258`, with independent means
+  `+0.0019/-0.0401/-0.0620` over `25/12/7` valid periods; the 6-month
+  independent lane remains below the 12-period requirement. This changes the
+  magnitude but does not establish stable OOS behavior; the comparison is
+  archived at `D:\\tmp\\policy_monthly_factor_20260831_r24`.
+- **confirmed (research-only, zero network):** Two formula controls were run
+  on the 16-code extended scope without changing the document/event sample:
+  claim-count normalization (`signed_strength_sum / scored_claim_relation_count`)
+  and per-date cross-sectional slope. The normalized signal has independent
+  1/5/20-day IC means approximately `0.0577/0.0419/0.0988` over `29/23/10`
+  periods (20-day still insufficient); the min-active=5 version has only
+  `5/2/0` independent valid periods. The slope diagnostic has independent
+  means approximately `0.000812/0.002692/0.008525` over `41/31/18` dates,
+  with no stable statistical/OOS confirmation. The claim-mean input is
+  `D:\\tmp\\policy_claim_mean_20260831_r01\\events.claim_mean.jsonl`,
+  hash `10df3a92853700d65a8b95ac23f17ea0e73d2b95a8c40701545b82a41cadc2ba`.
+- **confirmed (implementation):** Final current-state verification passed:
+  the focused policy/persistence/audit suite is `50 passed`, all affected
+  scripts compile, the main persistent store remains
+  `70/2,784/4,754/30,091/6,078` (rounds/raw objects/observations/facts/views),
+  and `verify()` is empty. The union factor summary still reports
+  `factor_ready=false`, `factor_registration=false`, `selection_eligible=false`,
+  `gate_unlock=false`, and `production_allowed=false`.
+- **decision:** The SW comparison remains separate from the THS main lane and
+  is not promoted, registered, used to unlock a Gate, or used for production.
+
+## Current Snapshot (2026-08-30)
+
+- **supersedes the earlier persistence counts (implementation, research-only, 2026-08-30):**
+  the active union lane is explicitly selected as dataset
+  `policy_factor_union_20260830_r01`; the persistent store currently contains
+  `48` rounds, `2,650` content-addressed raw objects, `3,926` observations,
+  `27,777` facts, and `4,738` views, with `verify()` returning no errors. The
+  resolver rejects ambiguous unqualified view versions and the research
+  entrypoints support `--offline --dataset-id`; old views remain append-only.
+- **confirmed (research-only, 2026-08-30):** the policy event-impulse lane was
+  re-evaluated with a minimum of five active industries for a cross-sectional
+  IC. Its `1/5/20` day IC periods are all invalid because the event signal is
+  too sparse. A separate `trailing_decay` lane was tested at `10/5`, `20/10`,
+  `60/20`, and `120/30`; none has enough independent 20-day periods, so it is
+  archived under dataset `policy_factor_decay_20260830_r01` as a comparison,
+  not a registered factor.
+- **confirmed (research-only):**
+  `scripts/audit_policy_factor_research.py` passes structural persistence
+  checks for both datasets. The current local AKShare documentation records
+  `fund_portfolio_hold_em` as a fund-code/year quarterly holdings endpoint but
+  provides no historical public-availability timestamp; current classification
+  exposures are only at `2026-06-30`. Historical fund membership therefore
+  remains unproven.
+- **confirmed (implementation, research-only, 2026-08-30):**
+  `scripts/persist_official_policy_snapshots.py` archived all `546` local
+  official snapshot manifest records (`545` distinct raw paths) into three
+  source-specific rounds plus one manifest round. The archive contains `546`
+  snapshot views and one manifest view; a second run was idempotent, store
+  integrity remained clean, and `official_evidence=false` was preserved.
+- **confirmed (implementation, research-only, 2026-08-30):** the five-year
+  frozen snapshot manifest was separately archived as dataset
+  `official_policy_5y_snapshots_20260830_r01`: `2,167` records, `2,166`
+  distinct raw paths, three source rounds and one manifest round. The
+  persisted timestamp audit resolves the union records without `tmp` and
+  finds `258` page `PubDate` matches, `0` mismatches, and `164` pages without
+  a parseable publication date; historical signal availability remains false.
+- **confirmed (research-only, 2026-08-30):** a separate alias-mapping lane
+  enabled only the existing local trailing Chinese industry-level suffix alias
+  (for example, `动物保健Ⅱ → 881103`) and remained candidate-only. It added
+  `9` factor rows and `5` dates (`154/111` versus `145/106`), but strict active
+  cross-sectional IC still had `0` valid periods; the lane is archived as
+  `policy_factor_alias_20260830_r01` and is not the active dataset.
+
+- **confirmed (implementation, research-only, 2026-08-30):** 政策研究已接入本地持久化层
+  `data/research/persistent_store`：`core/local_research_store.py` 以内容寻址对象保存字节，
+  SQLite 目录保存轮次、字段、哈希、解析 fact 和不可变 research view；新增
+  `core/policy_persistence.py`、`scripts/persist_policy_research.py`，重复导入按内容哈希幂等，
+  新版本不覆盖旧 view。当前实际导入后 store 为 `21` 个 round、`438` 个去重对象、`445` 个
+  observations、`1,224` 个 facts、`440` 个 views，`verify()` 无错误；政策/行业来源仍未获批，
+  `research_only=true`、`production_allowed=false`、`gate_unlock=false` 不变。
+- **confirmed (implementation, research-only, 2026-08-30):** v7 与 v8 的独立本地政策结果已在
+  `tmp/policy_factor_union_20260830_r01` 做只读 union：v8 clean `403` 条、v7 clean `19` 条，
+  合计 `422` 条记录、`4,094` 条 observed claims，时间覆盖 `2021-12-16..2025-07-30`；
+  生成 `560` 条 candidate-only target-subset mapping，其中 `389` 条带本地 THS 候选。v7/v8
+  候选文档无重叠，union 只使用已有 LLM/派生结果，`llm_calls=0`、`network_calls=0`，未分配
+  `target_id`、未改变旧输入。
+- **confirmed (research-only, 2026-08-30):** union 面板生成 `228` 个事件、`208` 个 target-day、
+  `685` 条 included claims；post-hoc 行业研究生成 `145` 个因子行、`106` 个日期、`8` 个 THS 代码，
+  可与行情对齐 `68` 行 / `49` 个日期。20 日非重叠事件窗为 `19` 个候选日期、`18` 个有效 IC
+  期；但主动行业中位数仍为 `1`，历史 signal availability 仍全部未证明，因此结果保持
+  `factor_ready=false`、`formal_ic_oos_run=false`、`production_allowed=false`。
+- **confirmed (implementation, research-only, 2026-08-30):** 新增
+  `scripts/research_policy_fund_applicability.py`，把最新政策因子通过
+  `factor-fund-scope-v1` 接到当前静态行业基金池；生成 `3,787` 条基金-行业关系、`3,167` 条
+  基金-日期候选值、覆盖 `56` 只基金。多行业基金按 active industry component 等权平均，
+  空池的 `7` 个行业保持 unknown，不广播到全市场；输出明确为
+  `historical_membership_available=false`、`fund_factor_built=true` 但
+  `formal_fund_validation_run=false`，已与基金池和其他政策产物一起持久化。
+- **confirmed (implementation, research-only, 2026-08-30):** 新增
+  `scripts/research_policy_fund_returns.py`，在不混用 `unit_nav`/`acc_nav`、不填充缺失日期的
+  前提下，对 56 只静态基金做降级 post-hoc 事件关联；每个期限有 `2,216` 条基金事件观测，
+  1/5/20 日 pooled excess Spearman 分别约 `-0.179/-0.154/-0.047`，独立事件窗截面 IC
+  分别约 `-0.106/-0.061/+0.000`。该车道固定使用 `nav` 列并标为
+  `legacy_nav_unverified_research_only`，NAV 已持久化为 `56` 个 fund view；结果不构成总回报、
+  Alpha 或正式回测，`formal_fund_validation_run=false`、`factor_ready=false` 保持不变。
+- **confirmed (preparation-only, research-only, 2026-08-30):**
+  `scripts/prepare_policy_factor_expansion.py` 对本地官方候选做差集审计：468 篇候选中排除
+  已有 v7 的 20 篇和 v8 的 500 篇后，剩余 `448` 篇（2024-01-05..2026-08-03），本地快照
+  覆盖 `448/448`。清单固定 `gpt-5.6-luna`、`official-policy-policy-claim-v7`、
+  `reasoning_effort=high`，但本轮 `llm_calls=0`、`network_calls=0`；实际 LLM 扩样仍需在启动前
+  单独通知和确认，不能把 preparation manifest 当作提取结果。
+- **confirmed (implementation, research-only, 2026-08-30):** `scripts/build_policy_event_factor_panel.py`
+  和 `scripts/research_policy_factor.py` 默认优先解析持久化 view；当前研究运行实际使用
+  持久化政策事件和 `90` 个行业行情 view，不再依赖 `tmp` 输入或重新获取数据。`tmp` 只保留
+  工作输出，需用 `scripts/persist_policy_research.py` 归档到 store；持久化不代表历史信号
+  可见性、收益来源或因子资格已通过。
+
+- **confirmed (implementation, research-only, 2026-08-30):** 修复政策事件面板把
+  `snapshot.retrieved_at`（回溯抓取时间）伪装成历史 `signal_available_at` 的缺陷；只有
+  白名单历史来源同时具备 `availability_verified=true` 和非空 `availability_evidence` 才能
+  进入正式时间序列，其余明确标为 `retrospective_retrieval_only` 或 `unverified_source`。
+  新版面板 `tmp/policy_5y_backfill_20260827_r01/policy_event_factor_panel_20260830_r02`
+  生成 `196` 个事件、`176` 个 target-day、`559` 条 claims / `596` 条 relations；事件、日面板、
+  汇总输出哈希分别为 `16c9f45ba4173925d5fede08ec6ad6aa41d4bd725cdf40076cde118cae7f08f6`、
+  `33200720379db14a5ab98bfdcab03c2c59a29c811c86be5e0adf30a03a0e45cd`、
+  `309121b9d9fa7893a15e50950e582ffd7bf5404f77b50e23183c3f7ae763225c`；当前 `196/196`
+  仍为回溯提取，历史信号可见性未证明。
+- **confirmed (implementation, research-only, 2026-08-30):** 新增
+  `scripts/research_policy_factor.py`，以明确标注的 post-hoc 车道把候选事件分配到显式 THS
+  行业代码，并按业内常用的严格发布日期后下一交易日、等权行业基准超额收益、逐事件日截面
+  Spearman IC、非重叠事件窗和时间序列 60/20/20 描述切分生成
+  `tmp/policy_factor_research_20260830_r01`。产物为 `123` 个因子行、`91` 个日期、`7` 个代码，
+  与行情可对齐的为 `46` 行 / `34` 日期；研究结果不等同正式回测，factor 仍为
+  `factor_ready=false`、`formal_ic_oos_run=false`。因子面板、事件观测、逐期 IC、汇总输出哈希
+  分别为 `1749e87595a5e6a3a937847956a14b23e904588496b3e72c2a6ad977bf53b8b3`、
+  `b3ac235d4e7a55106722501db5b385ab6201dfc7450dc72364d3fa80a5cab9b7`、
+  `667bacffdca27e5258a19bfe58e14f1112eb5f0f7ff305a71876f06f52b5c909`、
+  `b826c8a9c2c858e273c952f185476e502fa189d85aed01aa602d09623f7a5a9d`；连续重跑哈希一致。
+- **confirmed (research-only boundary, 2026-08-30):** 当前 1/5/20 日截面 IC 的主动行业中位数
+  仅为 `1`，20 日非重叠事件窗只有 `6` 个候选日期、`5` 个有效期，故新增稀疏信号和独立事件窗
+  阻塞标记；所有结果均保持 `research_only=true`、`official_evidence=false`、
+  `production_allowed=false`、`gate_unlock=false`，未注册因子。
+
+- **confirmed (research-only, 2026-08-30):** historical as-of 基金池试点已按固定
+  `100` 只、`15` 个 as-of 截点、`90` 个行业生成独立零证据基线
+  `tmp/fund_pool_asof_pilot_20260830_r01`；当前披露数和历史映射数均为 `0`，
+  `historical_membership_proven=false`，所有输出保持 `research_only=true`、
+  `gate_unlock=false`、`production_allowed=false`。下一步仍需冻结具体官方域名、证据类型、
+  保留方式和轮次后，才能进行有界证据采集；不得把当前快照或静态 THS 映射升级为历史证据。
+- **confirmed (implementation, 2026-08-30):** 修复
+  `scripts/research_fund_pool_asof.py` 直接脚本路径启动时的仓库根目录导入问题；模块入口和
+  直接入口均已成功生成同口径试点产物。
+- **confirmed (research-only diagnostic, 2026-08-30):** 对 `data/factor/daily/2026-01-*.json`
+  的 31 天审计确认：实际 `data/news/raw` 输入共 23 条，因子明细仅保留 9 条政策项
+  （`4` 条 `confirmed_real`、`4` 条 `confirmed_fake`、`1` 条 `crossval_rejected`），另有 31 条
+  历史“研报聚合”伪项；声明的 `item_count` 合计 54，明细数组合计 40，存在历史写出契约/版本漂移。
+  旧研报聚合公式用 `data/reports/stock_signals.csv` 可复现每天注入的 `1.09`，且历史函数忽略
+  `target_date`；当前代码已隔离该来源，但旧 JSON 未覆盖。另确认 `data/raw/signal/cctv` 有 20 天、
+  284 条原始候选，而实际 `data/news/raw` 在相同日期仅接入 16 条；`backfill_news.py` 只填缺失日期，
+  不覆盖已有文件，因此两层不能自动互换。分类真伪、五维缺失和目标映射缺失仍不据此下有效性结论。
+- **confirmed (implementation, research-only, 2026-08-30):** `tools/policy_mine.py::aggregate_daily`
+  已将 `neutral`/`中性` 的非零分数改为 0；聚焦测试 `29 passed, 1 skipped`，Python 编译和 diff
+  检查通过。对现有 1 月文件只做内存重算：1 月 27/30 的政策聚合从 `7/4.9` 变为 `0/0`，路由仍为
+  4 条日期-主题信号；原始层和旧因子文件均未修改。该修复不代表因子可信、不注册、不进入收益验证。
+- **confirmed (research-only, 2026-08-30):** 已完成基于现有因子明细的确定性聚合重算，产物为
+  `tmp/policy_daily_aggregate_replay_20260830_r01/aggregate_replay.json` 和 `manifest.json`；
+  manifest SHA-256=`f4d53b2ad2bd68f5cf39437b1dd9b1ee92fbeb0f7fb268771bd3fe0c9816d3bf`，replay
+  SHA-256=`c9cf26cb8d917fe4295611b3fea0265f3ef2676241c6f13affc01b1714716a0e`。31 天旧总分/综合分
+  合计 `62.79/36.56`，按当前聚合规则为 `15.00/9.90`；输入仅使用已持久化明细，未使用 CCTV 候选，
+  未覆盖旧 JSON，产物保持 `research_only=true`、`no_network=true`。
+- **decision (research-only, 2026-08-30):** 评分分两层处理：日聚合重算已完成并仅作诊断，不能补回
+  缺失条目或替代旧 JSON；LLM 真伪分类和五维评分暂不重跑，须先冻结 `data/news/raw` 与
+  `data/raw/signal/cctv` 的输入边界、提示词/模型/provider 和输出契约，之后也只能隔离产出。
+- **next step (P0 continuation):** 先评审两套输入源的边界和 14 条明细缺失，再决定是否在隔离目录
+  重跑 LLM；不得自动把 CCTV 候选升级为政策输入、据此判定分类正确性、做回测或解锁 Gate。
+- **authorization boundary (research-only, 2026-08-30):** 用户允许继续推进有界输入对账、缺失分析和
+  隔离研究准备；LLM 重跑仍须在实际启动前通知用户，说明固定输入范围、provider/model/prompt、输出目录
+  和风险。本授权不允许覆盖旧 JSON、自动合并 CCTV 候选、做回测、因子注册或解锁 Gate。
+- **confirmed (research-only reuse, 2026-08-30):** 410 条红头门槛通过样本均已覆盖于
+  `tmp/policy_5y_backfill_20260827_r01/batch_500/official_policy_gpt56_luna.v8.batch500.unique.jsonl`
+  的既有 500 条 LLM 唯一结果中，无需重跑 LLM。红头子集包含 `3,989` 条 claims；按当前
+  `validation_ok=true` 且 `evidence_mismatch_count=0` 的门槛，`403` 条可进入后续离线审计，
+  `7` 条（77 条 claims）保留在 review queue。现有 `11` 条 invalid、`13` 条 evidence mismatch
+  和 45 组重复冲突继续保留，不能静默视为已解决；target normalization、derived features、关系
+  和因子层只能在该 review 边界内以 research-only 方式继续，不得据此注册或做收益验证。
+- **confirmed (research-only reuse, 2026-08-30):** 已生成红头复用包
+  `tmp/policy_5y_backfill_20260827_r01/red_head_reuse_20260830_r01`，并对 403 条 clean 记录完成
+  无 LLM 的 `derived-features-v5` 与 `target-normalization-v2` 离线分层；离线层 manifest
+  SHA-256=`6aade8b6c7deb607bbfbe6d1f536fe1104489c397140c955e0e5d6b5b4ee8480`。derived 层为
+  `3,907` 条 claim records、`403` 个文档；target normalization 脚本报告命中 `676` 条、未匹配
+  `2,858` 条、报告覆盖率 `19.1%`，其中包含 `41` 条 actor 的词典命中，不能当作可投资行业覆盖。
+  7 条 review 记录不进入该 clean 层；输出均保持
+  `research_only=true`、`llm_calls=0`、`network_calls=0`、未注册因子、未做收益验证。
+- **confirmed (research-only diagnostic):** 7 条 review 的证据定位审计为 87 个原始证据片段，
+  其中 76 个可唯一精确匹配、2 个多处匹配、9 个原文未找到；只生成候选定位和 review 信息，
+  未自动修复。当前主要缺口是 review 闭合和 target 映射覆盖，不是 LLM 结果缺失；现有 LLM 结果
+  不重跑，除非出现新原文、受影响结果缺失/错误或模型/提示词/输出契约变化。
+- **confirmed (research-only diagnostic, 2026-08-30):** `target_gap_triage_20260830_r01`
+  对 3,907 条 observed claims 做了只读目标分层，现有词典的非主体命中为 `635/3,534`
+  （有效覆盖 `18.0%`），非主体未匹配 `2,899`；诊断类别为主体/行政 `373+611`、地区/行政
+  `558`、可投资行业/产品候选 `334`、项目/范围 `325`、暂无法判断 `1,071`。该分层只是
+  mapping v3 的候选缺口清单，不是正式映射或因子资格；triage manifest SHA-256=
+  `6dca7aabcd052d60e9b1bd5d12531c0f4d2b7033ded67ecdd9f9a3559c4fff77`。
+- **confirmed (implementation, research-only, 2026-08-30):** 修正
+  `scripts/normalize_policy_targets.py::compute_stats`，覆盖率统计不再把 actor 的词典命中计入
+  行业匹配；新增回归测试 `13 passed`。在不改变 v2 词典和匹配规则的前提下，隔离生成
+  `target_normalization_v2_1_manifest.json`（SHA-256=`ae0dbf31ce86c7730b1e25a788bf1e08dcc65d820a13f97e3d1294ef1ab5ff41`），
+  正确口径为非主体命中 `635/3,534`、未匹配 `2,899`、覆盖 `18.0%`；旧 v2 产物保留不覆盖。
+- **confirmed (implementation, research-only, 2026-08-30):** 已在上述结果上生成严格
+  `target_only` 复核层 `target_normalization_v2_2_target_only_manifest.json`，仅允许
+  `target_raw` 的直接高置信命中，排除 actor、action/instrument 的间接命中。结果为
+  `559/3,534` 个非主体 claims 命中、`2,975` 个未匹配、有效覆盖率 `15.8%`；输出哈希为
+  normalization=`6f0db66838c5c64902c3ba5bbaf4335d6881f6b9da338573559c4a37d00f04b1`、
+  stats=`94db48927fab02aa91360d11b43d9589b4913a97ab8cf9521db6bb0af7450ce3`。该层仍是
+  `diagnostic_not_factor_ready`：不得据此自动接纳 mapping v3、生成因子、做收益/IC 验证或
+  解锁 Gate；后续只可在获得相应研究权限后，以显式高置信映射构造候选面板，其余目标保持 unknown。
+- **confirmed (implementation, research-only, 2026-08-30):** 已用 v2.2 严格结果生成
+  `target_gap_triage_20260830_r02`：3,907 条 observed claims 全量对账，直接非主体映射
+  `559/3,534`，将旧的 76 条上下文间接命中单独标为 `unmapped_after_target_only`；生成
+  `451` 条唯一 mapping v3 candidate 关系（596 条 claim-relation），其中 310 条能在已有
+  本地 THS 定义快照中找到名称/代码候选。候选均保留 claim、doc、source record、source
+  manifest、发布日和生效日链路，但全部为 `candidate_only`，未分配 `target_id`、未修改词典、
+  未注册因子。triage=`8dafe570b8774d932e07357777c8b47c89dda0bc4124cf2616c6bf32ff1ddec6`，
+  candidates=`fc45afc3930848332dd2bb5a051dda96d5b5d5c0d7f48cb492ebc94a00692990`，
+  summary=`8e57b8cbed91de615e193e9d609da56ddae97e19ed09857b35e6d5f26557a343`，manifest=
+  `4f39416d8c4f308a6ed2deb84e660cf5c9c8a7d674afe50b4b84529dfe61b43e`。本轮脚本为
+  `scripts/triage_policy_target_gaps.py`，`llm_calls=0`、`network_calls=0`，仍为
+  `diagnostic_not_factor_ready`，不得据此做 IC/OOS 或 Gate 操作。
+- **confirmed (implementation, research-only, 2026-08-30):** 已搭建并运行事件级政策候选
+  面板框架 `scripts/build_policy_event_factor_panel.py`，输入只接 clean 记录、严格
+  `target_only v2.2` normalization、candidate-only mapping 和既有 derived features；纳入
+  `559` 个 claims、`596` 个 claim-relations，按文档/目标/发布日期去重生成 `196` 个事件，
+  再按目标/日期聚合成 `176` 行日面板。规则冻结为：signed strength=`strength_score × direction`，
+  多目标 claim 等权拆分；事件日取 `published_at`，同时保留 `available_at`，后续必须用可见时点
+  与入场日比较，不能把历史发布日期直接当成可交易时点。产物为
+  `tmp/policy_5y_backfill_20260827_r01/policy_event_factor_panel_20260830_r01`，events=
+  `40d89d177764a117c1302376b4a96f55fc7b4afb9d4bf01345dfafd26eda2c07`，daily=
+  `e62a191fab6e322367270586bfc5ca90515a6b900beab70a121ccb5c67afb08c`，summary=
+  `32efef4b174b13f529af947a4e04591ba7b4df758a203616ef66394251c26fc8`，manifest=
+  `968a022312311fcab05c9a37e090056a6caa0438097edb7a327a85a74ecf7266`。该面板是
+  `candidate_only`，`factor_ready=false`、`return_data_loaded=false`、`ic_oos_run=false`，
+  不注册因子、不改变旧 JSON、不解锁 Gate；本轮 `llm_calls=0`、`network_calls=0`。
+
+- **confirmed (research-only, 2026-08-29):** L3 增量分类按有界范围
+  `2026-08-16..2026-08-29` 完成 `14/14` 天、`549` 条；raw q1 与 L3 `infoCode`
+  `549/549` 对账，缺失、重复、额外记录均为 `0`，错误为 `0`。审计规则 v2 使用
+  `confidence=normal` 的每日方向门槛，并在 normal 样本不足时使用最近 3 个 q1 活跃日、
+  最少 50 条的滚动窗口；全样本方向异常仅作 observation。最终报告
+  `tmp/l3_quality_audit_20260829_r04.json` 状态为 `PASS`，文件 SHA-256 为
+  `8b3d5eccba3186b15529b6057ec1c67f5862b305a204d864c7e922d69b995121`，内部报告哈希为
+  `fb456821c64c378eaf61d9aee0c9075696826647d1eb2673b09f8a65b1b9a4da`；聚焦测试为
+  `10 passed`，`py_compile` 和 `git diff --check` 通过。08-21 的全样本比例
+  `0.166667` 保留为 observation，08-18/19 各有 1 条 `logic` 超长 observation；
+  后续仍仅在 raw/L3 完整性或 schema/错误率/非法方向等硬错误，或 normal-confidence
+  每日样本 `>=10` 且方向比例越界，或 normal 样本不足时最近 3 个 q1 活跃日累计
+  `>=50` 且滚动方向比例越界时触发 `HOLD`；低置信度/全样本方向异常、logic 或 signals
+  长度异常继续作为 observation。`research_only=true`、`gate_unlock=false`、
+  `production_allowed=false` 保持不变。
+- **confirmed (research-only reuse, 2026-08-30):** 行业线与官方政策线一样采用分层解耦：
+  已完成的 L3 分类结果直接复用，`industry_report_l3_agg.py` 的日聚合、质量审计、行业行情更新
+  和 IC 重算均不需要重新调用 LLM。当前冻结范围的原始 q1/L3 对账为 `68,846/68,846`，最近增量
+  为 `549/549` 且错误为 `0`；只有新增原始研报、受影响 L3 缺失/错误，或模型/提示词/输出契约
+  变化时，才对有界受影响范围增量重跑，不做全量 LLM 重跑。
+
+- **confirmed (research-only, 2026-08-29):** 行业/政策因子新增统一的
+  `factor-fund-scope-v1` 适用域路由：行业因子以行业代码对应的行业基金池为主
+  分母，其他基金只能作为控制；政策 target 先经显式 target/subset 到行业代码，
+  再路由到相关行业基金池。无法映射的 target 保持 `unknown`，不广播到全市场，
+  不因无关板块基金的弱表现稀释相关因子。当前成员资格仍是静态名称/行业池研究
+  代理，不是历史 as-of 持仓或生产权限；路由结果继续保持 research-only。
+
+- **confirmed (research-only config, 2026-08-29):** 政策探针固定使用
+  OpenAI-compatible `https://ai-pixel.online/v1`、`gpt-5.6-luna` 和
+  `reasoning_effort=high`；密钥只允许通过当前进程环境传入，不写入仓库、memory
+  或日志。若端点返回 blocked，保留原始结果并暂停重试，不改变 Gate。
+
+- **confirmed (research-only, 2026-08-27):** The five-year policy backfill
+  now has a deterministic unique research view of `500/500` completed
+  candidates. If a later policy result is questioned, return to this
+  extraction/evidence-binding layer first; do not jump directly to target
+  normalization, return validation, factor registration, or Gate review.
+
+- **confirmed (research-only, T strategy):** 已完成固定 seed `20260824` 的本地基金随机
+  100 只样本 v5/v5.1 对照。样本边界为本地 `funds_universe.csv` 与 NAV 目录交集：
+  catalog `135`、交集 `129`、达到 warm-up 的 `121`，抽样代码 SHA-256 为
+  `8407726968fc931ca53c24b9353ec273c44cb7ae50d13bce77e9f9d3cc3c0a1c`。结果仅用于
+  研究诊断，不构成正式回测、Alpha、source approval 或 Gate 解锁。
+- **confirmed (research-only, T strategy):** base-cost 下 v5 平均收益 `0.15%`、平均
+  最大回撤 `-0.88%`；v5.1 平均收益 `22.16%`、平均最大回撤 `-18.79%`；同批买入并持有
+  平均收益 `90.02%`、平均最大回撤 `-35.36%`。v5.1 holdout 平均收益 `17.31%`，
+  同口径买入并持有 holdout 平均约 `55.53%`，仍未击败长期持有。
+- **confirmed:** 低回撤的主要来源是低资金暴露而非已证明的择时 Alpha：v5 平均资金暴露
+  约 `0.39%`、62/100 只没有执行买入；v5.1 平均暴露约 `29.29%`、4/100 只没有买入。
+  当前 anti-smile 机制应视为风险控制候选，不能视为收益来源；Gate 控制仍为
+  `research_only=true`、`gate_unlock=false`、`production_allowed=false`。
+
+- **confirmed:** 对现有 immutable overlay 的只读跨窗口/OOS 可行性核查完成：当前 1,959 只稳定
+  cohort 的全交集仍只有 148 个真实 NAV 日期（2025-11-28..2026-08-20）；按 2024-02-23
+  时已有至少 252 条历史观测冻结 1,639 只成熟 cohort，则共有 576 个共同真实日期
+  （2023-02-03..2026-08-19），可形成约 `262/97/168` 个共同日期的 train/validation/holdout
+  窗口。该结果只证明 OOS 可行性，不构成收益、Alpha、来源批准或 Gate 结论。
+- **confirmed (research-only):** 经用户授权，已复用 immutable overlay 对冻结的 1,639 只成熟
+  cohort 完成固定 `v4.2` 重放；产物为 `D:\tmp\research_nav_oos_20260824_mature1639_r01\v42_mature1639`，
+  1,639/1,639 基金目录和每只 9 个结果文件完整，聚合共同真实日期为 576 个
+  （2023-02-03..2026-08-19）。按 `262/97/168` 个观测日切片的基础成本策略收益为
+  `15.89%/23.61%/12.35%`，同口径买入并持有为 `20.18%/31.00%/28.50%`，超额为
+  `-4.29/-7.38/-16.15pp`；自定义报告 SHA-256 为
+  `518ae1c398aaabe90fb78c60490bf974fa00a45537dbcdee9b18a4add6fbeda1`。
+- **confirmed:** “一直买入并持有”按定义从成熟 cohort 的首个共同真实 NAV 日 `2023-02-03`
+  开始，以 `100,000` 初始资产持有到最后共同日期 `2026-08-19`（`2026-08-20` 无全 cohort
+  共同观测）；期末为 `153,229.31`，最终盈利 `53,229.31`（`+53.23%`），不是最终亏损。
+  期间最大回撤为 `-54,675.09`（`-28.14%`），从 `2026-06-30` 的 `194,287.51` 回撤至
+  `2026-07-30` 的 `139,612.42`。结果仍是本地 research-only unit-NAV 诊断，不构成正式
+  回测、Alpha、来源批准或 Gate 解锁。
+
+- **confirmed:** 行业 L3 全量已完成；看门狗记录待跑为 0 后退出。现有 L3 聚合日文件已到
+  2026-08-14。
+- **confirmed:** 已按待办完成本地研究验证：`scripts/research_industry_factor_mine2.py`
+  产出 `results/research/industry_factor_mine2_ic.json`；`net_signal` 的 H=5/10/20
+  IC 为 `0.0178/0.0225/0.0516`，正 IC 率为 `53%/54%/63%`。该结果仅为研究诊断，
+  不构成因子晋级或收益/Alpha 结论。
+- **confirmed:** 已完成 `rev_amt`/市场状态诊断与全量行业因子复核，产出
+  `data/factor/industry_ic/industry_factor_fix.json` 和
+  `data/factor/industry_ic/industry_factor_check.json`。`rev_amt` 在 2023--2026
+  年度 H=20 IC 均为正（`+0.0554/+0.0765/+0.0704/+0.0401`），但仍保持研究-only。
+- **confirmed:** 已重跑行业因子注册入口 `scripts/register_industry_factors.py`：合并 33 个
+  H20 行业 IC 结果，生成 `data/factor/ic/ic_industry_all_2026-08-22.json`，并更新独立的
+  `data/factor/registered_industry_factors.json`（6 个 catalog 行业因子）。这些因子仍为
+  `candidate/untested/selection_eligible=false`，没有写入或混入基金级注册表。
+- **blocked:** 基金级 `scripts/ic_all_sources.py` 已具备 NAV `source_id/source_version`
+  元数据并完成研究级运行；当前 200 只中 198 只进入 IC，`162201` 和 `121002`
+  分别因最大日期间隔 47 天和 62 天被质量规则 fail-closed 排除。不能用文件名、
+  手工元数据或填充数据绕过该规则；整体 Gate 仍保持关闭。
+- **confirmed:** 对上述两个固定代码做了 2026-08-22 的只读 AKShare 复核：当前
+  `fund_open_fund_info_em(..., indicator="单位净值走势", period="成立来")` 仍以
+  `2004-04-29 -> 2004-06-30` 和 `2003-04-25 -> 2003-06-11` 开始，未返回可用于
+  补缺的真实中间观测。固定有界 harvest `D:\tmp\nav_gap_check_20260822_r01`
+  对 2/2 目标返回 host-verified、hash-verified、`INTERFACE_EXPLICIT_OBSERVED`；
+  manifest SHA-256 为 `b3e3b03daa3d51d02e04f99f87597004c655c719fd2f13860f36a7eb20bcfd84`，
+  stable evidence SHA-256 为 `25f1bca3f7ce9f73f4e7f811f0701ab84081d92922b2d1dd9e525e451153c945`；
+  两个原始 body SHA-256 分别为 `426e6f3f5f5b51403c46ce0ddae246b8abaced98c5efaa5a0e678e13a6ec3cd1`
+  和 `d0dcc5bf741d94bf2f821caf0997eb177c01a49f17faa89eddb6c27ef7f05eac`。
+  不得插值、前值填充或静默补零；两只基金继续排除。
+- **confirmed:** NAV 严格研究标准已冻结：显式 `unit_nav`、有限正值、日期唯一且严格递增、
+  至少 1,260 条观察/5 年历史、最大缺口不超过 45 天，并通过 CSV 与 sidecar 哈希校验；
+  全量筛选为普通候选 2,316、技术阻断 125，严格研究队列仅 5/50 合格。
+- **confirmed:** `D:\tmp\nav_expansion_20260822_r01` 与 `r02` 两个不可变 transport round
+  均为 50/50 `HARVEST_COMPLETED_NO_ADMISSION`；两批目标不重叠，离线比较不构成语义或来源批准。
+- **confirmed:** 已完成 r02 离线重解析：50/50 body 哈希、manifest/fetch/index/jsonl 哈希均匹配，
+  共 236,002 条显式 `unit_nav`；代码绑定、有限正值、日期唯一递增均通过。仅 `121002`
+  最大日期缺口为 62 天，超过冻结的 45 天阈值。
+- **blocked:** r02 独立 source-truth audit（`D:\tmp\nav_truth_audit_20260823_r02_local`）返回
+  `ready=0/50`、1 个 `BLOCKED`、49 个 `NOT_READY`，result hash 为
+  `20c12dc07907ca90d0425607cc7949be97b73761828a647d6957636d9330c064`；哈希 50/50 通过，
+  但 identity、as-of、coverage 完整性和 license 仍未证明。r01/r02 comparator 重放哈希为
+  `0de115d171c541fae6321cc5e50287dec2f75485c587e78e7d4cd83090ab91eb`，结论仍为
+  `NO_TRANSPORT_IMPROVEMENT`。
+- **confirmed (research-only):** 行业/因子正式收益分布验证已按多窗口、去重叠、IS/OOS、
+  独立控制和费用档完成；结果没有显示跨窗口、费用后稳定增量，不能把本轮结果提升为正式
+  因子、回测可信度、Gate、shadow 或生产权限。
+- **pending:** L3 质量观察和后续因子/策略研究仍需独立控制与时间切分。
+- **pending:** 工作树存在本次整理之外的大量未提交/未跟踪改动；本次只处理本文件，
+  未替换、回滚、暂存或提交其他内容。
+- **blocked:** QDII 持仓穿透补数继续暂停，不进行新的网络/API 采集或报告生成。
+- **confirmed:** 最新 research-only v1/v2/v3 重跑覆盖当前可运行 NAV 目标 `1,984/1,984`，
+  40 批 verified fetch、0 失败；逐只结果全部保留，等权汇总只使用稳定 cohort `1,959/1,984`
+  （98.7399%），共同真实 NAV 窗口为 `2025-11-28..2026-08-20` 的 148 个观测日。
+- **confirmed:** base-cost 下 v1/v2/v3 策略收益分别为 `2.84%/6.04%/29.35%`，同窗口
+  买入并持有基准均为 `27.70%`，超额分别为 `-24.86pp/-21.65pp/+1.66pp`；超额定义为
+  `策略收益 - 同窗口买入并持有收益`。
+- **blocked:** 该结果仍是临时 local `unit_nav` overlay 的研究诊断，不构成 source approval、
+  正式 NAV admission、正式收益/回测结论或 Gate 解锁；`research_only=true`、
+  `gate_unlock=false`、`production_allowed=false` 保持不变。
+- **confirmed:** 已新增并完成 v4 研究性全量 replay：以低位回撤/超卖 + MACD 上穿确认建仓，
+  以超买 + MACD 下穿确认收手；base-cost 期末收益约 `1.70%`，买入并持有为 `27.70%`，
+  超额约 `-26.00pp`，但组合最大回撤约 `-1.91%`。v4 当前应视为回撤控制候选，不是收益增强结论。
+- **confirmed (research-only, 2026-08-26):** 按原脚本和原输入重跑行业/因子正式收益
+  分布验证；产物为 `D:\tmp\policy_industry_return_validation_20260826_r01\formal_return_validation.json`，
+  SHA-256=`65739eec4461c63c960b71d6231f1611b1642bc95b738cdef5efa4eaed2643d7`，脚本哈希为
+  `542e7a39798246d3d46e6d5de6c26dc1d3c8066671f52f601f3fb877bd39a863`，与 8 月 24 日轮结果
+  一致；运行声明 `no_network=true`、`research_only=true`，输入为 90 个行业、876 个观测日。
+  `fold_1` 选 `rev60_llm_bull k3 M`，OOS 基础费率年化 `48.2925%`、相对等权超额
+  `-6.2403pp`、压力费率超额 `-9.1254pp`；`fold_2` 选 `rev60_llm_net k5 M`，OOS 基础费率
+  年化 `12.0442%`、相对等权超额 `-0.3086pp`、压力费率超额 `-2.8325pp`。结论仍为跨窗口、
+  费用后增量不稳定；政策候选状态为 `not_eligible_for_formal_return_validation`，不晋级、不解锁 Gate。
+- **confirmed (research-only, 2026-08-26):** 已完成现有本地持仓快照的第一层粗行业拆分，
+  60 只基金、235 条记录；产物为 `D:\tmp\fund_industry_split_20260826_r01\fund_industry_split.json`
+  和 `.csv`，JSON SHA-256=`1a76d583270d3aeca63db5751ddc9a11b01041c64427e8ac6d3cc5cbd758023f`。
+  最新日期并非共同 as-of（2025-12-31..2026-06-30）；现有 THS 细行业映射仅覆盖报告权重
+  `33.56%`，`制造业`等 9 类仍未细分或未映射。该基线只用于暴露覆盖审计，不用于基金级 IC 或收益结论。
+
+## 2026-08-30 Historical As-of Fund Pool Pilot (research-only)
+
+- **confirmed (implementation):** Added the independent historical membership
+  lane in `core/historical_fund_pool.py` and the public wrapper
+  `resolve_historical_industry_scope(industry_codes, as_of, *, membership_store)`.
+  The current snapshot route and its static pool are not replaced.
+- **as-of contract:** A disclosure is selectable only when
+  `report_date <= publication_datetime <= available_datetime <= as_of`.
+  Missing dates, contradictory order, future visibility, non-official/AKShare
+  source records, and invalid timestamps fail closed to `unknown_scope`.
+  Date-only as-of inputs are treated as the end of that research day; an
+  explicit timestamp retains timestamp precision.
+- **evidence and mapping contract:** Official manager records have priority
+  over regulator records. Raw payload, official URL, original hash, crawl time,
+  report period, publication time, available time, and mapping version are
+  retained. Stock-to-industry mappings require an effective interval
+  `mapping_effective_from <= report_date < mapping_effective_to` and an
+  explicitly verified official source; the current static THS dictionary is
+  never promoted automatically.
+- **membership semantics:** Top-N holdings can establish positive exposure but
+  cannot establish absence. `not_applicable` requires complete industry
+  allocation or complete holdings with effective historical mappings. Fund
+  lifecycle intervals are applied before routing, and A/C share classes remain
+  separate identities.
+- **pilot selection:** `scripts/research_fund_pool_asof.py` and
+  `select_pilot_funds()` deterministically select 100 rows from current r02:
+  `80` with positive industry exposure, `10` current `unknown`, and `10`
+  classified rows without confirmed positive exposure. The read-only r02
+  check produced `100/100` and covered `35` observed industry codes.
+- **independent artifacts:** The command writes
+  `disclosure_evidence_rounds.jsonl`, `fund_pool_membership_asof.csv`,
+  `industry_pool_coverage_asof.csv`, and `fund_pool_asof_manifest.json` under
+  a separate research directory. The manifest records the fixed scope
+  `2023-01-01..2026-08-30`, report periods `2022Q4..2026Q2`, source/input
+  hashes, coverage checks, and `historical_membership_proven=false`.
+- **verification:** Fixed local fixtures cover new/liquidated funds, delayed
+  disclosure, duplicate reports, missing/contradictory dates, Top-N evidence,
+  missing/static industry mappings, source priority, A/C separation, and
+  coverage partitioning. Targeted tests passed `40`; Ruff checks and Python
+  compilation passed.
+- **boundary:** No official historical disclosure harvest was performed in
+  this execution. The pilot is a source/contract validation lane only; all
+  outputs remain `research_only=true`, `gate_unlock=false`, and
+  `production_allowed=false`. Do not use it to claim Alpha, formal backtest
+  validity, complete historical universe coverage, or to unlock any Gate.
+
+## 2026-08-27 Policy Five-year v8 Backfill Completion (research-only)
+
+- **Frozen scope:** `500` candidates were frozen for the five-year policy
+  window, excluding the existing v8 set of `132` candidates. The frozen
+  manifest is `tmp/policy_5y_backfill_20260827_r01/batch_500/policy_candidates.v8.batch500.jsonl`.
+- **Coverage:** the four initial workers persisted `504` raw records for
+  `466` unique candidates (`459` completed and `7` failed-only); `34` were
+  not attempted. Two disjoint recovery workers processed those `41` IDs
+  (`21/21` and `20/20` completed, no failures). Across all append-only
+  inputs there are `545` records, `500` unique candidates, and a completed
+  result for every candidate.
+- **Deduplication:** `45` candidate IDs occur more than once, and all `45`
+  duplicate groups contain conflicting full records because overlapping
+  workers made independent model calls. Raw files were not changed. The
+  deterministic selection and audit are implemented by
+  `scripts/merge_policy_probe_batch.py`; the `45` groups are listed in
+  `official_policy_gpt56_luna.v8.batch500.unique.conflicts.jsonl`.
+- **Unique research view:**
+  `official_policy_gpt56_luna.v8.batch500.unique.jsonl` contains exactly
+  `500` completed records and `5,000` claims: `4,982` observed and `18`
+  ambiguous. After selecting the best valid duplicate where available,
+  `489/500` records have `validation_ok=true`, `11` do not, and the selected
+  view still contains `13` evidence mismatches. These are review findings,
+  not silently repaired claims. The selection order is completed status,
+  `validation_ok=true`, zero evidence mismatch, JSON success, no validation
+  errors, then declared input-file order.
+- **Reproducibility:** the selected-manifest SHA-256 is
+  `f4fd16b4caabf6bb87b3ba90cabe80c8b7e5409c0c0155c8401fe384063426a7`;
+  the unique-view SHA-256 is
+  `aaeee1df87db53feba4dd726a76f5961ba33662da3066427cef5924e8df3070a`;
+  the conflict-audit SHA-256 is
+  `ce7ed2201562dc44f5d743682c6e54701023b2d07df4a2b7a60e61529e802a02`.
+- **Boundary:** all records remain `research_only=true`,
+  `official_evidence=false`, and `production_allowed=false`; the gate is
+  `pause_expansion`. No policy factor, signal, formal return validation, or
+  production artifact was created. The v8 output is an extraction-quality
+  corpus only and does not establish policy semantic correctness or a fund
+  return relationship.
+- **Priority handoff:** before using these records for target mapping or
+  factor/return research, resolve the `11` invalid records, `13` evidence
+  mismatches, and the stochastic duplicate conflicts at this extraction
+  layer. This is the first return point if a downstream policy result looks
+  wrong; do not bypass it by promoting a selected record.
+
+## 2026-08-26 Formal Return Validation Rerun
+
+- **confirmed (research-only):** 使用 `rtk python scripts/research_policy_industry_return_validation.py`
+  并指定新输出目录完成重跑；未发起网络/API 请求，未写入 `data/**` 或 `results/**`。
+  该轮产物与 2026-08-24 轮 SHA-256 相同，证明当前输入下结果可复现。
+- **confirmed:** 数据与执行契约为 90 个行业、876 个观测日（2023-01-03..2026-08-14），
+  信号日 `r` 收盘、`r+1` 成交缓冲、首笔收益 `r+2`，基准为当日可用行业等权；费用档为
+  `0/0.2%/0.4%/0.6%`（月调仓）和 `0/0.3%/0.65%/1.0%`（双周调仓）。
+- **confirmed:** 两个去重叠 OOS 窗口均按 IS 基础费率选参：`fold_1` IS=`2023-04-04..2024-06-30`、
+  OOS=`2024-07-01..2025-06-30`，选中 `rev60_llm_bull k3 M`，基础费率年化 `48.2925%`，
+  等权基准年化 `54.5328%`，超额 `-6.2403pp`，压力费率超额 `-9.1254pp`；`fold_2` IS 扩展至
+  `2025-06-30`、OOS=`2025-07-01..2026-08-14`，选中 `rev60_llm_net k5 M`，基础费率年化
+  `12.0442%`，等权基准年化 `12.3528%`，超额 `-0.3086pp`，压力费率超额 `-2.8325pp`。
+- **decision:** 正式验证流程已完成，但行业因子没有显示跨窗口、费用后稳定增量；政策候选仍无
+  稳定 `target_id`/人工强度评审，保持 `research_only=true`、`selection_eligible=false`、
+  `gate_unlock=false`、`production_allowed=false`。后续只做 L3 质量观察和事前冻结的研究，
+  不在现有窗口继续调参或扩样。
+
+## 2026-08-26 Fund Industry Split Baseline
+
+- **confirmed (research-only):** 使用本地 `data/research/fund_industry_allocation.json` 完成粗行业
+  拆分，保留未映射类别，不用名称强行归类；60 只基金、235 条行业配置记录，来源快照日期分散于
+  `2025-12-31..2026-06-30`。
+- **confirmed:** 现有关键词/大类到 THS 的诊断映射覆盖 59 只基金的至少一条记录，但仅覆盖报告
+  权重 `33.56%`；`制造业`占主要未映射部分，因此当前不能视为 90 行业级基金暴露。
+- **decision:** 该产物只作为拆分基线和缺口清单；下一步先补历史 `as-of` 持仓可见性与完整股票→
+  行业映射，再进行基金级 IC。保持 `research_only=true`、`gate_unlock=false`、
+  `production_allowed=false`。
+
+## 2026-08-26 Local Fund Holdings Gap Audit
+
+- **confirmed (research-only, no network):** 对行业拆分目标 60 只基金与本地持仓文件做了只读审计；
+  `data/reports/fund_holdings.csv` 共 435 行、87 只基金、160 只股票，只有
+  `fund_code, stock_code, stock_name, weight_pct` 四列。
+- **confirmed:** 本地持仓文件缺少 `report_date`、`publication_date`、`available_date`；按严格规则
+  `report_date <= publication_date <= available_date <= as_of`，不能证明任何历史可见性。文件修改时间
+  仅作审计信息，不作为持仓日期。
+- **confirmed:** 行业拆分目标来自 `data/research/fund_industry_allocation.json`；目标 60 只与本地
+  `fund_holdings.csv` 的基金代码交集为 `0`，目标覆盖率为 `0%`。该行业配置文件的
+  `latest_date` 是配置快照日期，不是股票持仓披露/可用日期。
+- **blocked:** 本地没有可用于目标基金的历史持仓；不能把 87 只非目标基金拼接到 60 只目标基金，
+  也不能用当前快照进入基金级 IC 或收益验证。`local_history_ready=false`、`as_of_ready=false`。
+- **artifact:** 缺口报告位于 `D:\tmp\fund_holdings_gap_20260826_r01`，包括
+  `gap_report.json`、`target_holdings_gap.csv`、`gap_report.md` 和 `manifest.json`；manifest
+  SHA-256=`35748e57c14bb0e0451b64ffa27c5896bb7008fbd0bd82d4f7e404f244afd089`。
+- **decision:** 下一步需明确批准一个有边界的国内基金持仓来源和时间范围，并取得带三类日期字段的
+  原始记录；完成来源、字段语义、时序和覆盖审计后再进入基金级验证。保持
+  `research_only=true`、`gate_unlock=false`、`production_allowed=false`。
+- **handoff:** 本轮“补持仓”仅完成本地盘点与缺口报告，未新增持仓数据文件；后续等待明确的来源、
+  基金范围、历史区间及采集授权。
+
+## 2026-08-24 Policy / Industry Factor Return Validation
+
+- **confirmed (research-only):** 新增并运行 `scripts/research_policy_industry_return_validation.py`，
+  只使用本地行业指数、L3 行业因子和本地政策候选；执行口径为信号日 `r` 收盘、`r+1`
+  成交缓冲、首笔收益 `r+2`，行业基准为当日可用 90 行业等权，费用档为
+  `0/0.2%/0.4%/0.6%`（月调仓）和 `0/0.3%/0.65%/1.0%`（双周调仓）。产物为
+  `D:\tmp\policy_industry_return_validation_20260824_r01\formal_return_validation.json`，
+  SHA-256=`65739eec4461c63c960b71d6231f1611b1642bc95b738cdef5efa4eaed2643d7`；脚本哈希为
+  `542e7a39798246d3d46e6d5de6c26dc1d3c8066671f52f601f3fb877bd39a863`。
+- **confirmed:** 行业指数数据为 90 行业、876 个观测日（2023-01-03..2026-08-14）；
+  两个非重叠 OOS 窗口均按基础费率在 IS 上选参：
+  `fold_1` IS=`2023-04-04..2024-06-30`、OOS=`2024-07-01..2025-06-30`，选中
+  `rev60_llm_bull k3 M`，OOS 年化 `48.29%` 对等权 `54.53%`，超额 `-6.24pp`，压力费率
+  超额 `-9.13pp`；`fold_2` IS 扩展至 `2025-06-30`、OOS=`2025-07-01..2026-08-14`，
+  选中 `rev60_llm_net k5 M`，OOS 年化 `12.04%` 对等权 `12.35%`，超额 `-0.31pp`，压力费率
+  超额 `-2.83pp`。零成本分别为 `-0.31pp/+4.90pp`，增量不能跨窗口稳定保留。
+- **confirmed:** 独立控制显示组合收益主要由市场反转和市场暴露解释：同 `k/freq` 的纯
+  `rev60` 基础费率超额为 `-2.52pp/-6.65pp`，`rev_amt` 为 `-6.11pp/-0.55pp`；固定
+  `k5_M` 的 `net_signal` 基础费率超额从 `+11.39pp` 变为 `-10.50pp`，`f1_nweight`
+  从 `+10.01pp` 变为 `+26.05pp`，存在明显窗口不稳定。`rev_amt` 虽有全样本 IC 诊断，
+  当前没有通过独立收益验证。
+- **confirmed:** 同步重跑的历史研究结果另存于
+  `D:\tmp\policy_industry_return_validation_20260824_r01\industry_factor_isoos.json`
+  （SHA-256=`5b67d0dfe3091128434408eeb37e5c2daa49c4559e98a96e1c01ac4a2fdab030`）、
+  `industry_rotation_isoos.json`（`e08ac1f3b3fceaab6faa8dc70f263115c34df9cc3bd6a86fa6ef73923bc28718`）和
+  `industry_f1_fee_wf.json`（`29bc0087ef9638d5dd6032642cbd3273fc42f8fc3b7d246d82f4d5b59884d9cc`）。
+  这些文件保留为口径对照，不把单次基金池高超额直接当成行业因子 Alpha。
+- **confirmed (policy eligibility):** 官方 v7 探针仅 `20` 篇、`199` 条主张（`198` observed），
+  时间 `2024-01-02..2025-07-30`，单一部委；`target_id` 非空为 `0`，目标归一化虽有
+  `154/198` 条命中子集，但 `target_status` 仍全部为 `temporary`；`strength_score` 尚未人工
+  评审。故三张政策卡仍为 `not_eligible_for_formal_return_validation`，不注册、不写
+  `policy_store`、不进入 Gate。
+- **confirmed (exploratory proxy only):** 官方候选元数据的农业农村部发文计数代理有
+  `444` 条（194 个映射交易日；按 20 个交易日去重为 27 个事件），农业指数相对全行业等权
+  的 20 日事件超额均值为 `-0.8853%`，去重事件为 `-0.1037%`，不能证明政策收益。
+  legacy `data/factor/daily` 有 `1828` 个快照（2021-07-01..2026-07-06），真实项来源混合
+  `央视新闻=688`、`研报聚合=651`、`财联社=2`，仅作 exploratory；严格运行
+  `policy_pool_backtest` 时 135 只基金 NAV 全部因 source contract 被拒，未产生收益结果。
+- **decision:** 当前主线结论是“行业因子尚未证明跨窗口、费用后稳定增量；政策因子尚不具备
+  正式收益验证条件”。保持 `research_only=true`、`selection_eligible=false`、
+  `gate_unlock=false`、`production_allowed=false`；下一步优先完成政策人工评审、稳定 target→
+  行业映射和跨部委/跨年语料，再重跑收益验证，不继续在现有行业组合上调参扩样。
+
+## 2026-08-24 Random 100-fund V5/V5.1 T Strategy Research
+
+- **confirmed:** 使用本地 catalog/NAV 交集做固定 `seed=20260824`、`sample_size=100` 的
+  研究-only 抽样；catalog 为 `135`、交集为 `129`、eligible 为 `121`，其中 eligible
+  lane 为显式 `unit_nav=2`、sidecar 明确声明 unit-NAV 研究口径的 legacy `nav=119`。
+  研究输入为 `unit_nav_unadjusted_research_only`，未写入 `data/**` 或 `results/**`。
+- **confirmed:** v5 当前基线产物为
+  `D:\tmp\random_fund_v5_20260824_local_r04\research_report.with_hash.json`，报告
+  SHA-256 为 `d5f71c0f92eea825bb9d84f1f39e57d52dcd3face9a0e699762bef6b04736dc2`；v5.1
+  产物为 `D:\tmp\random_fund_v51_20260824_local_r01\research_report.with_hash.json`，
+  报告 SHA-256 为 `affbc903e1b5fb1a4119f874e8585c33b440bd76b777fb9c857b5f46aa29356e`。
+  两轮 selected code hash 一致，报告、sample selection、fund summary 文件哈希校验通过。
+- **confirmed:** base-cost（买入 20bp、卖出 50bp）横截面结果：v5 平均收益 `0.1483%`、
+  中位数 `0%`、正收益比例 `14%`、平均交易 `1.08`；v5.1 平均收益 `22.1632%`、中位数
+  `12.4486%`、正收益比例 `61%`、平均交易 `18.38`。v5.1 相对 v5 有 `61` 只收益更高、
+  `35` 只更低、`4` 只相同；但跑赢买入并持有的比例为 `11%`，低于 v5 的 `14%`。
+- **confirmed:** v5.1 的 zero/base/stress 成本平均收益分别为 `28.007%/22.163%/16.695%`；
+  平均最大回撤分别为 `-17.270%/-18.792%/-20.693%`。回撤低于同批买入并持有的基金比例
+  为 `98%`，但仍未获得长期持有的收益水平。
+- **confirmed (rule diagnosis):** v5 的有效入场是 ready + `drawdown_60 <= -5%` +
+  超卖 + MACD 上穿，并叠加 v1/v2 联合看空否决、单仓、不加仓、25% 现金预算、保护性
+  `-20%` 退出和 5 个观测日冷却；v3 与 v4 的超跌条件高度嵌套，v4 entry 已隐含 v3 dip，
+  不是四个独立策略的多元 ensemble。v5.1 只增加 v1/v2 同时 buy 的强趋势入场并提高到
+  75%（反弹入场 50%），退出规则保持 v5 不变。
+- **confirmed (rule diagnosis):** v5 平均资金暴露仅 `0.385%`、有仓位观测日 `1.50%`，
+  `62/100` 只没有执行买入；v5.1 平均暴露 `29.289%`、有仓位观测日 `38.793%`，
+  `4/100` 只没有执行买入。当前低回撤主要由现金拖累和低暴露机械产生，而非已证明的
+  入场/退出择时优势；严格 next-real-NAV 执行、252 条 warm-up、交易成本和 tactical
+  清仓进一步使策略落后 100% 暴露的买入并持有。
+- **pending:** 后续若继续研究，应使用风险匹配的长期持有基准，并测试核心仓位 + T overlay、
+  部分降仓/滞回退出和趋势状态仓位，而不是继续叠加超跌入场过滤。未获用户另行要求前，
+  不将 v5/v5.1 提升为生产策略，不解 Gate、不进入 shadow 或实盘。
+
+## 2026-08-24 V5.2 Core/Overlay Exposure Research
+
+- **confirmed (research-only):** 使用同一固定 seed `20260824`、100 只基金和同一
+  `unit_nav_unadjusted_research_only` 输入，对照固定暴露 `25%/50%/75%/100%`、v5、v5.1
+  以及 `50% 核心长期持有 + 50% v5.1 T sleeve`。产物为
+  `D:\tmp\random_fund_v52_overlay_20260824_local_r02`，100/100 基金均完成 7 个策略、
+  3 个成本场景，共 `2,100` 条基金策略记录；报告 with-hash SHA-256 为
+  `ff976dae37e77c660f9da0a24874ad0346434b911226542b4d07e2e0340431d7`，selected code
+  SHA-256 仍为 `8407726968fc931ca53c24b9353ec273c44cb7ae50d13bce77e9f9d3cc3c0a1c`。
+- **confirmed (base-cost, buy 20bp/sell 50bp):** `core50_v51_overlay50` 平均收益
+  `55.90%`、中位数 `33.02%`、正收益比例 `81%`、平均最大回撤 `-25.63%`，validation/holdout
+  平均收益为 `30.05%/36.85%`。同样 50% 固定暴露为 `44.82%/-21.34%`（收益/回撤），
+  因而 overlay 相对风险匹配基准增加约 `11.08pp` 全周期收益、`7.77pp` holdout 收益；
+  这说明 T sleeve 在本样本中有增量，但也增加回撤。
+- **confirmed (exposure attribution):** 50/50 overlay 仍低于 75% 固定持有的
+  `67.23%/-28.86%` 和 100% 固定持有的 `89.64%/-35.36%`（平均收益/平均最大回撤）。
+  zero/base/stress 成本下 overlay 平均收益为 `59.01%/55.90%/52.98%`，holdout 为
+  `38.64%/36.85%/35.16%`；成本上升后结论仍在，但尚未证明可迁移的 Alpha，收益优势不能
+  归因于信号单独产生。
+- **confirmed (mechanism explanation):** 低回撤和低于长期持有的收益来自同一组机制：v5
+  通过长期留在现金、严格 next-real-NAV 执行和清仓规则减少了市场参与；v5.1 提高有效暴露
+  后收益上升，但 tactical 清仓、重新入场等待和交易成本又会错过部分上涨及反弹。固定暴露
+  基准的平均收益近似随仓位从 `22.41%/44.82%/67.23%/89.64%`（25%/50%/75%/100%）
+  递增，说明总收益的主因是暴露，而不是回撤控制本身创造收益。
+- **confirmed (signal increment boundary):** 将 50% 核心长持替换为 50% v5.1 sleeve 后，
+  相对同样 50% 固定长持增加 `11.08pp` 全周期和 `7.77pp` holdout（基础成本），可视为
+  本样本中的信号增量；但该增量不足以弥补相对 75%/100% 长持少承担的市场暴露，也不能
+  证明跨窗口稳定。换言之，v5.2 同时包含“核心仓位的参与收益”和“T sleeve 的有限增量”，
+  不是单纯靠防回撤机制放大收益。
+- **confirmed (scale-up):** 将样本扩大到全部 `121` 只 eligible 基金后，基础成本下
+  `core50_v51_overlay50` 平均收益 `55.88%`、holdout `39.65%`，同口径 50% 固定长持为
+  `44.11%/30.47%`，增量为 `11.78pp/9.18pp`；zero/stress 成本增量仍分别为
+  `14.56pp/10.93pp` 和 `9.17pp/7.53pp`（全周期/holdout）。相比 100 只结果，平均增量
+  没有消失，说明它不是单纯由抽样规模造成的偶然均值。
+- **confirmed (stability boundary):** 全 121 只的逐基金配对比较中，基础成本下 overlay
+  跑赢 50% 固定长持的比例为 `60.3%`（全周期）和 `56.2%`（holdout）；压力成本下降为
+  `52.9%/47.1%`，且基础成本 holdout 的配对差中位数只有 `+0.64pp`，压力成本中位数为
+  `0.00pp`。因此当前更准确的结论是“横截面平均增量在放大样本和成本压力下仍存在，但
+  个体覆盖率和中位数优势偏弱”，尚不能称为稳定、可迁移的 Alpha。
+- **confirmed:** 扩大样本后的 overlay 仍低于基础成本下 75%/100% 固定长持的
+  `66.16%/88.21%`，说明增加样本没有改变“信号有有限增量，但总收益仍受核心暴露上限
+  约束”的归因结论。全量产物为
+  `D:\tmp\random_fund_v52_overlay_20260824_local_all121_r01`，报告 with-hash SHA-256 为
+  `854cbb95a151262bd8366ceec94f0a6bcc5d1b6675731381b1d51d0154a2bb01`，共 `2,541` 条
+  基金策略记录。
+- **confirmed (1000-fund scale-up):** 将研究扩展到此前冻结 overlay 的 `1,984` 只显式
+  `unit_nav` 文件，其中 `1,973` 只通过 252 条 warm-up，固定 seed `20260824` 抽取
+  `1,000` 只，完成 `21,000` 条（7 策略 × 3 成本 × 1,000 基金）记录。基础成本下
+  `core50_v51_overlay50` 平均收益/holdout 为 `93.18%/38.08%`，50% 固定长持为
+  `68.12%/29.78%`，组合增量为 `+25.07pp/+8.30pp`；zero/stress 成本的
+  全周期/holdout 增量仍为 `+30.99pp/+10.56pp` 和 `+19.73pp/+6.21pp`。
+- **confirmed (1000-fund paired stability):** 基础成本下 overlay 相对 50% 固定长持在
+  全周期/holdout 跑赢比例为 `83.9%/70.9%`；压力成本为 `78.4%/64.1%`。基础成本
+  holdout 配对差的均值 `+8.30pp`（95% 正态近似区间 `+7.46pp..+9.14pp`）、中位数
+  `+5.99pp`，但第 25 百分位为 `-1.09pp`；压力成本均值 `+6.21pp`（区间
+  `+5.39pp..+7.04pp`）、中位数 `+3.89pp`，第 25 百分位为 `-2.81pp`。所以横截面
+  平均增量在 1000 只规模上仍稳定为正，但并非每只基金、每个成本情景都稳定获益。
+- **confirmed (strict attribution correction):** 上述 `+25.07pp` 不是纯 Alpha：50% 固定
+  长持基准实际是“50% 市场暴露 + 50% 现金”，overlay 是“50% 核心长持 + 50% v5.1
+  sleeve”，因此增量首先表示把现金替换成有波动的 T sleeve 后获得了正收益。overlay
+  相对基础成本下 75% 固定长持的全周期/holdout 已落后 `-8.99pp/-3.55pp`，且平均最大
+  回撤为 `-36.46%`，高于 50% 固定长持的 `-32.54%`；v5.1 本身平均收益 `50.13%`，
+  仍远低于 100% 固定长持的 `136.23%`。因此当前证据支持“现金替代后的组合增量”，
+  不支持“同等有效风险暴露下的可迁移择时 Alpha”。
+- **confirmed:** 1000 只产物为
+  `D:\tmp\random_fund_v52_overlay_20260824_overlay1984_sample1000_r01`，报告
+  with-hash SHA-256 为 `c7831ed444a056614d012fdfeb5d02342933060bce399e1ecc13df6309bf6515`；
+  样本 selected code SHA-256 为 `7a093a93f192b5df31368b7773d8790e27a11c174a9ab663416551a002953286`，
+  输入 overlay manifest SHA-256 为 `0bb4b5aec23e75e1f0151401dfc529d7f5198c0cd5ad4cad962646b5aa4fa552`。
+  该 overlay 仍是 `research_only=true`、未获 adjusted-NAV 语义批准，未写入正式 NAV 或
+  `data/**`/`results/**`。
+- **final conclusion:** 1000 只规模确认了“把现金替换为 T sleeve 后的平均组合增量”在
+  holdout 和压力成本下仍为正；尚未确认风险匹配后的择时 Alpha。后续验证必须优先匹配
+  实际有效暴露、拆分更多时间窗口并保留独立 OOS，不能仅依据 `+25.07pp` 全周期增量
+  继续提高仓位或进入生产。
+- **confirmed (implementation audit):** 初始 100 只版本的 `random_fund_v52_overlay_20260824_local_r01`
+  因核心 sleeve 与 overlay 重复计入起始
+  现金而使组合起始资产膨胀至 150%，已作废；`r02` 改为两个各自有资金的 50% sleeve，
+  并由回归测试锁定组合首日总资产不被放大。不得引用该初始 100 只 `r01` 数值。
+- **decision:** v5.2 当前只能作为“核心暴露 + T overlay”的研究候选；下一步应在多窗口、
+  时间切分/OOS 和成本压力下验证核心暴露网格及趋势状态仓位，继续使用固定暴露风险匹配基准，
+  不再仅叠加超跌过滤。不提升为生产、shadow 或实盘，不解 Gate；报告标记仍为
+  `research_only=true`、`gate_unlock=false`、`production_allowed=false`。
+
+## 2026-08-24 V5.2 Effective Exposure / Multi-window OOS
+
+- **confirmed (research-only):** 已按上述 decision 完成最终代码版本的 1,000 只冻结样本
+  独立窗口重放。每个窗口重新设置 `100,000` 初始资金，不继承上一窗口仓位；每个窗口仅使用
+  窗口开始前的 `252` 条真实 NAV 观测作 warm-up，不插值、不前值填充，交易仍按
+  `signal_date_then_first_real_nav_strictly_later` 执行。样本、NAV lane 和成本情景与此前
+  1000 只研究一致。
+- **confirmed (coverage):** 2021--2022、2023--2024、2025--2026（截至 `2026-08-20`）的
+  独立 OOS 有效基金数分别为 `481/697/929`；历史不足 252 条的基金按窗口剔除，未补齐或混入
+  其他 cohort。三窗口共 `2,107` 个基金-窗口样本，输出 `50,568` 条基金-策略-成本记录。
+- **confirmed (effective exposure):** base-cost 下 `core50_v51_overlay50` 的横截面平均
+  gross exposure 分别为 `61.86%/60.94%/75.08%`（三个窗口）。匹配基准不是简单把该值
+  当作初始仓位，而是在每只基金、每个窗口和成本情景上二分求解固定长期持有的初始暴露，令其
+  实际平均 gross exposure 与 v5.2 对齐；最终逐行最大绝对误差为 `5.6e-16`。
+- **confirmed (risk-matched OOS):** v5.2 相对逐基金实际暴露匹配固定长持的配对差如下，单位
+  为收益百分点：
+
+  | window | n | base mean / median / win-rate | stress mean / median / win-rate |
+  |---|---:|---:|---:|
+  | 2021--2022 | 481 | `+4.52 / +2.78 / 71.3%` | `+3.55 / +1.93 / 63.6%` |
+  | 2023--2024 | 697 | `-2.75 / -3.00 / 24.5%` | `-3.81 / -3.98 / 17.8%` |
+  | 2025--2026 | 929 | `-1.92 / -2.39 / 38.6%` | `-3.19 / -3.68 / 33.6%` |
+
+- **final conclusion:** 风险匹配后的增量没有跨窗口稳定性；2021--2022 的正增量在后两个
+  OOS 窗口反转为负，压力成本下更差。因此 v5.2 的收益改善是行情状态依赖的 T sleeve
+  表现，不足以证明可迁移择时 Alpha；不能据此继续提高仓位、解 Gate、shadow 或进入生产。
+  固定 60%/65%/70%/75% 网格只用于暴露归因，不改变上述判断。
+- **decision:** 暂停继续扩大样本和在同一窗口调参；v5.2 保留为 research candidate。若继续，
+  只允许事前冻结的趋势状态仓位/降仓规则，在新的时间切分上做独立 OOS，并把“风险匹配后
+  多窗口中位数和压力成本仍为正”作为必要门槛。
+- **artifacts:** 最终产物为
+  `D:\tmp\random_fund_v52_exposure_oos_20260824_sample1000_r03`；`research_report.with_hash.json`
+  SHA-256 为 `6c53f0478f5f2536be0b418bb529c31c1038c4b360fd2d2ca510be4af32fcf16`，
+  `fund_window_summary.csv` SHA-256 为
+  `fb11a771f142de6696f388a67df2acd9dd02969c275c894a1e2bf14b68a47c22`，
+  `paired_summary.csv` SHA-256 为
+  `e68faf38c91dccbb280161ec866a23d8e29524a2d1aba42e6fce3f41359359d5`；最终分析脚本
+  `scripts/random_fund_v52_exposure_oos.py` SHA-256 为
+  `ad28a95c7e68d915d5eb701750e4941673eec07d56664af75336b06ced08f3b0`。
+  产物保持 `research_only=true`、`gate_unlock=false`、`production_allowed=false`，未写入
+  `data/**` 或 `results/**`。
+
+## 2026-08-24 Signal-Hold / NAV-Factor Matrix
+
+- **confirmed (research-only):** 按“买入信号 → 持有 → 技术信号终止卖出”的状态机，完成
+  固定 `seed=20260824`、`1,000` 只显式 `unit_nav` 基金、三窗口、三档成本的完整矩阵。
+  产物为 `tmp/signal_hold_factor_matrix_20260824_r04_fast`，输入 selected-code SHA-256 为
+  `7a093a93f192b5df31368b7773d8790e27a11c174a9ab663416551a002953286`，输入清单内容 SHA-256
+  为 `407c0b38d45775237c62d3938ce1d3c35db35a51ea38e5c31069d615167427a4`，清单文件 SHA-256
+  为 `99048f36444c3640e1728c7ecaf11d2fdfb108493d017d23a58b2c27123c8688`。
+- **confirmed (coverage):** 独立 OOS 窗口 `2021--2022/2023--2024/2025--2026`
+  分别有 `481/697/929` 个有效基金-窗口样本，合计 `2,107` 个；不足窗口前 `252` 条真实
+  NAV 观测的基金只记录为 skipped。输出 `132,741` 条基金-窗口-策略-成本记录，覆盖
+  `12` 个主策略、`9` 个 matched-exposure 对照策略和 `3` 个成本情景。
+- **confirmed (factor contract):** 每个窗口独立训练，严格只用窗口前数据；训练步长为
+  `252` 天、每窗实际只有 `5` 个训练日期，未来收益 horizon 为 `20` 个观测日，选 ICIR
+  前 `4` 个 NAV 因子。三窗模型均为 `fit`，事件分数覆盖均为 `100%`；选因子随窗口变化：
+  `2021--2022=omega_ratio/rolling_calmar_2y/mom_1m/calmar`，
+  `2023--2024=recovery_speed/rolling_calmar_2y/tail_ratio/avg_monthly_ret`，
+  `2025--2026=hurst/ann_ret/avg_monthly_ret/hit_rate`。因子模型 ID 分别为
+  `factor_t_v1_f429a90ad13c8d20`、`factor_t_v1_eda7c13058aa6492`、
+  `factor_t_v1_a41ceb227e6dff65`。
+- **confirmed (base-cost, mean return):** 买入并持有三窗平均收益为
+  `-15.50%/-8.21%/+83.51%`，v5.1 为 `+5.48%/-7.27%/+27.37%`，
+  `v5.1_factor_entry_all_in` 为 `+8.51%/-1.05%/+13.31%`，
+  `v5.1_factor_entry_exit_all_in` 为 `-4.91%/-2.43%/+29.09%`；低回撤来自较低暴露，
+  不能据此解释为击败长期持有。
+- **confirmed (risk-matched OOS, mean delta in percentage points):** 相对每只基金、每个
+  窗口实际 gross exposure 匹配的固定长持，`v5.1` 在三窗 base/stress 分别为
+  `+9.33/-5.60/-3.69` 与 `+7.33/-7.77/-6.03`；`v5.1_factor_entry_all_in` 为
+  `+12.98/-0.94/+2.06` 与 `+10.59/-1.11/+1.15`；
+  `core50_v51_factor_overlay_all_in` 为 `+6.31/-0.46/+0.93` 与
+  `+5.15/-0.54/+0.42`；`v5.1_factor_entry_exit_all_in` 为
+  `+1.70/-2.07/+6.57` 与 `+0.55/-2.13/+6.11`。
+- **confirmed (stability boundary):** 因子入场 all-in 的风险匹配窗口中位数为
+  `+8.91/0/+0` pp（base），压力成本为 `+6.74/0/+0` pp；核心因子 overlay 中位数为
+  `+4.10/0/0` pp。均值的正值主要来自 2021 窗口或少数成交，不能称为跨窗口、跨状态的
+  稳定 Alpha；因子退出确认也只在 2025--2026 显示正均值，2023--2024 仍为负。
+  匹配对照逐行 gross-exposure 最大绝对误差为约 `8.65e-13`，不是暴露匹配误差造成的结论。
+- **verification note:** `12` 个主策略的逐基金收益均满足 zero/base/stress 成本单调不增；
+  matched-exposure 对照按各成本情景重新求解初始暴露，个别行不具备该单调性，这是匹配
+  目标随成本变化的结果，不能把 matched 行直接当作纯费用敏感性测试。
+- **decision:** 买入信号持有框架能比低暴露 v5 增加参与度，但因子入场/退出确认没有证明
+  费用后、风险匹配、跨时间窗口稳定增量；继续保持 research candidate，不据此提高仓位、
+  不注册正式因子、不解 Gate、不进入 shadow 或 production。
+- **implementation audit:** 运行中发现并修复两处明确性能问题：因子评分改为每只基金只计算
+  自己的候选日期，匹配暴露改用 NumPy；`core/pure_indicator.py` 的已执行交易历史改为
+  稀疏交易 delta 累计，保留账本、严格 next-real-NAV、费用和指标语义。聚焦测试通过；
+  smoke 旧/新核心数值最大差约 `2.6e-12`，匹配暴露参数最大差约 `4.5e-13`。
+- **artifacts:** `research_report.with_hash.json` SHA-256 为
+  `09a85ec2f5697d915cc9f3e9b84e6c3d06612d5166973650c61203d203e91cec`，其中报告内容哈希
+  `report_sha256=0c1d779a254deb0a787c98af7ab90057be8af1012055fac3f5f0daacbcc7b7f6`；
+  `fund_window_summary.csv=822eb774d13208fea16b5ad30511ef6be0aeaf78717a67565e47249f1b87b1d0`，
+  `paired_summary.csv=0db11fcff304ce4539e2bb9a870e4869c5964dab2dc68a430d913975f7928a81`，
+  `strategy_window_summary.csv=54bc5586aa34f453f0a700c19b28f8674a6595530b8ed8a8663a76e744c593d1`，
+  `window_coverage.csv=29abf66cb2172e26d2963311053cd02d6f15f20caf318967c76a816e7d861e5d`。
+  早期慢运行 `r01/r02/r03_sparse` 没有正式报告，只有输入清单/日志或未完成目录，不引用其数值。
+- **residual risk:** `252` 天训练步长为完成 1,000 只运行而采用的低频探索设置，每窗只有
+  `5` 个训练日期；本地 NAV 仍是未获 adjusted-NAV/source approval 的 research-only lane。
+  本轮不构成正式回测、可迁移 Alpha、来源批准或生产授权，且未写入 `data/**`、`results/**`。
+
+## 2026-08-23 Full-fund T/Python Indicator Diagnostic
+
+- **confirmed:** 用户已澄清当前主线是“所有基金都跑一遍指标，做 T/Python”。本轮“全基金”按冻结的
+  `D:\tmp\nav_expansion_20260822_r02\target_manifest.json` 定义，为 50 只目标基金；不把
+  `data/fund_names.json` 的名称目录或整个本地 NAV 目录误称为本轮样本。
+- **confirmed:** 使用 `scripts/pure_indicator_t.py` 的离线 `fetch_root` 路径重放同一 r02
+  transport round，50/50 均完成；只读显式 `unit_nav`，共 236,002 条观察，未写入
+  `data/**`、`results/**`、历史 NAV 或 factor cache。输出目录为
+  `D:\tmp\pure_indicator_t_all_20260823\r02_all50`。
+- **confirmed:** 50/50 均生成 `unit_nav.csv`、`indicators.csv`、`signals.csv` 及三档成本情景的
+  ledger/portfolio；所有基金均达到 252 条观察的 warm-up baseline。质量状态为 `pass=49`、
+  `blocked_leading_gap=1`；`121002` 的首段缺口为 62 天，按冻结规则排除该长首段但保留观测，
+  未插值、未前值填充、未补零；50 只的最大内部缺口为 0 天。
+- **confirmed:** 可读汇总为
+  `D:\tmp\pure_indicator_t_all_20260823\r02_all50\fund_diagnostic_summary.csv`，
+  manifest SHA-256 为
+  `9d8102e07475258a29c34660680c5becf30696df6f7a77a2d49266a30e60a37c`，汇总 CSV SHA-256 为
+  `201f5a433344de344d05ebf964a0e29d09efdd1020c3c61c3b3c6a6cf1f80cc6`。focused tests 为
+  `22 passed`（`tests/test_pure_indicator.py`、`tests/test_candidate_t_strategy.py`）。
+- **confirmed:** 输出固定 `nav_basis=unit_nav`；EFI、ADX、JDX 仅因 unit NAV 缺少成交量或高低价而
+  标记为 unavailable/diagnostic-only。manifest 固定 `research_only=true`、
+  `gate_unlock=false`、`optimization_allowed=false`、`shadow_allowed=false`、
+  `production_allowed=false`。
+- **blocked:** 该批次仍不构成 source approval、source-truth admission、正式收益结论或 Gate
+  解锁；r02 source-truth audit 仍为 `ready=0/50`，`121002` 的 62 天缺口也仍需单独处理。
+
+## 2026-08-23 Full Local NAV Inventory T/Python Run
+
+- **confirmed:** 用户进一步明确目标是正式本地 NAV inventory 全量运行，或至少保留对应模块 Top10；
+  因此 50-target transport batch 不再作为“全量”定义。本轮正式 inventory 以既有 screening
+  catalog 为边界：2,441 条基金记录、2,435 个 CSV、6 个缺失 CSV。
+- **confirmed:** 使用 `core.pure_indicator` 的固定指标和信号层对 2,441 条记录逐只处理，输出目录为
+  `tmp/pure_indicator_t_full_inventory_20260823/r01`。最终 `processed=1,984`、`blocked=457`；
+  处理成功的序列共 3,624,421 条观察，质量为 `pass=1,982`、`blocked_leading_gap=2`，最大内部
+  缺口为 0 天，16 只没有达到 252 条 warm-up baseline。
+- **confirmed:** 1,977 只使用 legacy `nav` 列并明确标记
+  `legacy_nav_alias_not_proven_unit_nav`；仅 7 只使用无混合的显式 `unit_nav`。451 只因源文件
+  同时含 `acc_nav` 而阻断，6 只因 CSV 缺失而阻断；没有静默删除、混用或补齐这些输入。
+- **confirmed:** 全量汇总为
+  `tmp/pure_indicator_t_full_inventory_20260823/r01/fund_diagnostic_summary.csv`，数据覆盖
+  Top10 为
+  `118001,161118,003984,005660,006392,159825,159852,202001,040001,000001`，该 Top10
+  仅按数据覆盖/质量排序，不是收益或选基排名。manifest SHA-256 为
+  `31f53346df8206c16671c2a8257477f5e9f04b869a81e58c776606c6a978ccf5`，汇总 CSV SHA-256 为
+  `71f70d9c19a5cb62c92a405fa51421abe03d2915fba4257b34d6b55aa2e0468b`。
+- **confirmed:** 逐只文件、哈希、字段、行数和 2,441 条 catalog 覆盖检查全部通过；固定
+  `research_only=true`、`gate_unlock=false`、`optimization_allowed=false`、
+  `shadow_allowed=false`、`production_allowed=false`，未写入 `data/**` 或 `results/**`。
+- **blocked:** legacy `nav` 不能在后续报告中称为已证明的显式 `unit_nav`；457 只的阻断原因和
+  1,977 只 legacy basis 已写入汇总，不能据此生成正式收益结论、来源批准或 Gate 解锁。
+
+## 2026-08-23 NAV r02 Offline Audit Cutpoint
+
+- **confirmed:** 输入 round 为 `D:\tmp\nav_expansion_20260822_r02`，manifest hash 为
+  `f1004daa5944dc6124fe96151d22845d34bcd9a1f3d7c7566235a495b6496f05`，stable evidence hash 为
+  `8ce945fe459e6b590261c67e2029663340099be4ff3a8900d4f48628ad18ff8e`；原始 round 状态仍为
+  `HARVEST_COMPLETED_NO_ADMISSION`，research-only/Gate/production 控制未改变。
+- **confirmed:** 对 50 个已冻结 body 按 manifest 的 `javascript_assignments` parser 重解析，
+  结果为 `INTERFACE_EXPLICIT_OBSERVED=50`、`unit_nav=236002`、响应哈希与 index 计数全匹配；
+  无重复日期、无非递增日期、无非有限或非正值。
+- **blocked:** `121002` 的最大日期间隔为 62 天；不能插值、前值填充、补零或用文件名/手工元数据绕过。
+  该 endpoint 只证明声明 parser 下的 code/field observation；fund name/share class/manager、
+  publication/visible as-of、完整覆盖/事件规则和许可证仍为 UNKNOWN。
+- **confirmed:** 离线 comparator 在新输出目录
+  `D:\tmp\nav_expansion_20260823_r02_comparison_replay` 重放成功，comparison hash 与既有 r02
+  比较一致，下一动作仍是解析/审计而不是重复同一路由抓取。
+
+## 2026-08-23 Missing NAV Repair And T Run
+
+- **confirmed:** 针对正式本地 inventory 中缺失 CSV 的 6 只基金
+  `026207,026247,026292,026439,026647,026704`，使用固定 manifest
+  `D:\tmp\nav_missing_repair_20260823_r01\target_manifest.json` 做了一轮有界、无登录的
+  `fund.eastmoney.com` transport harvest。manifest SHA-256 为
+  `e88087af2848a345cf8527fde8a061bb900debcd08062b6b814fe6772bfdb219`；6/6 HTTP 200、
+  host verified、response hash verified、`INTERFACE_EXPLICIT_OBSERVED`，fetch records SHA-256
+  为 `daeaf41494350defd7529824257cc2ddfe4929f731fc5ff8f99889ef28aac841`，stable evidence
+  SHA-256 为 `35c205ab5cba50ca154612fc1f23ba245f8f0e31fc84d721ac50cce613e1df5`；interface
+  observations JSONL SHA-256 为 `70125c42d4a1839b4480c6044cad80516d96853c17042b7b50567fb1383ffdbb`，
+  index SHA-256 为 `28c0d255a6c36f25609b638c985685878ffa03f451276832faf99c7a527ade88`。
+- **confirmed:** 声明 parser 仅读取 `Data_netWorthTrend` 的显式 `unit_nav`，共获得 626 条
+  观察；逐只 staging 行数/覆盖/最大缺口为：`026207` 129（2026-01-16..2026-08-21，
+  11 天）、`026247` 65（2026-04-30..2026-08-20，8 天）、`026292` 87（2026-02-10..2026-08-20，
+  14 天）、`026439` 126（2026-02-11..2026-08-21，11 天）、`026647` 134（2026-01-28..2026-08-21，
+  11 天）、`026704` 85（2026-03-27..2026-08-20，7 天）。没有插值、前值填充、补零或混入
+  `acc_nav`/`adjusted_nav`。
+- **confirmed:** 临时 staging CSV 和 sidecar 仅写入
+  `D:\tmp\nav_missing_repair_20260823_r01\staging`，staging manifest SHA-256 为
+  `f9c91c651f345039ece38f5c223e5baf52ed272172aa95a50a7cc1ede188ff58`；没有写入
+  `data\historical\nav`、`data/**`、`results/**` 或 factor cache。
+- **confirmed:** 与既有 `D:\tmp\nav_expansion_20260822_r02\fetch` 的离线比较输出为
+  `D:\tmp\nav_missing_repair_20260823_r01_comparison\round_comparison.json`，comparison
+  SHA-256 为 `6aeb72160c2793516523e4283f39647f9568f0322b968d1360a9f72794f68d8b`，状态为
+  `NO_TRANSPORT_IMPROVEMENT`；比较器下一步是身份、字段语义和 as-of 覆盖复核，不是提升
+  来源资格或重复抓取。
+- **confirmed:** 使用 `scripts/pure_indicator_t.py --fetch-root` 对这 6 只重跑 v1 T 指标链，
+  输出为 `D:\tmp\pure_indicator_t_missing_repair_20260823_r01\six_missing`，run manifest
+  SHA-256 为 `637811384ef39298a8960aeecbf3217a7678526a1d36ef744adcae551b96704b`；6/6 生成
+  `unit_nav.csv`、`indicators.csv`、`signals.csv` 及三档成本情景 ledger/portfolio，输入列
+  严格为 `date,unit_nav`。6 只自身历史质量均为 `pass`、内部缺口均为 0，但均少于 252 条
+  warm-up，`baseline_ready_start` 均为空，不能据此作成熟基线或收益结论。focused tests 为
+  `22 passed`。
+- **blocked:** 本轮只证明有界 transport、声明 parser 下的 unit-NAV 观察和研究指标可计算性；
+  fund identity/share class、字段语义的完整证明、publication/as-of、完整 coverage/event
+  规则、license/source approval 仍未闭合。正式 inventory 的 6 个 CSV 仍未补入正式 NAV 目录，
+  不得据此宣称全量正式数据已补齐、source-truth admission、正式收益结论或 Gate 解锁；控制仍为
+  `research_only=true`、`gate_unlock=false`、`optimization_allowed=false`、
+  `shadow_allowed=false`、`production_allowed=false`。
+
+## 2026-08-23 Research-only Merged Full-Inventory Diagnostic
+
+- **confirmed:** 将上述 6 只研究性 T 结果作为临时 overlay 合并到原始 2,441 条 inventory
+  汇总；只把 6 个 `CSV_MISSING` 行的 `diagnostic_status` 改为 `processed`，保留原有
+  `screening_status=BLOCKED` 与 catalog block reasons。非修复的 2,435 行逐行保持一致。
+  合并输出仅位于 `D:\tmp\pure_indicator_t_full_inventory_20260823_research_merged_r01`，
+  未覆盖原始 `tmp/pure_indicator_t_full_inventory_20260823/r01` 产物。
+- **confirmed:** 合并诊断计数为 `processed=1,990`、`blocked=451`；新增研究性观察 `626` 条。
+  修复后的 6 只均为 `unit_nav`、历史质量 `pass`、内部缺口 `0`，但均少于 252 条 warm-up；
+  合并后 processed 行质量为 `pass=1,988`、`blocked_leading_gap=2`，未达到 warm-up 的为 `22`。
+  451 个剩余诊断阻断均为 `ValueError:FORBIDDEN_SOURCE_COLUMNS:acc_nav`。
+- **confirmed:** 合并 summary SHA-256 为
+  `ea91529b96bf0b616960f5b58cc0ba3b087f874f385c404d0869f0f67776730a`，Top10 CSV SHA-256 为
+  `34f43276762e34f8ecd49c79e7e376208715a7891a791928ddae02edeffb3cb8`，merge manifest SHA-256 为
+  `0e615338bea00276acf3f9a265293317ecd6087ff26c736fcab5244f432b693f`。Top10 仍为
+  `118001,161118,003984,005660,006392,159825,159852,202001,040001,000001`，仅按数据覆盖/质量排序，
+  不是收益或选基排名。
+- **blocked:** source review packet 仍为 `NOT_READY`；这次合并不构成 source approval、正式 NAV
+  admission、正式收益/回测结论或 Gate 解锁。`research_only=true`、`gate_unlock=false`、
+  `optimization_allowed=false`、`shadow_allowed=false`、`production_allowed=false` 保持不变；
+  未写入 `data/**`、`results/**`、正式 NAV 目录或 factor cache。focused tests 仍为 `22 passed`。
+
+## 2026-08-23 Fund Universe Reconciliation
+
+- **confirmed:** `2,441` 不是市场全量，而是本地 NAV inventory 的边界：`data/historical/nav`
+  中有 `2,435` 个 CSV，另有冻结 local catalog 中的 6 个缺失代码
+  `026207,026247,026292,026439,026647,026704`。`data/fund_names.json` 有 `27,186` 个代码，
+  但它是历史/份额名称目录，不能直接解释成用户所说的当前 `5,000` 只 universe。
+- **confirmed:** 按项目 AKShare 文档定义的 `fund_open_fund_rank_em(symbol="全部")` 做一次只读
+  候选名册对账，当前返回 `20,173` 个唯一代码；其中 `17,826` 不在本地 catalog，`17,832`
+  没有本地 NAV CSV；本地有 `94` 个 NAV/catalog 代码不在当前排行名册。该接口结果仍只是
+  supplier/aggregator candidate list，不是官方身份、NAV 语义、许可证、source approval 或 Gate 证据。
+- **confirmed:** 对账产物仅写入
+  `D:\tmp\fund_universe_reconciliation_20260823_r01`。缺失候选 CSV SHA-256 为
+  `968d6f6a74b2067c340eb9a24668f7f7a90462a28c54b7ad2df117f63e924cb5`，对账 manifest SHA-256 为
+  `5865bc19f2074fe9b8ebfefb4db04eddaf26f9a6117d3732d169b99f7417d146`。这不是对用户所说的 5,000
+  只做最终认定。
+- **pending:** 在用户确认“5,000”对应的来源、产品范围（开放式/场内 ETF/货币/FOF/份额类别）和
+  as-of 日期前，不把 `20,173` 或 `27,186` 静默替代成目标 universe，也不按 `5000-2441`
+  猜名单；确认后先冻结 exact code list，再补 NAV 和跑 T/Python。
+
+## 2026-08-29 Fund Roster And Classification Closure
+
+- **supersedes the pending action above for the current research snapshot:** `ak.fund_name_em()`
+  returned `27,707` unique fund-code rows, including `5,693` rows explicitly typed
+  `混合型-偏股`. The intersection with the current `ak.fund_open_fund_rank_em(symbol="全部")`
+  response is exactly `5,032` unique codes; the same `5,032` codes are present in the
+  `symbol="混合型"` response. The earlier `3,501` result was caused by incomplete
+  `fund_rating_all` coverage, not by a missing 1,531-fund universe.
+- **frozen current roster:**
+  `data/research/fund_classification/rosters/akshare-current-20260829-r02/` contains the
+  raw `fund_name`, `rank_all`, and `rank_mixed` responses plus
+  `roster_all_exact_type.csv` and `roster_mixed_exact_type.csv`. Both exact rosters have
+  `5,032` rows and unique codes; share classes are preserved independently (`A=2,294`,
+  `C=2,271`, `other=467`). The roster code-hash is
+  `0729d1e1df737e6267259dfc2b28959678a49cce1a2b22879445a68287006928`.
+- **provenance boundary:** this is a current rank/type intersection whose count matches the
+  requested `5,032`; historical membership at the original freeze/as-of date is not independently
+  proven. The snapshot manifest records `membership_provenance=current rank/type intersection;
+  historical membership date is not independently proven`, and remains
+  `research_only=true`, `gate_unlock=false`, `production_allowed=false`.
+- **classification batch completed:**
+  `fund-classification-akshare-current-20260829-r02` in
+  `data/research/fund_classification.sqlite` processed all `5,032/5,032` roster codes and
+  finalized `complete=true`, `failed_count=0`. Latest classification statuses are
+  `partial=4,752`, `unknown=276`, and `resolved=4`; no fund is silently treated as no exposure.
+  The first-pass `103` empty-shape failures remain in the append-only failure history, while
+  retry revisions classify those known AKShare empty structures as `unknown` and retain an
+  error response hash/source snapshot. The finalized run manifest SHA-256 is
+  `76aa918acdc1986d3137d1137d67d53aa7baac55bd128cd2e0f77048d8436433`.
+- **resume and source handling:** `scripts/classify_funds.py` accepts the frozen roster through
+  `--roster-file` and requires explicit `--allow-current-fallback` for a roster that does not
+  independently prove the historical target. The same `run_id` resumes previously written
+  classifications; successful records are skipped and failed records are retried. The known
+  AKShare `Length mismatch: Expected axis has 1 elements, new values have 17 elements` empty
+  response is recorded as evidence-insufficient `unknown`, while other exceptions remain
+  isolated failures.
+- **verification:** SQLite `PRAGMA integrity_check` returned `ok`; the roster and latest
+  classifications have no missing or unexpected codes; all classification/source response hashes
+  are non-empty. Focused tests passed `22`, and Python compilation passed for the changed scripts
+  and classifier. The old `fund-classification-akshare-current-20260829-r01` remains an
+  incomplete historical attempt and is not the primary current run.
+- **policy-model boundary:** the official policy red-head audit remains the controlling gate
+  (`410` red-head, `90` non-red-head out of `500`, decision version
+  `official-policy-red-head-v1`). This fund-roster/classification run did not call Luna; only
+  red-head materials may enter the official `ai-pixel.online/v1` / `gpt-5.6-luna` lane. No
+  production factor, trading ledger, Gate unlock, or buy amount was changed.
+
+## 2026-08-23 Refreshed V1/V2/V3 Stable-cohort T Research
+
+- **confirmed:** 本轮“全量”指当前已冻结且可运行的 `1,984` 只 NAV 目标，不等同于市场约
+  `5,000` 只基金。40 个有界刷新批次全部 verified、0 失败；研究输入只形成
+  `D:\tmp\research_nav_refresh_v3_20260823` 下的临时 unit-NAV overlay，未写入
+  `data/historical/nav`、`data/**`、`results/**` 或 factor cache。三种策略均保留全部
+  `1,984` 只逐基金目录和逐基金结果。
+- **confirmed:** 等权聚合不再对所有基金做硬交集。`select_stable_cohort` 取“最新且至少有
+  95% 基金实际观测到的 NAV 日期”，选中 `2026-08-20`；实际观测该日的基金为
+  `1,959/1,984=98.7399%`，只将这 1,959 只用于等权汇总，另 25 只只从聚合排除、逐基金结果
+  仍保留。聚合窗口再对 cohort 做严格日期交集，不插值、不前值填充、不补零。
+- **confirmed:** 原全量硬交集为 119 个真实 NAV 观测日（`2025-11-28..2026-07-10`），
+  主要被少数基金的旧尾部拖短；稳定 cohort 将共同窗口延长至 148 个观测日
+  （`2025-11-28..2026-08-20`）。起点仍由 cohort 内较新基金的成立/首个可用观测限制，
+  不是多年历史窗口；“观测日”是实际共同 NAV 行，不是通过日历补齐的天数。
+- **confirmed:** 固定指标层只读显式 `unit_nav`，以 252 条可用观测作为 `baseline_ready` warm-up；
+  使用实际观测行计算 EMA/MACD、RSI、ROC/momentum、Bollinger 和波动/回撤诊断，缺失不填充。
+  EFI、ADX、JDX 等需要成交量或高低价的指标不参与可交易动作。信号日后的第一条真实 NAV
+  才成交，禁止同日成交和未来数据泄漏。
+- **confirmed:** 三种策略原理：
+  - v1（`trend_confirmed_mean_reversion_t_v1`）：趋势（EMA12/26、MACD 及其 signal）、
+    动量（ROC12、20/60 日 momentum）和均值回归（RSI14、Bollinger z）组成固定分数；达到
+    `+3` 买入、`-3` 卖出，否则持有。
+  - v2（`trend_confirmed_mean_reversion_t_v2`）：在候选 v1 的趋势/动量多数/超买超卖规则上，
+    增加 RSI50、20/60 日波动率比较、252 日 momentum 三个加减分；可选的波动率缩放买入预算
+    不是本次 base-cost 结果的必要条件。
+  - v3（`dip_accumulation_no_sell_t_v3`）：60 观测日回撤达到至少 5%，且 RSI14≤35 或
+    Bollinger z≤-1 时触发；每次用剩余现金的 25% 买入，永不卖出，专门作为“逢低买入、不操作卖出”
+    基线候选。
+- **confirmed:** 汇总同时计算三类结果：策略、同一 cohort/窗口从第一条共同真实 NAV 买入并持有、
+  全程现金。base-cost 结果如下；`pp` 为百分点，不是倍数：
+
+  | 策略 | 策略收益 | 买入并持有 | 超额 |
+  | --- | ---: | ---: | ---: |
+  | v1 | 2.84% | 27.70% | -24.86pp |
+  | v2 | 6.04% | 27.70% | -21.65pp |
+  | v3 | 29.35% | 27.70% | +1.66pp |
+
+- **confirmed:** 结果索引为 `D:\tmp\research_nav_refresh_v3_20260823\comparison_summary.json`；
+  v1/v2/v3 详细报告分别位于 `reruns\v1\stable_cohort_v1\research_report.json`、
+  `reruns\v2\stable_cohort_v2\research_report.json`、
+  `reruns\v3\stable_cohort_v3\research_report.json`。结论只能是：在这段短窗口和这套
+  unit-NAV 研究口径下，v1/v2 明显跑输买入并持有，v3 小幅跑赢；不能外推为稳定 Alpha 或生产策略。
+- **blocked:** 当前仍未证明完整基金身份/份额类别、NAV 字段语义、as-of/coverage、许可证或正式
+  source-truth admission；不得用这次结果解锁 Gate、优化参数、shadow 或 production。若要扩展到
+  用户所说的约 5,000 只，必须先确认 universe 的来源、产品范围和 as-of 日期，再冻结 exact code list。
+
+## 2026-08-23 V4 Dip-reversal Sell Research
+
+- **confirmed:** `core/candidate_t_strategy.py` 新增固定候选
+  `dip_reversal_sell_t_v4`，`scripts/pure_indicator_t.py` 支持 `--strategy v4`；规则只使用
+  当日及此前指标：60 观测日回撤≤-5% 且 RSI14≤35 或 Bollinger z≤-1，再要求 MACD 上穿确认后
+  下一条真实 NAV 建仓；高位 RSI14≥65 或 Bollinger z≥1 且 MACD 下穿确认后，下一条真实 NAV
+  卖出全部持仓。每次买入剩余现金 25%，不使用未来数据，不做参数拟合。
+- **confirmed:** focused tests 为 `33 passed`，Python 编译检查通过。最终 replay 目录为
+  `D:\tmp\research_nav_refresh_v3_20260823\reruns\v4_retry\stable_cohort_v4`，覆盖逐基金
+  `1,984/1,984`、稳定 cohort `1,959`、148 个共同真实 NAV 观测日；每只基金均生成 9 个结果文件，
+  base-cost 共执行买入 `1,720` 次、卖出 `1,407` 次，分别有 `1,193`/`979` 只基金实际发生买入/卖出。
+- **confirmed:** v4 base-cost 稳定 cohort 结果为策略收益 `1.6982%`、买入并持有 `27.6972%`、
+  超额 `-25.9990pp`；期末策略值约 `106,491`（以 100,000 初始资产计），策略最大回撤
+  `-1.9112%`，卖出胜率 `72.6688%`。zero-cost/stress-cost 结果也没有改变“明显跑输买入并持有”
+  的结论。
+- **confirmed:** v4 报告位于
+  `D:\tmp\research_nav_refresh_v3_20260823\reruns\v4_retry\stable_cohort_v4\research_report.json`。
+  与 v1/v2/v3 的比较仍须以同一 stable cohort、同一窗口和同一 cost scenario 对齐；v4 的低回撤
+  不能解释为预测准确或可实现的无风险收益。
+- **blocked:** 本轮只证明固定指标规则在当前短窗口可执行；未证明长期 OOS、交易可实现性、NAV
+  source-truth 或生产权限。不得据此继续调参挑选更高收益，也不得解锁 Gate、shadow 或 production。
+
+## 2026-08-23 V4.1 Earlier-entry / Trend-preserving Research
+
+- **confirmed:** `core/candidate_t_strategy.py` 新增固定候选
+  `dip_reversal_sell_t_v4_1`，`scripts/pure_indicator_t.py` 支持 `--strategy v4.1`。v4.1 保留
+  60 观测日回撤≤-5% 且 RSI14≤35 或 Bollinger z≤-1 的低位条件；入场确认改为 MACD 柱线较前一日改善，
+  每次买入剩余现金 50%。退出改为 RSI14≥70 或 Bollinger z≥1.5，且 MACD 柱线连续两日走弱后卖出全部持仓。
+  仍严格使用信号日后的第一条真实 NAV，不填补缺失、不使用未来数据；规则在跑批前冻结，未按结果事后调参。
+- **confirmed:** 聚焦测试 `36 passed`，Python 编译检查通过。使用同一 overlay 和 stable cohort 全量重放，
+  目录为 `D:\tmp\research_nav_refresh_v3_20260823\reruns\v41\stable_cohort_v4_1`，覆盖逐基金
+  `1,984/1,984`、稳定 cohort `1,959`、148 个共同真实 NAV 观测日；每只基金生成 9 个结果文件。
+- **confirmed:** v4.1 base-cost 稳定 cohort 收益 `9.0656%`、买入并持有 `27.6972%`、超额
+  `-18.6316pp`；期末策略值约 `113,257`（以 100,000 初始资产计），最大回撤 `-8.8953%`，
+  卖出胜率 `65.5919%`，交易次数 `35,246`（卖出 `16,717`）。相比 v4，收益提高约 `7.37pp`，
+  但最大回撤扩大约 `6.98pp`，交易次数约为 `11.3` 倍。zero-cost/base-cost/stress-cost 收益分别为
+  `9.6593%/9.0656%/8.4742%`，高换手使成本影响明显增加。
+- **confirmed:** v4.1 报告位于
+  `D:\tmp\research_nav_refresh_v3_20260823\reruns\v41\stable_cohort_v4_1\research_report.json`。
+  这次优化改善了 v4 的低仓位和确认滞后，但仍跑输买入并持有，且风险和换手更高；不能解释为稳定 Alpha、
+  高低点预测能力或可实现的生产收益。
+- **blocked:** v4.1 仍只有当前短窗口的研究证据，未证明长期 OOS、交易可实现性、NAV source-truth 或
+  生产权限；不得据此解锁 Gate、shadow 或 production，也不应继续在同一窗口反复调参。
+
+## 2026-08-23 V4.2 Confirmed Swing Valley/Peak Research
+
+- **confirmed:** `core/candidate_t_strategy.py` 新增 `dip_reversal_sell_t_v4_2`，
+  `scripts/pure_indicator_t.py` 支持 `--strategy v4.2`。最终规则为：候选点必须是过去 10 个真实观测中的
+  严格局部极值；谷底还需在候选日满足 60 日回撤≤-5% 且 RSI14≤35 或 Bollinger z≤-1，峰顶需满足
+  RSI14≥65 或 Bollinger z≥1；候选点后连续 3 个真实 NAV 同向移动且累计幅度至少 5% 后才确认，
+  信号日后的第一条真实 NAV 执行。买入使用全部剩余现金，卖出全部持仓；买入后至少间隔 10 个观测、
+  卖出后至少间隔 20 个观测才接受相应交易信号。全程不填补缺失、不使用未来数据。
+- **confirmed:** 初版 `1.5% + 2 个观测`确认在同一输入上产生 `65,302` 次交易，未达到低频目标，
+  该目录 `reruns\v42\stable_cohort_v4_2` 仅保留为诊断产物；随后按事前定义的明确摆动/低频约束收紧，
+  最终 replay 目录为 `D:\tmp\research_nav_refresh_v3_20260823\reruns\v42_strict\stable_cohort_v4_2_strict`。
+- **confirmed:** 最终严格版专门测试 `39 passed`，Python 编译检查通过；覆盖逐基金 `1,984/1,984`、
+  稳定 cohort `1,959`、148 个共同真实 NAV 观测日，每只基金生成 9 个结果文件。base-cost 稳定 cohort
+  观察窗口内交易 `8,669` 次、卖出 `3,976` 次，约为每只稳定 cohort 基金 `4.4` 个动作（约 `2.2` 个
+  买卖往返），低于 v4.1 的 `23,325` 次观察窗口交易。
+- **confirmed:** v4.2 严格版 base-cost 收益 `12.5719%`、买入并持有 `27.6972%`、超额 `-15.1253pp`，
+  最大回撤 `-11.3074%`，卖出胜率 `66.8280%`，全量结果交易 `11,666` 次（卖出 `5,372`）。
+  zero-cost/base-cost/stress-cost 收益分别为 `12.9138%/12.5719%/12.2324%`。相比 v4.1，换手明显下降、
+  收益提高约 `3.51pp`，但回撤扩大约 `2.42pp`；仍跑输买入并持有，不能解释为绝对高低点预测。
+- **confirmed:** v4.2 严格版报告位于
+  `D:\tmp\research_nav_refresh_v3_20260823\reruns\v42_strict\stable_cohort_v4_2_strict\research_report.json`。
+  该结果只证明在当前短窗口下执行了“确认摆动 + 低频约束”的研究规则；未证明长期 OOS、交易可实现性、
+  NAV source-truth 或生产权限。不得据此解锁 Gate、shadow 或 production。
+- **handoff (2026-08-24):** 今日 v4.2 严格低频版本已收口；下一次继续时直接复用上述
+  immutable 输入、逐基金 9 文件产物和 `research_report.json`，不重复抓取、扫描或重跑同一输入。
+  明日优先做跨窗口/OOS 稳健性复核；保持规则和阈值冻结，不做参数寻优，不扩大 universe，仍保持
+  `research_only=true`、`gate_unlock=false`、`production_allowed=false`。
+
+## 2026-08-27 L3 Quality Baseline Freeze
+
+- **confirmed (research-only, read-only):** 对现有 `data/reports/industry_raw_json`、
+  `data/reports/industry_l3` 和 `data/factor/daily/industry_llm` 做了独立质量复核；原始
+  q1 行业研报 `68,846` 条与 L3 成功结果 `68,846` 条逐条对齐，覆盖 `1,256` 个日期
+  （2023-01-02..2026-08-14），聚合文件为 `1,256` 天 / `41,249` 行业行，未发现日期、
+  记录或聚合计数缺口。
+- **confirmed:** L3 error `0`、非法 direction `0`；全量方向为看多 `43,995`（63.90%）、
+  中性 `23,110`（33.57%）、看空 `1,741`（2.53%）。最近 30 个 L3 文件为看多
+  `54.67%`、中性 `42.44%`、看空 `2.89%`，未见持续性方向异常。
+- **confirmed:** logic 缺失/非字符串 `0`，但有 `140` 条超过 20 字（0.203%）；signals
+  超过 3 个 `1` 条（0.001%）。低置信度 `16,395` 条（23.82%）均为既定的
+  `non_broker_or_unrated` 来源属性，不直接视为模型错误。
+- **confirmed (research-only sample):** 按固定 seed `20260827` 从 `68,846` 条成功结果中
+  抽取 `6,885` 条（约 10%）；样本 infoCode 排序哈希为
+  `140432171590422108ff4c73549216d04df205dc2d2cbb71d42e0b0d29d080ca`。标题规则仅作
+  独立初筛，不作金标准；筛出的 `37` 条规则方向完全相反样本经逐条语义阅读，未发现
+  明确硬性方向误判。`0/6,885` 仅表示“明确硬错筛查率”，不等于真实全样本误判率。
+- **limitation:** 当前没有 `6,885` 条样本的独立人工金标准，真实误判率保持 `unknown`；
+  标题关键词规则与 L3 的一致率 `54.50%` 也不作为准确率，因为它无法处理行业语境、
+  转折和供需方向反转。
+- **decision:** 冻结上述数据范围、统计口径和限制作为 L3 research-only 基线；后续增量
+  只沿用同一套覆盖/error/direction/logic/schema 检查，异常再定向抽查。保持
+  `research_only=true`、`selection_eligible=false`、`gate_unlock=false`、
+  `production_allowed=false`；本次不重写 L3 数据、不改因子注册表。
+
+## 2026-08-27 Policy / Industry Increment Detection
+
+- **confirmed (research-only, initial read-only detection; no network/no writes):** 对政策候选、v7
+  结构化 claims、target normalization 和行业 raw/L3/聚合目录做了一次增量检测。
+- **policy:** 当前候选文件为 `468` 条，JSON 解析、必需字段、重复 candidate_id 和日期格式均通过；
+  相对既有 `2026-07-31` 日期基线新增 `1` 条（`2026-08-03`，农业农村部《关于对十四届全国人大四次会议第2355号建议的答复摘要》）。
+  该条 `research_only=true`、`official_evidence=false`，已在独立增量研究探针中处理，但尚未进入 v7（`in_v7=false`），不能当作已生成的政策信号。
+- **policy local preflight:** 该候选的 snapshot ID、HTTP `200`、原始正文哈希和 `PolicyDocument` 契约均通过；候选清单
+  `published_at=2026-08-03` 与 HTML 正文/索引页的 `PubDate=2026-07-26` 冲突已由人工确认：以页面 `PubDate` 作为文档发布日期，候选/URL 日期仅作发现字段。
+  时序冲突已闭合，成功探针生成 `22` 条 claims；首次旧凭据请求仅返回 `401`、无模型输出，不计入成功生成。
+- **policy structured output:** v7 仍为 `20` 篇 / `199` 条 claims；JSON 解析、claim contract、重复 claim/document、
+  direction 结构检查均通过，但 `target_status` 仍为 `temporary`（199 条）、`target_id` 非空为 `0`；normalization v2 为 `198` 条，命中子集 `154` 条。
+- **industry:** 相对 L3 冻结日期 `2026-08-14` 仅发现 `2026-08-15` raw 文件，含 `q1_hits=0`、`q2_hits=1`；现有
+  `industry_report_l3.py` 只消费 `qtype=1`，因此没有可进入当前 L3 的行业增量，也没有新增 L3、`industry_llm` 聚合或 `industry_heat` 文件。
+- **decision:** 政策与行业增量质量层作为下游研究的前置层；一旦出现覆盖、时序、schema、error、direction
+  或证据绑定异常，暂停后续研究并优先回到本层处理。政策新增候选即使已完成研究探针，也继续保持未晋升/research-only；
+  行业 q2 按当前 L3 契约保留为边界记录；异常才定向抽查，不重复全量 10% 复核，不解 Gate。
+- **policy single-candidate probe (research-only, 2026-08-27):** 已人工确认该候选页面明确的
+  `PubDate/发布时间=2026-07-26` 作为文档 `published_at`；候选清单/URL 的 `2026-08-03` 保留为发现字段，
+  不用于文档时序。使用固定 `gpt-5.6-luna`（OpenAI-compatible `https://speed.ai-pixel.online/v1`，
+  prompt `official-policy-policy-claim-v7`）成功调用一次，生成 `22` 条 claims；JSON、PolicyClaim 契约和证据位置
+  均通过（`22/22` observed，`0` evidence mismatch，`0` validation error，方向 `positive=21/negative=1`）。
+  目标仍全部 `temporary`、未归一化，不生成因子/信号，Gate 与 production 状态不变。密钥仅通过当前进程环境传入，
+  不写入仓库、memory 或日志。
+- **policy single-candidate spot check (research-only, 2026-08-27):** 按固定 seed `20260827` 对 `22` 条
+  claims 按 10% 向上取整抽查 `3` 条（索引 `4/16/18`，含 `1` 条 negative）；三条证据区间均逐字对应原文，
+  target/action/direction 未发现明显误判，样本误判为 `0/3`。该样本太小，真实全量误判率仍为 `unknown`，
+  不改变 temporary、Gate 或 production 状态。
+
+## 2026-08-27 Policy / Fund Relation Demo Bias Closure
+
+- **confirmed (research-only, no network/no model calls):** 已完成政策候选与基金 NAV 关系 demo 的
+  偏差修复；产物为 `data/raw/policy/official/research_probe/official_policy_gpt56_luna.v8.relation_demo.json`
+  及其同前缀的 daily/events CSV。该 demo 只用于暴露数据和时序缺口，不是正式收益验证。
+- **confirmed:** demo 现在只从事件日之后的第一条可用 NAV 进入收益计算，所有基金使用同一事件入口日；
+  强度阈值只使用此前事件，事件窗口重叠时排除；失败/证据不一致记录不进入日聚合；强度按文档归一化；
+  未命中目标保持 `null`；没有共同且已证明的累计 NAV 口径时不启用主统计。
+- **confirmed (local snapshot):** v8 有 `132` 条记录，其中 `109` 条 completed、`104` 条质量可用、
+  `23` 条失败，累计 `967` 条 observed claims，形成 `56` 个事件。`analysis_eligible_event_count=0`；
+  当前结果不能解释为政策因子收益、基金暴露收益、Alpha 或因果关系。
+- **blocked:** 56 个事件的模型 `available_at` 均在 `2026` 年，不能伪装成 `2021` 年已知信号；当前
+  基金池/持仓只有静态代理，没有按事件日重建的历史 membership/as-of；农业组与对照组也没有共同且
+  已证明的 total-return NAV 口径。当前 v8 仅覆盖 `2021-08-27..2021-12-17`，不等于五年政策语料。
+- **decision:** 保持 `research_only=true`、`selection_eligible=false`、`gate_unlock=false`、
+  `production_allowed=false`。渠道恢复后只能按固定范围低并发补齐 `23` 条失败记录，并保存
+  `published_at/public_available_at/extracted_at/signal_available_at`；若没有历史实时提取记录，
+  补做结果只能作为事后关联研究，不能进入历史回测信号。
+- **next data requirements:** 先取得带 `valid_from/valid_to` 或等价披露/可用日期的历史基金池与持仓，
+  纳入当时存在但后来清盘/合并的基金；再统一两组 NAV 字段、语义、来源和哈希。所有门槛通过前继续保持
+  `analysis_eligible_event_count=0`，不调参、不解 Gate、不进入 shadow/production。
+
+## 2026-08-27 Policy Five-Year Retry Completion
+
+- **confirmed (research-only):** 渠道恢复后，按 v8 原失败记录的精确 `candidate_id` 串行补齐 `23` 条；
+  未重跑 `109` 条已完成记录，也未引入冻结候选集之外的新文档。重试产物为
+  `tmp/policy_5y_backfill_20260827_r01/probe_failed_retry.v8.jsonl`，`23/23` JSON 解析成功、
+  `23/23` completed、`22` 条 `validation_ok=true`，共 `259` 条 claims（`258` observed）。
+- **quality boundary:** 重试集合中有 `1` 条证据绑定失配；对同一记录做的独立同配置重试仍复现该问题，
+  因而保留 `validation_ok=false`、不手工改写证据，也不把它标为质量通过。问题文档为“农业农村部办公厅
+  关于开展2021年全国乡村特色产品和乡村工匠推介工作的通知”。原 v8 中已有的质量问题一并保留；
+  重试原始结果和专门证据重试结果均不覆盖。
+- **merged research view:** 为 demo 生成每个候选一条记录的派生合并视图
+  `tmp/policy_5y_backfill_20260827_r01/merged/official_policy_gpt56_luna.v8.retry_merged.jsonl`：
+  `132/132` completed、`132` 个 candidate_id 唯一、`126` 条质量可用，`6` 条仍因验证/证据问题排除，
+  `1290` 条 observed claims。原始 v8 append-only 文件保持不变。
+- **derived/demo outputs:** 已基于合并视图重算 derived features（`1290` 条）与 target normalization（`1290` 条），
+  并生成同目录的 relation demo；demo 为 `66` 个事件，严格条件下
+  `analysis_eligible_event_count=0`。政策日期仍只覆盖 `2021-08-27..2021-12-17`，基金历史 membership/as-of、
+  共同 total-return NAV 和历史信号可用时间缺口仍未关闭，不能解释为收益、Alpha 或因果验证。
+- **verification/decision:** JSONL、candidate/claim 对齐、研究-only 标志和 demo 计数检查通过；相关测试
+  `110 passed`（使用工作区可写 basetemp）。后续若政策层再出现异常，优先回到本层处理证据绑定/质量，
+  再考虑 target 归一化和下游研究；继续保持 `research_only=true`、`gate_unlock=false`、
+  `production_allowed=false`，不注册因子、不生成信号、不进入 shadow/production。
+
+## Current TODO (canonical, 2026-08-30)
+
+This is the only active execution queue. Dated handoffs and older TODO lists
+below are historical evidence unless an item is explicitly promoted here.
+
+### Scope and guardrails
+
+- **confirmed:** 当前个人研究 lane 使用 AKShare 作为比较数据供应/聚合来源，
+  不是官方或生产来源；NAV basis 只允许显式 `unit_nav`，不得混用 `acc_nav`、
+  `adjusted_nav`，不得推断缺失语义。
+- **superseded:** 官方来源身份、官方 as-of/coverage、许可证证明不再是当前个人研究
+  lane 的准入标准；除非用户重新提出，不恢复旧的官方证据修复路线。
+- **blocked:** `BACKTEST_CREDIBILITY_BLOCKED`、`gate_unlock=false`、
+  `optimization_allowed=false`、`shadow_allowed=false`、`production_allowed=false`。
+- **blocked:** QDII look-through repair 暂停；当前限制解除前不开始新的网络/API 采集，
+  不生成未完成报告。
+
+### P0 — January 2026 policy factor root-cause audit (next execution)
+
+- **blocked:** 当前 2026 年 1 月政策因子不能作为有效因子或收益验证输入。已确认的原因层问题
+  包括：旧存储汇总与当前 `tools/policy_mine.py::aggregate_daily` 在 `31/31` 天不一致，
+  固定“研报聚合”项在旧结果中每日贡献 `1.09`；当前代码对 `neutral` 的非零分数没有零化；
+  真实政策样本少且仅 `1` 条有五维因子；多数政策行业名无法路由到具体行业池；原日文件没有
+  足够的原始文本/证据定位来独立确认分类。上述是已观察到的阻断事实，不把每一项都提前认定为
+  唯一根因。
+- **tomorrow first — diagnose only:**
+  1. 冻结 31 个旧 JSON、相关输入文件和当前代码哈希，记录旧产物不得覆盖；
+  2. 沿 `raw input → classifier/LLM output → daily JSON → aggregate_daily → rolling factor`
+     逐层追踪，确认每个字段的生成脚本、版本、时间和是否存在原始证据；
+  3. 对 `2026-01-06/08/09/22/27/30` 做逐字段重放，分别比较 `items`、真/假/拒绝计数、
+     `policy_total_score`、`policy_composite_score`、五维值、研报项和行业路由；
+  4. 用最小 fixture 分别复现：研报项污染、中性非零计分、缺五维回退、无目标映射、分类状态
+     变化和旧/新聚合器口径漂移；确认是数据生成问题、代码问题、版本问题还是源证据缺失；
+  5. 只输出根因审计和差异清单，不修改旧数据、不注册因子、不跑收益回测。
+- **repair after root cause:** 为每个已证实根因先补失败测试，再做最小代码修复；新建版本化的
+  2026-01 research view，保留旧 JSON 及其哈希，重新检查研报排除、中性语义、缺失维度、行业
+  target 映射和原始证据绑定；任何无法闭合的项保持 `unknown`。
+- **validation after repair:** 先完成 1 月全月重算与逐日对账，再扩展到多个事前冻结月份做时间切分、
+  行业/基金分母、费用和暴露控制；只有分类质量、目标覆盖和跨窗口结果同时通过，才讨论因子
+  研究。单月、少量事件或局部正收益不构成 Alpha、正式因子或 Gate 依据。
+- **P0 done criteria:** 根因逐项有复现 fixture/输入哈希/代码定位；旧新输出差异可解释；新视图
+  `research_only=true` 且 `gate_unlock=false`；没有未解释的研报注入、中性计分或目标映射漂移。
+
+### Source approval route decision (2026-08-30)
+
+- **confirmed (route triage):** 独立 Excel 窗口/截图/手工整理表只是展示或导出载体，不能单独
+  证明数据源身份、字段语义、历史可见时间、覆盖完整性或许可证；本机只发现 Excel 快捷方式，
+  未发现 Excel 进程及 Wind/Choice/iFinD/CSMAR/RESSET 的本地安装入口或运行进程。该盘点是
+  主机诊断，不等于证明不存在远程或人工授权。
+- **decision:** 回测 NAV 的首选路线是具备明确字段字典、授权条款、可重复 API/原始导出和版本
+  标识的持牌数据库；最终仍须提交 source identity → field semantics → timing/as-of → coverage/events
+  → license 的证据包，经独立复核后再单独重评 Gate。数据库若只提供 `unit_nav`/`acc_nav`，
+  不能冒充 `adjusted_nav`；AKShare/Eastmoney 只作比较来源，Tushare 当前仍不是唯一总回报来源。
+- **fallback:** 若没有合格数据库授权，才评估“官方单位净值 + 官方分红/拆分/转换事件 + 可复现总
+  回报变换”；这是高成本候选路线。历史基金池则另走管理人/监管披露、生命周期和有效股票—行业
+  映射路线，不能用 NAV 数据库替代。
+
+### Local research persistence standard (2026-08-30)
+
+- **implemented:** 新增 `docs/local_research_persistence_contract.md` 和
+  `core/local_research_store.py`。本地数据库/API/Excel 导出统一按 acquisition round、attempt、
+  immutable raw object、field fact、research view 五层登记；原始字节按 SHA-256 内容寻址，SQLite
+  记录来源、版本、范围、字段、授权/许可证定位、解析器版本和输出哈希。
+- **confirmed:** `tmp/` 只作为抓取/解析 scratch，不再作为事实源；持久化库默认位于
+  `data/research/persistent_store/`（可用 `FINANCE_RESEARCH_STORE` 指向仓库外），并已加入 Git
+  忽略。相同 source/version/实体/时间范围优先复用既有对象；新增字段优先新增 fact/解析器，
+  只有原始对象或覆盖范围不足时才做增量采集。旧 `tmp` 产物没有来源、范围、字段和哈希闭环的，
+  不自动迁移或升级。
+- **verification:** 持久化库聚焦测试 `8 passed`，Python 编译、Ruff 和 `git diff --check` 通过；该实现
+  只建立本地 research 资产，不改变 `BACKTEST_CREDIBILITY_BLOCKED`、source approval 或 Gate。
+- **next:** 所有新采集适配器必须在保存结果前调用该契约；先用一个有明确来源授权的代表性 API/导出
+  接入并验证增量复用，再考虑迁移已有研究数据。
+- **decision (multi-source):** AKShare/Eastmoney 作为第一层 research acquisition/comparison
+  源，官方管理人/监管资料负责历史 as-of 基金池证据，持牌数据库/API 或原始导出作为回测 NAV
+  的首选候选；各源按独立 round、raw object 和 fact 保存，冲突只进入比较记录，不跨源拼接或
+  以多数投票生成字段。新窗口/新字段先复用既有 raw object，只有覆盖不足才增量采集。
+- **decision (bulk-first):** 不把逐只基金官网页面闭环作为全量启动前置条件；历史基金池先寻找
+  按基金/报告期的批量结构化入口，官方单页只做代表性身份/语义锚点与争议核验。首轮采用少量
+  基金和报告期的 route-family 试验，批量覆盖没有可审计增益就停止扩样；不能证明发布时间、
+  可见时间或历史映射有效区间的记录继续保持 `unknown_scope`。
+- **confirmed (research-only, 2026-08-30):** 固定试点清单中的 `000006/000017/000021/000522/002692`
+  使用 `fund_portfolio_hold_em` 完成 AKShare 批量持仓首轮：`2024/2025` 共 `10/10` 次成功，
+  每次 `40` 行、7 个字段；直接写入 `data/research/persistent_store`，round 状态为 `closed`。
+- **confirmed (research-only, 2026-08-30):** 第二轮只补 `2026` 年度，`5/5` 次成功、每只 `20`
+  行；同一范围重跑为 `0 fetch / 5 reused`，首轮重跑为 `0 fetch / 10 reused`。当前持久化库
+  为 `2` 个 round、`15` 个 observation、`15` 个 raw object，`verify_errors=[]`。
+- **boundary/next:** 这些是 AKShare/Eastmoney supplier research observations，不是官方历史可见性、
+  `adjusted_nav` 或正式回测证据；下一步先做字段/季度覆盖审计和派生 fact/view，再决定是否扩到
+  100 只或引入第二个官方/持牌来源，不使用官网逐页全量采集。
+
+### Historical as-of fund-pool pilot
+
+- **implemented:** The separate historical route, deterministic 100-fund pilot
+  selector, official-evidence input contract, historical industry-mapping
+  intervals, and as-of artifact writer are available in
+  `core/historical_fund_pool.py` and `scripts/research_fund_pool_asof.py`.
+- **decision rationale (research-only):** 补齐历史披露、生命周期和有效股票—行业映射的直接
+  价值，是把“当前静态基金池”变成“当时可见信息下的历史基金池”：减少生存者偏差、未来信息
+  泄漏和行业暴露错配，区分 `unknown`、无适用基金与已观察正暴露，并让后续基金级 IC/历史
+  研究的分母、覆盖率和失败原因可审计。它不产生 Alpha，不修复 NAV 可信度，也不等同于
+  source approval、正式回测资格或 Gate 解锁；如果目标只是当前静态比较，补齐它的边际收益有限。
+- **cost/stop rule:** 该补齐需要逐轮保留原始证据、发布时间/可见时间、生命周期和映射版本，
+  维护成本高且 Top-N、缺日期或未映射记录必须继续保持 `unknown_scope`。先只做固定 100 只
+  试点；若覆盖审计不能显著减少未知项，就停止扩样，保留缺口报告，不进入基金级 IC。
+- **next:** Supply immutable official manager/regulator disclosure rounds,
+  lifecycle records, and historically verified stock mappings for the pilot.
+  Run the fixed as-of coverage audit before expanding beyond 100 funds or
+  treating any result as a backtest input.
+- **blocked until evidence arrives:** No official historical harvest was done
+  in the implementation run. Missing/late/Top-N/unmapped records remain
+  `unknown_scope`; do not infer absence, use the current static THS dictionary,
+  or downgrade to AKShare evidence.
+
+### Completed handoff — all-fund T/Python indicator diagnostic
+
+1. **completed:** 已按正式本地 inventory 完成全量纯指标诊断；后续复核优先使用上述
+   `tmp/pure_indicator_t_full_inventory_20260823/r01` 汇总表，不重复抓取或扫描同一输入。
+2. **completed (research-only):** 已基于刷新后的 `1,984` 只目标完成 v1/v2/v3/v4/v4.1/v4.2 逐基金重放，
+   并以 `1,959` 只稳定 cohort 输出买入并持有/现金基准比较；v1-v3 优先使用
+   `D:\tmp\research_nav_refresh_v3_20260823\comparison_summary.json`，v4 优先使用其
+   `reruns\v4_retry\stable_cohort_v4\research_report.json`，v4.1 使用
+   `reruns\v41\stable_cohort_v4_1\research_report.json`，v4.2 使用严格版
+   `reruns\v42_strict\stable_cohort_v4_2_strict\research_report.json`，不重复同一输入的抓取或扫描。
+3. **confirmed:** 诊断只用于观察指标可计算性、数据质量和缺失原因；不把成功计算提升为来源
+   可信度、正式收益、因子晋级、回测权限或交易权限。
+4. **pending:** 如需扩大“全基金”到其他本地 NAV 清单，必须先单独确认新的 universe 和 NAV
+   basis，不得从目录扫描结果静默扩样。
+5. **completed (research-only, 2026-08-24):** 已冻结该 1,639 只成熟 cohort 和
+   `262/97/168` 切分，并完成固定 `v4.2` 多窗口复核；不抓取、不调阈值、不扩大 universe。
+   买入并持有从 `2023-02-03` 开始至 `2026-08-19`，期末 `+53.23%`，最大回撤 `-28.14%`。
+   该结果不得解释为稳定 Alpha、正式回测或交易建议。
+
+### Current main — industry/factor formal OOS validation (completed 2026-08-26)
+
+- **decision:** v5.2 核心暴露 + T overlay 已完成风险匹配多窗口复核；因后两个 OOS
+  窗口的中位数增量和压力成本结果均为负，冻结为 research candidate，不再作为当前主线。
+  行业/因子正式收益分布验证已完成；结果仍保持 research-only，不能解 Gate、进入 shadow 或
+  production。下一步只保留 L3 质量观察和事前冻结的后续研究。
+1. **completed (research-only, 2026-08-26):** 已完成多窗口、去重叠、IS/OOS、独立控制和
+    费用档验证；详见上方 2026-08-26 cutpoint，结果未显示跨窗口、费用后稳定增量。
+2. **confirmed (P1, 2026-08-29):** 本轮行业 L3 增量已完成并按审计规则 v2 通过；新增日期
+   `2026-08-23..29` 无 issue，既有 `2026-08-21` 方向比例仅保留为 observation。后续继续观察
+   新增日期，不重复全量 10% 复核，也不因单轮 IC 或回测结果升级权限。
+3. **pending (P1):** 在时间切分、交易费用和有效暴露控制下检验 `rev_amt`、`net_signal`
+   及行业 catalog 因子；保持 `candidate/untested/selection_eligible=false`，不写入基金级
+   注册表或正式因子。
+4. **guardrail:** 暂不扩大 NAV universe、不启动新的网络/API 采集、不进入生产；若后续要
+   重开 v5.2，必须使用新的时间切分和事前冻结的趋势状态仓位规则。
+
+### P0 — NAV strict research cohort
+
+1. **pending (conditional):** 只有出现明确且有限的 route repair，且获得本轮采集授权时，才按最多
+   50 只建立下一批 immutable transport round；先比较 manifest/round，再处理 admission，
+   不重复请求已完成目标，不做无界抓取。
+2. **pending:** 只有显式 `unit_nav`、历史/缺口/哈希标准全部通过的基金才可进入严格 cohort；
+   旧 `nav` 不自动改名为 `unit_nav`，不插值、不前值填充、不补零。
+3. **pending:** 严格 cohort 达到冻结数量后，按固定 v1、v1 增量/v2、预算版、买入并持有和
+   空仓基准运行诊断，输出 IS/验证/留出期及 Top10 最好/最差基金原因；不得寻优或改阈值。
+
+### P1 — Industry and factor research
+
+1. **completed (research-only, 2026-08-26):** 已完成正式收益分布验证；不因流程完成或单轮
+   结果升级权限。
+2. **confirmed:** 当前 L3 增量审计已通过规则 v2；后续仅观察新增日期的方向分布、错误率、
+   logic/schema 完整性和人工误判，不因单轮结果升级权限。
+3. **pending:** 在时间切分和费用/暴露控制下继续因子/策略研究；`rev_amt`、`net_signal`
+   及行业 catalog 因子保持 research-only，不晋级基金级注册表或正式因子。
+4. **pending (P1):** 基于本地持仓快照基线，先补历史 `as-of` 可见性、完整股票→行业映射和
+   暴露覆盖审计；覆盖不足的基金保持 `unknown`，未通过前不重算基金级 IC。
+5. **deferred:** 东财码↔申万↔词典映射和行业日更例行化只在明确需要时处理；L4 双源对齐
+   未获授权，不列入当前执行队列。
+
+### Deferred and superseded lanes
+
+- **pending (triggered only by corpus expansion):** 政策派生层从排除集重建后继续下一轮
+  随机核验；当前语料已收官并按契约暂停。
+- **superseded:** GLM-4-9B v2/Z1 探针复跑及 v2 人工复核已被 v7 契约和派生层结果取代；
+  只有用户明确恢复该路线时才重新启用。
+- **deferred:** 官方证据包、来源批准、真实回测、Gate 解锁、shadow/production 以及
+  `data/**`、`results/**` 写入不属于当前待办；新的网络/API、回测或报告动作需单独的
+  明确授权。
+
+## Historical handoffs and evidence
+
+Everything below this marker is retained for traceability only. Its dated
+TODOs, “latest” labels, and old authorization statements do not override the
+canonical queue above.
+
+### Industry report lane (historical, last consolidated 2026-08-10)
+
+- **用户口头授权研究 + 试点**；`data/**` 写入、历史回拉（2023-01-01 起）、
+  每日增量、9B 历史全量（2026-08-10）、行业指数行情采集（2026-08-10）、
+  行业因子挖掘（2026-08-10）已授权。未授权：L4 双源对齐、正式因子落地
+  （用户决定等 L3 数据）、行业指数日更例行化。
+- **量级实测**（东财 reportapi，18 个采样日）：行业研报 q1=30-72/天（峰值 119）、
+  策略 q2=21-77/天、个股 q0 日常 8-26/旺季 274-576；全类别旺季合计 345-755。
+  "每天几百份"只在全类别旺季成立，行业研报本身是几十/天。
+- **字段语义已验证**：`count`=近 30 日滚动行业研报数（5 行业窗口对照，直接当 heat_30d）；
+  `ratingChange` 3=维持/4=首次/空=无评级（189 条统计，无上调下调维度）；
+  评级 `emRatingName` 四档 + `sRatingName` 11 词需映射；行业研报 0 看空评级。
+- **9B 试点定稿**（GLM-Z1-9B-0414，SiliconFlow，70 条 × 3 轮）：
+  L3 契约为**分类输出** `{direction, signals[≤3], logic}`，不做 0-10 打分
+  （打分契约误判 20-30%，分数通胀；分类契约 10 条抽查 0 重大误判，达标）。
+  L2 确定性兜底：rc 语义字典重写、非券商机构降权（conf=low）、report_kind 标题规则、
+  不喂 count 防循环论证。成本：70 条 ≈2.6 万 input token、4 并发 ≈7 分钟。
+- **L0 采集完成（2026-08-10）**：`data/reports/industry_raw_json/` 1318 天全覆盖，
+  q1 行业 68,666 + q2 策略 43,789 = 112,455 条，0 hits 失配；东财限流（HTTP 567）
+  通过 3 并发+重试退避+断点续跑解决；脚本 `scripts/industry_report_fetch.py`。
+- **L2 规则层完成（2026-08-10）**：`scripts/industry_report_mine.py` 输出行业热力
+  日频 1252 天/36,498 行（`data/factor/daily/industry_heat/`）+ 周频 189/14,136 行
+  （`data/factor/weekly/industry_heat/`）+ 月频 44/4,749 行（`data/factor/monthly/industry_heat/`）。
+  因子：report_count/org_count/bull_ratio/new_coverage_count/deep_count/top_broker_count/
+  kw_bull/bear_count/heat_30d(API count)/heat_7d(7日占比)/heat_7d_z(60日z，稀疏行业
+  60日报告<5 置 None)/heat_rank_pct(横截面)。过程修复：z 量纲 bug、稀疏行业门槛、
+  周月聚合末值取行业最后出现日。
+- **每日增量 + 前端接口完成（2026-08-10）**：`scripts/industry_report_daily.py`
+  差集模式（扫 2023-01-01 起缺失日期→拉取→L2 全量重算），幂等可重跑；
+  前端「政策因子」页新增「行业研报增量」按钮，点击即跑
+  `POST /api/task/start/industry_daily`（任务注册在 `api/tasks.py` TASK_REGISTRY，
+  不走 formal gate）。实测一次点击：补齐 0 缺失→L2 重算→9.4s done。
+- **L3 9B 增量接入并首跑（2026-08-10）**：`scripts/industry_report_l3.py`
+  按日断点续跑（infoCode 级去重，error 行自动重试），4 并发，输出
+  `data/reports/industry_l3/{date}.jsonl`；`industry_report_daily.py --l3`
+  追加到每日管道（任务接口 `?args=--l3`）。首跑 2026-08-10 共 47 条：
+  47/47 JSON 合法、方向分布 看多 34/中性 11/看空 2、看空与中性样本抽查合理，
+   耗时 ≈10 分钟。
+- **行业指数行情采集完成（2026-08-10）**：东财板块 K 线主机 push2his 实测
+  网络不可达（直连/代理/多 IP 均断，仅 reportapi/push2delay 可达），v1 改走
+  同花顺行业指数（d.10jqka.com.cn 实测可达）。`scripts/industry_market_fetch.py`
+  输出 90 个 THS 行业 × 871 天 = 78,390 行（2023-01-03..2026-08-07），
+  `data/raw/market/industry_ths/{code}.csv`；映射 `data/reports/industry_ths_map.json`
+  （研报 135 行业名 → THS 90 行业，归一化 73 + 人工别名 59，未匹配 3 个罕见名：
+  互联网服务/冶钢原料/文娱用品）。冒烟验证：热力 TOP5 后 5 日 +0.18% vs
+  BOT5 +0.34%（127 天粗窗口，仅证明对齐可用，非正式收益验证）。
+- **行业截面因子挖掘两轮（2026-08-10）**：`scripts/industry_factor_mine.py`
+  （17 因子×5/10/20 日 IC）+ `scripts/industry_factor_check.py`（分年度/补 0/组合）。
+  结论：① 行业截面是**反转**主导——rev60（60日动量取反）20日 IC +0.069/ICIR 0.24，
+  但分年衰减：2023 +0.118 → 2024 +0.080 → 2025 +0.066 → 2026 -0.024（信号可能失效）；
+  rev_amt（量能变化取反）20日 +0.062 更稳（2026 仍 +0.030）。② 研报热度/机构广度
+  补 0 后 10 日窗口弱正（IC 0.009-0.012、正IC率 54-58%、跨年较稳），单独用无戏；
+  bull_ratio/kw_net 分年摇摆，不可用。③ 组合 rev60+研报与纯反转相当（无增量）。
+  结果存 `data/factor/industry_ic/industry_factor_ic.json` + `industry_factor_check.json`。
+- **反转因子修复诊断（2026-08-10）**：`scripts/industry_factor_fix.py` + regime 分析。
+  结论：① rev60（60日反转）是**下跌期条件因子**——2024 上涨期 IC -0.027/下跌期
+  +0.220，2025 上涨 +0.057/下跌 +0.101；2026 下跌期样本仅 n=24 不可定论。
+  ② **rev_amt（量能反转 = -5日均额/60日均额）是全环境因子**：2023-2026 每年、
+  上涨/下跌期 IC 全正（2026 衰减到 +0.006/+0.009 但未失效），选它做主因子。
+  ③ 上涨期动量 IC 微弱（2024 +0.027/2026 +0.002），**无 regime 切换证据**，
+  不做"上涨切动量"。④ 修复方案 = rev_amt 主用 + 市场 60 日趋势为负时叠加
+  rev60（下跌期 IC 0.10-0.22）。结果存 `industry_factor_fix.json`。
+- **9B 历史全量跑批进行中（2026-08-10 21:13 启动）**：
+  `industry_report_l3.py --all --workers N`，断点续跑（infoCode 级，
+  error 行自动重试），输出 `data/reports/industry_l3/{date}.jsonl`。
+  并发历程：16（21:13 起，≈12-14 条/分）→ 24（2026-08-11 00:15 起，用户要求
+  调大试水，看门狗托管自动升降 16..28）；32 并发实测限流 ≈4.5 条/分已弃。
+  6.9 万条预计 ≈3 天。stdout 重定向后 Python 缓冲，日志看不到实时进度，
+  以输出文件判断推进。中途停机重启（00:07 切换并发）会先重写含 error 行的
+  日期文件（每日期仅补 1-2 条缺失 infoCode，正常）。  进度快照（2026-08-11 04:54）：已到 2023-02-22 区域（02-19/20/21/22 曾因
+  沙箱启动环境产生 313 条 error，恢复后自动重试）；04:54 时 SiliconFlow API
+  超时故障暂停中（看门狗 v4 等待恢复，恢复后自动继续）。
+- **API key 落盘决策（2026-08-10）**：key 写入 `.env` 的 `SILICONFLOW_API_KEY`
+  （gitignore 保护，不占用 `LLM_API_KEY`，政策任务智谱配置不受影响），
+  跑批/看门狗重启时自动读取；取代原先"仅会话环境变量、不落盘"的约定。
+- **跑批看门狗 v4（2026-08-11 04:54）**：`tools/watchdog_industry_l3.py`
+  每 5 分钟检查；30 分钟无产出判定卡死 → kill + 重启（--all 幂等），锁文件
+  防重复启动，重启从环境变量或 .env 读 key；电脑重启后运行
+  `tools/start_l3_watchdog.ps1` 即自动断点续跑。并发自适应 16..28（步长 2）：
+  卡死/error 率 >5% 降并发重启，连续正常 2 小时升并发重启，进程意外退出
+  保持并发重启。每 30 分钟质检：检查最近 2 小时**新写入**文件（JSON 合法性/
+  error 率 >3%/方向占比 <30% 或 >95%/logic 缺失 >30%），异常写
+  `logs/l3_quality/{ts}.json` 并自动调用
+  `codex exec -C <root> --skip-git-repo-check -s workspace-write` 让 Codex
+  诊断修复（同一批文件只报一次）。v4 新增：① 卡死时先探测 SiliconFlow API，
+  不可用则**暂停重启**进入等待（每 5 分钟重探，恢复后自动继续），避免无限
+  重启循环；② 重启后 30 分钟宽限期，不误杀刚启动的进程；③ 20 分钟内最多
+  重启一次；④ start_runner 清除 HTTP(S)_PROXY/ALL_PROXY 强制直连。
+  故障记录（2026-08-11 00:30-05:00）：SiliconFlow API 超时故障（外部，30s 读
+  超时），00:40 后无产出；旧 v3 看门狗把"无产出"误判为卡死，04:08-04:53
+  每 5 分钟 kill+重启死循环（重启进程 3 秒内被杀，什么也干不了）；v4 上线后
+  进入暂停等待。教训：① 跑批必须由看门狗（escalated 环境）启动，不能手动
+  `--once` 在沙箱环境启动（沙箱网络限制导致 `unknown url type: https`
+  批量失败，02-19/20/21/22 共 313 条 error，恢复后断点续跑自动重试）；
+  ② error 率统计必须按"新写入时间"而非文件名尾部（旧 error 残留导致误降级）。
+- **L3 聚合管道已通（2026-08-10）**：`scripts/industry_report_l3_agg.py`
+  把 per-report direction/signals 按研报行业分类（emIndustryCode）聚合成日频
+  `data/factor/daily/industry_llm/{date}.json`（net_signal/bull_ratio_llm/
+  top_signals），幂等秒级。已验证 8 天/242 行业行。
+- **架构解耦结论（2026-08-10）**：加东财行情源**不需要重跑 L3**——L3 提取
+  只依赖研报文本，聚合只依赖研报行业分类，仅 IC 层读行情（现写死
+  `data/raw/market/industry_ths/`）。加东财 = 新采集 + IC 脚本行情目录参数化 +
+  重算 IC（秒级）；研报本身是东财分类，接东财指数按 emIndustryCode 直接对齐，
+  比 THS 名称映射更精确。
+- **待办（2026-08-10 更新）**：
+  ① L3 全量跑批进行中（看门狗托管）；全量后补 11 条 error 行并重跑聚合脚本；
+  ② 语义因子 IC 验证：行业 LLM net_signal × THS 收益（等 L3 攒够 1-2 个月截面）；
+  ③ rev_amt 修复落地为正式因子：主用 rev_amt + 市场 60 日趋势负时叠加 rev60
+  （用户决定等 L3 一起做）；
+  ④ 正式收益分布验证（行情已就绪，多窗口/去重叠设计）；
+  ⑤ L3 质量观察（方向分布与误判，随全量推进）；
+  ⑥ 东财码↔申万↔词典 15 子集映射表；
+  ⑦ L4 双源对齐（未授权）；
+  ⑧ 半小时质检自动上报已上线（2026-08-11，logs/l3_quality/ + codex exec），
+     观察首轮运行效果。
+  方案文档 `docs/industry_report_factor_plan.md`。
+
+### Policy raw-material lane (2026-08-08)
+
+- **Historical backfill is paused.** Do not fetch dates earlier than
+  `2024-01-01` unless the user explicitly reopens that work. The current
+  personal research lane does not need a deeper crawl today, and no source
+  bypass, login, cookie, POST, WAF workaround, or site-wide crawler is
+  authorized.
+- **Today's corpus is captured and retained:** the bounded MOA batch added
+  `349` candidates covering `2024-01-05` through `2025-08-07`. The combined
+  official raw lane now has `444` candidates and `515` immutable snapshots
+  through `2026-08-03`; all checked records are HTTPS/HTTP 200, same-host,
+  hash-consistent, unique by ID, `research_only=true`, and
+  `official_evidence=false`.
+- **Today's non-semantic processing is complete:** a title-only review split
+  the `349` backfilled candidates into `232` reply/提案/建议-like records and
+  `117` non-reply records. This is a review queue hint only, not a policy
+  claim, label, score, or factor input.
+- **Canonical acquisition route:** raw bodies live under
+  `data/raw/policy/official/{source_id}/{sha256}.{ext}`. The fixed manifests
+  are `official_snapshots.v1.jsonl`, `official_policy_candidates.v1.jsonl`,
+  and `official_batch_failures.v1.jsonl` in that directory. The allow-list is
+  owned by `core/official_policy_sources.py`; the MOA index route is owned by
+  `core/official_policy_batch.py`; the only approved batch entry point for
+  this lane is `scripts/harvest_moa_policy_batch.py`.
+- **Layer separation is deliberate:** the official raw lane is evidence input
+  for later extraction, while the legacy daily policy signal pipeline still
+  reads `data/news/raw/YYYY-MM-DD.json` through `tools/news_fetch.py` and
+  `tools/policy_mine.py`. Do not mix official HTML snapshots into
+  `data/factor/daily/` or promote them to policy claims/factors in this phase.
+
+### Official policy extraction probe (research-only, 2026-08-08)
+
+- The fixed sample is complete: `20/20` documents were selected
+  deterministically from the `117` non-reply candidates dated
+  `2024-01-01` through `2025-08-07`. No earlier crawl was performed.
+- The v2 probe used SiliconFlow through the OpenAI compatible interface:
+  `provider=openai`, `base_url=https://api.siliconflow.cn/v1`,
+  `model=THUDM/GLM-4-9B-0414`, `temperature=0`, `top_p=1`, and `top_k=1`.
+  This configuration is historical evidence only. No automatic fallback or
+  model switching is allowed; the API key is not stored in this repository
+  or in memory.
+- The user explicitly authorized a model switch on 2026-08-09. The fixed
+  probe model is now `THUDM/GLM-Z1-9B-0414` (SiliconFlow, same
+  `provider=openai` and `base_url=https://api.siliconflow.cn/v1`), with
+  `temperature=0.6` and `top_p=0.95` per the SiliconFlow GLM-Z1
+  reasoning-model guidance; `top_k` is no longer sent. The new manifest is
+  `data/raw/policy/official/research_probe/official_policy_glm_z1_9b.v1.jsonl`.
+  The Z1 rerun has not been executed yet (no API key was available in the
+  environment at switch time).
+- The v2 probe persisted `20/20` document-level records with unique IDs. JSON
+  parsing succeeded for `17/20`; the three failures were two request timeouts
+  and one truncated JSON response. The parsed output contained `69` candidate
+  claims: `39` remained `observed` with evidence matching the normalized body
+  exactly, while `30` were `ambiguous`. Thirteen model-provided evidence spans
+  could not be located exactly in the original body and were not allowed to
+  remain observed.
+- The research-only review queue is
+  `data/raw/policy/official/research_probe/official_policy_glm4_9b.v2.review_queue.v1.jsonl`
+  (v2, GLM-4-9B). After the Z1 rerun is organized, its queue will be
+  `official_policy_glm_z1_9b.v1.review_queue.v1.jsonl`; the v2 queue
+  remains the current review surface until then.
+  Its primary lanes are `processing_failure=3`,
+  `evidence_binding_review=3`, `claim_contract_review=2`,
+  `target_normalization_review=7`, and `empty_claim_set_review=5`.
+- All probe claims currently have `target_status=temporary`; no target ID or
+  fund/industry mapping is admitted. The fallback timing rules were applied:
+  `effective_from` falls back to `published_at` with
+  `effective_from_source=published_at_fallback` when no valid effective date
+  is present, and `available_at` records the snapshot's actual
+  `retrieved_at`.
+- The automatic gate is `pause_expansion`: the v2 JSON success rate
+  (`17/20`) is below the required `18/20` and the evidence-binding issue
+  needs review. The Z1 rerun must reach `18/20` or better before the gate
+  can be reconsidered. No policy
+  signal, factor proposal, daily factor, backtest, or fund-selection result
+  was created; `production_allowed=false` remains in force. This probe only
+  evaluates structured extraction and evidence binding, not full policy
+  semantic correctness.
+
+### Official policy extraction probe v4 (research-only, 2026-08-09)
+
+- **Contract v4 is locked and executed.** `PROMPT_VERSION` is now
+  `official-policy-policy-claim-v4`; the model output contract changed from a
+  plain JSON array to `{"document": {...}, "claims": [...]}`. Each claim keeps
+  the 15 existing fields and adds `strength_score` (0-10; invalid values are
+  cleared to null with a validation error and never auto-promote). The probe
+  record adds a `document_extraction` block: `doc_number` (verbatim),
+  `document_type` (文种, derived by the title-suffix rule in
+  `core/official_policy_probe.py`, never by the LLM), `effective_from` /
+  `effective_to` (ISO or null, with `effective_from_source` /
+  `effective_to_source` markers), and `total_funding_value` /
+  `total_funding_unit` (元/万元/亿元). Issuer, published date and URL still
+  come from the snapshot/candidate manifests, not the LLM. A missing
+  document block is recorded as `status=missing` with a validation error and
+  does not block the manifest write.
+- **Model and endpoint.** The fixed probe model is `gpt-5.6-luna` on
+  `https://api.ai-pixel.online/v1` (OpenAI-compatible, `temperature=0.6`,
+  `top_p=0.95`, no `top_k`). The API key is passed through the environment
+  only and is never stored in this repository. The endpoint's chat interface
+  was `503` repeatedly on 2026-08-09 (models list worked); it recovered and
+  the run below was completed with the same key.
+- **Explicit env-only overrides (research-only).** For the outage contingency
+  the user authorized a trial model/endpoint switch. Two environment
+  overrides exist and are recorded in every probe record (`config`, `model`,
+  `extractor_version`): `PROBE_MODEL_OVERRIDE` and `PROBE_BASE_URL_OVERRIDE`.
+  They are read from the environment only (never from files) and do not
+  weaken the fixed default (`ProbeConfig()` still rejects any other
+  combination). No override was needed for the successful run below; the
+  `gpt-5.4-mini` / SiliconFlow probes during the outage returned `503`/`401`
+  and were discarded.
+- **Trial (3 docs).**
+  `data/raw/policy/official/research_probe/official_policy_gpt56_luna.trial.jsonl`:
+  `3/3` JSON success, `42` claims (`41` observed, `1` ambiguous), `0`
+  evidence mismatches, `0` validation errors. Document blocks complete:
+  `document_type` = 通知/通报/意见, `doc_number` and funding null (the MOA
+  HTML bodies carry no 文号/金额), `effective_from` fell back to
+  `published_at` with `published_at_fallback` markers, `strength_score` all
+  within 0-10.
+- **Full run (20 docs).**
+  `data/raw/policy/official/research_probe/official_policy_gpt56_luna.v1.jsonl`:
+  `20/20` JSON success (`100%`), `226` claims, all `226` `observed`,
+  `0` evidence mismatches, `0` failed records, `2` records with
+  `claim_contract_review` (model returned empty `implementation_stage` on two
+  claims in one record and empty `scope` on one claim in another; those
+  claims were dropped by the contract, so the records keep validation errors).
+  `document_extraction` completed `20/20`; `document_type` = 18 通知 / 1
+  通报 / 1 意见; `doc_number` null on all 20 (no 文号 in the HTML bodies);
+  `effective_to` present on 1; funding present on 0.
+- **Review queue.**
+  `data/raw/policy/official/research_probe/official_policy_gpt56_luna.v1.review_queue.v1.jsonl`
+  (v1 format unchanged): `claim_contract_review=2`,
+  `target_normalization_review=18`; `signal_promotion_eligible=0`;
+  `policy_signal_created=0`, `factor_proposal_created=0`,
+  `production_allowed=0`, `research_only=true`.
+- **Gate remains `pause_expansion`.** The plan's gate criteria (JSON
+  `>=18/20` and zero evidence mismatches) are both met, but the formal
+  `passed` condition also requires every record with an `observed` claim to
+  have no validation errors; the two `claim_contract_review` records fail
+  that, so the gate is honestly recorded as not passed. The v4 review queue
+  is the next review surface. No policy signal, factor proposal, daily
+  factor, backtest, or fund-selection result was created;
+  `production_allowed=false` remains in force. The probe only evaluates
+  structured extraction and evidence binding, not full policy semantic
+  correctness.
+- **v4 quality review (2026-08-09, re-derived from the v1 manifest).**
+  Mechanism quality is high: `20/20` JSON parse, `226/226` claims
+  `observed`, `0` evidence mismatches, `0` failed records, document block
+  complete on `20/20`, `strength_score` non-null `226/226` in `3.0-10.0`.
+  Semantic value is medium: `target_type=industry` on all claims but `0`
+  targets match `_KNOWN_INDUSTRIES`; `168` unique targets are mostly
+  addressees (各地 15 / 各省级农业农村部门 7 / 省级农业农村部门 6 / 各单位 3
+  / 我部 etc.), and `strength_score` is compressed high (0-2 empty,
+  histogram 7:76 / 6:40 / 8:39 / 5:34). `doc_number` null on all 20 (the MOA
+  HTML bodies carry no 文号) and funding null on all 20 are consistent with
+  the source content, not extraction failures. Claim count per document is
+  uneven (`1` to `25`); the 2 low-claim documents and the 1-document with
+  25 claims are the first review targets.
+- **GitHub landscape research (2026-08-09).** Comparable projects found:
+  `tuwang2020/AI-Policy-Expert` (LLM extracts 文号/生效-截止日期/申报对象/
+  补贴金额, confidence tiers ≥85%/70-85%/<70% for human correction, four-way
+  industry×scale×qualification×region matching) — validates the review-queue
+  design; `skygazer42/Glyph` (vector+RAG + YAML rule engine for subsidy
+  amount/eligibility + policy-element extraction); `BoussinesqJ/EcoPolicy-AI`
+  (industries.yaml + per-region config + parser-per-source, supports the
+  industry/region dictionary approach for target normalization);
+  `guangxiangdebizi/China-Central-Policy-MCP` and
+  `Yuhamixli/Law-Crawler-RPA-RAG-MCP` (authoritative sources, structured
+  output, traceable evidence chains — aligns with verbatim evidence
+  binding). Lessons: (1) industry/actor dictionaries plus human correction
+  tiers are the industry norm for target normalization; (2) the 0-2
+  strength band needs prompt calibration, which would change `record_id`
+  and require a 20-doc rerun, so it is deferred; (3) low-claim documents
+  need a re-review lane, deferred to keep review queue v1 format unchanged.
+- **Post-processing improvement applied (no prompt change, no rerun).**
+  `_build_claim` now classifies `target_type` deterministically:
+  administrative-actor/addressee phrases (prefixes 各地/各单位/各省级/有关省/
+  我部…, suffixes 部门/单位/机构/政府/委员会/部/厅/局/委…) are labeled
+  `actor` instead of the `industry` default, and claims get `review_hints`
+  when the target is an actor or when `strength_score >= 8` without
+  `quant_value`. A simulation over the existing 226 claims labels `61`
+  (`27%`) actor and flags `29` strength-over-weight claims. The rule applies
+  to the next probe run only (record ids do not change, but the append-only
+  manifest rejects duplicate ids, so the v1 file is left as-is). Added 4
+  focused tests; the probe/triage/DSL suite is `36/36` green.
+
+### Official policy extraction probe v5 (research-only, 2026-08-09)
+
+- **v5 prompt iteration is locked.** `PROMPT_VERSION` is now
+  `official-policy-policy-claim-v5`. The JSON contract (document block +
+  15 claim fields + `strength_score`) is unchanged from v4; three prompt
+  rules were added after the v4 quality review: (1) `strength_score` uses
+  anchored bands `0-2=仅方向性表态 / 3-5=引导性要求 / 6-8=具体任务指标时限 /
+  9-10=直接资金或强制约束`; (2) `target_raw` must be the policy object and
+  must not be an addressee (各地/各单位/各省级农业农村部门/我部 …), with
+  `target_status=unresolved` as the fallback; (3) the model now outputs
+  `target_type` (`industry`/`actor`) and all string fields must be non-null
+  (the first v5 trial emitted null `instrument/scope/implementation_stage`
+  on 5 of 6 claims in one document, so the prompt was tightened and the
+  trial re-run before locking). The deterministic actor rule in
+  `_build_claim` remains as a fallback when the model omits `target_type`;
+  bare 省级/市级/县级 prefixes were removed from it because they
+  false-positive on 情况/结果/报告 deliverables.
+- **Trial iterations.** `official_policy_gpt56_luna.v5.trial.jsonl` (first
+  prompt draft: `2/3` JSON success, `1` transport `502` failure, `5` of `6`
+  claims dropped in one document) and
+  `official_policy_gpt56_luna.v5.trial2.jsonl` (final prompt: `3/3` JSON
+  success, `43` claims, `42` observed, `0` evidence mismatches, `0`
+  validation errors). The `502` was an upstream transport error, not a
+  prompt issue; it did not recur on the final prompt.
+- **Full run (20 docs).**
+  `data/raw/policy/official/research_probe/official_policy_gpt56_luna.v5.jsonl`:
+  `20/20` JSON success, `233` claims (`230` observed, `3` ambiguous), `0`
+  failed records, `2` records with validation errors (evidence binding), `3`
+  evidence mismatches. The `3` mismatches are all "invalid offsets": the
+  model normalized punctuation (e.g. half-width commas) or concatenated
+  phrases, so the strict verbatim binder correctly downgraded those claims
+  to `ambiguous` — the binder was not weakened. `document_extraction`
+  completed `20/20`; `document_type` = 18 通知 / 1 通报 / 1 意见; `doc_number`
+  and funding null on all 20 (no 文号/金额 in the MOA HTML bodies); 1
+  document (食物与营养发展纲要印发通知) returned `claims: []` (the 纲要 body
+  is an attachment, not in the HTML — routed to `empty_claim_set_review`).
+- **v5 vs v1 quality (same 20 docs).** Addressee-style targets dropped from
+  `61/226` (`27%`) to `5/233` (`2%`) by the deterministic rule; the model
+  itself now labels `18` claims `actor`. `target_type` is no longer
+  uniformly `industry`. `strength_score` uses the full band: v5 histogram
+  `{2:5, 3:4, 4:11, 5:24, 6:55, 7:78, 8:38, 9:17, 10:1}` vs v1's
+  `{3:8, 4:17, 5:34, 6:40, 7:76, 8:39, 9:11, 10:1}` (v1 had no 0-2 scores).
+  `review_hints` fire on `58` claims (strength `>=8` without `quant_value`
+  and/or actor targets). Mechanism regression to review: v1 had `0`
+  evidence mismatches vs v5's `3`; all three are punctuation-normalization
+  cases caught by the exact-substring binder.
+- **Review queue v5.**
+  `data/raw/policy/official/research_probe/official_policy_gpt56_luna.v5.review_queue.v1.jsonl`
+  (v1 format unchanged): primary lanes `target_normalization_review=17`,
+  `evidence_binding_review=2`, `empty_claim_set_review=1`;
+  `signal_promotion_eligible=0`, `policy_signal_created=0`,
+  `factor_proposal_created=0`, `production_allowed=0`, `research_only=true`.
+- **Gate remains `pause_expansion`.** JSON `20/20` meets the gate criterion
+  but evidence mismatches (`3`) do not, so the gate is honestly recorded as
+  not passed; the three mismatched claims are in
+  `evidence_binding_review`. No policy signal, factor proposal, daily
+  factor, backtest, or fund-selection result was created;
+  `production_allowed=false` remains in force. The probe only evaluates
+  structured extraction and evidence binding, not full policy semantic
+  correctness.
+
+### Official policy extraction probe v6 (research-only, 2026-08-09)
+
+- **v6 supersedes v5 as the locked prompt.** `PROMPT_VERSION` is now
+  `official-policy-policy-claim-v6`. The JSON contract is unchanged; two
+  changes were made after the v5 full run. (1) The evidence instruction
+  forbids skipping parenthetical insertions (`（以下简称“××”）`) and requires
+  half/full-width punctuation to match the body character-for-character,
+  offering "pick a shorter verbatim substring" as the escape hatch. Root
+  causes of the v5 mismatches were verified against the normalized body:
+  two concatenations across `（以下简称…）` and one paraphrase
+  (`强化`→`加强`). (2) Bounded transport retry: `_make_siliconflow_chat`
+  keeps `max_retries=0`, but `_process_candidate` now retries the chat call
+  up to `PROBE_TRANSPORT_RETRIES=2` times with backoff for transient
+  `5xx`/`APIConnectionError`/`APITimeoutError` failures only; JSON parse
+  failures are never retried (hard failure per contract). Every record
+  carries `transport_retry_count` (default `0`).
+- **Evidence trial (2 previously-failing docs).**
+  `official_policy_gpt56_luna.v6.evidence_trial.jsonl`: both 兽药计划通知 and
+  产地市场通知 re-ran with the v6 prompt and bound `0` mismatches, all
+  claims `observed`, `validation_ok=true` — the identified failure modes
+  were fixed before the full run.
+- **Full run (20 docs).**
+  `data/raw/policy/official/research_probe/official_policy_gpt56_luna.v6.jsonl`:
+  `20/20` JSON success, `231` claims (`230` observed, `1` ambiguous), `0`
+  failed records, `19/20` validation_ok, `1` evidence mismatch. The single
+  mismatch is a sentence-initial paraphrase in the 肥料监督抽查通知
+  (标签标称生产企业 claim) — routed to `evidence_binding_review`. The
+  transport retry was exercised once: the 产地市场通知 needed `2` retries
+  and completed (the same document failed with a `Connection error` on the
+  pre-retry v6 run, preserved as `official_policy_gpt56_luna.v6.no_retry.jsonl`).
+  `document_extraction` completed `20/20`; `document_type` = 18 通知 / 1
+  通报 / 1 意见; `doc_number`/funding null on all 20 (source HTML carries
+  none); the 纲要印发通知 got 1 claim this run.
+- **v6 vs v5 (same 20 docs).** Evidence mismatches `3 → 1`, invalid records
+  `2 → 1`, failed records `0 → 0` (with retry). Addressee-style targets
+  `5 → 4` by the deterministic rule; the model labels `15` claims `actor`
+  itself. `strength_score` keeps the full band: `{2:4, 3:1, 4:15, 5:13,
+  6:49, 7:85, 8:47, 9:16, 10:1}`. `review_hints` fire on `58` claims.
+  Residual mismatch rate is ~0.4% and is stochastic (each run shows
+  different violation patterns — punctuation, insertion skipping, or
+  paraphrase); the exact-substring binder and `evidence_binding_review`
+  lane are the designed safety net, so further prompt iteration is not
+  planned.
+- **Review queue v6.**
+  `data/raw/policy/official/research_probe/official_policy_gpt56_luna.v6.review_queue.v1.jsonl`
+  (v1 format unchanged, field-identical to v1): primary lanes
+  `target_normalization_review=19`, `evidence_binding_review=1`;
+  `signal_promotion_eligible=0`, `policy_signal_created=0`,
+  `factor_proposal_created=0`, `production_allowed=0`, `research_only=true`.
+- **Gate remains `pause_expansion`.** JSON `20/20` meets the gate criterion
+  but the single evidence mismatch does not, so the gate is honestly
+  recorded as not passed. No policy signal, factor proposal, daily factor,
+  backtest, or fund-selection result was created; `production_allowed=false`
+  remains in force. The probe only evaluates structured extraction and
+  evidence binding, not full policy semantic correctness.
+- **Human review checklist.** `docs/official_policy_v6_review_checklist.md`
+  is the actionable review surface for the v6 queue: the 1
+  `evidence_binding_review` claim with the exact verbatim fix, a spot-check
+  table of the 17 strength 9-10 claims (all supported by direct funding or
+  coercive constraint evidence) and 4 strength 0-2 claims (all pure
+  direction), the 192 unique target objects for taxonomy work (with the
+  recommendation to map policy objects to 申万 industries as a two-layer
+  mapping, following the industry-dictionary + confidence-tier pattern from
+  the GitHub research), and document-level notes (doc_number/funding nulls
+  confirmed against source content; effective_to on 1 doc; 纲要印发通知 has
+  a thin 1-claim extraction because the 纲要 body is an attachment).
+- **Factor formula mining (research-only, 2026-08-09).**
+  `scripts/mine_policy_factor_formulas.py` reads a probe manifest, matches
+  claims against hand-picked policy themes, and emits `FactorProposal`
+  records that pass `validate(for_submission=True)`; output goes to
+  `data/raw/policy/official/research_probe/official_policy_gpt56_luna.v6.factor_proposals.v1.jsonl`.
+  Three formulas mined from v6: `agri_machinery_subsidy` 农机报废更新补贴强度
+  (`sum(strength_score)` = 82.0 over 10 claims, 1 doc, expected_direction=1),
+  `feed_substitution` 养殖业节粮与饲料替代强度 (`mean(strength_score)` =
+  6.87 over 15 claims, 2 docs, +1), `agri_input_supervision` 农资监管收紧强度
+  (`mean(strength_score)` = 7.53 over 30 claims, 7 docs, -1). All three are
+  `origin=llm_document`, `status=research_candidate`, bound to v6 claim_ids
+  via `claim_refs`, inputs restricted to `REGISTERED_POLICY_CLAIM_FIELDS`.
+  Hard boundary: none of the 231 v6 claims has a normalized target_id, so
+  `claim_can_enter_fund_mapping` is false for all of them — these proposals
+  are hypothesis material only, nothing was written to `policy_store`, no
+  factor was registered, and no signal/backtest was created.
+
+- **Factor research cards.** `docs/policy_factor_research_cards.md` turns
+  the 3 mined proposals into research cards: formula definition, bound
+  claims, expected mechanism, verification design, and the four common
+  blockers before any of them can be registered (strength review ->
+  target normalization -> corpus expansion -> return alignment). Registering
+  a factor formally requires an IC result file read by
+  `scripts/_register_factors.py`; the cards are the pre-IC research ledger,
+  not registrations.
+
+- **Target normalization dictionary v1 (research-only, 2026-08-09).**
+  `data/raw/policy/official/research_probe/target_dictionary.v1.yaml` is the
+  hand-curated two-layer lexicon (policy-object ontology -> 申万 industry /
+  concept board) for the v6 probe targets. Six subsets: 农机 (机械设备/专用设备),
+  饲料 (农林牧渔/饲料), 种业 (农林牧渔/种植业), 兽药 (医药生物/动物保健),
+  水产 (农林牧渔/渔业), 粮食 (农林牧渔/种植业). Keywords are substring-matched
+  against `target_raw` first (confidence=high) and `action`/`instrument`
+  second (medium); compound targets may hit multiple subsets by design.
+  `scripts/normalize_policy_targets.py` runs fully local (no API): it reads
+  the v6 manifest, validates the dictionary schema (unique subset_ids,
+  non-empty keywords, `sw_industry` within `_KNOWN_INDUSTRIES`), and emits
+  per-claim records plus coverage stats to
+  `official_policy_gpt56_luna.v6.target_normalization.v1.jsonl` / `.stats.json`.
+  Coverage over v6: 230 observed claims, 15 actor claims excluded, 75 matched
+  (69 high + 6 medium-only) = 34.9% of the 215 eligible; per-subset claim
+  counts: agri_machinery 12, feed 15, seed 24, vet_drug 12, aquatic 15,
+  grain 9 (87 with cross-subset hits). All 9 medium matches were manually
+  reviewed as defensible (e.g. 饲草供应、粮食用量占比、精准饲料配方、粮油单产提升).
+  Top unmatched targets (展会活动 6, 新型农业经营主体 5, 中央预算内投资农业
+  建设项目 4, 渔政执法案卷 4, 家庭农场/农民合作社 4, 三品一标 3+3, 肥料/农资 3+2,
+  肉牛/养殖场户 2+2) are the candidate list for subsets 7+ (农资、养殖、主体类、
+  会展). Still research-only: no `policy_store` write, no factor registration,
+  no signal/backtest; `production_allowed=false` unchanged. Tests added in
+  `tests/test_target_normalization.py` (12 cases: schema validation, match
+  tiers, cross-subset, actor/status filtering, stats, CLI round-trip).
+
+
+
+- **Contract freeze & evolution policy (2026-08-09).**
+  `docs/policy_contract_freeze.md` locks the anti-rerun design for the 3-5
+  year corpus expansion. Four layers with explicit rerun costs: L0 采集
+  (re-fetch, no API), L1 LLM extraction (PROMPT_VERSION/model/config change
+  -> full API rerun, the only expensive layer), L2 post-processing (offline
+  replay from stored `raw_model_output`/`parsed_model_output`, ~0 cost), L3
+  derived artifacts (triage/normalization/proposals/stats, local, zero cost).
+  Evolution rules: L1 additive-only (new optional fields; semantic changes
+  require a rerun-cost proposal approved by the user), L2 changes go to
+  derived views instead of rewriting the append-only manifest, new metadata
+  goes into the claim `attributes` extension slot, L3 evolves freely.
+  Verified replayability: all 20 v6 `raw_model_output` entries are valid JSON
+  and equal to `parsed_model_output`; 231/231 claims are derivable from the
+  parsed output. Expansion flow: append new candidates (new record_ids),
+  never touch old manifests, merge only in L3.
+
+
+
+- **Contract v7 locked after the field-value audit (research-only, 2026-08-09).**
+  The first audit round over the v6 20-doc output found low-value fields:
+  `explicitness` was 231/231 `explicit` (zero information), `scope` had no
+  definition in the v6 prompt (drifted into purpose/action lists), and
+  `quant_unit` was used as a dump for descriptive text (8 claims carried
+  phrases like "3月启动，9月底前完成"). v7 (`official-policy-policy-claim-v7`)
+  therefore: removed `explicitness`; defined `scope` = policy goal/expected
+  effect (short verbatim phrase); tightened `quant_unit` to standard measure
+  units (descriptive values are cleared by the post-processor); added
+  `funding_source` (funding source, e.g. 超长期特别国债/中央预算内投资); and
+  normalized `direction` to string labels only. Two 3-doc trials validated
+  the change: trial1 3/3 JSON with 3 evidence mismatches (random
+  concatenation, verified as stochastic), trial2 3/3 JSON with 0 mismatches
+  and 0 validation errors - no prompt regression.
+- **v7 full run (20 docs).**
+  `data/raw/policy/official/research_probe/official_policy_gpt56_luna.v7.jsonl`:
+  20/20 JSON success, 199 claims (198 observed + 1 ambiguous), 0 failed, 1
+  evidence mismatch (parenthesis insertion truncated: `部畜牧兽医局）` instead of
+  the full `（以下简称“部畜牧兽医局”）`), 1 empty-claim document (纲要印发通知,
+  body is an attachment). Gate honestly stays `pause_expansion`. Field audit:
+  `funding_source` non-null on 15 claims / 8 sources (超长期特别国债×2,
+  中央预算内投资×6, 中央和省级财政资金, 地方财政, 地方优势特色农产品保险奖补资金,
+  政府性融资担保, 金融机构, 中央和地方资金) - genuine new information not
+  derivable from old fields; `scope` converged to short goal phrases; 41
+  clean `quant_unit` values; `direction` all strings (positive 156 / negative
+  20 / neutral 22 / mixed 1); `strength_score` full band with 3 claims at
+  0-2. Claim count dropped 231 -> 199 due to model granularity randomness.
+- **v7 derived lanes (research-only).**
+  Review queue `official_policy_gpt56_luna.v7.review_queue.v1.jsonl`
+  (empty_claim_set_review=1, evidence_binding_review=1,
+  target_normalization_review=18; 0 promotions, production_allowed=0).
+  Target normalization over v7: 198 observed, 25 actor, 62 matched, 35.8%
+  coverage (dictionary v1 unchanged, stats
+  `…v7.target_normalization.v1.stats.json`). Factor proposals re-mined to
+  `official_policy_gpt56_luna.v7.factor_proposals.v1.jsonl` (same 3 themes;
+  agri_machinery sum=77.0/10 claims/1 doc, feed_substitution mean=6.25/12
+  claims/2 docs, agri_input_supervision mean=8.00/26 claims/7 docs; new
+  proposal_ids). The mining script defaults now point at v7 (an earlier
+  rerun accidentally overwrote the v6 proposals file; it was restored
+  exactly by deterministic replay - all three v6 proposal_ids match the
+  research cards). v6 manifest, review queue, proposals and normalization
+  outputs remain on disk as the historical version.
+
+
+- **v7 复核收尾（2026-08-10，agent 代复核）**：评审队列 20 条全部写回
+  `review_annotations` 批注（原字段不变；仅 `49537fb1` 的 4 个字段按清单修复）。
+  证据失配 1 条已修复：引文改为正文连续子串 `负责制定并组织实施3个计划`，恢复
+  observed，队列口径「证据零失配」达成；v7.jsonl 原始输出保留 ambiguous 不变。
+  强度分 19 条抽查全部与原文一致（16 条 9-10 分均有直接资金/强制约束原文、3 条
+  0-2 分确无抓手）；空主张 1 篇确认为附件不在 HTML（通知壳 197 字）；
+  `effective_to=2025-12-31` 核对原文「实施期限为2025年1月1日至12月31日」正确；
+  `funding_source` 15 条中 8 条为真实资金支持、7 条（cd966a8c×6 + e44b48dd
+  报送类 1 条）为项目名继承弱标注，建议因子计算不计为资金信号；scope 抽查 10 条
+  为短目标短语；quant_unit 41 条全标准单位。target 归一化复核：62 条匹配全部
+  正确（6 条 medium 为 action/instrument 词面命中，其中 fdf4b571 家庭农场弱
+  命中建议低权重）；未匹配 114 条分类出 8 个词典扩展候选子集（展会活动/渔政执法/
+  农资肥料/养殖-肉牛/新型农业经营主体/三品一标/农产品产地市场/中央预算内投资
+  农业项目），执行结果/程序/材料类保持 temporary；词典 v1 未改（扩展属规则变更，
+  需单独流程）。**门禁仍 `pause_expansion`**：人工修复不自动视为通过，是否放开
+  由后续 gate 流程决定。复核详情见 `docs/official_policy_v7_review_checklist.md`
+  第 9 节；队列备份 `_review_tmp_official_policy_v7_review_queue.bak_20260810.jsonl`。
+
+- **Derived features layer v1 (research-only, 2026-08-09).**
+  `scripts/extract_policy_derived_features.py` reads the v7 manifest + the
+  snapshot manifest + the raw MOA HTML bodies and derives four conservative
+  features per observed claim into
+  `official_policy_gpt56_luna.v7.derived_features.v1.jsonl` (+ `.stats.json`):
+  `policy_delta` (+1/-1/0/null: numeric 由X..Y comparison first, then
+  positive/negative word rules, goal statements=0, else null; suspicious
+  hits only enter `attributes.review_hints`), document
+  `has_attachment`/`attachments` (附件: marker), `legal_basis`
+  (根据/依据/按照《...》 in the first 600 chars), and `applicable_scope`
+  (all/conditional/pilot/null). Real v7 output: 198/198 observed claims
+  covered, 20 docs processed; delta +1=9, -1=0, 0=12, null=177;
+  attachments 9/20 docs; legal basis 5/20 docs; scope all=12,
+  conditional=3, pilot=2, null=181; 1 review hint (取消资格 is an
+  enforcement outcome, guarded to null). Agent-led review (2026-08-09,
+  digest `…derived_features.v1.review.md` in the probe lane) confirmed all
+  9 `+1` and 12 `0` deltas against the original text and fixed one scope
+  false positive: 所有 matched inside 车辆所有权人 (ownership), now guarded
+  with `所有(?!权|人)`; final scope all=12. Deterministic rerun verified
+  (byte-identical jsonl + stats), `production_allowed=false` untouched,
+  nothing written to `policy_store` or factor lanes.
+- **Derived features layer v2 (research-only, 2026-08-09).**
+  `…derived_features.v2.jsonl` closes the two v1 conservative gaps with
+  local rules only: chained legal-basis citations (顿号/逗号/和/及/以及
+  joined 《…》 after 根据/依据/按照, e.g. all 7 遗传改良计划 from
+  10b6c9c7) and stitched wrapped attachment titles (fc343cb7 item 3 →
+  “_____省（自治区、直辖市）肥料质量监督抽查计划统计表”; issuer/date/
+  embedded-content lines are never stitched). v1 files remain on disk.
+  Re-audit against raw bodies: 0 errors; 107 tests pass; deterministic
+  rerun verified; delta/scope/hints identical to v1. Generalization check
+  (2026-08-09): 12 non-v7 MOA documents sampled uniformly by publish date
+  from the candidate pool (excluding the 20 v7 docs) - attachment /
+  legal-basis extraction asserted against manually verified expectations
+  12/12 (6 docs with 10 attachment titles incl. 1 stitched continuation,
+  3 docs with legal basis incl. the 5-law chain in 074c5f72, 6 docs clean);
+  2 pure-function regression cases added, 109 tests pass. The check is
+  hardened as scripts/verify_policy_derived_generalization.py (fixed 12-doc
+  assertions + full-coverage stats over all 444 local snapshots, byte-stable
+  report, exit code as verdict; report in the probe lane). Full 444-doc scan:
+  0 missing snapshots, 0 extraction errors, attachments 82/444 (18.5%),
+  legal basis 64/444 (14.4%); v7's 9/20 (45%) and 5/20 (25%) are above the
+  full-pool average as expected (v7 is a policy-rich selection). Remaining
+  gap: single-source pool (all 444 candidates are moa_policy); miit/gov_cn
+  allow-list and harvest CLI exist but no candidates/snapshots are collected
+  yet.
+- **Derived features layer v3 (research-only, 2026-08-09).** Stratified audit
+  (24 docs sampled across attachment/legal-basis hit layers, plus full-pool
+  suspicious-pattern scans) found 3 legal-basis false positives: shorthand
+  references like 按照《通知》/《导则》 (documents already named earlier in the
+  body, not superior citations; c9c0e868, 9d72a815, eb4cd732). Fixed with a
+  39-word generic-document-title guard in _extract_legal_basis; full-pool
+  residual 0, 12-doc sample still 12/12, v7 stats unchanged (attachment side:
+  0 defects incl. space-formatted attachment blocks and long standard-number
+  titles). Outputs …derived_features.v3.jsonl (+ .stats.json); v1/v2 kept.
+  113 tests pass.
+- **Derived features layer v4 (research-only, 2026-08-09).** Two new full-pool
+  automated checks (embed-back: every extracted title must exist in the raw
+  body; reverse-miss: every 根据/依据/按照《X》 reference in the 600-char head
+  must be extracted) plus a fresh 20-doc random sample (seed 20260810) found
+  2 real defects, both fixed in v4: (1) 95048042 - whitespace (newline +
+  full-width indent) between 依据 and 《 silently dropped the whole citation
+  chain; trigger now skips whitespace and blank-separated chains continue
+  only when the next non-blank char is 《. (2) 89683297 - a whole-line
+  parenthetical suffix （试行） after an *unnumbered* attachment title was not
+  stitched; now stitched via conservative whitelist (试行/暂行/征求意见稿/
+  送审稿/草案/year ranges; section headings like （一） never). v4 full pool:
+  0 orphans, 0 reverse misses, 0 errors; legal basis 64/444 (111 items);
+  12-doc sample 12/12; v7 stats unchanged; 118 tests pass. Outputs
+  …derived_features.v4.jsonl; v1/v2/v3 kept.
+  Round-3 random sample (seed 20260811, 25 docs): 0 new defects; 4 newly
+  verified doc shapes (兽药通报 wrapped numbered attachments, 案例通报,
+  名单通知, 一览表印发) added to the fixed assertion set (12->16 docs);
+  the verification script now reports 16/16 plus full-pool checks.
+- **Cross-source gap closed (v5, 2026-08-09).** Collected 24 gov.cn 国务院
+  policy documents (2024-01..2025-08 uniform sample from ZUIXINZHENGCE.json,
+  appended to the candidate manifest; 468 total). Found and fixed a real
+  parser defect: gov.cn templates embed </html> mid-body, so
+  handle_endtag's del stack[index:] dropped the whole stack and the document
+  body was discarded (body_text = 19 chars). Fix: document-level closers
+  (</html>/</head>/</body>) are ignored while deeper elements are still open.
+  MOA parsing is byte-identical (v7 v4 jsonl hash unchanged). All 24 gov.cn
+  docs verified against source (8 hits all correct); full-pool 468 docs:
+  0 orphans / 0 reverse misses / 0 errors; fixed assertion set 16->24
+  (24/24). miit list pages are JS-rendered with no server-side pagination
+  (browser harvest needed); recorded as the next optional acquisition.
+- **Round 5 (2026-08-09): 0 defects.** Sampling upgraded to draw from the
+  unverified-but-hit pool (88 docs) instead of the full pool - every sampled
+  doc carries false-positive risk to check. 30 docs verified against source:
+  30/30 correct (full-width-colon 附件:, parenthetical-template titles,
+  和/及 joined citation chains, bracket-shorthand chain breaks). Cumulative
+  135 docs manually verified; 3 consecutive fresh-sample rounds with 0
+  defects. Loop conclusion: rule coverage has converged; the standing
+  defense is full-pool automated checks + the 24-doc fixed assertion set on
+  every rule change.
+- **Round 6 (2026-08-09): 1 defect found & fixed (v6).** Sampled 30 of the
+  58 remaining unverified-but-hit docs (seed 20260813). Found one real
+  defect: 29d3dece's single unnumbered attachment title wrapped mid-word
+  (实施情⏎况汇总表) and was truncated at the line break. v6 now stitches an
+  unnumbered title continuation only when the first line is incomplete (no
+  strong title-ending suffix) and the next line ends with a title-completing
+  suffix, stopping at dates / 附件 headers / numbered items / issuer lines;
+  complete first lines never absorb annotation lines (（排名不分先后）) or a
+  second unnumbered attachment. Re-verified 30/30 against source, full-pool
+  468 docs 0 orphans / 0 reverse-misses / 0 errors, 24/24 fixed assertions,
+  124 tests pass. Derived artifacts bumped to derived-features-v5 (v7 doc
+  feature content byte-identical to v4 apart from version/record_id fields).
+  Cumulative 165 docs manually verified; 28 unverified-hit docs remain for
+  the next round.
+- **Standard workflow codified (2026-08-09):** L3 rule evolution now follows the
+  locked random-verification loop in docs/policy_contract_freeze.md §7 - build
+  the unverified-but-hit pool, fixed-seed sample (30/round), verify each doc
+  against source text, fix defects with the mandated regression matrix
+  (24-doc assertions, full-pool embed + reverse-miss checks, tests, version
+  bump, byte-determinism rerun), record the round, repeat until convergence
+  (3 consecutive clean rounds and pool <= 1 round); re-escalate on corpus
+  expansion or structural changes. Rule 6 of the locked evolution rules makes
+  the loop mandatory for any derived-layer rule change.
+- **Round 7 (2026-08-09): 28/28 correct, 0 defects; pool exhausted.**
+  Sampled the remaining 28 unverified-but-hit docs (seed renamed to `round-7`
+  - date-like seeds 20260810..20260814 were round indices, not run dates, and
+  the convention is now date-decoupled per freeze 7.1). All verified against
+  source (6-item numbered attachment lists, mid-word wrap stitching via v6,
+  standard-name citations like C 0401-2024, contract-consistent conservative
+  misses for trigger-then-noun-phrase citations). Cumulative 193 docs manually
+  verified; the hit pool is now empty, so the random-verification loop pauses
+  per 7.3 until corpus expansion or structural changes. No rule change, so
+  derived-features-v5 artifacts unchanged.
+- **Round 8 (2026-08-09): empty-pool verification, 30/30 correct, 0 defects.**
+  After the hit pool was exhausted, the loop extended per 7.1 to the
+  no-hit pool (319 never-verified docs with empty extraction) to check the
+  false-negative side: 30 sampled (seed `round-8`) all confirmed truly empty
+  (26 Q&A reply abstracts + 2 印发通知 deep checks incl. 6915b749 where the
+  trigger is followed by prose, not 《). Cumulative 223 docs verified; 289
+  no-hit docs remain. No rule change; derived-features-v5 artifacts unchanged.
+- **Round 9 (2026-08-09): empty-pool verification, 30/30 correct, 0 defects.**
+  30 more no-hit docs sampled (seed `round-9`): 22 Q&A replies + 8 notices/
+  guidance deep checks (绿剑护粮安 action notice, 七部门印发 notice,
+  稻渔综合种养, 检查站管理指引, 重点实验室管理规定, 休渔执法行动, etc.) -
+  no attachment markers, head triggers all non-《 forms; 《…》 after 印发 is
+  correctly not a citation. Cumulative 253 docs verified; 259 no-hit docs
+  remain. No rule change.
+- **Round 10 (2026-08-09): empty-pool verification, 30/30 correct, 0 defects.**
+  30 more no-hit docs sampled (seed `round-10`): 27 Q&A replies + 3 notices
+  deep checks (高素质农民培育 / 休渔后期监管 / 远洋渔业纾困) - all truly
+  empty; boundary case confirmed: 按照+机关印发的《…》 stays a conservative
+  miss per contract (same family as 6350959f/269ec3b2). Cumulative 283 docs
+  verified; 229 no-hit docs remain. No rule change.
+- **Round 11 (2026-08-09): empty-pool verification, 30/30 correct, 0 defects.**
+  30 more no-hit docs sampled (seed `round-11`): 24 Q&A replies + 6 notices/
+  opinions deep checks (订单农业名单公布, 休渔专项执法, 品种全链条管理措施,
+  落实中央文件通知 - 《》 in title but no trigger+《 in head, 农业科普意见,
+  新型经营主体行动方案) - all truly empty. Cumulative 313 docs verified; 199
+  no-hit docs remain. No rule change.
+- **Round 12 (2026-08-09): empty-pool verification, 30/30 correct, 0 defects.**
+  30 more no-hit docs sampled (seed `round-12`): 23 Q&A replies + 7 notices/
+  opinions/methods deep checks (种业监管执法年方案印发, 养殖业节粮行动意见 -
+  same topic as v7 doc ec530ea2, 三部门食物营养纲要印发, 金融支农典型案例,
+  丰收奖办法修订印发, 农业重大自然灾害应急预案印发) - all truly empty.
+  Cumulative 343 docs verified; 169 no-hit docs remain. No rule change.
+- **Round 13 (2026-08-09): empty-pool verification, 30/30 correct, 0 defects.**
+  Pool rebuilt on a transparent, reproducible rule because the exact
+  319-doc pool prefixes of rounds 8-12 were never persisted: moa no-hit
+  331 minus 36 verifiable verified docs = 295. Seed `round-13` sample:
+  all 30 are 2024-2026 Q&A reply abstracts - no attachment markers, no
+  trigger+《 in head (《》 citations all follow non-triggers like 印发/
+  制定/贯彻). Plus 3 supplementary deep checks of pool notices/opinions
+  (a1097eb7 农机购置补贴印发通知, 5703265f 智慧农业行动计划印发通知,
+  bc8fd3a4 绿色转型指导意见) - all truly empty. Cumulative 373 docs
+  verified; 265 no-hit docs remain under the rebuilt accounting. No rule
+  change; derived-features-v5 artifacts unchanged.
+- **Round 14 (2026-08-09): empty-pool verification, 30/30 correct, 0 defects.**
+  30 more no-hit docs sampled (seed `round-14`) from the rebuilt pool
+  (295 - 30 = 265): 28 Q&A replies + 2 notice deep checks (5d337b26 七部门
+  稳定肉牛奶牛生产通知 with inline requirements, fdf4b571 典型案例征集通知)
+  - all truly empty; body lengths 444-2941 rule out parse-failure false
+  negatives. Cumulative 403 docs verified; 235 no-hit docs remain. No rule
+  change; derived-features-v5 artifacts unchanged.
+- **Round 15 (2026-08-09): empty-pool verification, 30/30 correct, 0 defects.**
+  30 more no-hit docs sampled (seed `round-15`) from the rebuilt pool
+  (235): 27 Q&A replies + 3 notice deep checks (a70b3711 牛冷冻精液监管,
+  797f4ff4 海洋牧场规范印发 96-char notice shell, e456abaf 三部门生猪保险)
+  - all truly empty; short replies (3e0f0aac 354, dab89f79 331) are intact
+  originals, not parse failures. Known pool residue: d89ff677/e369fee5 were
+  already checked in round 12 - re-verification matches; added to round-16
+  exclusion. Cumulative 433 docs verified; 205 no-hit docs remain. No rule
+  change; derived-features-v5 artifacts unchanged.
+- **Round 16 (2026-08-09): empty-pool verification, 30/30 correct, 0 defects.**
+  30 more no-hit docs sampled (seed `round-16`) from the rebuilt pool
+  (204 after adding round-12 residue 1ddba87f): 23 Q&A replies + 7 notice/
+  bulletin deep checks (41de4852 稳定肉牛生产, 846fc7f6 电子证照标准印发
+  288-char shell - 《…产地检疫合格证》(C 0375-2024) after 制定了, 71994d86
+  休渔典型案例通报 inline cases, 7ad25fcc 种业方案印发 inline, b4972774
+  公共服务案例征集, 9b18418d 渔政亮剑2024 cases inline, 41823eb9 强制免疫
+  意见印发) - all truly empty. 41de4852 is a v7 doc (claim-level reviewed
+  in v1 audit) now doc-level verified for the first time. Cumulative 463
+  docs verified; 174 no-hit docs remain. No rule change.
+- **Round 17 (2026-08-10): empty-pool verification, 30/30 correct, 0 defects.**
+  30 more no-hit docs sampled (seed `round-17`) from the rebuilt pool
+  (174): 25 Q&A replies + 5 notice/opinion deep checks (a1097eb7 农机补贴
+  印发 254-char shell - round-13 supplementary repeat, consistent; c3801d16
+  科技创新重点领域印发 194-char shell with separate attachment snapshot;
+  cda3cb95 农机中试验证意见, cb83c0e4 精准用药行动, be7a1893 禁限用农药
+  整治) - all truly empty. Boundary confirmed: 25890372 按照 then a full
+  clause then 《 (制定并发布) - the citation is not chained to the trigger,
+  correctly not extracted. Round-13 supplementary checks (a1097eb7/5703265f/
+  bc8fd3a4) added to round-18 exclusion. Cumulative 493 docs verified; 144
+  no-hit docs remain. No rule change.
+- **今日收工（2026-08-10）**：派生层随机核验循环今日完成第 13–17 轮（5 轮 × 30 = 150 篇，全部 0 缺陷、无规则变更，产物保持 `derived-features-v5`）；
+  累计人工核验 493 篇（有提取池 193 + 无提取池 300）。池记账已固化：全量样本清单持久化到 `research_probe/derived_verification_rounds.v1.jsonl`
+  （第 13–17 轮已回填），契约 7.1 已加"全量样本必须持久化"强制项（第 8–12 轮因只记重点文档导致池组成不可还原）；
+  重建口径无提取池剩 144 篇，下次开工从第 18 轮继续（种子 `round-18`）；池核验完毕后按契约 7.3 暂停循环，待扩语料（如 miit 浏览器采集）重新升频。
+- **第 18 轮（2026-08-10）**：无提取池再抽 30 篇空结果确认属实 **30/30、0 新缺陷**（26 篇答复/提案 + 4 篇通知/意见深查：f0dffc3b 大地流彩印发通知（根据…部署和《指引》契约边界正确不提取）、cd966a8c 竣工验收办法印发壳 410 字、ef045ef2 智慧农业指导意见 5110 字、24977fe6 海洋渔业资源调查评估通知；含 10 篇第 8–12 轮重复样本结论一致）；累计人工核验 523 篇，无提取池剩 114 篇（其中 5703265f/bc8fd3a4 为补充深查已核验、仅排除不抽样）。无规则变更，产物保持 derived-features-v5。
+- **第 19 轮（2026-08-10）**：无提取池再抽 30 篇空结果确认属实 **30/30、0 新缺陷**（27 篇答复/提案 + 3 篇通知深查：11882b25 动物检疫监督专项行动通知、e44b48dd 报废更新补贴四部门通知、a162740a 现代农事综合服务中心六部门通知；eb4cd732 按照《导则》简称守卫确认正确不提取；含 14 篇第 8–12 轮重复样本结论一致）；累计人工核验 553 篇，无提取池剩 84 篇（其中 5703265f/bc8fd3a4 仍为补充深查排除）。无规则变更，产物保持 derived-features-v5。
+- **第 20 轮（2026-08-10）**：无提取池再抽 30 篇空结果确认属实 **30/30、0 新缺陷**（26 篇答复/提案 + 4 篇通知/意见深查：960a58b9 五部门典型案例征集通知、743f4043 高素质农民培育通知、e8ab4405 央行+农业农村部金融服务乡村全面振兴意见、59cd8a2e 打击非法捕捞涉渔船舶港口国检查意见；含 7 篇第 8–12 轮 + 1 篇第 2/3 轮重复样本结论一致）；累计人工核验 583 篇，无提取池剩 54 篇（其中 5703265f/bc8fd3a4 仍为补充深查排除）。无规则变更，产物保持 derived-features-v5。
+- **第 21 轮（2026-08-10）**：无提取池再抽 30 篇空结果确认属实 **30/30、0 新缺陷**（30 篇全为答复/提案答复，正文完整；含 19 篇第 8–12 轮重复样本结论一致）；累计人工核验 613 篇，无提取池剩 24 篇（其中 2 篇补充深查排除）。无规则变更，产物保持 derived-features-v5。
+- **第 22 轮（2026-08-10，收官）**：无提取池剩余 22 篇全量核验 **22/22、0 新缺陷**（19 篇答复/提案 + 3 篇通知深查：c35d2b25 执业兽医继续教育通知、80d24ebf 六部门农资打假通知、e4f61579 渔政亮剑2025典型案例通知；含 10 篇第 8–12 轮重复样本结论一致）；累计人工核验 635 篇（有提取池 193 + 无提取池 442），无提取池清零（仅剩 5703265f/bc8fd3a4 补充深查已核验、保留计数）。**循环按契约 7.3 暂停**，待扩语料（新来源/新部委/新模板，如 miit 浏览器采集）重新升频。无规则变更，产物保持 derived-features-v5。
+
+
+### Policy raw-material TODO (canonical, 2026-08-08)
+
+- **P0 complete:** preserve today's official snapshots and manifests; verify
+  JSONL parsing, raw-file existence, SHA-256 equality, HTTPS host boundaries,
+  date range, ID uniqueness, and idempotent rerun behavior. The focused
+  source/batch suite passed `9` tests and the three acquisition modules
+  compiled successfully.
+- **P0 complete:** the fixed 20-document GLM probe (v2, GLM-4-9B) and its
+  deterministic, idempotent research-only review queue are retained. The v2
+  queue is the next review surface; it is not a promotion or signal input.
+- **P1 (paused, 2026-08-10):** derived-features 随机核验循环——无提取池已于第 22 轮核验完毕（累计人工核验 635 篇），按契约 7.3 暂停；待扩语料（新来源/新部委/新模板，如 miit 浏览器采集）后重新升频，届时从种子 `round-23` 起继续。
+- **P1 next (2026-08-10):** 已核验排除集持续维护：第 13 轮补充深查（a1097eb7/5703265f/bc8fd3a4）与第 12 轮抽查命名（1ddba87f/d89ff677/e369fee5）已并入，
+  后续建池一律以"注册表 + 排除集"重建，杜绝重复样本。
+- **Superseded note (2026-08-10):** 以下三条 GLM-4-9B 探针阶段 P1 项（Z1 重跑、v2 证据绑定复核、v2 target 归一化）已被 v7 契约（gpt56-luna）与派生层工作取代，
+  仅保留追溯；若用户明确要求恢复 GLM 探针路径再重新启用。
+- **P1 next:** rerun the fixed 20-document probe with
+  `THUDM/GLM-Z1-9B-0414` and its fixed parameters (`temperature=0.6`,
+  `top_p=0.95`, no `top_k`) only when an explicit rerun is authorized and a
+  SiliconFlow API key is available. Record the failure or successful
+  replacement attempt; do not silently switch to MiMo, Ollama, Qwen,
+  DeepSeek, or another model.
+- **P1 next:** manually review the v2 evidence-binding records and all `13`
+  unmatched evidence spans. Keep a claim `observed` only when every
+  evidence span is an exact substring of the normalized original body.
+- **P1 next:** review the two claim-contract records, then normalize the
+  target taxonomy for all `69` candidate claims. Unknown targets retain
+  `target_raw` and remain `temporary` or `ambiguous`; no fund/industry mapping
+  is inferred.
+- **P1 next:** obtain or document historical availability evidence separately
+  from the current snapshot retrieval time. Until then, retain the actual
+  `retrieved_at` as `available_at` and preserve any
+  `published_at_fallback` effective-date marker.
+- **P2 later:** after the `18/20` JSON gate and evidence-binding review pass,
+  perform human semantic review and design policy-signal/factor candidates
+  under a separate research-only manifest. A stronger SiliconFlow Qwen or
+  DeepSeek comparison requires explicit user authorization; it is not an
+  automatic recovery path.
+- **Deferred:** signal promotion, formal factor integration, daily factor
+  writes, historical recomputation, backtests, and fund selection remain
+  closed until target normalization, timing/evidence review, and independent
+  out-of-sample validation are complete.
+
+### Walk-forward and backtest boundary (2026-08-07)
+
+- Walk-forward is the research/validation protocol: fit or select a model only
+  on a past training window, freeze its factors/weights/thresholds, evaluate
+  the next out-of-sample window, then roll the window forward.
+- The `core/backtest/` framework is execution and data infrastructure: NAV
+  loading and contracts, chronology checks, positions/cash, costs, metrics,
+  reports, and deterministic artifacts. It can run a fixed strategy without
+  fitting a model.
+- `scripts/factor_walkforward.py` is a factor-selection/portfolio research
+  runner with its own walk-forward portfolio simulation. It must not be used
+  alone as proof that the daily T execution semantics are correct.
+- `scripts/research_factor_t_bridge.py` is the current T-specific research
+  bridge: it performs rolling train/test factor fitting and sends the frozen
+  out-of-sample `factor_t_scores` plus the original T intent to
+  `core.trading.engine.run_t_trading`, which owns daily signal and next-real-
+  NAV execution semantics.
+- The current scope has one T strategy only. The no-factor baseline and the
+  factor-filter version are two controlled variants of the same original T
+  intent, not two independent T strategies.
+- Evidence must remain separated: walk-forward measures model generalization;
+  the backtest/T executor measures trading behavior under the execution
+  contract. A result from one path must not be reported as validation of the
+  other. The combined bridge remains research-only with Gate and production
+  protections closed.
+
+### Factor-T next queue (2026-08-07)
+
+- **P0 completed:** the bounded 5-fund, one-fold QDII/T diagnostic now has
+  reproducible no-factor and factor-filter variants, a 252-observation-day
+  test window, zero/base/stress costs, factor coverage, rejection reasons,
+  exposure/turnover/cash diagnostics, and blocked risk-exit counts. The latest
+  high-IC artifact is recorded in the checkpoint below.
+- **P0 completed (2026-08-08):** the same high-IC rule was run across 18
+  rolling out-of-sample folds on the fixed 5-fund QDII cohort, with 1 separate
+  final holdout. The rule selects the top 3 factors by absolute mean training
+  IC, breaks ties by absolute ICIR, and uses signed mean-IC weights; no
+  holdout/test-period selection or parameter promotion was performed.
+- **P1 risk-exit sensitivity:** keep the current default decision that the
+  factor may reject risk exits, but add a research-only comparison in which
+  stop-loss/take-profit exits bypass the factor. Decide whether this risk
+  policy is acceptable from drawdown and tail-loss evidence, not from return
+  alone.
+- **P1 model robustness:** across out-of-sample folds, inspect selected-factor
+  overlap, signed IC direction, score distribution concentration, coverage,
+  effective trade count, turnover, Sharpe, Calmar, and maximum drawdown. Do
+  not select a threshold from one highest-return row or from test-period data.
+- **P2 performance:** only after the bounded diagnostic is clean, optimize the
+  run-scoped visible-factor snapshot cache or vectorized computation. Any
+  cache must retain the strict pre-signal NAV boundary and must not promote
+  `chronology_status=not_established` persisted panels into historical use.
+- **Deferred factor sources:** static, JSON, tsfresh, mined, and other factor
+  panels remain outside historical T filtering until explicit valuation,
+  publication, availability, and computation chronology is established.
+- **Completion evidence:** the next factor-T round is complete only when the
+  bounded artifact is reproducible, baseline/filter metrics and rejected risk
+  exits are present, all boundary flags remain `research_only=true`,
+  `gate_unlock=false`, and `production_allowed=false`, and no parameter is
+  promoted as optimal without out-of-sample support.
+
+### Factor-T bounded diagnostic checkpoint (2026-08-07, latest)
+
+- **Confirmed selection change:** the previous random run sampled 3 factors
+  from a 15-factor NAV pool and assigned random direction-aware weights. The
+  latest run uses all 30 NAV factors, computes date-wise cross-sectional
+  Spearman IC only from the training interval, selects the top 3 by absolute
+  mean IC (absolute ICIR breaks ties), and normalizes signed mean-IC weights.
+  Training transforms and the factor-T score distribution remain frozen before
+  the test interval.
+- **Latest high-IC model:** `max_dd_duration` (mean IC `-0.2354`),
+  `vol_adj_mom` (`-0.2107`), and `hurst` (`-0.2034`), trained on
+  `2024-04-30` through `2025-05-30`. The test interval is
+  `2025-06-03` through `2026-06-25` (`252` common NAV observations) across
+  the same 5 QDII funds; factor coverage is `1260/1260`.
+- **Base-cost result, exploratory only:** with `base_buy_amount=1000` and
+  20 bps costs, the per-fund mean no-factor T return was `-0.4111%` and the
+  high-IC filtered T return was `+0.4925%`, a `+0.9036` percentage-point
+  difference. This is not a capital-weighted portfolio result and is not
+  evidence of alpha: the filter rejected `221/252` factor-filter events,
+  reduced mean exposure by about `3.16` percentage points, and blocked `23`
+  risk exits in this fold.
+- **Artifacts:**
+  `D:\tmp\random_qdii_factor_t_20260807_1y_high_ic_buy1000.json` is the
+  latest high-IC result; the random one-year control remains at
+  `D:\tmp\random_qdii_factor_t_20260807_1y_buy1000.json`.
+- **Verification:** the focused factor/T and bridge boundary passed `34`
+  tests, both changed research scripts compiled, and the artifact retained
+  `research_only=true`, `gate_unlock=false`, and `production_allowed=false`.
+- **Pending interpretation:** risk-exit bypass, exposure-matched hold/cash
+  controls, and a larger active-trade cohort remain open. Do not promote the
+  high-IC result or its factor set as optimal.
+
+### Factor-T rolling walk-forward checkpoint (2026-08-08)
+
+- The fixed 5-fund cohort produced `1792` common NAV observations, `18` OOS
+  folds, and exactly `1` final holdout. The holdout begins at `2024-12-10`, is
+  excluded from OOS summaries, and has its own comparison summary.
+- The reproducible artifact is under
+  `D:\tmp\qdii_factor_t_walkforward_20260808_high_ic_buy1000`; the result hash
+  is `c411d951ab6b679ae7155fd17577352d7154bde649d5318117d4487f857ce451`, and
+  the manifest hash is
+  `91764bb3c5676d94fd62b3a0a35b837bcff2a76c24f5de591a9629415f93d86f`.
+- At base cost, the factor filter's mean per-fund/per-fold OOS return was
+  `0.0068%` versus `0.0991%` for the no-factor baseline; mean delta was
+  `-0.0922` percentage points and the positive-delta ratio was `30%`. OOS
+  factor-score coverage was `100%`. The final holdout is descriptive only:
+  its mean delta was `+2.2591` percentage points across 5 fund rows, with
+  `47.8` blocked risk exits per fund on average; it must not override the OOS
+  result.
+- All `8550` execution comparison rows had non-empty day results after the
+  NAV contract fix. The artifact retains `research_only=true`,
+  `gate_unlock=false`, and `production_allowed=false`; no factor set is
+  considered optimal.
+
+### Backtest framework health checkpoint (2026-08-07)
+
+- The five issues found in the framework health check are fixed: absolute
+  position exposure now preserves residual cash, signal caching is bound to
+  `(date_range, min_confidence)`, `select_universe`/`select_qdii` pass the
+  requested `min_nav_days`, reports label signal and return months explicitly,
+  and incomplete benchmark series render as `N/A` without aggregate excess
+  statistics.
+- Regression coverage is in
+  `tests/test_backtest_framework_fix.py`. The final focused backtest suite
+  passed `84` tests; the extended backtest/report suite passed `161` tests,
+  and the affected report/artifact subset passed `18` tests after the final
+  label-only report adjustment.
+- `py_compile` and `git diff --check` passed. Three existing pandas warnings
+  remain as low-priority hygiene: two intentional malformed-date parsing
+  warnings and one test-fixture warning caused by assigning timezone-aware
+  data into a timezone-naive column. They do not change the fail-closed test
+  results.
+
+#### Historical-data carrying audit (2026-08-07)
+
+- The historical path is now recorded explicitly as:
+  `funds_universe.csv` → `BacktestData.load_all_nav(min_days)` →
+  `load_nav_csv_with_metadata` / NAV validation / column selection / real-NAV
+  contract → `nav_cache` → selection and scoring → monthly engine → report.
+  Holdings, signals, factor snapshots, and the market benchmark are loaded as
+  separate inputs; historical holdings and factor inputs remain as-of
+  fail-closed paths.
+- Fixed two data-carrying bugs: a cached short NAV series is reloaded when a
+  later request raises `min_days`, and the default CSI 300 loader recognizes
+  the repository's `data/historical/benchmark_csi300.csv` `close` column (as
+  well as compatible `nav`/`unit_nav` columns). The latter prevents a missing
+  benchmark from silently becoming an all-risk-on regime input.
+- This audit's focused regression boundary passed **106 tests**. `py_compile`
+  and `git diff --check` passed; the same three existing pandas warnings remain
+  and are non-blocking.
+- The path is still research-only: current NAVs are
+  `unit_nav_unadjusted_research_only`, not a production total-return series;
+  missing/stale period endpoints are not forward-filled, and Gate/production
+  permissions remain closed.
+
+### Milestone classification (2026-08-06)
+
+- This round is a **major workflow breakthrough for the personal research
+  lane**: the fixed 50-fund AKShare input moved from a summary-only audit to a
+  hash-verified, replayable snapshot, a `READY_FOR_RESEARCH 50/50` cohort, a
+  complete fixed bridge replay, and an independently hash-verified strategy
+  difference report.
+- It is **not** a major official-evidence or investment breakthrough. AKShare
+  remains an unverified aggregator; official identity, publication/as-of,
+  coverage, license, source approval, and production credibility remain
+  unresolved. `official_evidence_readiness=0/50` and all Gate/production
+  protections remain closed.
+- The observed strategy differences establish reproducible calculation
+  differences under the frozen unit-NAV input. They do not establish alpha,
+  causal performance, superiority, or permission to trade.
+
+### Closed; do not reopen without a new user request
+
+- The fixed 50-fund strategy comparison is complete as a research-only
+  artifact (`50/50`, status `RESEARCH_DIFFERENCE_OBSERVED`). The latest
+  rerun from the AKShare snapshot below has report hash
+  `a1fb11c6faa2cb5c6d6f6071d181de1b144c73f6240b82c98800dfa8c8849d3e`.
+  Its strategy differences are observed, but its returns remain personal
+  research diagnostics and are not production data.
+- The NAV-factor optimization is implemented and verified. The fixed replay
+  result hash is unchanged and the post-change median is about `2.7%` faster.
+  Do not make another performance change merely to continue searching for a
+  speedup.
+- The official-evidence assembler's mixed-charset repair is implemented and
+  verified. It now collects all explicit body `charset` declarations, chooses
+  the uniquely best declared decode by replacement-character count, and
+  fails closed when declarations tie. Round42 reassembly recovered five
+  target-local identity/field results without changing any raw body or
+  admission threshold. This is now historical maintenance, not an active
+  research objective.
+
+### Active queue, in order
+
+1. **P0 — rolling high-IC T validation.** Reuse the same no-factor/factor
+   control structure across multiple rolling train/test folds and an untouched
+   final holdout; report factor overlap, signed IC stability, effective trades,
+   turnover, drawdown, and exposure-matched returns.
+2. **P1 — risk-exit policy comparison.** Run a research-only branch where
+   stop-loss/take-profit exits bypass the factor, then compare tail loss and
+   maximum drawdown against the current factor-blocking policy.
+3. **P1 — control and cohort expansion.** Add explicit cash, buy-and-hold,
+   no-factor T, and factor-filter T curves, then expand beyond the current 2–4
+   active-trade funds without changing the frozen NAV contract.
+4. **P2 — performance only after validation.** Optimize the visible-factor
+   snapshot/cache path only after the multi-fold diagnostic is clean.
+5. **Standing handoff boundary.** If a new research request arrives, reuse
+   the immutable round under `D:\tmp\akshare_research_only_20260806_round1`
+   for the fixed personal-research cohort, or reuse
+   `D:\tmp\qdii_all_20260807_earliest_captured_v2` for the latest expanded
+   QDII inventory. The prior `D:\tmp\qdii_all_20260806_final_plus_akshare_20260806`
+   output remains historical evidence under the superseded contract. Create a
+   new explicitly named round for new inputs. Keep `unit_nav` only, preserve
+   provenance, and do not copy any temporary artifact into `data/**` or
+   `results/**`.
+6. **P2 — optional warning cleanup, only on explicit request.** If desired,
+   make date parsing format-explicit in the two production paths and construct
+   the mixed-timezone test fixture as `object` dtype. Re-run the focused tests
+   and verify that this remains a warning-only cleanup with no NAV or timing
+   semantic change. Do not broaden this into a data refresh or backtest run.
+
+### Standing state
+
+`research_only=true`, `BACKTEST_CREDIBILITY_BLOCKED`, `gate_unlock=false`,
+`optimization_allowed=false`, `shadow_allowed=false`, and
+`production_allowed=false` remain in force. Independent orchestrator
+acceptance has not been assigned.
+
+### 测试方法论约束（2026-08-16，canonical；用户明确要求；2026-08-16 晚审查后补充）
+
+- **所有回测/因子检验必须做样本内（IS）与样本外（OOS）分离**：参数选择（因子、TopK、频率等）
+  只允许使用 IS 数据（行业轮动研究当前约定 IS=2023-04-04~2024-06，OOS=2024-07 起；数据起点以
+  rev60 等需预热因子的全行业首个有值日为准），OOS 固定参数评估；禁止全样本选参后在同一样本上宣称结果。
+- 全样本选参的 OOS 乐观偏差实测（2026-08-16 行业基金池选基，v2 口径）：泄漏选参 OOS 年化 65.6% vs
+  IS 选参最优 29.0%，差异约 +37pp（v1 口径 +27pp）——必须避免。
+- **同一调仓日历连续运行、按窗口切片评估**：IS/OOS 等子样本必须来自同一条连续回测序列（同一
+  rebalance_dates 起点），禁止为 OOS 独立生成起始日期（2W 频率下独立日历与连续日历 64 调仓仅重合 47，
+  累计收益差可达 15pp；M 频率不受影响）。
+- **回撤必须用真实净值口径**：max_dd = max(cummax(cumprod(1+r)) - cumprod(1+r))，禁止算术累加近似
+  （近似值系统性低估，实测 rev60_k7_M OOS 报告 14.8% vs 真实 22.0%）。
+- 因子归一化只用截至 t 的数据（滚动/扩展分位），禁止全样本分位归一化（对组合类因子有分布泄漏，
+  实测 Top5 选择重合率仅 52%；全期选基回测 f7 年化 15.7% -> 8.2%、虚高 7.5pp/年且早期最严重；
+  已统一修复 is_oos / selection_bt / t1_open_bt）。
+- 新挖掘的因子候选集应在 IS 内生成/筛选，OOS 只做验证，不得回头调整。
+- **IC 弱 ≠ 轮动无 alpha**：横截面/时序线性 IC 与 TopK 轮动收益不同构（极端尾部选择）。
+  对候选因子应做"筛选器/排序器分解"（TopK 未来收益 vs 因子覆盖子集 vs 池基准），
+  并检查参数敏感性（2026-08-16 f1 实测：cs_IC OOS 仅 +0.010，但 8/8 配置 OOS 年化 34%~66%，
+  alpha 来自排序器且只在 OOS 期生效）。
+- **"候选可用"必须过两道门槛**（2026-08-16 f1 实测）：
+  1) 费用敏感性：按实际换仓率计费（含申赎费）后超额仍为正且显著（f1 月频悲观档 +12~31pp，
+     双周悲观档转负——频率选择本身是可用性的一部分）；
+  2) 事前选参：滚动 IS walk-forward（每期用截至 r 的窗口回测选因子/参数）应能事前选中该因子
+     （f1 滞后约半年：2024H2 选不出、2025 起自动切换；walk-forward OOS 30%~41% vs 事后最优 66%）。
+  未过这两道门槛的因子只能算"候选"，不得宣称可用。
+- **实盘候选必须建信号台账（paper tracking）**：每期记录信号日/生效日/因子/参数/选中标的，
+  严格无未来函数（信号只用 <= 信号日数据；样本末外信号标 pending 且不计收益）；
+  数据更新后重跑脚本推进台账（2026-08-16 起 f1 月频台账：results/research/paper_track_f1.json）。
+
+## QDII Earliest-Captured History Contract Checkpoint (2026-08-07, latest)
+
+- The QDII temporary research lane no longer requires a hard five-year or
+  1,260-observation lookback. A target is mechanically stageable from the
+  earliest record actually returned by the source when it has at least one
+  finite positive `unit_nav`, verified response/body hashes, matching
+  `fS_code`, unique strictly increasing dates, and no date gap above 45 days.
+  `acc_nav` is not merged into the unit-NAV file; dates are not filled and
+  predecessor/share-class histories are not joined.
+- The offline re-consolidation reused the 12 immutable fetch directories
+  (`b00`–`b10` plus `new_round`) under a new output root:
+  `D:\tmp\qdii_all_20260807_earliest_captured_v2`. It covered all `534`
+  explicit QDII candidates: `518` were staged and `16` were rejected. The
+  candidate inventory hash is
+  `4332417ce3af0d1eb7fbcbd848b21af3922d337bcc3281416503fdc8ed259909`, the
+  staging hash is
+  `0f73de014fe73f60a6c9e49061acfec23a626bd1e1063bc593fc5933b7797e24`, and
+  the final summary hash is
+  `7717fb9f2a2639d875e717a07fbe6c1fc15ba7ac5799cb255ee7533ced565fa7`.
+- The `16` rejections are explicit and bounded: `3` transport/body-hash
+  failures, `11` targets without an explicit usable `unit_nav` interface,
+  and `2` targets whose observed maximum date gap exceeded 45 days. The
+  short-history records are no longer rejected merely because they are short;
+  `028491` is staged with its six source-captured observations from
+  `2026-07-28` through `2026-08-04`. This is earliest-captured availability,
+  not proof of complete fund-lifecycle coverage.
+- The mechanical cohort is `READY_FOR_RESEARCH 50/50`, with `eligible_count=518`,
+  `minimum_history_years=0.0`, `minimum_observations=1`, and
+  `max_gap_days=45`. The strict truth audit remains `ready=0/50` because
+  identity, field semantics, as-of, coverage, and license evidence are still
+  unknown; this does not block the temporary research-only inventory.
+- `network_used=false`, `repository_writes=[]`,
+  `research_only=true`, `BACKTEST_CREDIBILITY_BLOCKED`, `gate_unlock=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false` remain recorded. Nothing was copied into
+  `data/**` or `results/**`, and no source, Gate, backtest, shadow, or
+  production permission was changed.
+
+## QDII Candidate Expansion And History Consolidation Checkpoint (2026-08-06, historical; superseded by the 2026-08-07 checkpoint)
+
+- This historical consolidation used the superseded five-year/1,260-row
+  mechanical history contract. Its counts and hashes remain traceability
+  evidence only; use the earliest-captured checkpoint above for the current
+  QDII standard.
+
+- The installed AKShare `fund_name_em()` result contained `27,421` fund rows
+  and `534` names explicitly containing `QDII`. The prior local QDII inventory
+  had `527` codes, all contained in that result; the expansion added exactly
+  seven codes: `027450`, `027451`, `027755`, `027756`, `028041`, `028042`, and
+  `028491`. Their names and the AKShare provenance record are retained under
+  `D:\tmp\qdii_akshare_expand_20260806`; the QDII result SHA-256 is
+  `13eaa01b951c3b8e277c3d9d949fb2685f4fd7eedd9eeeef582dbd3fb36b34e2`.
+- The final no-refetch consolidation is
+  `D:\tmp\qdii_all_20260806_final_plus_akshare_20260806`. Its candidate
+  inventory has `534` distinct codes and its final manifest SHA-256 is
+  `a497270b26e36f2e59a61a5e207ed33fb3651a2b3b4f1a65b04459af1377df74`.
+  Twelve immutable fetch directories were reused: the prior `b00`–`b10`
+  rounds plus the seven-code `new_round`; their scorecards total `534`
+  targets, `531` selected host-verified bodies, and `3` prior transport/body
+  failures. The seven new targets each retained a verified body.
+- Final temporary staging contains `157` files, with staging hash
+  `f1630404e92f6c1084e1600a773bab47a1da87f5004b4d91afbae70854bc84fa`.
+  The mechanical research cohort remains `READY_FOR_RESEARCH 50/50`, with
+  cohort result hash
+  `c16a655ad35dd20fad01b800ef22845a1cdd191d0cafb6c83b261b8d4903a1da` and
+  final result hash
+  `4971630a4a868f36f869cc3bb26a46fde30823306ff7e00771b9be42dd0603b5`.
+- The seven new funds are too recent for the frozen history contract. Six
+  yielded no explicit `unit_nav` observations; `028491` yielded only six
+  observations from `2026-07-28` through `2026-08-04` (`0.021903` years).
+  They were therefore retained in the candidate inventory but not staged or
+  admitted by the mechanical cohort; no dates were filled, sorted into a new
+  history, or joined to a predecessor/share class.
+- The final strict truth audit remains `ready=0/50`, result hash
+  `2ebc14c232424723e071c132c0715d36d32eeeb2edd4e00024bedd4e223dbfcf`.
+  Transport and body hash are `50/50 PASS` for the audited cohort; identity,
+  field semantics, as-of, coverage, and license remain `50/50 UNKNOWN`.
+  `network_used=false`, `packet_assembled=false`, `repository_writes=[]`,
+  `no_date_filling=true`, `no_conflict_repair=true`, and
+  `no_sidecar_repair=true` remain recorded by the audit.
+- The seven-code comparison against `qdii_all_20260806_b10` is
+  `NO_TRANSPORT_IMPROVEMENT` with comparison hash
+  `78fc8d4932822370052ce5526809aa49903fa4d0aa49bfcd25f38c2a15990751`.
+  All seven transitions are `NEW_TARGET` with `SUCCESS_BODY_RETAINED`; the
+  comparator's next action is parser/review of identity, field semantics, and
+  as-of coverage, not another transport retry. This does not convert any
+  body into official or adjusted-NAV evidence.
+- This checkpoint records research-only universe coverage and immutable
+  transport reuse, not an official-evidence or investment breakthrough. The
+  required controls remain `research_only=true`,
+  `BACKTEST_CREDIBILITY_BLOCKED`, `gate_unlock=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false`. No repository data/results, source approval,
+  Gate change, commit, or push occurred.
+
+## Local QDII Completion-Library Audit Checkpoint (2026-08-06)
+
+- The repository's local fund-history path is `core.data_fetcher` → AKShare
+  `fund_open_fund_info_em` with the documented `单位净值走势`/`累计净值走势`
+  indicators. The local `_libs` search found no Tushare, JoinQuant, or other
+  installed library that supplies a separate long-history NAV source for
+  Chinese open-ended QDII funds. The local OpenBB/yfinance material is for
+  securities/ETFs and is not a substitute for open-ended-fund NAV.
+- The bounded helper `scripts/repair_qdii_history.py` was reused through the
+  immutable seven-code fetch round at
+  `D:\tmp\qdii_akshare_expand_20260806\new_round`. Its fixed manifest SHA-256
+  is `a6f6f336ffd8c27c0e96635eff751a3e9d4322929163717af090b2f53b82cfbf`;
+  all seven bodies were host-verified and hash-retained, but staging is
+  `0/7`: six have no explicit unit-NAV observations and `028491` has six
+  observations from `2026-07-28` to `2026-08-04` (`0.021903` years). The
+  comparison remains `NO_TRANSPORT_IMPROVEMENT`, hash
+  `78fc8d4932822370052ce5526809aa49903fa4d0aa49bfcd25f38c2a15990751`.
+- A read-only AKShare fund-overview probe confirms the new share classes have
+  no historical series to reconstruct locally: `027450/027451` were issued
+  2026-07-27, `027755/027756` 2026-08-10, and `028041/028042` 2026-07-24;
+  their overview rows still show no成立日期/规模 value. `028491` was
+  established 2026-07-29. Its apparent sibling `080006` (A share) has 3,851
+  unit-NAV rows from 2010-05-26 through 2026-08-05, but it is not merged into
+  `028491` because share-class substitution would change the data contract.
+- Interface clarification: AKShare does have the relevant interfaces. The
+  frozen documentation maps `fund_open_fund_daily_em` to current all-fund
+  daily values, `fund_open_fund_rank_em("QDII")` to current QDII ranking, and
+  `fund_overview_em`/`fund_info_ths` to fund metadata; only
+  `fund_open_fund_info_em` supplies per-code historical NAV series. A fresh
+  bounded call returned `0/0` unit/acc-NAV rows for the first six codes and
+  `6/6` for `028491` (`2026-07-29`–`2026-08-05`). The interface exists; the
+  missing long history is an upstream data-availability fact, not a missing
+  local AKShare adapter.
+- Focused verification passed: QDII repair `10`, harvester batch/compare `19`,
+  truth audit `11`, official-route regression tests `58`, in-memory compile
+  of five relevant Python files, and `git diff --check`. No `data/**` or
+  `results/**` file was written; the controls remain unchanged.
+
+## AKShare Research-Only Execution Checkpoint (2026-08-06, latest)
+
+- The normalized research snapshot is under
+  `D:\tmp\akshare_research_only_20260806_round1`. It reused the frozen
+  50-code source manifest whose SHA-256 is
+  `bab3101cb8be23732b7c63cd8095012b1bc5e5f3078717e1f609646abf0e7b7c`.
+  `snapshot_manifest.json` SHA-256 is
+  `6e23a3067f01440d5f7a7d797dd08f2f4558ff7e918962fb6c245e39619ec9e4`.
+- All `50/50` calls to AKShare `1.18.81`
+  `fund_open_fund_info_em(symbol, indicator="单位净值走势")` succeeded with
+  one call per target and no retry. The snapshot retains only `date,unit_nav`,
+  preserves returned date order, and applies no date filling or sorting. Row
+  counts are `1,684`–`4,366`; the cross-input coverage span is
+  `2007-10-09`–`2026-08-05`. Every CSV and sidecar hash was verified.
+- The project catalog selected the exact fixed cohort: `READY_FOR_RESEARCH`,
+  `50/50`; `cohort.json` result hash is
+  `ba3d5a345cd4485025a2007bef1fa019bfad1c2175ea072cb4fcf28a1e38078e`.
+  The sidecars explicitly keep source credibility `UNVERIFIED`, license and
+  currency semantics `UNKNOWN`, and `production_allowed=false`.
+- The existing bridge ran with the frozen defaults (`train=252`, `test=63`,
+  `step=63`, `top_k_factors=4`, `cost=20 bps`, `stress=50 bps`) and produced
+  `25,500` comparison rows for 50 funds, five strategies, and three cost
+  scenarios. Bridge manifest SHA-256 is
+  `b2a9d438305afdc1a40a36f74e5f3fc8bfb7572a002eadc49af3c19798562230`;
+  canonical result SHA-256 is
+  `47908b03d7ec4ee0ee43f42dc1b53c52399dcb6bd2848985aafc1204b2dddfd6`.
+  Both hashes replayed identically and are linked.
+- The strategy report is
+  `D:\tmp\akshare_research_only_20260806_round1\strategy_comparison` with
+  canonical hash
+  `a1fb11c6faa2cb5c6d6f6071d181de1b144c73f6240b82c98800dfa8c8849d3e`.
+  Every active strategy covered all 50 funds. OOS differences were observed
+  for `factor_t` vs `momentum_120d_t` (50 funds, 663 windows),
+  `factor_t` vs `hold` (50 funds, 1,650 windows), and
+  `momentum_120d_t` vs `hold` (50 funds, 1,650 windows). These are frozen-input
+  calculation differences only, not evidence of alpha, causality, official
+  semantics, or production suitability.
+- A separate offline bias diagnostic was generated at
+  `D:\tmp\akshare_research_only_20260806_round1\bias_diagnostics`. It
+  re-read the fixed bridge result without fetching or rerunning the backtest,
+  verified the bridge manifest/result canonical hashes, the snapshot manifest
+  hash, and all 50 CSV/sidecar hashes. It covers the same `25,500` rows:
+  `50` funds × `33` OOS folds plus `1` holdout fold × `5` strategies × `3`
+  cost scenarios. Diagnostic canonical hash is
+  `9f7c223dd7e94408dbe343df60c4893655d8b47e521d0e2753ef0aad9d91e989`;
+  JSON file SHA-256 is
+  `725e51481aca97de36a9e2da4a15d23cae547fb8ad8f0bd5701254a7517c5aa4`;
+  CSV file SHA-256 is
+  `3251f8b95538054fe0c869a0893ea3e80e6b2d718382c30bcf07f87946e431ed`.
+- The most important realism finding is scale, not a source-accuracy claim:
+  base-cost OOS mean exposure is only about `0.0505%` for `factor_t` and
+  `0.0621%` for `momentum_120d_t`, while `hold` is `100%`. Their mean OOS
+  window returns are about `0.00129%`, `0.00140%`, and `0.548%` respectively;
+  the corresponding across-fold compounded research diagnostics average about
+  `0.043%`, `0.046%`, and `20.18%`. The active strategies therefore behave
+  almost like cash under the frozen `initial_cash=100,000` and
+  `base_buy_amount=10` settings; this is not evidence that the strategy has
+  zero or negative real alpha.
+- Internal cost sensitivity is small for those low-exposure strategies but
+  large for full-exposure `hold`: base-minus-zero mean OOS return deltas are
+  approximately `-0.000249%` (`factor_t`), `-0.000322%`
+  (`momentum_120d_t`), and `-0.1446%` (`hold`). These are model-scenario
+  differences, not the user's actual fee error. The diagnostic explicitly
+  leaves unit-NAV versus total-return semantics, QDII publication delay,
+  execution/settlement, stale observations, and fixed-50 selection/survivor
+  bias unquantified. It does not produce one “true bias percentage”.
+- The result remains `RESEARCH_DIFFERENCE_OBSERVED`,
+  `research_only=true`, `BACKTEST_CREDIBILITY_BLOCKED`,
+  `source_approval_status=not_approved`, `official_evidence_readiness=0/50`,
+  `gate_unlock=false`, `shadow_allowed=false`,
+  `optimization_allowed=false`, and `production_allowed=false`.
+- This execution wrote only under the new `D:\tmp` round. It did not write
+  project `data/**` or `results/**`, change any Gate, approve a source, commit,
+  or push. The official truth audit remains historical and non-blocking for
+  this research-only lane.
+
+## AKShare Exploratory Checkpoint (2026-08-06, superseded by latest execution)
+
+- The fixed 50-code exploratory audit is at
+  `D:\tmp\akshare_exploratory_20260806_50funds_round1`; its input manifest is
+  `D:\tmp\official_evidence_source_search_20260806_repr\round\source_round_manifest.json`
+  with SHA-256
+  `bab3101cb8be23732b7c63cd8095012b1bc5e5f3078717e1f609646abf0e7b7c`.
+- AKShare `1.18.81` returned `SUCCESS` for all `50/50` targets through
+  `fund_open_fund_info_em` with `indicator="单位净值走势"`. Every result had
+  the documented columns `净值日期`, `单位净值`, and `日增长率`; dates were
+  strictly increasing, unit NAV values were finite and positive, and there
+  were no duplicate or invalid dates. Row counts were `1,684`–`4,366`, and
+  history spans were `7.165`–`18.82` years.
+- The result-level audit hash is
+  `07b0ab4d7f13893e6bbf2f90e2bb53dbfeb077e58a4644e71d07908a45b7f8f9`.
+  Repeated calls for `003721` and `006373` reproduced their canonical payload
+  hashes. The canonical hashes are DataFrame summaries, not official response
+  body hashes and not proof of source identity, as-of, coverage, license, or
+  production suitability.
+- The documentation reference is the project-local snapshot
+  `.agents\skills\akshare\references\docs\data\fund\fund_public.md.txt`,
+  page SHA-256
+  `d735ad7dcf3946d5226c48137e3d8db371e8d7bb6e043c83e4353ea3aeba33ba`,
+  captured at `2026-08-06T06:22:11+00:00`. The documented endpoint is the
+  Eastmoney `pingzhongdata/{symbol}.js` route; AKShare remains an aggregator.
+- This checkpoint wrote no project `data/**` or `results/**` files, did not
+  modify the Gate, and did not promote any source. Its retained summary was
+  superseded for replay by the normalized snapshot in the latest checkpoint.
+
+## Official Evidence Charset Repair Checkpoint (2026-08-05, latest execution)
+
+- The frozen Round42 input is
+  `D:\tmp\official_evidence_qdii_20260805_round42_99fund_info_nav_complete\round`;
+  manifest SHA-256 is
+  `7c086a1f96943a11c0b2da10cb3949c6c54219bb1b7ca027684c283400dd226e`.
+  The reassembly reused the same manifest, observation index, and 42 verified
+  observation hashes; it did not fetch or mutate any raw body.
+- The official body decoder now handles the observed 99fund response shape:
+  a UTF-8 shell followed by an explicitly declared GB2312 document. Repeated
+  assembly changed identity `6 -> 11`, field semantics `17 -> 22`, and
+  structured payload records `4 -> 9`; the five recovered targets are
+  `001668,004419,004420,004421,004422`. Fixed evidence output is under
+  `D:\tmp\official_evidence_qdii_20260805_round42_99fund_info_nav_charset_fixed`;
+  `official_records.json` SHA-256 is
+  `ce810f58943515d6c1fb657634fdbe958a20463012401a52591ea1256094ea5b`, and
+  `official_payload_records.json` SHA-256 is
+  `f7f04e964a2ef904b8593d473feb3eb6944d63ff0a157217568fd184fba7a673`.
+- The stage result remains blocked: `staged_count=0`,
+  `research_only_cohort_status=BLOCKED_INSUFFICIENT_ACCEPTED_COHORT`, result
+  SHA-256 `b6956c8ff1dd24b40634e339f4da73314efee4ba27da933685f25a1021040a39`.
+  The six pre-screened targets are retained as route-repair candidates, but
+  the Efunds export rows are descending and are not sorted or admitted.
+- The fixed-50 truth audit is under
+  `D:\tmp\official_evidence_qdii_20260805_round42_99fund_info_nav_charset_fixed\truth_audit`;
+  result SHA-256 is
+  `8e882e7cb854b34a920f9bf8d2ab3931f546a1a8880bb45b8370be8b3e23797b`, input
+  hash is `660bdd7b3844cc025e256e2ba92890b8da439295d15798b2036ea13aa8938b5d`,
+  `ready=0/50`, and `input_errors=0`. All research/Gate/production controls
+  remain closed.
+- Verification passed: official-evidence focused tests `55 passed`, core NAV
+  truth tests `48 passed`, skill validator passed, changed-file `py_compile`
+  passed, and all 13 relevant Python files passed in-memory compilation.
+  A full-directory `py_compile` retry could not atomically write temporary
+  `.pyc` files because of the existing environment permission boundary; this
+  is an environment residual, not an unreported test pass. The transport-only
+  comparator recheck remains `NO_TRANSPORT_IMPROVEMENT` with comparison hash
+  `b2505effb55faea4d7fe666b10362b22d5b8afc524613d3e516d9910038fcf25`.
+- No Browser, login, cookies, POST, WAF bypass, `data/**`/`results/**` write,
+  Gate change, source approval, commit, or push occurred.
+
+## Browser And QDII Official Evidence Checkpoint (2026-08-05, historical; superseded by latest charset repair checkpoint)
+
+- The in-app Browser bootstrap was attempted twice, including one fresh
+  runtime reset. Both attempts failed before Browser selection with the exact
+  error `Importing module "node:process" is not allowed in node_repl`.
+  No Browser tab, page navigation, cookie/session inspection, login, Chrome
+  fallback, config edit, or external process restart was performed. The
+  Browser remains `BROWSER_BLOCKED`; this is a runtime boundary, not an
+  official-route HTTP result.
+- Transport observations remain separate: Python `urllib` reports configured
+  proxy discovery even though all eight proxy environment variables are
+  empty; WinHTTP reports `Direct access (no proxy server)`; Git has no
+  configured `http.*.proxy` or `https.*.proxy`. These observations do not
+  establish official-source availability.
+- The fixed-list Round25 reuse diagnostic is
+  `D:\tmp\official_evidence_qdii_20260805_round25_r03`, manifest SHA-256
+  `a66958bfb523c8bffb73b7db976f5b4186c889ea32f4b77b61ffb05d40e55ee6`.
+  It retained 50 targets and 27 routes: 26 successful responses, one
+  re-used JPMorgan timeout, 27 re-used routes, and zero network routes.
+  Route status, body hashes, failure reason, and target claim statuses are
+  unchanged from Round24; there are no route or claim changes. The earlier
+  Round25 base-manifest probe that omitted five carry-forward 99fund detail
+  routes was superseded and is not the final comparison.
+- Official assembly records 11 strict identity PASS, 25 field-semantics PASS,
+  zero structured payloads, and leaves 214 claim fields UNKNOWN. The offline
+  truth audit is at
+  `D:\tmp\official_evidence_qdii_20260805_round25_r03\truth_audit_fixed50`,
+  result SHA-256
+  `c03ee838603a7b747826c58796bb19d5be4f12e10d28ec2f7ec05ae2822ddbb9`;
+  transport/hash are `50 PASS`, identity is `50 UNKNOWN`, field semantics are
+  `22 PASS/28 UNKNOWN`, and as-of/coverage/license are `50 UNKNOWN` each.
+  Strict readiness remains `0/50` with
+  `BLOCKED_INSUFFICIENT_ACCEPTED_COHORT`.
+- Focused official-route, assembler, and route-selector tests passed (`3`,
+  `official structured-evidence tests`, and `5` tests respectively). No
+  `data/**`, `results/**`, Gate, source-approval, shadow, production, commit,
+  or push action occurred; all research-only controls remain unchanged.
+- A read-only diagnostic of the cached Chromium/Chrome plugin
+  `26.727.51351` found the extension ID
+  `hehggadaopoacecdllhhajmbjkdcmajg` and the shared host manifest file, but
+  did not establish a usable browser connection. `installed-browsers.js`
+  detected Microsoft Edge but not Google Chrome; Chrome's user-data path was
+  unavailable, and the Edge extension check also returned no usable user-data
+  directory. The native-host check reported the manifest file exists but the
+  expected Windows registry key is missing. The browser-process check could
+  not determine running state because `tasklist` returned access denied. No
+  browser window was opened, no extension/native-host repair or reinstall was
+  attempted, and no external process was restarted. The cached plugin is
+   therefore not a viable replacement in the current host state; the QDII
+   audit remains blocked at Round25.
+
+## Official Evidence Route-Repair Checkpoint (2026-08-05, historical; superseded by latest charset repair checkpoint)
+
+- The bounded two-target route round is frozen at
+  `D:\tmp\official_evidence_qdii_20260805_offline_route_inventory_final`.
+  It contains 11 PASS routes: 10 immutable reuses and one new no-login GET.
+  The new route is the exact same-origin `ftsfund` history fragment for
+  `021842`; its raw body SHA-256 is
+  `d67fb04879eb0d02e2279c90c20eb6e08a709540cd0d6152e5209eae53496534`.
+- The official evidence assembler records identity and field semantics PASS
+  for both `012922` and `021842`. The HTML table route observes the explicit
+  headers `单位净值` and `累计净值` over `2026-07-21` through `2026-08-03`
+  for 10 rows. Both targets retain `as_of=UNKNOWN`,
+  `coverage=UNKNOWN` at the official-claim layer, and `license=UNKNOWN`.
+- The final offline truth audit is at
+  `D:\tmp\official_evidence_qdii_20260805_offline_route_inventory_final\truth_audit`;
+  target set is exactly `012922,021842`, input hash is
+  `be2e097b074e16bf1a3442094f9f168c476ceed0cc4302377c8076087f1a54ec`, and
+  result hash is
+  `9316e67e9066dc05ed14daf4d74b5c2ae49616747989c6ccbb9e2860546dec11`.
+  Transport, field semantics, and CSV hashes are PASS for both; coverage
+  fails the five-year threshold, while identity/as-of/license remain UNKNOWN.
+  `ready=0`, `BLOCKED_INSUFFICIENT_ACCEPTED_COHORT`, and all research/Gate
+  controls remain unchanged.
+- The root and observation SHA-256 manifests were independently verified.
+  Official-route focused tests report `37 passed`; Python compilation and
+  skill validation pass. No Browser action, source approval, Gate change,
+  `data/**`/`results/**` write, commit, or push occurred.
+
+## Local Official API Checkpoint (2026-08-05)
+
+- Round26 remains the frozen 50-target official round at
+  `D:\tmp\official_evidence_qdii_20260805_round26_r02`; its cohort truth audit
+  is `ready=0`, with transport/hash `50 PASS`, identity/as-of/coverage/license
+  `0 PASS`, and `BLOCKED_INSUFFICIENT_ACCEPTED_COHORT`.
+- A bounded Round27 route repair at
+  `D:\tmp\official_evidence_qdii_20260805_round27_local_api` fetched `13/13`
+  routes (`11` network, `2` reused) for target `000041`. The frozen official
+  detail body explicitly binds `zoust_all.js` to `ShowData`,
+  `danweijingzhiName`, and `leijiJingzhiName`; the JSON body contains `4315`
+  paired unit/cumulative values from `2007-10-12` through `2026-08-03`.
+  Structural checks found unique increasing dates, positive values, and a
+  maximum date gap of `12` days. This is observed source coverage, not a
+  completeness or as-of proof.
+- The revised local assembler records `000041` as
+  `identity=PASS`, `field_semantics=PASS`, with `as_of=UNKNOWN`,
+  `coverage=UNKNOWN`, and `license=UNKNOWN`. Its derived records hash is
+  `2c0102f2b005848a08136de6dbd93c8b4c1445fbaa4b1cb635d36d5bac34115e`.
+  The exact `?source=click` history/dividend/announcement links were tested
+  in `D:\tmp\official_evidence_qdii_20260805_round27_query_links`; their body
+  hashes matched the no-query generic shell, so no event evidence was admitted.
+- Re-running the 50-target offline truth audit with the revised Round26
+  records at
+  `D:\tmp\official_evidence_qdii_20260805_round26_r02\truth_audit_after_local_api_parser`
+  produced result hash
+  `757c90089a10b8900093bf2e6e2e161167340b65d534f129259f9c368eec4e46` and the
+  same `ready=0/50` outcome. The official record improvement therefore does
+  not bypass missing source metadata in the local Eastmoney-derived sidecars,
+  as-of evidence, coverage completeness, or license evidence.
+- The local official-evidence tests pass (`19` focused tests), and no
+  `data/**`, `results/**`, Gate, source approval, shadow, production, commit,
+  or push action occurred. Research-only controls remain unchanged.
+
+## Playwright MCP Alternative Checkpoint (2026-08-05)
+
+- The exposed Playwright MCP tools passed a read-only smoke test without any
+  project configuration change: they opened the public
+  `https://github.com/microsoft/playwright-mcp` page and found its repository
+  content, then opened the public `https://www.efunds.com.cn/` page and read
+  its page title and visible text. No login, cookie/session inspection, file
+  upload, or external process action occurred.
+- GitHub's repository-search page returned HTTP 429 during the same test;
+  this is a GitHub rate-limit response, not a Playwright connection failure.
+  The Playwright path is usable for agent resource browsing, while any QDII
+  evidence still requires the bounded URL, response-hash, source-identity,
+  semantics, as-of, coverage, and license audit workflow.
+
+## NAV Factor Calculation Optimization Checkpoint (2026-08-05)
+
+- A semantics-preserving P1 optimization was applied in
+  `core/factor_utils.py`: finite NAV arrays now reuse their existing buffer;
+  the existing filter remains active for `NaN`/`Inf` inputs; drawdown segment
+  detection, drawdown frequency, monthly returns/streaks, and maximum
+  drawdown duration use NumPy operations instead of Python loops. Factor
+  formulas, thresholds, input ordering, and `float` conversion were kept
+  unchanged.
+- `tests/test_nav_integrity.py` now covers drawdown/monthly-segment parity and
+  finite fast-path versus non-finite filtering parity.
+- On the fixed five-fund sample (`000043`, `000103`, `000290`, `000342`,
+  `001063`), `2021-07-15` through `2026-06-25`, 12 folds, 900 rows, and 360
+  real `run_t_trading` calls, the pre-change median was `33.415370s`. Three
+  post-change runs were `32.498081s`, `32.573847s`, and `32.350014s`, with a
+  post-change median of `32.498081s` (about `2.7%` faster). The manifest hash
+  is `a0c9b99c22181975f41fddc92e624f511d346cc016e28afc4fc5955e1dea5d23` and
+  the result hash is
+  `7deef5b06e9792d7cf4116f344294bcc8f86b3cdab150f511d8badc7b26394b2`,
+  identical before and after the optimization. Therefore the observed
+  result-level calculation error is zero for this fixed replay; ordinary
+  floating-point residual risk remains only for untested inputs and is not a
+  reason to promote the blocked research result.
+- Verification passed: focused NAV tests reported `63 passed`, target-module
+  `py_compile` passed, and the single-fold profile completed in `4.476057s`.
+  No `data/**` or `results/**` write, Gate change, commit, or push occurred;
+  `BACKTEST_CREDIBILITY_BLOCKED` remains active.
+
+## Runtime Resume Checkpoint (2026-08-05, current execution)
+
+- P0 official-evidence work remains stopped at Round24's
+  `DISCOVERY_EXHAUSTED_NOT_READY`; strict readiness stays `0/50`. No new
+  official route, source approval, Gate action, or `data/**`/`results/**`
+  write was attempted.
+- A fresh read-only cohort diagnostic was recorded at
+  `D:\tmp\qdii_strategy_comparison_20260805_resume\diagnostic\cohort_diagnostic.json`;
+  its SHA-256 is
+  `bf6eb276531d5675e8a9983e76793c3ee36a035fad1ee70a379582bc801a82d8`.
+  It reports `READY_FOR_RESEARCH` with 57 eligible codes. The bounded runtime
+  sample is the first five in the stable sorted diagnostic order:
+  `000043`, `000103`, `000290`, `000342`, and `001063`.
+- Three identical-input, no-cProfile runs used the default
+  `core.trading.run_t_trading` executor, the same source metadata, the same
+  `2021-07-15` through `2026-06-25` window, 12 folds, and base daily-path
+  retention. Each produced 900 comparison rows and 360 real executor calls;
+  wall times were `31.578491s`, `34.222101s`, and `33.415370s`, with median
+  `33.415370s`. All three runs share manifest SHA-256
+  `a0c9b99c22181975f41fddc92e624f511d346cc016e28afc4fc5955e1dea5d23` and
+  result SHA-256
+  `7deef5b06e9792d7cf4116f344294bcc8f86b3cdab150f511d8badc7b26394b2`.
+  This is a stable research-only baseline, not a speedup claim or a credible
+  backtest result.
+- The fresh single-fold profile is
+  `D:\tmp\qdii_strategy_comparison_20260805_resume\profile_single_oos01\profile_summary.json`
+  (SHA-256
+  `1a9f73fd97c8081bcb380de6beab0c33eca72c29523c0f845e3dc9de76847711`). It
+  used `oos_01`, code `000043`, the same five-fund sample and date window,
+  and 1,200 profiling dates. Profile wall time was `4.562380s`:
+  `build_training_observations` took `2.705345s`,
+  `compute_visible_factors` accounted for `3.220s` cumulative,
+  `compute_nav_factors` for `1.835s`, and `_hurst_dfa` for `1.243s`.
+  The profiled real `run_t_trading` stage was only `0.056337s`; first-call NAV
+  validation is not the current dominant cost in this sample.
+- The first profile invocation passed a `cohort_diagnostic` artifact where
+  the tool requires a `NAV_RESEARCH_ONLY_COHORT` declaration and failed
+  closed with `BLOCKED_COHORT_DIAGNOSTIC_ERROR`; it produced no profile
+  evidence. A derived declaration at
+  `D:\tmp\qdii_strategy_comparison_20260805_resume\cohort.json` (source
+  diagnostic SHA-256
+  `bf6eb276531d5675e8a9983e76793c3ee36a035fad1ee70a379582bc801a82d8`) fixed
+  the invocation without changing source data or strategy code.
+- Controls remain `research_only=true`, `BACKTEST_CREDIBILITY_BLOCKED`,
+  `gate_unlock=false`, `optimization_allowed=false`,
+  `shadow_allowed=false`, and `production_allowed=false`. No commit or push
+  was performed.
+
+### Historical next action (superseded by Current TODO above)
+
+1. Treat the median above as the current five-fund default-executor baseline.
+   If runtime engineering resumes, make at most one semantics-preserving
+   change around repeated factor snapshots, then rerun the same parity tests,
+   profile input, and three-run timing tuple before claiming any improvement.
+2. Keep P0 at `0/50` and do not reopen official evidence until Browser or
+   transport state changes, or a separately authorized finite route becomes
+   available.
+
+## Strategy Comparison And Runtime Handoff (2026-08-05, session close)
+
+- The fixed 50-fund research-only strategy comparison completed over the
+  common window `2019-06-04` through `2026-07-29`. The bridge artifacts are
+  under `D:\tmp\qdii_strategy_comparison_20260804_r01\full_compact_cached`;
+  manifest SHA-256 is
+  `706fdfe41bf2a979963b5112370cce1cfb719356c706918d33290f4a6bdf0495` and
+  result SHA-256 is
+  `b2b35f22168a0ff1655addacd3b235147ff560c89580187ea069a75874b8f84a`.
+- The report is under
+  `D:\tmp\qdii_strategy_comparison_20260804_r01\report` with status
+  `RESEARCH_DIFFERENCE_OBSERVED` and canonical report hash
+  `71883e71a350f847c5c977834d104aa406ed38ab84f081dc4c3dad532c1d09c6`.
+  It covers 50/50 funds. OOS differences were 50/50 funds for all three
+  pairs; result-different windows were 526 for
+  `factor_t` vs `momentum_120d_t`, and 900 for each pair against `hold`.
+- Exact report replay was completed under
+  `D:\tmp\qdii_strategy_comparison_20260804_r01\report_replay`. Its
+  `replay_check.json` has `match=true`; report, CSV, and Markdown byte hashes
+  match the original. The CSV has 151 lines, all 50 source records are
+  verified, and all 5,700 nested left/right comparison locators resolve to
+  the matching fund code in the 14,250 bridge comparison rows.
+- The first replay attempt intentionally failed the parity check because it
+  omitted the original `--start/--end`, historical funds-universe, and
+  official-evidence provenance arguments; only `window` and `input_artifacts`
+  differed, and the strategy rows did not. Re-running with the exact
+  provenance tuple closed the check. This is now a required replay guardrail
+  in `quant-strategy`.
+- Runtime diagnosis remains research-only. The latest single-fold cProfile
+  artifact is
+  `D:\tmp\qdii_strategy_comparison_20260804_r01\profile_5fund_after\profile_summary.json`:
+  cProfile wall time `13.001450s`, `run_t_trading` stage `7.409038s`, with
+  `resolve_nav_basis`/validation and deep-copy work at the top of the
+  profiled call tree; factor training was `3.392431s`. The completed
+  no-cProfile five-fund benchmark is
+  `profile_benchmark_after\profile_summary.json`, `59.562159s`, with the
+  same result hash `93377e0c8cc67392356084f23a9a01ef0d5b127d28f0eb7aaa36891c3c3ae2`.
+  This is a reproducible result identity, not proof of an end-to-end speedup;
+  one timing was slower than the earlier `45.106011s` measurement and needs
+  repeated identical-input medians before calling it a regression or gain.
+- Verification at session close: 78 focused tests passed; official route,
+  fetch-reuse, and assembler helper tests passed; the project-local
+  `official-evidence-source` skill passed `quick_validate.py`; target
+  modules passed `py_compile`; and `git diff --check` passed. No `data/**`,
+  `results/**`, commit, push, Gate, source-approval, shadow, or production
+  action occurred. Python processes were stopped/absent at handoff.
+- CodeGraph was attempted before affected-file inspection but its transport
+  returned `Transport closed`; only narrow direct reads were used for the
+  strategy/skill files, with no claim that the unavailable index supplied
+  architecture evidence.
+
+### Historical next actions (superseded by Current TODO above)
+
+1. Keep official evidence readiness at `0/50` and continue only the bounded
+   P0 evidence round when work resumes.
+2. For P1 runtime work, repeat the same five-fund/1,200-date no-cProfile
+   default-executor benchmark enough times to obtain a stable median, then
+   use a fresh single-fold profile to investigate repeated
+   `compute_visible_factors`/`compute_nav_factors` and first-call NAV
+   validation. Preserve strategy mathematics, as-of boundaries, provenance,
+   and result hash.
+3. Do not start another full 50-fund replay merely to measure speed. On
+   resume, use the improved `quant-strategy` fast-stop/replay checklist and
+   record one next bounded action before running it.
+
+This handoff supersedes older runtime notes below that said no full 50-fund
+comparison had been claimed; the official-evidence queue and all Gate/no-write
+constraints remain active.
+
+## Runtime Optimization Checkpoint (2026-08-04, latest execution)
+
+- The bounded default-executor replay used the same diagnostic cohort and
+  source metadata as the benchmark baseline: `000043`, `000103`, and `000290`,
+  1,200 dates (`2021-07-15` through `2026-06-25`), 12 folds, 540 comparison
+  rows, and 216 real `run_t_trading` calls (three cost scenarios, two
+  strategies, three funds, and twelve folds).
+- It completed in `48.892101` seconds with
+  `BACKTEST_CREDIBILITY_BLOCKED`. The result hash remained
+  `7619ccd738f8b054b31ef886692a84ba1f1fbf7b1fe08c2b74c4a8654a23e569`.
+  `research_only=true`, `gate_unlock=false`,
+  `optimization_allowed=false`, and `production_allowed=false` remained
+  unchanged.
+- The prior single-fold cProfile remains the hotspot reference: 10.160700
+  seconds for `oos_01` / `000043`; `build_training_observations` was
+  5.873253 seconds, `fit_factor_model` 2.206681 seconds,
+  `build_factor_t_scores` 1.379041 seconds, and the real T execution
+  0.623001 seconds. The current remaining local work is repeated factor
+  snapshot computation (`compute_nav_factors`) and ordinary aggregation/copy
+  overhead; no full 50-fund replay is claimed.
+- The fixed five-fund `_benchmark_executor` run remains a factor-pipeline-only
+  measurement: 52.255312 seconds, 900 comparison rows, and result hash
+  `431a484e06c925b3da565fadd6f6452175a68bcd2b305cd23257ec5dde090472`.
+  It must not be presented as end-to-end `run_t_trading` timing.
+- Verification for this checkpoint: the exact-input default-executor replay
+  completed without repository writes; the existing focused bridge/trading,
+  profile, and factor-parity evidence remains valid for the unchanged code
+  tree. No source approval, Gate action, parameter optimization, shadow,
+  production action, commit, or push was performed.
+
+## QDII Research Bridge Performance Checkpoint (2026-08-04, earlier baseline)
+
+- The research-only bridge now passes the frozen staging NAV mapping into the
+  default `run_t_trading` executor. When an in-memory mapping is provided, the
+  executor does not reload NAV from the repository; Series inputs remain
+  supported through an explicit `nav` frame adapter. Custom executors keep
+  their existing call shape.
+- The bridge reuses the existing `core.factor_utils._hurst_dfa` implementation
+  through `compute_nav_factors(..., hurst_value=...)`, and its Spearman helper
+  now uses NumPy average-rank arrays while preserving tie semantics.
+- Final bounded profile: 3 funds (`000001`, `000011`, `000017`), 17 folds,
+  765 comparisons, `BACKTEST_CREDIBILITY_BLOCKED`, 117.6 seconds and about
+  134 million calls. Hurst is no longer a top hotspot; remaining local
+  hotspots are `run_t_trading` (~49.2s), `_factor_stats` (~43.4s), DataFrame
+  indexing, and result deep copies. Do not start the full 50-fund replay until
+  the remaining runtime is deliberately assessed.
+- Verification for this execution: 64 focused bridge/trading tests and 57
+review/profile tests passed with 5 existing NumPy warnings; targeted
+modules passed `py_compile` and `git diff --check`. No `data/**` or
+`results/**` writes, source approval, Gate action, parameter optimization,
+shadow, production action, commit, or push was performed. Controls remain
+`research_only=true`, `BACKTEST_CREDIBILITY_BLOCKED`,
+`source_approval=false`, `adjusted_nav_source_approved=false`,
+`gate_unlock=false`, `optimization_allowed=false`, `shadow_allowed=false`,
+  and `production_allowed=false`.
+
+## Earlier Runtime Diagnosis Checkpoint (2026-08-04, superseded timing)
+
+- A full-run cProfile attempt using the bounded 3-fund/1,200-date input was
+  stopped by the 244-second command timeout without a report or manifest. It
+  is an instrumentation timeout, not a completed replay or a strategy result.
+  Use single-fold cProfile for hotspot attribution and the no-cProfile
+  bounded benchmark for end-to-end timing.
+- The fresh diagnostic sample exposed `000043`, `000103`, and `000290`; a
+  historical `000001` profile code was no longer eligible and was rejected.
+  Profile commands must select codes from the current diagnostic rather than
+  hard-coding an older staging snapshot.
+- On `oos_01`, code `000043`, 3-fund/1,200-date input, the single-fold run
+  changed from 22.675675 seconds to 10.160700 seconds after replacing
+  `_factor_stats` inner DataFrame slicing/dropna with one numeric NumPy
+  matrix, per-date index groups, and finite masks. The `_factor_stats` stage
+  changed from 15.149605 to 2.206681 seconds; T execution remained 0.634025
+  to 0.623001 seconds. Date grouping, NaN/inf filtering, ties, and public
+  behavior were preserved.
+- The no-cProfile bounded benchmark completed 5 funds, 1,200 dates, 11 OOS
+  windows plus one holdout, and 900 comparisons in 52.255312 seconds. Its
+  result hash is
+  `431a484e06c925b3da565fadd6f6452175a68bcd2b305cd23257ec5dde090472` and
+  status remains `BACKTEST_CREDIBILITY_BLOCKED`.
+- A direct old-vs-new `_factor_stats` comparison on the current `oos_01`
+  observations (1,160 rows, 30 factors) returned `equal=true`. Verification
+  for this change: 73 focused bridge/profile/T-trading tests passed,
+  modified modules passed `py_compile` and `git diff --check`. No
+  `data/**`/`results/**` writes, source approval, Gate action, parameter
+  optimization, shadow, production action, commit, or push occurred.
+
+## Current Execution Queue (2026-08-04, historical; superseded by Current TODO above)
+
+This queue is retained for provenance. The canonical queue at the top of this
+file supersedes it; historical records remain useful evidence, but do not
+reopen their actions unless the canonical queue promotes them.
+
+### Handoff status
+
+- Implementation is **verified** locally; independent orchestrator acceptance
+  has not been assigned. The latest default-executor bounded replay is the
+  authoritative runtime evidence, not the factor-only benchmark.
+- The latest run used `000043`, `000103`, and `000290`, 1,200 dates, 12 folds,
+  540 comparison rows, and 216 real `run_t_trading` calls. It took
+  `48.892101` seconds and reproduced result hash
+  `7619ccd738f8b054b31ef886692a84ba1f1fbf7b1fe08c2b74c4a8654a23e569`.
+- Focused bridge/NAV tests: `39 passed`; skill validation, target-module
+  `py_compile`, and scoped `git diff --check` also passed. No repository data
+  or result path was written by this execution.
+
+### Closed in the current execution
+
+- The frozen 50-code mechanical research cohort is usable for diagnostics only;
+  strict source-evidence readiness remains `0/50`.
+- The research bridge now uses one frozen staging NAV mapping for factor input
+  and default T execution. The earlier bounded profile completed 17 folds and
+  765 comparisons in 117.6 seconds; the latest exact-input default-executor
+  timing is recorded above. No full 50-fund replay was claimed.
+- The runtime diagnosis identified and mitigated repeated NAV loading, the
+  scalar R/S Hurst hotspot, pandas rank overhead, and the `_factor_stats`
+  DataFrame slicing hotspot. The current bounded sample's remaining work is
+  repeated `build_training_observations`/`compute_visible_factors` work and
+  ordinary aggregation/copy overhead; no full 50-fund replay is claimed.
+- The memory and `quant-strategy` skill handoff updates are complete. The skill
+  now requires identical provenance inputs when comparing timings or result
+  hashes, because omitted cohort/metadata changes serialized output identity.
+
+### Next actions, in order
+
+1. **P0 — Evidence closure:** continue only bounded, immutable official-evidence
+   rounds for target-local identity/manager binding and the missing field
+   semantics, first-visible/as-of, historical coverage/events, and license
+   claims. Reuse prior bodies only after manifest, path, byte-length, and
+   SHA-256 checks.
+2. **P1 — Runtime assessment:** if performance work resumes, use a fresh
+   single-fold cProfile on the same eligible codes and provenance inputs to
+   investigate repeated `compute_visible_factors`/`compute_nav_factors` work.
+   Make one semantics-preserving change at a time, rerun parity tests, and
+   compare the same default executor. Do not start a complete replay merely
+   to measure speed; do not lower cohort/history thresholds or drop
+   observations.
+3. **P1 — Verification upkeep:** after any bridge or skill change, rerun the
+   focused bridge/trading/profile boundary, `py_compile`, `git diff --check`,
+   and the bounded profile when the performance path changes. Record inputs,
+   folds, comparisons, elapsed time, and top cumulative functions.
+4. **P2 — Environment cleanup:** obtain directory ACL information before
+   touching `_codex_pytest_tmp` or other permission-blocked residues. Do not
+   repeatedly delete them and do not treat them as research inputs or results.
+5. **Admission decision:** only after independent evidence admission reaches
+   the required cohort may the project revisit source approval, adjusted-NAV
+   admission, or any Gate decision. That step is not currently authorized.
+
+### Standing no-go constraints
+
+- No source approval, adjusted-NAV promotion, Gate unlock, strategy-parameter
+  optimization, shadow, production, trading, commit, or push.
+- No writes under `data/**` or `results/**`; bounded artifacts belong under
+  `D:\tmp` only. A long run without its manifest/result artifacts is
+  incomplete and must not be described as a completed replay.
+
+## Latest Working-Tree Checkpoint
+
+Checkpoint: `2026-08-03`, after the three-group local commit history and the
+research-chain implementation review.
+
+- 本次整理产生的三个本地提交是：
+  - `8c31ace` — `feat(nav): add bounded NAV evidence and interface tooling`
+  - `9c1246f` — `feat(research): add reproducible backtest and personal strategy contracts`
+  - `5e58cb8` — `chore(repo): add execution rules and local tooling`
+- `master` is ahead of `origin/master` by 3 commits; the three commits have
+  **not** been pushed. GitHub still points to `13f0678`.
+- The tracked worktree is intentionally dirty: the research-chain repair,
+  optimizer refactor, skill updates, and focused tests remain uncommitted. The
+  intentionally untracked `logs/` (55 entries), local `data/` (18 files), and
+  `tools/_gen_mtool_codex_router.py` were preserved. No local data, logs,
+  results, reports, temporary directories, or configuration files were deleted.
+- The present memory cleanup is not part of those three commits and is not
+  being staged, committed, or pushed automatically.
+- Product and financial boundaries are unchanged:
+  `BACKTEST_CREDIBILITY_BLOCKED`, `source_approval=false`,
+  `adjusted_nav_source_approved=false`, `gate_unlock=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false`.
+
+This checkpoint supersedes older Git-status statements below. Dated sections
+remain historical records and are not instructions unless explicitly promoted
+into the current execution list.
+
+## Official Evidence Source Skill Checkpoint (2026-08-04, current)
+
+This is the current bounded official-evidence workstream. It supersedes the
+narrow 2026-08-02 “do not pursue official manager/CSRC evidence” decision only
+for this user-authorized discovery/transport audit. It does not authorize
+source approval, research-input cutover, Gate changes, optimization, shadow,
+production, or any write under data/** or results/**.
+
+### Current state
+
+- Project-local skill only:
+  .agents/skills/official-evidence-source/. It is not installed globally.
+- Scope is fixed at 50 QDII targets, allowlisted official hosts, bounded
+  read-only GET/HEAD observations, immutable rounds, and D:\tmp artifacts.
+  No POST, login, cookies, credentials, WAF bypass, or Chrome fallback.
+- Stop state remains PARTIAL_OFFICIAL_EVIDENCE.
+- Strict truth-audit readiness remains READY_FOR_UNIT_NAV_RESEARCH=0/50.
+- Controls remain research_only=true, BACKTEST_CREDIBILITY_BLOCKED,
+  source_approval=false, adjusted_nav_source_approved=false,
+  gate_unlock=false, optimization_allowed=false, shadow_allowed=false, and
+  production_allowed=false.
+
+### Skill changes completed
+
+- SKILL.md now requires prior-round candidate selection before creating a new
+  manifest, exact target/domain/hash preservation, browser-blocker separation,
+  and explicit catalog binding rules.
+- select_target_routes.py and its focused test conservatively reject
+  non-HTTPS, non-allowlisted, non-exact-code, trade/login, missing-hash,
+  template-only, and frozen-route candidates.
+- assemble_official_records.py now audits successful fund_catalog_candidate
+  bodies using only one local JSON/JavaScript object or one HTML table/list
+  row. It never joins fields across objects or a page-wide window. Numeric
+  manager IDs and manager footers remain UNKNOWN; catalog raw bodies stay
+  referenced by path/SHA rather than being duplicated in the derived payload
+  index.
+- Focused assembler coverage now includes same-object manager binding,
+  split-object rejection, same-row HTML binding, footer rejection, and
+  code-keyed JavaScript objects.
+
+### Frozen evidence rounds
+
+- Round19:
+  D:\tmp\official_evidence_qdii_20260804_round19;
+  manifest SHA-256
+  e8bc3c0157e90b69a47d622ed66380b54d5017883d8a44179c188dfda1bf99b0;
+  27 routes / 26 PASS. E-Fund and Guofu identity routes closed; Southern
+  002400–002403 have code/name/share-class and field observations but
+  manager/strict target binding remain incomplete.
+- Round20:
+  D:\tmp\official_evidence_qdii_20260804_round20;
+  manifest SHA-256
+  8802705f587ac2fa1e6f281e254b8efef8cf49179ed18fbc3d6bc52b09e32503;
+  27 routes / 26 PASS. Five 汇添富 detail pages bind code/name/share class/
+  manager; assembler snapshot was identity 11/50, field semantics 24/50.
+- Round21:
+  D:\tmp\official_evidence_qdii_20260804_round21;
+  manifest SHA-256
+  b34ada442e2741cb79d82aa2c77cde2a7c19ea0f097ae96ad1e82f8b8375d63b;
+  37 routes / 37 PASS. Template probes reached several official catalogs;
+  富国 007140 returned HTTP 200 but did not close identity. The assembler
+  snapshot was identity 20/50, field semantics 36/50, with 194 unknown
+  claims.
+- Round22:
+  D:\tmp\official_evidence_qdii_20260804_round22;
+  manifest SHA-256
+  431e69e9430bc9516ece435bd0dfdf2f2da934dfa9ab4bd71e359b98d8a24d2d;
+  30 routes / 28 PASS / 2 HTTP 403 (chinaamc.com/fund/ and
+  huaan.com.cn/funds/). Six official catalog bodies are now retained in the
+  derived payload index. The 广发 catalog locally binds 11 target
+  code/name/share-class records, but exposes only numeric fManager IDs, so
+  strict identity does not increase. 国泰、嘉实、南方、融通、富国 catalog
+  bodies currently add no assembler target binding. Latest round22 assembly
+  summary: identity 6/50, field semantics 25/50, unknown claims 219.
+
+- Round23:
+  D:\tmp\official_evidence_qdii_20260804_round23;
+  manifest SHA-256
+  82f2029a22be700a329399241ee29346d528885a705ccbcf136ecde81e16d78b;
+  27 routes / 26 PASS / 1 TRANSPORT_ERROR (JPMorgan homepage timeout).
+  The five routes selected from round22's frozen homepage observation closed
+  target-local identity for `001668`, `004419`, `004420`, `004421`, and
+  `004422`; no prior identity record regressed. Assembly reports identity
+  11/50, field semantics 25/50, structured payload 0, and 214 unknown claims.
+  Official-record SHA-256 is
+  `af4aa8ea82af47452ea7f466583e36350b7125825ad64a522fd30bb08d2753eb`;
+  observation-index SHA-256 is
+  `61521e329e66974819db3970f2b4e14a2a9e151e84c8ef000b57abd75b4c097d`.
+
+The round23 fixed-50 truth audit is at
+`D:\tmp\official_evidence_qdii_20260804_round23\truth_audit_fixed50` with
+result hash
+`26433a8fec9c9ddeb189d456c2a3e21eb9037d6facd1c44e8b07da58245e8164`.
+Transport and hash are `50/50 PASS`; field semantics are `22/50 PASS`;
+identity, as-of, coverage, and license remain `50/50 UNKNOWN`. Readiness is
+still `0/50`, with `BLOCKED_INSUFFICIENT_ACCEPTED_COHORT` and all Gate flags
+false. A second assembly from the unchanged round23 manifest/index produced
+byte-identical official records, as-of records, payload index, and gap log.
+
+The cross-round independent identity evidence is approximately 25/50 when
+round20 and round21 observations are considered together, but strict readiness
+is still zero because target-level manager binding, as-of, coverage, and
+license requirements are not closed.
+
+### Verification completed for this checkpoint
+
+- test_assemble_official_records.py: PASS.
+- test_select_target_routes.py: 5/5 PASS.
+- py_compile for the changed assembler/test modules: PASS.
+- quick_validate.py for .agents/skills/official-evidence-source: Skill is
+  valid.
+- Round22 was reassembled from its unchanged manifest/index with --overwrite;
+  no repository data/result path was written.
+- Round23 was fetched, assembled, and audited without repository writes. The
+  focused official structured-evidence tests, selector tests, `py_compile`,
+  Skill `quick_validate.py`, and the byte-identical reassembly comparison all
+  passed. The Browser startup blocker remains the exact invalid agent-role
+  error recorded in the prior Browser checkpoint.
+
+### Historical prioritized TODO (superseded by Current TODO above)
+
+1. Continue only with a new immutable, bounded official round for targets
+   whose code/name/share-class/manager binding is still missing. Reuse prior
+   bodies only after manifest, relative path, byte length, and SHA-256 checks.
+2. Investigate why the round22 catalog bodies for 国泰、嘉实、南方、融通、
+   富国 do not yield a target-local binding; accept a result only when the
+   same object/row contains the required fields. Do not infer from route
+   codes, filenames, manager IDs, page footers, or catalog expectations.
+3. After any parser change, rerun focused assembler tests, selector tests,
+   py_compile, quick_validate.py, and a read-only assembly comparison.
+4. Separately close field semantics, first-visible/as-of/revision, historical
+   coverage/calendar/events, and license evidence. Observed XLS rows or HTTP
+   200 responses alone are not completeness or permission proof.
+5. Only after all target-level evidence and independent admission review pass
+   may the project revisit source approval or Gate state; that decision is
+   outside this skill.
+
+### Explicitly forbidden in this workstream
+
+- No source approval, Gate unlock, adjusted-NAV admission, optimization,
+  shadow, production, trading, backtest, or data promotion.
+- No writes under data/** or results/**; no commit or push.
+- No POST/login/cookie/credential/WAF bypass and no site-wide crawler.
+
+## 2026-08-04 Official Evidence Source Round23
+
+- Status: **PARTIAL_OFFICIAL_EVIDENCE**. The bounded round used the existing
+  user-authorized 50-code QDII scope, allowlisted official hosts, and one
+  sequential no-login GET per frozen manifest. It wrote only under `D:\tmp`.
+- Candidate selection was performed from round22's frozen homepage body before
+  manifest creation. It selected exactly five same-origin HTTPS routes for
+  `001668`, `004419`, `004420`, `004421`, and `004422`; 2,231 other candidates
+  were rejected by the selector's fail-closed rules.
+- The only non-PASS observation was a JPMorgan homepage read timeout. It has no
+  retained body and does not change any target claim. The five 99fund detail
+  bodies bind code, name, share class, and manager in the same target-local
+  page; first-visible/as-of, coverage, events, and license remain UNKNOWN.
+- The fixed-50 offline truth audit remains `READY_FOR_UNIT_NAV_RESEARCH=0/50`,
+  `research_only=true`, `BACKTEST_CREDIBILITY_BLOCKED`,
+  `gate_unlock=false`, `optimization_allowed=false`,
+  `shadow_allowed=false`, and `production_allowed=false`.
+- Next action: compare the remaining target-level gaps and select only new
+  candidates from the immutable round23 homepage observations for a separately
+  bounded follow-up round. Keep all unsupported claim categories UNKNOWN; do
+  not approve the source, promote NAV fields, unlock a Gate, optimize, shadow,
+  produce, commit, or push.
+
+## 2026-08-04 Official Evidence Source Round24
+
+- Status: **DISCOVERY_EXHAUSTED_NOT_READY**. The fixed 50-code QDII scope and
+  the round23 allowlisted homepage observations were reused without expanding
+  domains, crawling, login, cookies, POST, WAF bypass, or Chrome fallback.
+  Browser remains `BROWSER_BLOCKED` with the previously recorded invalid
+  agent-role configuration error.
+- Candidate extraction from the frozen round23 `observations/index.json`
+  produced `2,221` finite candidates, but the strict selector selected `0`
+  new routes: `trade_or_auth_route=752`,
+  `not_exactly_one_target_code=1,235`, `already_frozen_route=7`,
+  `not_https_url=108`, and `host_not_allowlisted=119`.
+- To prevent an empty-candidate manifest from dropping round23 evidence, the
+  five existing 99fund detail routes for `001668`, `004419`, `004420`,
+  `004421`, and `004422` were carried forward unchanged. They are not new
+  evidence. The final immutable round is
+  `D:\tmp\official_evidence_qdii_20260804_round24_r02` with `50` targets and
+  `27` routes; its manifest SHA-256 is
+  `38617e8a6c61b20a14c3c6f819e1e34fc54d1d7935f50b9d00907a78be421bc9`.
+- `fetch_official_routes.py --reuse-from` revalidated and reused all `27`
+  round23 observations: `26 PASS`, `1 TRANSPORT_ERROR` (the known JPMorgan
+  homepage timeout), `network_route_count=0`, and `reused_failure_count=1`.
+  Every selected body passed path, byte-length, SHA-256, and final-host checks;
+  the failed observation retained no body.
+- Round24 artifacts are: observation index SHA-256
+  `793d97abe01e289dc9aef44376889ae6c0af85447ef51166fffd289c294fcf44`,
+  `official_records.json` SHA-256
+  `88bd63d1363f663d220f9acbd1c3825d7f1d27ee8a9ae9a3a3cbee0b350c6a27`,
+  `as_of_records.json` SHA-256
+  `78725b9e8f0c2a3d8cf22303aefa8c20126adf412f0842e0ae5a7c75c8e8caab`,
+  `official_payload_records.json` SHA-256
+  `fd839409267c032747811325a66fd7d08a73c14b19f1aa74d3c34034b43cf0db`,
+  and `evidence_gap_log.md` SHA-256
+  `753b04ded3cac6b3697d0c6730faaadac5a1082b6e4d02b9ab0fec478c2e7268`.
+  Assembly remains identity `11/50`, field semantics `25/50`, structured
+  payload `0`, and `214` unknown claims.
+- The fixed-50 audit is at
+  `D:\tmp\official_evidence_qdii_20260804_round24_r02\truth_audit_fixed50`;
+  its deterministic result hash is
+  `211d26ee0d4c29e5fc4155d19b4400b57d6d891505e89e990dc407706e8b59a9`.
+  Transport and hash remain `50/50 PASS`; field semantics are `22/50 PASS`;
+  identity, as-of, coverage, and license remain `50/50 UNKNOWN`. Readiness is
+  `READY_FOR_UNIT_NAV_RESEARCH=0/50` with
+  `BLOCKED_INSUFFICIENT_ACCEPTED_COHORT`.
+- The round comparison is at
+  `D:\tmp\official_evidence_qdii_20260804_round24_r02\comparison\round23_vs_round24.json`
+  with SHA-256
+  `9ef4e5a51601a2629e23c00f3f0fe89f39ec388b83883791ae0c8455929a676e`.
+  It reports `0` route changes and `0` identity regressions; official claim
+  counts and truth-audit category counts are unchanged from round23. An
+  unchanged-input round23 reassembly was byte-identical for all four evidence
+  artifacts, and a round24 audit replay was byte-identical with the result
+  hash above.
+- Verification for this round: selector/fetch-reuse/assembler tests `16
+  passed`; `tests/test_nav_truth_audit.py` `7 passed`; four scoped modules
+  passed `py_compile`; official-evidence Skill `quick_validate.py` reported
+  `Skill is valid`; integrity, deterministic audit, reassembly, comparison,
+  and `git diff --check` checks passed. Only this memory ledger was written in
+  the repository; no `data/**` or `results/**` path was written, and no
+  source approval, adjusted-NAV admission, Gate, optimization, shadow,
+  production, commit, or push occurred.
+- Next bounded action: stop at `DISCOVERY_EXHAUSTED_NOT_READY` until Browser or
+  transport state changes, or a separately authorized finite official route is
+  available. Keep all unsupported claims `UNKNOWN/NOT_READY`; do not infer
+  identity, semantics, as-of, coverage, events, license, or source approval.
+
+## Research Reliability Cohort Checkpoint (2026-08-03)
+
+- The deterministic research-only cohort selector was added to the existing
+  local NAV screening path. It accepts only explicit
+  `unit_nav_unadjusted_research_only`, requires at least 5 years, 1,260 valid
+  observations, strict unique/increasing dates, finite positive NAV values, a
+  maximum 45-day gap, and a verified CSV/sidecar hash. Any `acc_nav` or
+  `adjusted_nav` column is rejected; the selector uses the existing catalog
+  quality ordering and does not mutate input rows.
+- The read-only local screening run is recorded under
+  `D:\tmp\nav_research_screening_20260803\20260803T141000Z`. It scanned
+  `2,338` catalog rows and selected `5/50` research-only candidates:
+  `003984`, `005660`, `118001`, `161118`, and `006392`. The cohort remains
+  `BLOCKED_INSUFFICIENT_ACCEPTED_COHORT`; the threshold was not lowered.
+  Screening input hash: `8903e11c56e164d5fd9e08b62902a17da2633d86886321f3ba190c00a833b97a`;
+  cohort result hash:
+  `f88173c2f89afa519f9b34c71b0934554ba5550e6e903f604450d14140dba917`.
+- Strict truth-audit reuse covered exactly those `5` selected codes in
+  `D:\tmp\nav_truth_audit_cohort_20260803`. Hash passed for `5/5`, but
+  transport, identity, field semantics, as-of, coverage, and license were
+  `UNKNOWN` for all five because no suitable authorization/evidence records
+  were available. Therefore `ready_count=0`, `accepted_cohort_size=0/50`,
+  and no fund entered `READY_FOR_UNIT_NAV_RESEARCH`. Audit input hash:
+  `99f266cb864f5b1acb0132d480ec243a50223e9e3d27f6188f88fdfda82bf169`;
+  result hash:
+  `d1c068824b47d8420d3713a46a78db2989b5d3b6d5f79bb85eb2126dbca7e3fd`.
+- The selector and audit outputs remain
+  `source_credibility=UNVERIFIED`, `research_only=true`,
+  `BACKTEST_CREDIBILITY_BLOCKED`, `gate_unlock=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false`. Broad deterministic replay was not run because
+  the research-only cohort did not reach `50`; existing synthetic replay and
+  canonical-artifact tests remain the appropriate diagnostic evidence. Two
+  complete local screening runs with the same input inventory produced the
+  same cohort result hash
+  `f88173c2f89afa519f9b34c71b0934554ba5550e6e903f604450d14140dba917` and the
+  same selected codes; the second run is
+  `D:\tmp\nav_research_screening_20260803\20260803T141644Z`.
+- Baseline inventory is recorded at
+  `D:\tmp\research_reliability_baseline_20260803.json`: `4,664` NAV CSV/sidecar
+  inputs, inventory hash
+  `2a260c98f3ed8c7178611a2cf886dbd79e9eea43ff3f849eacff6503d880494f`, and
+  memory snapshot hash
+  `0c60273ee23e2c37e21388e967e27a275e2a756c023a5f0a32686772bec7098d` at
+  recording time. Next action is to obtain separately authorized evidence or
+  expand the research-only source inventory; do not repair sidecars, fill
+  dates, promote fields, unlock a Gate, optimize, shadow, or produce.
+
+## QDII Research-Only History Repair Checkpoint (2026-08-03)
+
+- The bounded QDII history-repair lane now has a finite candidate inventory of
+  `527` codes whose recorded names explicitly contain `QDII`. The inventory is
+  derived from `data/fund_names.json` and
+  `data/historical/funds_universe.csv`; their SHA-256 values are
+  `58268a37b82eb755227fa091c1f3df2f4f04705155c60a109089190e53bd25f` and
+  `0f7b9b7d63b96ca93fd2777e9bab2c5c7d7448d4ff5aa70367199d05997dc8ae`.
+  The canonical inventory hash is
+  `f32f92594bb546095336d47010c50297056fcc1a808fbd72e4848add84958aed`.
+- Two immutable, sequential transport rounds were used, each capped at `50`
+  targets: `D:\tmp\qdii_history_repair_20260803_r01\fetch` and
+  `D:\tmp\qdii_history_repair_20260803_r02\fetch`. Their run-manifest hashes
+  are
+  `3affd9ed592d4826f95044afadc8886744afd9dfec19474d1dbc03f5f2d1bfd3` and
+  `78bc1e6f6907be87b7d0316878f63611685e79d89c1e40cdf7f2ee39d0e04b29`; their
+  stable evidence hashes are
+  `d07e169329c965f9e3309ff72b960475ce86cdf528f550d327e3ea06e6b97d41` and
+  `eb4db0254ae904184fa47ac488355b93d1088a72581edc5b85dad255a332ee7c`.
+- A no-refetch consolidation was rerun after adding body-file integrity
+  checks at `D:\tmp\qdii_history_repair_20260803_verified`. It selected `100`
+  round records, staged `92`, retained `8` rejection records, and produced a
+  mechanical research-only cohort of exactly `50` funds with
+  `cohort_status=READY_FOR_RESEARCH`. The exact ordered `selected_codes`, CSV
+  and sidecar hashes are in
+  `D:\tmp\qdii_history_repair_20260803_verified\screening\cohort.json`, whose
+  cohort result hash is
+  `4f27316020d7bcae63bb1243d2a403855a58e0ca13580e472b34815137c70885`.
+  Among the selected records, the minimum observation count is `1,682` and
+  the shortest history is `7.156889` years; no dates were filled or repaired.
+- The staging hash is
+  `3511c821e8f9281227a545b5f7ffda09d9aa541370830741a649fc6d21ff4c32`.
+  The canonical replay hash is
+  `ec54e1b94f25313904b0770c4423f7e248e28dbaba6181b84c0bee3e24c40942`, equal
+  to the prior complete replay. The output summary is
+  `D:\tmp\qdii_history_repair_20260803_verified\summary.json`.
+- Strict truth audit remains `0/50 READY_FOR_UNIT_NAV_RESEARCH`: transport and
+  hash are `PASS` for `50/50`, while identity, field semantics, as-of,
+  coverage, and license are `UNKNOWN` for `50/50`. Audit result hash:
+  `1e5511c90d5cdb609eae8efe8104eb204f76fe39015b07f10ed744a55f4e9a28`.
+  Therefore this is only `research-only`, `diagnostic`, and
+  `external_research_pending`; it is not approved evidence, credible return,
+  alpha, adjusted NAV, or production data.
+- The helper and skill now document multi-round consolidation through repeated
+  `--reuse-fetch-run` arguments. Reused successful records must point to an
+  existing body below the immutable fetch root, and the helper recomputes its
+  SHA-256 and byte length before staging. Missing, tampered, path-escaping, or
+  duplicate-code inputs fail closed. Focused repair tests passed `9/9`;
+  research/catalog/audit/backtest contract tests passed `50/50`; harvester
+  parser tests passed `13/13`; and `py_compile` passed.
+- No repository data was promoted: `data/**` and `results/**` were not written,
+  and no commit or push was performed. The controls remain
+  `research_only=true`, `BACKTEST_CREDIBILITY_BLOCKED`, `gate_unlock=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false`. The next action is separately authorized strict
+  source-evidence review; do not unlock, optimize, shadow, or produce.
+
+## QDII Lane Latency Checkpoint (2026-08-04)
+
+- The completed QDII transport rounds did not show an uncontrolled network
+  stall: both 50-target rounds closed with bounded retries and retained
+  immutable fetch artifacts. The observable slow path was local processing.
+- The no-refetch consolidation of the two large fetch rounds took about
+  `86.3` seconds wall-clock. The input included a roughly `235 MB`
+  `fetch_records.json` and large row-observation artifacts; the time was spent
+  in local JSON/observation parsing, body/hash verification, staging, catalog
+  screening, and offline truth audit, not endpoint retries.
+- A separate full-repository pytest attempt previously timed out after about
+  `304` seconds without a usable summary. Focused harvest/parser/contract
+  suites passed, so full pytest timeout is a verification-job limitation, not
+  evidence that the NAV endpoint is unavailable.
+- The `nav-source-harvester` skill and QDII reference now require transport vs
+  local-delay classification, phase elapsed times, retained body bytes, parsed
+  observation count, a `no_progress` marker, immutable fetch reuse, a maximum
+  50-target batch, bounded sequential retries, and focused tests. These are
+  observability and throughput safeguards only; they do not change the
+  history bar, NAV basis, source semantics, or Gate controls.
+- Residual optimization opportunity: if future rounds remain slow, cache or
+  stream the large immutable fetch record index so the same JSON is not loaded
+  repeatedly. Any such change must preserve raw bodies, hashes, row-level
+  provenance, and the existing canonical replay hash; do not optimize by
+  dropping observations or weakening audit categories.
+
+## 2026-08-04 End-of-Day Closeout
+
+- 今日收口结论：QDII 临时机械 cohort 为 `50/50`，但严格来源证据 ready 为
+  `0/50`。transport/hash 为 `50/50 PASS`；identity、field semantics、as-of、
+  coverage、license 均为 `50/50 UNKNOWN`。严格审计结果仍以
+  `D:\tmp\qdii_history_repair_20260803_verified\summary.json` 及其
+  `strict_truth_audit_result_hash=1e5511c90d5cdb609eae8efe8104eb204f76fe39015b07f10ed744a55f4e9a28`
+  为准。
+- 明日待办优先级已冻结：先逐只补上述五类来源证据并复用现有 truth-audit；若没有 separately
+  authorized 的证据，继续保持 `UNKNOWN/NOT_READY`。证据闭合前不做 source approval、
+  adjusted-NAV admission、参数优化、shadow 或生产动作。
+- 证据闭合前允许的下一步仅是只读 research-only 诊断：为现有 `D:\tmp` staging 增加显式
+  输入适配，随后比较固定策略、因子策略、hold、cash 和 exposure-matched baseline；结果不得
+  改称可信收益或 alpha，也不得写入 `data/**` / `results/**`。
+- 今日未抓取新数据、未运行回测、未修改 `data/**` / `results/**`，未 commit/push。硬约束继续为
+  `research_only=true`、`BACKTEST_CREDIBILITY_BLOCKED`、`gate_unlock=false`、
+  `optimization_allowed=false`、`shadow_allowed=false`、`production_allowed=false`。
+
+## Backtest Research-Chain Repair
+
+Implemented in the current uncommitted working tree on `2026-08-03`:
+
+- The monthly engine, factor walk-forward path, and personal lot replay now
+  share a research-only result contract with
+  `calculation_status=RESEARCH_CONTRACT_VERIFIED`, explicit source-evidence
+  status, input-manifest SHA-256, return basis, timing contract, period/daily
+  ledgers, and a complete fail-closed Gate snapshot. The product state remains
+  `BACKTEST_CREDIBILITY_BLOCKED`, `gate_unlock=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false`.
+- Monthly benchmarks now distinguish decision-date candidate-pool
+  `equal_weight` from the frozen-universe `all_funds` benchmark. Position
+  validation is finite, bounded, and duplicate-safe; missing selected NAV
+  stays cash; and costs use full weight turnover for initial buys, rebalances,
+  and clearing cycles. `min_nav_days` is passed through `BacktestConfig` and
+  the data loader while preserving the legacy date-range factory call.
+- Factor CLI and API use one runner. The API keeps the legacy `registry`
+  argument without reading historical IC weights; `dynamic` is an `ic` alias
+  and is omitted from `--scheme all`; factor CLI defaults do not silently use
+  the personal next-available-NAV contract. Generated checker-shaped artifacts
+  remain contract-only and all permission flags are false.
+- Project skill `quant-strategy` was tightened from this execution's evidence:
+  it now requires CLI/API parity, complete turnover/cash ledgers, artifact and
+  Gate checks, synthetic fixtures, an approved `D:\\tmp` pytest fallback when
+  the default temp ACL is blocked, and an explicit codegraph-service fallback.
+
+Verification evidence for this execution:
+
+- The focused research/backtest boundary passed **310 tests, 11 warnings**,
+  including the **8** newly added contract tests.
+- Modified Python modules and tests passed `py_compile`; `git diff --check`
+  passed with only Git's LF-to-CRLF working-copy warnings.
+- A fixture factor artifact passed the existing artifact checker and retained
+  `BACKTEST_RESULT_ARTIFACT_CONTRACT_ONLY` permissions. No real-data backtest
+  ran, no file was written under `data/` or `results/`, and no source approval,
+  adjusted-NAV admission, Gate unlock, production action, commit, or push was
+  performed.
+- A broader `pytest tests` attempt timed out after about 304 seconds without a
+  usable result summary; it is not counted as a pass. The targeted boundary is
+  the reproducible acceptance evidence for this change, with full-suite runtime
+  as residual environment risk.
+
+Second-stage Gate work remains explicitly deferred: adjusted-NAV semantics and
+source approval, historical publication/available-date evidence, QDII
+calendar/FX proof, and any optimization, shadow, or production permission.
+
+## Historical Snapshot (superseded by the 2026-08-22 snapshot)
+
+Snapshot time: `2026-08-04` (personal daily buy-amount strategy stage 2
 contract remains scheduler accepted and frozen; the stage-3 pure-core freshness
 remediation, downstream source cutover, legacy ledger-autowrite cutoff,
 docs-only 03d3 confirmed-buy verified-snapshot/confirmation-binding design, 03e
@@ -34,18 +3978,38 @@ product Gate surface **unchanged**; not deployed)
 
 - **Research reliability track (user-authorized 2026-07-31, lightweight mode):**
   reproducible research and reliability assessment are now the immediate
-  priority; optimization remains deferred until the current algorithm passes
-  control and time-split checks. Local read-only research and focused tests are
-  allowed, but this does not authorize trading, Gate changes, deployment, or
-  production behavior.
+  priority; the backtest framework contract is now implemented and usable for
+  synthetic or otherwise explicitly admitted research inputs. Parameter
+  optimization remains deferred until source evidence, accepted-cohort
+  controls, and time-split checks are complete. Local read-only research and
+  focused tests are allowed, but this does not authorize trading, Gate changes,
+  deployment, or production behavior.
 - **Global credibility state:** `BACKTEST_CREDIBILITY_BLOCKED` remains active;
   adjusted-NAV evidence is still incomplete, and no optimization, shadow, or
   production permission follows from the current research track.
 - **Active research mainline (user-authorized 2026-07-31):** the mechanism
   audit of the unified monthly engine, factor walk-forward path, and daily DCA
-  path is now complete. Further work remains research-only input and source
+  path is now complete. The framework is usable as a reproducible research
+  calculation chain, but further work remains research-only input and source
   reliability work; no optimization result is trusted, and no real-data
   return, alpha, IC, or total-return claim is authorized.
+
+- **Backtest framework availability (implemented and verified 2026-08-03):**
+  the monthly engine, factor walk-forward CLI/API, and personal lot replay are
+  available for contract-level research runs. They share canonical output,
+  input-manifest, timing, return-basis, ledger, and fail-closed Gate fields;
+  `calculation_status=RESEARCH_CONTRACT_VERIFIED` is allowed for the
+  calculation chain. This does **not** promote the result to credible or
+  production-usable research: `backtest_credibility=BACKTEST_CREDIBILITY_BLOCKED`,
+  `gate_unlock=false`, `optimization_allowed=false`, `shadow_allowed=false`,
+  and `production_allowed=false` remain in force.
+
+- **Latest verification boundary (2026-08-03):** the preceding backtest
+  contract/regression boundary reported **310 passed, 11 warnings**; the
+  optimizer/import refactor's affected combined suite reported **102 passed,
+  3 warnings**. Modified modules passed `py_compile` and `git diff --check`.
+  No real-data backtest, parameter search, source approval, or Gate action was
+  performed; the full repository suite remains unclaimed.
 
 - **User return-metric clarification (2026-08-02):** for personal research,
   the primary interest is gross unit-NAV price return / observed NAV movement;
@@ -83,13 +4047,16 @@ product Gate surface **unchanged**; not deployed)
   net/XIRR/TWR outputs blocked or unavailable, and retains
   `external_research_pending`; it does not change the credibility Gate.
 
-- **Fixed control and local replay diagnostic (implemented and verified
-  2026-08-02):** `scripts/factor_walkforward.py` now supports `scheme=fixed`
-  in both the function API and CLI. The fixed control equal-weights every
-  valid test-window member without factors, training weights, or ranking, so
-  its benchmark-relative alpha is zero and `n_factors=0`; `--scheme all` has
-  deterministic order `fixed, equal, ic, icir, dynamic`. Synthetic, CLI, and
-  related walk-forward checks passed. The read-only local scan accepted **0**
+- **Fixed control and local replay diagnostic (implemented and verified,
+  superseded by the 2026-08-03 contract repair):**
+  `scripts/factor_walkforward.py` supports `scheme=fixed` in both the function
+  API and CLI. The fixed control equal-weights every valid test-window member
+  without factors, training weights, or ranking; complete turnover makes the
+  first allocation cost explicit, so its gross benchmark control remains
+  equal-weight while net alpha reflects cost and `n_factors=0`.
+  `--scheme all` now emits `fixed, equal, ic, icir`; `dynamic` remains an
+  explicit `ic` compatibility alias. Synthetic, CLI, and related walk-forward
+  checks passed. The read-only local scan accepted **0**
   files into the strict homogeneous unit-NAV/source-metadata cohort out of
   **2,316** rejection records, so the required 50-fund replay is
   `BLOCKED_INSUFFICIENT_ACCEPTED_COHORT`; the threshold was not lowered. The
@@ -253,56 +4220,67 @@ product Gate surface **unchanged**; not deployed)
 - **Project-local Codex skill isolation (implemented and verified 2026-08-02):**
   `adjusted-nav-evidence` now exists only at
   `.agents/skills/adjusted-nav-evidence`; the former global
-  `C:\Users\32427\.codex\skills\adjusted-nav-evidence` directory was removed.
+  `%USERPROFILE%\.codex\skills\adjusted-nav-evidence` directory was removed.
   Codex repository discovery uses `.agents/skills`, so launch Codex from
-  `D:\CLAUDE工作区\金融`; a fresh session is required to refresh cached skill
+  the project root; a fresh session is required to refresh cached skill
   metadata. The local copy contains 7 files; `quick_validate.py` and its
   4 regression tests pass. This relocation changed no `data/**`, `results/**`,
   source-approval, Gate, production, commit, or push state.
 
-### 当前执行清单（权威，按优先级，2026-08-03）
+### 历史当前执行清单（已由顶部 Current TODO 取代，2026-08-04）
 
-以下清单取代本节后方旧的 1–7 项待办；后方旧清单只保留作历史追溯，若有冲突以上方清单为准。
+以下清单是三组提交和回测可信研究链修复完成后的本地后续事项；后方旧清单和日期段只作历史追溯，若有冲突以上方 Current TODO 为准。
 
-1. **P0 — 暂停浏览器路线。** 本执行单元暂不启动、重启或检查 Codex/browser service；
-   `007721、018043` 的 Tianhong WAF challenge 先保留为明确的 transport gap，不把挑战页
-   解释为官方页面不可用，也不把它们从范围中静默删除。
-2. **P0 — 官方路线修复已收口。** 2026-08-03 r6 已按固定预算仅重试
-   `017641、019172、019524、019736` 的已有官方 URL，并检查 `019547` 的两个已知同域变体；
-   5 个目标均未产生可保留正文，结果为 4 个网络错误、1 个 404，比较器判定
-   `NO_TRANSPORT_IMPROVEMENT`。后续只有在 browser/transport 状态实际变化后才可重试；不扩大
-   URL、不登录、不使用 Cookie/表单/POST、不绕过 WAF，维持 `DISCOVERY_EXHAUSTED_NOT_READY`。
-3. **P1 — 每轮抓取后先比较，再执行下一步。** 运行
-   `.agents/skills/nav-source-harvester/scripts/compare_rounds.py`，只按 action plan 选择下一项有界动作；
-   继续保留成功正文的 identity/field-locus/coverage/hash 证据，失败 HTTP、error、WAF 和未授权 host
-   正文按 `body_retention.md` 丢弃。
-4. **P1 — 以接口明确输出作为最低观察标准，同时维持 NAV 字段隔离。** 对明确返回的目标基金、日期、
-   原始字段和值记录 `INTERFACE_EXPLICIT_OBSERVED`，不再把“历史值是否经济上正确”作为本轮前置审查；
-   `DWJZ/unit_nav`、`LJJZ/acc_nav`、`adjusted_nav` 仍分栏处理。未明确返回的字段保持 `UNKNOWN`，不得把
-   `unit_nav`、`acc_nav` 或聚合源正文 promotion 成 adjusted NAV，也不得把 QDII1 discovery lane 静默合并
-   进窄个人研究 lane。
-5. **P1 — 维持 raw/sidecar 边界。** `data/raw/fund/nav` 是否纳入统一 metadata 合同仍只做静态审查；
-   不自动修复 sidecar，不修改原始数据，不写 `data/**` 或 `results/**`，也不把 raw 归档与研究 NAV 混用。
-6. **P1 — 真实输入可靠性回放保持分层 fail-closed。** `INTERFACE_EXPLICIT_OBSERVED` 数据可以进入
-   明确标注的研究观察或 smoke diagnostic，不因未审查经济正确性而重复阻塞；但 accepted cohort 在严格
-   可信度合同下仍为 `0/50`，因此不扩大为 broad replay，不生成 equal/fixed/score-selected 的多窗口研究
-   结论。回测框架目前是机械路径可用、真实回测可信度仍为 `BACKTEST_CREDIBILITY_BLOCKED`；来源、覆盖、
-   时点和可复现性不足时不得把结果当作可信收益或 alpha 证据。
-7. **P1 — 验证新基金泛化和冷启动边界。** `research_factor_t_bridge` 的模型按基金-日期横截面共享，
-   不是记忆固定基金代码；但新基金不会自动获得有效性保证。新基金必须单独通过同 basis、来源元数据、
-   历史长度和时点合同；对未参与训练的基金做 group/leave-one-fund-out 或冻结模型的 out-of-sample
-   holdout，比较 equal/fixed 控制组。若新增基金或改变基金池，必须更新输入 manifest 并完整重跑；历史不足的
-   新基金标为 `COLD_START_NOT_ADMITTED`，不得静默并入已有结论。
-8. **P2 — 清理环境残留。** 取得目录 ACL 后再清理 `_codex_pytest_tmp/` 等权限阻断的临时残留；在此之前不反复
-   删除，也不把它视为研究输入或结果。
+**已收口：** 三组提交已完成并通过逐组 manifest、暂存区边界和相关定向测试；官方路线 r6
+已比较并判定 `NO_TRANSPORT_IMPROVEMENT`；QDII 机械 research-only cohort 已达 `50/50`，
+但严格 truth-audit `READY_FOR_UNIT_NAV_RESEARCH` 仍为 `0/50`。
+
+**框架层结论：** 月度引擎、因子 walk-forward CLI/API、个人 lot replay 和统一 artifact
+contract 已可用于研究计算；框架层不再是当前待办。`calculation_status` 可以为
+`RESEARCH_CONTRACT_VERIFIED`，但结果仍必须保持 `BACKTEST_CREDIBILITY_BLOCKED`，不代表来源
+可信、投资结论成立或生产可用。新 QDII 50 只仍只存在于 `D:\tmp` research staging，尚未作为
+正式 `data/**` 输入，也尚未生成正式策略比较结果。
+
+**官方证据 round23（2026-08-04）：** 从 round22 冻结 homepage 观察中选出
+5 条合规 99fund 详情路并完成有界 GET；新增 `001668`、`004419`、`004420`、
+`004421`、`004422` 的 target-local identity。round23 组装结果为 identity
+`11/50`，但固定 50 只 truth-audit 仍为 `READY_FOR_UNIT_NAV_RESEARCH=0/50`；
+JPMorgan homepage timeout 保持为 transport gap，未产生正文。
+
+1. **P0 — 维护 memory / Git 账本边界。** 本次 memory 整理已完成并只留在本地；后续如需
+   memory-only commit 必须单独 review 和授权，不自动 push。不要用 `git add -A`，也不要把
+   `data/`、`logs/`、结果或临时目录带入后续提交。
+2. **P1 — 维持有界 NAV 观察路线。** 只有 browser/transport 状态实际变化后才重试已知官方 URL；每轮先运行
+   `compare_rounds.py` 再按 action plan 选择下一动作。保留成功正文的 identity/field-locus/coverage/hash，
+   丢弃失败 HTTP、error、WAF 和未授权 host 正文；不登录、不用 Cookie/表单/POST、不绕过 WAF。
+3. **P0 — 闭合 50 只 QDII 的严格 truth-audit 证据。** `INTERFACE_EXPLICIT_OBSERVED` 只表示接口明确返回了
+   目标、日期、原始字段和值；`DWJZ/unit_nav`、`LJJZ/acc_nav`、`adjusted_nav` 永不混栏或自动 promotion。
+   对固定 50 只逐只补齐：
+   - `identity`：正式代码、基金名称、份额类别及其来源对应关系；
+   - `field_semantics`：明确字段字典或来源说明，证明 `Data_netWorthTrend` 是 unit NAV；
+   - `as_of`：历史值的发布/可见时间，不能用今天抓取时间替代；
+   - `coverage`：官方声明的历史边界、缺口、事件/份额变化和完整性；
+   - `license`：保存、研究使用和再分发权限。
+   继续复用 `scripts/audit_nav_truth.py`；没有分别授权或合适证据时保持 `UNKNOWN/NOT_READY`，不得补造记录。
+   当前 transport/hash 为 `50/50 PASS`；round23 truth-audit 的 `field_semantics` 为
+   `22/50 PASS`，`identity`、`as_of`、`coverage`、`license` 仍为 `50/50 UNKNOWN`，
+   因此 ready 仍为 `0/50`。
+4. **P1 — 只读 research-only 策略回放。** 机械 cohort 已达 `50/50` 后，下一阶段可以读取现有
+   `D:\tmp` staging 做诊断比较，但需先建立显式只读输入适配，不复制进 `data/**`。按冻结窗口和 manifest
+   运行 fixed/equal/factor、hold、cash 与 exposure-matched baseline，并分别记录零成本、基础成本、压力成本；
+   结果只能标为 `research-only` / `diagnostic` / `external_research_pending`，不能称为可信收益、alpha 或优化结论。
+   在严格证据未闭合前，不做参数搜索、shadow 或生产动作。
+5. **P2 — 处理环境残留。** 先取得目录 ACL，再清理 `_codex_pytest_tmp/` 等权限阻断的临时残留；在此之前
+   不反复删除，也不把残留当作研究输入或结果。
 
 **全程硬约束：** 保持 `research_only=true`、`gate_unlock=false`、`optimization_allowed=false`、
 `shadow_allowed=false`、`production_allowed=false` 和 `BACKTEST_CREDIBILITY_BLOCKED`；不做 source
-approval、adjusted-NAV admission、Gate unlock、shadow、production、交易、commit 或 push。
+approval、adjusted-NAV admission、Gate unlock、shadow、production 或交易。后续 commit / push 均需
+单独、明确的用户授权；本次 memory 整理不自动提交。
 
-### 历史待办（已被上方当前执行清单取代，仅供追溯，2026-08-02）
+### 历史记录与旧待办（非当前执行依据，保留追溯）
 
-以下 1–7 项记录的是 r5c 封包收口前的计划，不再作为当前执行依据；保留它们只是为了追溯当时的授权边界。
+以下 1–7 项记录的是 r5c 封包收口前的计划；它们不再作为当前执行依据，保留只是为了追溯当时的授权边界。
 
 1. **P0 — 有界 QDII1 来源 intake（用户授权 2026-08-02，替代更早的“排除官方路线”边界）。**
    允许对冻结的 31 行范围（30 只 pilot + 美元份额冻结 gap `013425`）做只读官方经理/CSRC
@@ -861,13 +4839,13 @@ approval、adjusted-NAV admission、Gate unlock、shadow、production、交易�
   and its stdlib `validate_packet.py` are installed and validator-accepted for
   sealed discovery packets. This is a **workflow tool only** — not source
   evidence, not source approval, and not a Gate basis.
-- Durable accepted + pushed remote tip (at this snapshot acceptance):
-  - At acceptance: `HEAD = origin/master =
-    13f0678d25b075a665152c33373130ee660659ad`.
-  - Current Git / remote tip: `13f0678`. Subsequent commits after the adjusted-NAV
-    degraded research baseline product-code tip include `1bd0f2e` (memory docs
-    commit) and `13f0678` (AGENTS execution-rules commit). Live `HEAD` is this
-    committed tip, not “docs-only worktree state.”
+- **Historical Git sync baseline (superseded by the Latest Working-Tree
+  Checkpoint above):**
+   - At acceptance: `HEAD = origin/master =
+     13f0678d25b075a665152c33373130ee660659ad`.
+   - This was the then-current committed tip. Subsequent local commits and the
+     current ahead-3 / not-pushed state are recorded at the top of this file;
+     read Git for any later live status.
   - Adjusted-NAV degraded research baseline most recent related **product code**
     tip: `7b890e1` (ordinary fast-forward range `2445c5a..7b890e1` closed the
     gate_unlock fail-closed fix chain). `7b890e1` is **not** current
@@ -948,7 +4926,7 @@ approval、adjusted-NAV admission、Gate unlock、shadow、production、交易�
 ## 2026-08-03 Browser Runtime Recovery And Discovery Pending
 
 - The initial browser attempt failed before discovery because
-  `C:\Users\32427\.codex\config.toml:14:1` rejected the old `[agents]` string
+  `%USERPROFILE%\.codex\config.toml:14:1` rejected the old `[agents]` string
   form with `expected struct AgentRoleToml`; the active file also selected
   `gpt-5.6-luna`.
 - After the user-authorized repair, the old `[agents]` block was removed and
@@ -3205,7 +7183,7 @@ approval、adjusted-NAV admission、Gate unlock、shadow、production、交易�
   completion. No updated Desktop component or successful browser verification
   has been confirmed. Do not describe the runtime as repaired yet.
 - Global configuration was backed up outside the repository at
-  `C:\Users\32427\.codex\config.toml.pre-codex-desktop-update.20260711-230900.bak`.
+  `%USERPROFILE%\.codex\config.toml.pre-codex-desktop-update.20260711-230900.bak`.
   The original config was not modified during that step.
 - A separate Microsoft Store cache issue was observed, but Store cache reset
   is not currently authorized and is not part of the next mainline action.
@@ -5014,6 +8992,422 @@ explicit_non_promotion_statement:
 - No `data/**` or `results/**` writes.
 - No source approval.
 - No gate unlock.
+
+
+## 2026-08-24 Mixed NAV / Policy-Industry / GP OOS Validation
+
+- **confirmed (research-only, explicitly authorized):** 在冻结的 1,000 只基金、`unit_nav`
+  only、严格 next-real-NAV 和 `2021--2022` / `2023--2024` / `2025--2026` 三个窗口上，
+  完成 policy/industry-only、NAV-only、GP-only、NAV+policy/industry、NAV+GP 和完整
+  mixed 对照；每个窗口重置初始现金，并使用 zero/base/stress 三档成本。
+- **frozen inputs:** selected-code SHA-256 为
+  `7a093a93f192b5df31368b7773d8790e27a11c174a9ab663416551a002953286`，NAV 内容清单
+  SHA-256 为 `407c0b38d45775237c62d3938ce1d3c35db35a51ea38e5c31069d615167427a4`。
+  GP 只使用冻结候选表达式 `log(abs(mom_1m))`；formula SHA-256 为
+  `ccb6e2ebbb3b4df9b6bdba6676895d9c32712944360a5cccc968ff30fdd2b69b`，源文件和公式
+  均未在 OOS 期间重新选择。
+- **result:** 完整 mixed 相对每只基金实际平均 gross exposure 匹配的 buy-and-hold，
+  base-cost 中位数增量在三个窗口均为 `0/0/0`；stress-cost 为
+  `-0.1617/0/0` 个百分点。中位数为零主要来自现金/未触发门控，不构成 Alpha；
+  mixed base mean 增量虽为 `+1.294/+(-0.756)/+0.979` 个百分点，但跨窗口中位数和
+  正增量比例均未通过预注册条件。
+- **component boundary:** GP-only 风险匹配中位数增量为
+  `+3.590/-3.681/-5.350` 个百分点，NAV-only 为 `+6.486/0/0` 个百分点，
+  policy/industry-only 为 `-1.868/-4.782/+0.471` 个百分点；没有一个组件在三个
+  窗口稳定为正。2023--2024 NAV-only 平均 gross exposure 仅约 `0.59%`，说明门控
+  过严/未触发造成的现金结果必须与真实收益分开解释。
+- **formal status:** policy/industry 仍是 global as-of exploratory proxy（不是 1,000
+  只基金的静态行业映射），GP 审核 decision 仍为 `pending`，因此 formal eligibility
+  仍为 false；未注册因子、未解锁 Gate、未进入 shadow/production。
+- **artifacts:** 结果目录为
+  `tmp/mixed_factor_oos_20260824_r01/mixed`；`research_report.with_hash.json`
+  SHA-256 为 `fc1a957236cbc2949d479d19eb8fc8153dfb154450a0258b6a0eae3ecbb66a6b`，
+  `paired_summary.csv` SHA-256 为
+  `bb6cb4f481608c080a2e800cc6aa8c31256d291c934b753d091cba0c43570081`，run manifest
+  已独立复核产物哈希和脚本哈希。运行耗时约 28 分钟；主要瓶颈是逐基金严格 as-of
+  NAV 快照，不是网络或交易账本。
+- **decision:** 当前 mixed 不能称为可信稳定收益候选；禁止依据本轮 OOS 结果调阈值、
+  重新挑 GP 表达式或扩展规模。下一步只做两件事：先完成 policy target/人工复核与
+  GP candidate review，再在新冻结时间切分上独立重跑；若需提速，只能做等价缓存/向量化
+  并用同一契约重放，不能改变因子、阈值或样本。
+- **safety:** 本轮只写入 `tmp/**`，保持 `research_only=true`、`gate_unlock=false`、
+  `shadow_allowed=false`、`production_allowed=false`，没有写入 `data/**` 或 `results/**`。
+
+## 2026-08-25 Policy / GP Candidate Eligibility Review
+
+- **confirmed (research-only, read-only review):** 按用户授权，对上一轮 mixed OOS 之后冻结的政策与 GP 资格材料做了独立静态复核；本轮只读取既有 manifest、派生队列、GP review 和 GP source，不抓取网络、不写入 `data/**` 或 `results/**`，不改变 Gate。
+- **policy evidence:** v7 官方政策探针为 `20` 篇、`199` 条主张（`198 observed + 1 ambiguous`），全部 `target_status=temporary`，`target_id` 非空为 `0`；存在 `1` 条证据失配。评审队列仍为 `18` 条 `target_normalization_review`、`1` 条 `evidence_binding_review`、`1` 条 `empty_claim_set_review`，`signal_promotion_eligible=0`。强度分虽有 `199` 条，但没有人工复核字段或已批准状态。
+- **policy mapping boundary:** v2 词典派生匹配为 `154/198` 条、`89.0%`（其中高置信 `148`、仅中置信 `6`），但这是关键词派生覆盖，不是稳定的 `target_id`、基金/行业映射或可交易标的绑定；语料仍为单一部委、约 `2024-01-02..2025-07-30`。因此政策因子仍不得进入正式收益验证、注册或 Gate。
+- **GP candidate evidence:** 冻结源 `data/factor/ic/gp_evolve_2026-08-21_multiseed.json` 使用 `3` 个 seed（`7/42/2024`）、`43` 个 OOS 窗口、`24` 个月训练、`6` 个月测试、`20` 个 forward 观测。`log(abs(mom_1m))` 的机械 screen 为 `pass`，记录的 OOS 观测仅 `4` 个，平均 OOS IC `0.298055`、正 IC 比例 `100%`；它只依赖 `mom_1m`，不是独立于既有动量信号的证据。
+- **GP approval boundary:** `data/research/gp_review_2026-08-21_multiseed.json` 的该候选 `decision=pending`、`approved_by` 为空，尚未完成批准或研究注册。机械 screen 通过不等同于人工批准；候选也没有达到足以支撑 `43` 窗口稳定性的记录密度。
+- **mixed consequence:** 上一轮完整 mixed 相对实际平均 gross exposure 匹配的长期持有，base-cost 三个窗口中位数增量为 `0/0/0` pp，stress-cost 为 `-0.1617/0/0` pp；因此本次资格审查没有发现值得在同一契约下继续重跑的已批准因子组合。
+- **decision:** 政策/行业 target 资格和 GP candidate review 均未闭合；本轮不启动新的独立 OOS，不调阈值、不重新挑表达式、不扩样，不注册因子，不进入 shadow/production。下一步只有在证据失配、target→行业/标的绑定、跨部委/跨年语料，以及 GP 候选的正式 review/独立稳定性条件全部闭合后，才重新冻结切分并重跑。
+- **traceability:** policy v7 manifest SHA-256=`d750f310e0920fb219a7d257a0700708f70add11423ded756244b74bbd82b26e`；v7 review queue SHA-256=`5dcef181a75b1759908fe778c7b35a785f9d1971486ee6ce131ad654a963db5e`；target normalization v2 stats SHA-256=`a69353135f8961d2bb74f934c6f52994f3bdd7d84bbc5d4e5b200bc58b98554f`；GP source SHA-256=`aee4ee7e94fe15cf5f455adb92613c3cc750b4c9104139dbfc6280775c842b2f`；GP review SHA-256=`0b991f93c2b13553510658a4ac70893aa2101e4c561f169efee42f1792571a76`。
+- **safety:** `research_only=true`、`gate_unlock=false`、`factor_mining_allowed=false`、`optimization_allowed=false`、`shadow_allowed=false`、`production_allowed=false` 保持不变；本轮仅更新本 memory 文档。
+
+## 最新工作状态（2026-08-22，明日继续）
+
+详见下方同日章节“2026-08-22 NAV 全基金扩展与脚本去重工作台”。该章节覆盖旧历史段落，当前有效结论如下：质量标准已冻结；本地 2,441 条记录中普通候选 2,316 条、技术阻断 125 条，但严格 `unit_nav` 研究队列仅 5/50；r01/r02 各 50 只 transport 已完成且均为 `HARVEST_COMPLETED_NO_ADMISSION`；固定 v2+预算仅作研究诊断。
+
+明日从 r02 的 response hash、观测数、字段计数、覆盖和独立 truth audit 开始，再按最多 50 只建立下一轮 immutable transport round。不得把旧 `nav` 自动当作 `unit_nav`，不得放宽阈值、寻优、批准来源或解锁 Gate。
+
+## 2026-08-22 NAV 全基金扩展与脚本去重工作台
+
+本节记录今天对后续 NAV 日频 T 研究的最新状态；如与本文更早的“禁止抓取/禁止回测”历史段落冲突，以本节的明确范围和 Gate 控制为准。今天的工作仍是研究诊断，不代表来源批准、正式投资结论或生产授权。
+
+### 已冻结的数据质量标准
+
+标准实现于 `core/nav_quality_contract.py` 的 `FULL_FUND_RESEARCH_STANDARD`，并由 `core/nav_research_catalog.py` 的 `ResearchCohortConfig` 引用：
+
+- return basis 固定为 `unit_nav_unadjusted_research_only`。
+- 必须有明确的 `unit_nav` 列；不能用旧 `nav` 列静默替代严格队列的显式字段要求。
+- NAV 值必须有限且为正；日期必须有效、唯一、严格递增。
+- 至少 1,260 条观察、至少 5 年历史、最大日期缺口不超过 45 天。
+- CSV SHA-256 与 sidecar SHA-256 必须存在并验证。
+- 拒绝混合 `acc_nav` 或 `adjusted_nav`；不从 NAV 伪造 OHLCV/成交量指标。
+- 来源身份、字段语义、as-of、覆盖范围、许可证和来源批准仍是独立审计项；transport 成功不等于 approved。
+- 所有产物继续保持 `research_only=true`、`gate_unlock=false`、`optimization_allowed=false`、`shadow_allowed=false`、`production_allowed=false`。
+
+普通 screening 仍可使用 252 条/3 年作为诊断候选口径，但不得把它当作严格全基金策略 cohort。
+
+### 今日完成
+
+- 新增冻结质量契约：`core/nav_quality_contract.py`。
+- 在 `core/factor_utils.py` 新增统一的 `load_source_identified_nav_data()`，集中处理来源身份存在性和 45 天缺口过滤。
+- 去除 `factor_oos_ic.py`、`tsfresh_asof_snapshots.py` 的重复加载实现，并更新以下调用方：`random_factor_baseline.py`、`refresh_approved_nav.py`、`update_tsfresh_oos.py`、`gp_ga_5_combos_10funds.py`、`ga_factor_combine.py`。
+- `screen_nav_research.py` 的 screening summary/run manifest 已记录冻结标准和严格 cohort 结果。
+- 聚焦测试 73 passed；相关脚本 `py_compile` 通过；`git diff --check` 通过。
+
+### 全量本地筛选结果
+
+筛选产物：`tmp/nav_research_screening_full_20260822/20260822T114237Z/`。
+
+- 扫描 2,441 个 NAV 文件记录。
+- 普通口径：2,316 个 `RESEARCH_CANDIDATE`，125 个 `BLOCKED`。
+- 严格研究队列：仅 5 只合格，未达到要求的 50 只：`118001`、`003984`、`005660`、`161118`、`006392`。
+- 主要阻断原因：旧文件的显式字段不是 `unit_nav`、观察数或历史年限不足、混合 `acc_nav`、sidecar 缺失，以及少数日期/解析问题。
+- 已确认有来源身份记录的本地池约 200 只，其中约 154 只仍使用旧 `nav` 字段；这不是放宽标准的理由。
+
+### Transport round 与固定 v2 诊断
+
+- r01：`D:\tmp\nav_expansion_20260822_r01\`，50/50 transport 成功，状态 `HARVEST_COMPLETED_NO_ADMISSION`。
+- r02：`D:\tmp\nav_expansion_20260822_r02\`，下一批 50/50 成功；与 r01 的离线比较产物为 `D:\tmp\nav_expansion_20260822_r02\comparison\round_comparison.json`，比较结论 `NO_TRANSPORT_IMPROVEMENT`。两批目标不重叠，因此该结论表示没有可比较的同目标 transport 改善，不表示数据语义已通过。
+- r02 固定 v2 + 预算诊断：`D:\tmp\pure_indicator_t_v2_expansion_20260822_r02\nav_expansion_20260822_r02\`。
+- r02 等权组合留出期（2021-01-01 至最新真实 NAV）收益：零成本 4.16%，基础成本 3.11%，压力成本 2.08%；基础成本最大回撤 -3.55%。
+- 三种成本结果保持零成本 ≥ 基础成本 ≥ 压力成本；该结果只能作为研究诊断，不能回填到 approved 池。
+
+### 明天待办（按顺序）
+
+1. 先只读核查 r02 的 response hash、观测数量、字段计数、日期覆盖和失败原因；保留 r01/r02 不可变 round，不重复请求已完成目标。
+2. 对 r02 做独立的 transport、identity、field semantics、as-of、coverage、hash、license 审计；明确记录未知项和阻断项。
+3. 对严格队列继续按最多 50 只生成下一批 immutable transport round；每次改 manifest 前先运行 `compare_rounds.py`，不做无界抓取。
+4. 只在显式 `unit_nav`、历史/缺口/哈希标准都通过后，把基金加入严格研究 cohort；来源身份存在不自动等于人工批准。
+5. 严格 cohort 达到冻结数量后，按单基金顺序运行固定 v1、v1 增量/v2、预算版、买入并持有和空仓基准，并输出诊断期、验证期、留出期及 Top10 最好/最差基金原因。
+6. 不寻优、不改阈值、不混用 `acc_nav`/`adjusted_nav`，不解锁 Gate，不写入 `data/**` 或生产路径。
+
+### 明确不做
+
+- 不把 2,316 个普通候选直接当作严格回测池。
+- 不把旧 `nav` 自动重命名为已证明的 `unit_nav`。
+- 不因 r02 回测结果良好而反向调整质量标准、信号参数或预算参数。
+- 不提交、不 push、不进入 shadow/production。
+
+## QDII 持仓穿透补数研究切点（2026-08-22）
+
+- 本切点只记录独立研究模型 `qdii_fund_lookthrough_v1` 的有界补数尝试，保持
+  `research_only=true`、`production_allowed=false`、`gate_unlock=false`；没有替换
+  `qdii_fund_v1`，没有修改 Gate、生产配置、`data/**` 或 `results/**`。
+- 新增并保留在工作树中的研究脚本和测试：
+  `scripts/research_qdii_data_repair.py`、
+  `scripts/research_qdii_fund_lookthrough.py`、
+  `tests/test_research_qdii_data_repair.py`、
+  `tests/test_research_qdii_fund_lookthrough.py`。
+- 第一批临时轮次：
+  - 持仓 `D:\tmp\qdii_data_repair_20260822_holdings_r01`：50 个目标，19 PASS、19 EMPTY_RESULT、12 个供应商调用错误，513 条标准化持仓，38 个原始响应快照。
+  - 公告 `D:\tmp\qdii_data_repair_20260822_publication_r01`：50 个目标，47 PASS、3 个供应商列结构错误，3,106 条标准化公告记录。
+  - 合并 `D:\tmp\qdii_data_repair_20260822_merge_r01`：513/513 条持仓按 `fund_code + report_period_key` 获得明确 `available_date`；输出 SHA-256 为 `c53d7420bed8c09aa0954126859cb48297bfee6562ffe558e31fb36f1ee0f50b`。
+  - 底层行情 `D:\tmp\qdii_data_repair_20260822_bars_r01`：28 个目标全部传输失败，没有生成行情文件；失败统一为 EastMoney K 线端点的 `ProxyError`，不得转成 0。
+- 传输诊断：Python `urllib` 发现 `127.0.0.1:7897` 的 ALL_PROXY，WinHTTP 为直连，Git 配置同一代理。固定 28 目标做过一次清空代理变量的直连重试，清单 SHA-256 仍为 `e0d0d0ad02360802a8a070edc8e7ea7bed1270532ca9cbdf19350ff32fdecee2`，结果仍为 0 PASS/28 ERROR；不再扩大重试或目标范围。
+- 第二批临时轮次：
+  - 持仓 `D:\tmp\qdii_data_repair_20260822_holdings_r02`：50 个目标，2 PASS、23 EMPTY_RESULT、25 个供应商调用错误，新增 80 条持仓。
+  - 公告 `D:\tmp\qdii_data_repair_20260822_publication_r02`：50 PASS、1,841 条记录，但该批公告目标是另一段基金代码，不能与第二批持仓按相同 `batch_index` 直接配对。
+  - 使用第一批公告全集重新合并到 `D:\tmp\qdii_data_repair_20260822_merge_r03` 后，第二批 80/80 条持仓获得明确发布日期；输出 SHA-256 为 `c905050741910f7053d6aba9899ce620a8a86f1bb388a195ec77f50ad3b7fba9`。
+- 对补数脚本做了最小修复：国内债券 `.SH/.SZ` 后缀规范化；同一基金/报告期公告取最早发布日期；供应商响应成功但本地标准化失败时保留原始快照并标记 `NORMALIZATION_ERROR`。这没有掩盖供应商调用层的 `KeyError`。
+- 验证已完成：补数与穿透测试 `16 passed`；画像路由和历史持仓 as-of 回归测试 `27 passed`；相关 diff `git diff --check` 通过。测试警告仅为既有 pandas 日期解析/类型警告。
+- 研究报告生成命令在用户要求暂停时被中断，不能声称报告已生成或已完成评分；底层行情全失败，因此任何后续报告都必须显示 `missing_data` 并保持不可评分，不得补零。
+
+### QDII 后续待办（暂停，等待重新开放数据获取权限）
+
+- 在当前“禁止数据获取/回测/来源批准”的决策状态解除前，不运行新的网络采集、API、回测或报告生成。
+- 重新开放后，先用 `D:\tmp\qdii_data_repair_20260822_merge_r01` 或 `merge_r03` 的固定输入恢复底层行情；只使用已记录的有界目标和经过审查的供应商路线，不扩大到未批准端点。
+- 底层行情取得后，再以临时持仓和临时行情目录生成 `qdii_fund_lookthrough_v1` 研究报告，核对候选数、历史可见持仓数、行情覆盖数、缺失数、评分数和各子路由排名是否与实际文件一致。
+- 重新验证来源文件哈希、报告 `research_only/production_allowed/gate_unlock` 标志、严格前瞻收益和缺失数据不补零规则；所需因子不齐的基金继续保持 `missing_data`/不可评分。
+- 不将任何临时补数、AKShare 响应或研究排名提升为来源批准、真实回测可信度、Gate 解锁、shadow 或生产权限。
+
+## QDII New-Fund Identity Cross-Check (2026-08-06, latest)
+
+- A bounded AKShare cross-check was captured under
+  `D:\tmp\qdii_new_fund_proof_20260806_round1`. The evidence snapshot is
+  `evidence_snapshot.json`, SHA-256
+  `3dcb2a01b7a626937dffd67d7dd61b077cbf0ec8a715d180061d81c60be753cf`;
+  the report SHA-256 is
+  `8eff423c318486e6dfcc7d21b45b33ea231e66b5b073ee2232b03008512affd7`.
+  The reproducible helper is `scripts/prove_qdii_new_funds.py`; it accepts
+  only an output root below `D:\tmp` and does not write `data/**` or
+  `results/**`.
+- The documented `fund_new_found_ths` call returned 252 rows for `全部`,
+  149 for `发行中`, and 103 for `将发行`. The six codes
+  `027450/027451`, `027755/027756`, and `028041/028042` were all present:
+  the first and third pairs were in `发行中`, and the middle pair was in
+  `将发行`. Their `fund_overview_em` rows show issue dates of 2026-07-27,
+  2026-08-10, and 2026-07-24 respectively, with no成立日期/规模 value;
+  their unit and accumulated NAV calls both returned zero rows. This is
+  reproducible evidence of six newly issued, not-yet-established QDII share
+  classes, not a missing local historical-NAV adapter.
+- The current `fund_new_found_em` result had 6,630 rows and did not contain
+  any of the seven targets. This negative result is retained as a scope
+  cross-check only; it cannot override the direct THS new-issue matches or
+  prove that a code is absent from the market.
+- `028491` must be classified separately. `fund_info_ths` identifies it as
+  `长盛环球行业混合(QDII)C`, type QDII, established 2026-07-29;
+  `fund_overview_em` reports the same establishment date and the first
+  `fund_open_fund_info_em` unit/accumulated NAV dates are also 2026-07-29
+  (six rows through 2026-08-05). However, its issue date is 2010-04-19 and
+  sibling A share `080006` has 3,851 NAV rows from 2010-05-26 through
+  2026-08-05. Therefore `028491` is a new C share class of an existing QDII
+  product, not a new underlying fund.
+- The precise inventory conclusion is `6 NEW_ISSUE_LISTED` plus
+  `1 NEW_SHARE_CLASS_OF_EXISTING_QDII`; the assertion “all seven are new
+  underlying funds” is disproved by the `028491` sibling/2010 evidence.
+  AKShare remains aggregator/comparison evidence only:
+  `official_identity_proven=false`, `research_only=true`,
+  `gate_unlock=false`, and `production_allowed=false`.
+
+## QDII All-Candidate Bounded Harvest 2026-08-06 (historical; superseded by the 2026-08-07 checkpoint)
+
+- The repository inventory identified `527` explicit QDII candidates from
+  recorded names containing `QDII`; the candidates were split into 11 fixed
+  batches (10 x 50 plus 27).
+- Temporary harvest root:
+  `D:\tmp\qdii_all_20260806_final`.
+- All `527/527` candidates were included in the immutable target set. `524`
+  selected bodies passed the declared host and response-hash transport checks;
+  three targets were retained as body-route/WAF failures and were not retried
+  through unobserved routes.
+- Temporary staging produced `157` files meeting the mechanical unit-NAV
+  history bar; `370` candidates were rejected, primarily for fewer than 1,260
+  observations or less than five years of history. No dates were filled and no
+  predecessor/share-class histories were joined.
+- The helper's deterministic screening selected a `50`-code research cohort
+  from the `157` mechanically eligible files. Strict truth audit readiness is
+  `0/50`: transport and hash pass for the selected files, while identity,
+  field semantics, as-of, coverage, and license remain `UNKNOWN`/`NOT_READY`.
+- Candidate inventory SHA-256:
+  `f32f92594bb546095336d47010c50297056fcc1a808fbd72e4848add84958aed`.
+- Consolidated manifest SHA-256:
+  `231a25b14d87b110d7d3fe2c712a9728f5c5b93255859084b6204f382fdf4037`.
+- Consolidated staging SHA-256:
+  `1a52d6bc7b9c320eb62e9c03bbeb2e956c5f06d6f18468314ed38920b48f1f7e`.
+- Consolidated result SHA-256:
+  `11914b3b17272e17202055e4898fab4920f0ecb6cbbdf077e681cb55c93280a8`.
+- Repository writes were empty. `research_only=true`,
+  `BACKTEST_CREDIBILITY_BLOCKED`, `gate_unlock=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false` remain unchanged.
+- Verification: `tests/test_repair_qdii_history.py` passed `10` tests.
+- This round expands temporary QDII transport/history coverage only. It does
+  not approve a source, promote any CSV into `data/**`, claim official
+  evidence readiness, or authorize a backtest Gate.
+
+### User-Authorized Bounded Missing-NAV Harvest (2026-08-03)
+
+- The user authorized a bounded read-only transport round for the six frozen-universe codes still lacking local NAV files: `026207`, `026247`, `026292`, `026439`, `026647`, and `026704`.
+- Round manifest: `D:\tmp\nav_sources_20260803_missing_frozen_r02_manifest.json`; input manifest SHA-256 is `e83be849b14e618f30356e67a1e9c85bec7d2269f44b0762cab8e633bbb4ec26`.
+- Selected route for all six targets: `https://fund.eastmoney.com/pingzhongdata/{code}.js`; all six returned HTTP 200 with final host `fund.eastmoney.com`. Selected body SHA-256 values are retained in `D:\tmp\nav_sources_20260803_missing_frozen_r02\fetch_records.json`.
+- The first round classified the bodies as `RESPONSE_PARSE_FAILED` because the endpoint returns JavaScript assignments, not JSON. The bounded harvester now supports only an explicitly declared `javascript_assignments` parser, mapping `Data_netWorthTrend` to `unit_nav` and `Data_ACWorthTrend` to `acc_nav`; it does not infer or emit `adjusted_nav`.
+- Re-run output: `D:\tmp\nav_sources_20260803_missing_frozen_r02`; stable evidence SHA-256 is `3befb9916dd5395aad772726d2b3cf2f4e4ee4ff74667deb9cd6bcabf6bcdbba`; interface observation JSONL SHA-256 is `5fcd67c14ddedec00e230ffc2c2e7c3cc74214667f8e1d524f9b803c0db08412`; interface index SHA-256 is `da84431872caf88f018c40697ab661ba34b8c76ff91a402a1a428426beb2b7c1`.
+- The round produced 1,074 explicit raw-field observations across 537 union dates. A staging-only converter produced six candidate CSVs and provenance files under `D:\tmp\nav_sources_20260803_missing_frozen_r02\staged_nav`, with 537 total rows, `return_basis=acc_nav_research_only`, `research_only=true`, `gate_unlock=false`, `production_allowed=false`, and `admission_status=NOT_ADMITTED`.
+- Round comparison against `D:\tmp\nav_sources_20260803_missing_frozen_r01_fetch` is transport-only and returned `NO_TRANSPORT_IMPROVEMENT` with comparison SHA-256 `62e4721fc4f10127c20880610551120e7128af67f6dfbd86edfe46f18aad629d`; the parser improvement is recorded separately and does not promote the source.
+- The repository `data/**`, `results/**`, allowlist, NAV manifest, and Gate state were not changed. The six policy rows remain `universe_missing_nav`; `026439` and `026647` still require identity/exclusion confirmation, and all six still require source/as-of review before any repository copy or admission decision.
+
+### User-Authorized Bounded Missing-NAV Harvester Repair r03 (2026-08-03)
+
+- The harvester skill and bounded helper were tightened before the retry. The
+  manifest now requires a declared scope and preflights the JavaScript parser;
+  selected-body hashes are checked before parsing; HTTP errors ending outside
+  the host allowlist are classified as `FINAL_HOST_NOT_ALLOWED`; scorecards
+  retain hash-verification status and raw NAV-field counts; and the round
+  output explicitly keeps `optimization_allowed=false` and
+  `shadow_allowed=false`. No JavaScript is executed and no NAV basis is
+  promoted.
+- Verification for this repair: `test_batch_fetch.py` passed `13` tests,
+  `test_compare_rounds.py` passed `6` tests, and the requested project
+  boundary passed `50` tests. The first non-elevated project-test attempt had
+  `27` passes and `23` pytest `tmp_path` setup errors because the default
+  temporary roots were access-denied; the successful rerun used the approved
+  test-only permission boundary. This environment issue did not alter the
+  source code or research outputs.
+- The new immutable target manifest is
+  `D:\tmp\nav_sources_20260803_missing_frozen_r03_manifest.json` with input
+  SHA-256
+  `f532a67be11dff3a05bc886ebd101182c87b5afaaf7fafeb04fe8f5ba1477f8e`.
+  It contains exactly the six frozen codes `026207`, `026247`, `026292`,
+  `026439`, `026647`, and `026704`, each on the already-known
+  `fund.eastmoney.com/pingzhongdata/{code}.js` route.
+- The bounded output is
+  `D:\tmp\nav_sources_20260803_missing_frozen_r03`; fetch-record SHA-256 is
+  `1df86f40316739345b5bf586a37aafc1c42f58872d33980fb838a3fa928f66ce`,
+  stable-evidence SHA-256 is
+  `b18eb1e6f78ae5ea745693d3b0b156149699256de0d690e0439870561a8fb107`,
+  interface JSONL SHA-256 is
+  `1abba885609b9b4d7c2e85f3eb25d5184fb028f736bee5e2b3eb8dea0e2de6a6`,
+  and interface-index SHA-256 is
+  `9029f925cf3467b85c0ff05b4cc069cb657f45044e244c6cbf0a74937d73293b`.
+- All six targets returned HTTP 200 with final host `fund.eastmoney.com` and
+  verified selected-body hashes. The declared parser emitted `1,084`
+  explicit raw-field observations across `542` union dates: `542` mapped to
+  `unit_nav` and `542` to `acc_nav`; `adjusted_nav` remained absent. The
+  round status is `HARVEST_COMPLETED_NO_ADMISSION`, not source approval.
+- Offline comparison against r02 is at
+  `D:\tmp\nav_sources_20260803_missing_frozen_r03_compare_final\round_comparison.json`
+  with SHA-256
+  `a69d1c7adb1c402c80a5ba8ae9fa8ae4e9fa231c420bb47d6a422096432b4edc` and
+  `comparison_status=NO_TRANSPORT_IMPROVEMENT`; all six transitions are
+  `SUCCESS_BODY_CHANGED`, reflecting changed live response bytes rather than
+  a route or admission improvement. The comparator's next action remains
+  identity/field-semantics/as-of review.
+- The six repository CSVs and metadata sidecars remain absent; no
+  `data/**`/`results/**` path was written. Source identity, field semantics,
+  historical as-of/publication timing, coverage, license, and source approval
+  remain unresolved. Keep `research_only=true`,
+  `BACKTEST_CREDIBILITY_BLOCKED`, `gate_unlock=false`,
+  `optimization_allowed=false`, `shadow_allowed=false`, and
+  `production_allowed=false`. Next action is strict per-target evidence
+  review or an explicitly authorized route repair; do not copy the temporary
+  bodies into the repository.
+
+## 2026-08-03 Local NAV Evidence-Gap Audit
+
+- The explicitly scoped offline audit covered exactly `012922`, `017641`, and
+  `021842` with `scripts/audit_nav_truth.py`, using local
+  `data/historical/nav` CSV/sidecar bytes only and no official, transport, or
+  as-of evidence records. It did not fetch, optimize, assemble a packet, or
+  write `data/**` or `results/**`.
+- The existing five-target official transport harvest was not repeated in this
+  execution; the prior `r8` versus `r6` comparison remains
+  `NO_TRANSPORT_IMPROVEMENT`.
+- The immutable audit outputs are in
+  `D:\\tmp\\nav_truth_audit_queue_20260803`:
+  `audit_report.json`, `audit_summary.json`, `audit_rows.csv`, and
+  `run_manifest.json`. The aggregate input hash is
+  `3214d5f57b4554b53f2434666697b769820321ba62021c450fbd337708839b10`; the
+  result hash is
+  `5a0ed52bbb7adb1f5ea6aa03e9f31769d8360eed50c34b90ea607b762fa308a7`.
+- The run found `target_code_count=3`, `ready_count=0`,
+  `accepted_cohort_size=0/50`, and
+  `cohort_status=BLOCKED_INSUFFICIENT_ACCEPTED_COHORT`. Coverage failed the
+  five-year threshold for all three local series: `012922` has 4.473740 years
+  (`2022-01-11` to `2026-07-03`), `017641` has 3.241682 years
+  (`2023-04-06` to `2026-07-03`), and `021842` has 1.938438 years
+  (`2024-07-25` to `2026-07-03`).
+- Per-code category status is `coverage=FAIL`, `hash=PASS`, and
+  `transport=UNKNOWN`, `identity=UNKNOWN`, `field_semantics=UNKNOWN`,
+  `as_of=UNKNOWN`, `license=UNKNOWN`. The local columns independently parse
+  as `unit_nav` and `acc_nav`; no local `adjusted_nav` field was found, and
+  neither `acc_nav` nor a local file was promoted to adjusted NAV.
+- The run recorded `network_used=false`, `packet_assembled=false`,
+  `repo_writes=false`, `research_only=true`,
+  `backtest_credibility=BACKTEST_CREDIBILITY_BLOCKED`,
+  `optimization_allowed=false`, `gate_unlock=false`, and
+  `production_allowed=false`. `017641` is an explicit object of this audit
+  only; it is not part of the personal research universe and is not a
+  production candidate.
+- Remaining evidence gaps are source identity/approval, adjusted-NAV field
+  semantics, historical first-visible/publication and as-of evidence,
+  transport records, and license/redistribution evidence. The scope decision
+  remains unchanged: do not treat this local audit, `unit_nav`, or `acc_nav` as
+  approved adjusted-NAV evidence, and do not unlock any Gate.
+- Verification: the report assertions passed for the exact code set, status
+  fields, non-network/non-write flags, per-code category statuses, and field
+  separation. Relative to the audit manifest baseline, the only expected
+  post-audit path change is this skill-document edit; no tracked or untracked
+  `data/**` or `results/**` path was added or modified by this run.
+
+## 2026-08-03 AKShare Bounded NAV Refetch
+
+- At the user's request, a bounded AKShare research-only refetch covered
+  exactly `012922`, `017641`, and `021842`. It used AKShare `1.18.81` through
+  `fund_open_fund_info_em` against the known
+  `fund.eastmoney.com/pingzhongdata/{code}.js` route, with six indicator calls
+  and three deduplicated response bodies. The harvest output is
+  `D:\\tmp\\nav_akshare_refetch_20260803`; its target-manifest hash is
+  `e7ded42e1fcad52d03754749ec3b02182448faf461015e775f2263a4c17881ab`.
+- All six responses returned HTTP 200 from `fund.eastmoney.com`. The retained
+  response hashes were `860d464f3bed664d40150a7b5fd284d239bd68b1735fa3121ce4d39040f95c28`
+  (`012922`), `bef7a67adcce2d00e870453d22436f670a68bf109da2935b9ba1c7624d17e4a2`
+  (`017641`), and `dee2e2525e12d7242e757c4227608fd16b743b46f1c91671faea4886b1eeee2d`
+  (`021842`). This is transport evidence only; AKShare/Eastmoney was not
+  promoted to official source identity or adjusted-NAV semantics.
+- The refetch did not close the history gap. All three start dates were
+  unchanged; only the end date moved to `2026-07-30`, adding 19 newer rows per
+  code. On every overlapping date, `unit_nav` and `acc_nav` matched the local
+  CSV values exactly. The normalized temporary CSV hashes are recorded in
+  `summary.json` and `comparison.json`.
+- A second offline audit used the transport records and temporary integrity
+  sidecars generated from the new CSV bytes. It returned `transport=PASS` and
+  `hash=PASS` for all three, but `coverage=FAIL`, with
+  `identity=UNKNOWN`, `field_semantics=UNKNOWN`, `as_of=UNKNOWN`, and
+  `license=UNKNOWN`; `ready_count=0`, `accepted_cohort_size=0/50`, and
+  `backtest_credibility=BACKTEST_CREDIBILITY_BLOCKED` remain unchanged. Its
+  audit result hash is
+  `b85f7e5749029afb9f9032de5b1b60913f89cf18b1ef59818af8cc164b8f4297`.
+- The temporary integrity sidecars are not repairs to the original local
+  sidecars and contain no source or semantic approval. The harvest and audit
+  wrote only below `D:\\tmp`; `data/**`, `results/**`, Gate state, optimization,
+  shadow, and production permissions were unchanged. `017641` remains an
+  explicit audit object only, not a personal-universe or production candidate.
+- The current AKShare endpoint begins at each fund's already-available history;
+  repeated refetching cannot make these three funds satisfy
+  `min_history_years=5`. A strict five-year cohort should expand or replace
+  them with funds whose history predates `2021-07-04`. If these funds are
+  retained, they require a separately defined short-history cohort and an
+  explicit threshold decision; the minimum-history gate must not be lowered
+  silently. Data added after `2026-07-03` has no independent historical
+  visibility/as-of evidence and must not be used directly for the original
+  historical as-of backtest.
+
+## 2026-08-03 Research Optimizer Python Refactor
+
+- Status: **research-code optimization implemented and focused verification
+  passed; no real optimization result is trusted**. The project remains
+  `BACKTEST_CREDIBILITY_BLOCKED`, with `optimization_allowed=false`,
+  `shadow_allowed=false`, `gate_unlock=false`, and
+  `production_allowed=false`.
+- `scripts/factor_optimize.py` now evaluates central-difference candidates in
+  bounded batches, keeps the maximization direction consistent across Adam,
+  AdamW, and Momentum, and ensures the reported best ICIR is recomputable from
+  the returned best weights. Input shape and optimizer-name errors fail early.
+- `scripts/optimize_weights.py` now batch-evaluates random weight candidates,
+  random baselines, and single-factor diagnostics while preserving the existing
+  rounded Dirichlet weights and public call forms.
+- `core/backtest/__init__.py` lazily loads modules that depend on script
+  helpers. This preserves the public import names while allowing optimizer
+  modules to be imported directly without a package-level circular import.
+- Added synthetic parity coverage in
+  `tests/test_optimizer_vectorization.py`: batch/scalar ICIR and IC parity,
+  central-difference gradient parity, batched random-search result validity,
+  Momentum direction, and best-weight consistency.
+- Verification in this execution unit: optimizer tests **8 passed**; the
+  combined affected optimizer/backtest suite **102 passed, 3 warnings**;
+  modified optimizer modules and the new test passed `py_compile`; a synthetic
+  microbenchmark measured the batched evaluator at **54.49x** for the tested
+  shape. No CLI, data fetch, real parameter search, data/results write, Gate
+  change, commit, or push occurred.
+- CodeGraph was attempted before source inspection but returned `Transport
+  closed`; narrow direct reads were used for the affected files. Residual risk:
+  this is not a real-data performance result, the full repository suite was not
+  used, and real-data optimizer behavior remains intentionally unverified until
+  the research Gate is authorized.
 
 ## Total Return Synthetic Stage Scheduling Cutpoint
 
@@ -7210,3 +11604,19 @@ explicit_non_promotion_statement:
 - No `data/**` or `results/**` writes.
 - No source approval.
 - No gate unlock.
+
+## v1.0 Strategy Release Cutpoint (2026-11-30)
+
+- **confirmed (research-only v1.0 release):** 按用户决定完成 Phase 2
+  v1.0 策略调仓脚本定型。2019–2026 八个自然年的研究结论用于淘汰
+  E1/E2/E3，并锁定 B2：27 只行业 ETF 等权合计 60%，`511010`
+  占 40%，按月再平衡。该覆盖由 2019–2022 一次性投入研究与
+  2023–2026 逐日定投研究组成，不是同口径连续八年回测；2019–2022
+  未测试 E3。Laya V2 独立定位为人工研报情报工具，其输出不得作为
+  策略交易开关。
+- **confirmed (implementation):** 新增
+  `scripts/run_b2_rebalance_v1.py` 与
+  `scripts/laya_daily_digest.py`。B2 脚本仅生成
+  `reports/v1_release/rebalance_plan_latest.{md,json}` 的
+  `paper_only` 模拟清单；Laya 脚本仅从预测 JSONL 生成人工日报。
+  两者均不写入 `positions.db`，不改变 Gate、冻结权重或历史行情数据。

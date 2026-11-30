@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import os
 import re
 import sqlite3
 import time
@@ -18,7 +19,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -57,8 +58,12 @@ from portfolio import (
 
 _ROOT = Path(__file__).resolve().parent.parent
 DATA = _ROOT / "data"
+FUND_CLASSIFICATION_DB_PATH = DATA / "research" / "fund_classification.sqlite"
 RESULTS_DIR = _ROOT / "results"
 RESEARCH_RESULTS_DIR = RESULTS_DIR / "research"
+RESEARCH_WALKFORWARD_ROOT = Path(
+    os.environ.get("QDII_WALKFORWARD_ARTIFACT_ROOT", "D:/tmp")
+)
 A_SHARE_MARKET_STATE_DIR = DATA / "factor" / "daily" / "a_share_market_state"
 A_SHARE_GP_REPORT_JSON = _ROOT / "results" / "research" / "a_share_market_state_gp_report.json"
 A_SHARE_GP_REPORT_MD = _ROOT / "results" / "research" / "a_share_market_state_gp_report.md"
@@ -1449,6 +1454,199 @@ def _research_result_payload(payload: Any) -> Any:
     }
 
 
+def _research_api_guard(payload: dict[str, Any] | None = None) -> dict[str, object]:
+    """Build a fail-closed envelope for read-only research artifacts."""
+    source = payload if isinstance(payload, dict) else {}
+    return {
+        "status": source.get("status") or "BACKTEST_CREDIBILITY_BLOCKED",
+        "research_only": True,
+        "gate_unlock": False,
+        "optimization_allowed": False,
+        "shadow_allowed": False,
+        "production_allowed": False,
+        "source_approval_status": "not_approved",
+        "gate_snapshot": _research_gate_snapshot(source.get("gate_snapshot")),
+    }
+
+
+def _walkforward_artifact_dirs() -> list[Path]:
+    """Find complete bounded QDII walk-forward artifacts without writing files."""
+    root = RESEARCH_WALKFORWARD_ROOT
+    try:
+        if not root.is_dir():
+            return []
+        if (root / "manifest.json").is_file() and (root / "result.json").is_file():
+            candidates = [root]
+        else:
+            candidates = [
+                path
+                for path in root.glob("qdii_factor_t_walkforward_*")
+                if path.is_dir()
+            ]
+        complete = [
+            path
+            for path in candidates
+            if (path / "manifest.json").is_file() and (path / "result.json").is_file()
+        ]
+        return sorted(
+            complete,
+            key=lambda path: (path.stat().st_mtime, path.name),
+            reverse=True,
+        )
+    except OSError:
+        return []
+
+
+def _walkforward_artifact_for_run(run_id: str) -> Path | None:
+    if not _safe_segment(run_id):
+        return None
+    return next(
+        (path for path in _walkforward_artifact_dirs() if path.name == run_id),
+        None,
+    )
+
+
+def _walkforward_run_item(path: Path) -> dict[str, Any]:
+    manifest = _read_json(path / "manifest.json")
+    result_path = path / "result.json"
+    try:
+        result_bytes = result_path.stat().st_size
+        modified_at = dt_datetime.fromtimestamp(
+            result_path.stat().st_mtime, tz=timezone.utc
+        ).isoformat()
+    except OSError:
+        result_bytes = None
+        modified_at = None
+    return {
+        "run_id": path.name,
+        "artifact_type": manifest.get(
+            "artifact_type", "RESEARCH_QDII_FACTOR_T_WALK_FORWARD"
+        ),
+        "status": manifest.get("status", "BACKTEST_CREDIBILITY_BLOCKED"),
+        "research_only": True,
+        "gate_unlock": False,
+        "production_allowed": False,
+        "date_range": manifest.get("date_range", {}),
+        "config": manifest.get("config", {}),
+        "fund_codes": manifest.get("fund_codes", []),
+        "manifest_sha256": manifest.get("manifest_sha256"),
+        "result_bytes": result_bytes,
+        "modified_at": modified_at,
+    }
+
+
+def _walkforward_result_payload(
+    path: Path,
+    *,
+    include_comparisons: bool = False,
+    include_daily: bool = False,
+) -> dict[str, Any] | None:
+    include_comparisons = include_comparisons or include_daily
+    manifest = _read_json(path / "manifest.json")
+    result = _read_json(path / "result.json")
+    if not isinstance(manifest, dict) or not isinstance(result, dict) or not result:
+        return None
+
+    metadata = {**manifest, **result}
+    summary = {
+        "oos": result.get("summaries", []),
+        "holdout": result.get("holdout_summaries", []),
+        "acceptance": result.get("acceptance", {}),
+        "research_status": result.get("research_status"),
+        "common_observation_count": result.get("common_observation_count"),
+    }
+    comparisons = result.get("comparisons")
+    comparison_count = len(comparisons) if isinstance(comparisons, list) else 0
+    payload: dict[str, Any] = {
+        **_research_api_guard(metadata),
+        "availability": "available",
+        "artifact_type": result.get(
+            "artifact_type", "RESEARCH_QDII_FACTOR_T_WALK_FORWARD"
+        ),
+        "run": _walkforward_run_item(path),
+        "config": result.get("config") or manifest.get("config") or {},
+        "summary": summary,
+        "folds": result.get("folds") or [],
+        "holdout": result.get("final_holdout") or result.get("holdout") or {},
+        "funds": result.get("funds") or manifest.get("fund_codes") or [],
+        "models": result.get("models") or [],
+        "selection": result.get("selection") or {},
+        "threshold_grid_summary": result.get("threshold_grid_summary") or {},
+        "common_date_range": result.get("common_date_range") or manifest.get("date_range") or {},
+        "comparison_count": comparison_count,
+        "comparisons": [],
+        "months": result.get("months") or [],
+        "equity": result.get("equity") or result.get("equity_curve") or [],
+        "trades": result.get("trades") or [],
+        "input_provenance": result.get("input_provenance") or manifest.get("input_provenance") or {},
+        "contract": result.get("contract") or {},
+        "canonical_result_hash": result.get("canonical_result_hash"),
+        "manifest_sha256": result.get("manifest_sha256") or manifest.get("manifest_sha256"),
+    }
+    if include_comparisons and isinstance(comparisons, list):
+        payload["comparisons"] = [
+            {
+                key: value
+                for key, value in comparison.items()
+                if include_daily or key != "daily"
+            }
+            for comparison in comparisons
+            if isinstance(comparison, dict)
+        ]
+    return payload
+
+
+def _backtest_result_paths() -> dict[str, Path]:
+    """Known read-only backtest artifacts; arbitrary filesystem paths stay private."""
+    return {
+        "unified": RESULTS_DIR / "unified_backtest.csv",
+        "selection": RESULTS_DIR / "selection_backtest.csv",
+        "policy_pool": RESULTS_DIR / "policy_pool_backtest.csv",
+        "factor": RESULTS_DIR / "factor_backtest.csv",
+        "factor_2025": RESULTS_DIR / "factor_backtest_2025.csv",
+        "macro_regime": RESULTS_DIR / "macro_regime_backtest.json",
+        "rolling_factor": RESULTS_DIR / "rolling_factor_results.json",
+    }
+
+
+def _backtest_result_item(result_id: str, path: Path) -> dict[str, Any]:
+    try:
+        stat = path.stat()
+        return {
+            "id": result_id,
+            "format": path.suffix.lstrip(".") or "unknown",
+            "path": _relative_path(path),
+            "bytes": stat.st_size,
+            "modified_at": dt_datetime.fromtimestamp(
+                stat.st_mtime, tz=timezone.utc
+            ).isoformat(),
+        }
+    except OSError:
+        return {"id": result_id, "format": path.suffix.lstrip(".") or "unknown"}
+
+
+def _read_backtest_result_rows(
+    path: Path,
+    *,
+    limit: int,
+    offset: int,
+) -> tuple[list[dict[str, Any]], int, dict[str, Any] | None]:
+    if path.suffix.lower() == ".csv":
+        rows: list[dict[str, Any]] = []
+        total = 0
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            for row in csv.DictReader(handle):
+                if total >= offset and len(rows) < limit:
+                    rows.append(dict(row))
+                total += 1
+        return rows, total, None
+
+    payload = _read_json(path)
+    if not isinstance(payload, dict) or not payload:
+        raise ValueError("backtest result is malformed")
+    return [], 0, payload
+
+
 def _formal_gate_blocked_response(scope: str, decision: dict[str, object]) -> JSONResponse:
     """Stable response shared by synchronous HTTP Gate boundaries."""
     return JSONResponse(
@@ -1582,6 +1780,7 @@ GATE_CAPABILITY_SCOPES = (
     "ic_test",
     "factor_eval",
     "register",
+    "industry_daily",
 )
 
 
@@ -1745,9 +1944,492 @@ def _daily_signal_start_args(body: dict[str, Any]) -> list[str]:
 # ── API ──────────────────────────────────────────────────────────────────────
 
 @app.get("/api/factors")
-def api_factors():
-    """因子注册表（registered_factors 含 nav/composite/tsfresh/custom 来源）。"""
-    return _cached("factors", lambda: _read_json(DATA / "factor" / "registered_factors.json"))
+def api_factors(
+    stage: str | None = Query(default=None),
+    source: str | None = Query(default=None),
+    entity_level: str | None = Query(default=None),
+    sort: str = Query(default="ic"),
+    order: str = Query(default="desc"),
+    min_abs_ic: float = Query(default=0.0, ge=0.0),
+    min_wf_oos_ic: float = Query(default=0.0, ge=0.0),
+    has_wf_oos: bool = Query(default=False),
+    q: str | None = Query(default=None),
+    limit: int = Query(default=0, ge=0, le=5000),
+    offset: int = Query(default=0, ge=0),
+):
+    """因子注册表。
+
+    - 无参数：返回 registered_factors.json 完整快照（兼容现有前端）。
+    - stage=research_candidate|selection_eligible：研究候选/严格选择资格视图。
+    - source/entity_level/q/min_abs_ic/min_wf_oos_ic/has_wf_oos/sort/order/
+      limit/offset：过滤排序查询；实体级过滤合并 catalog 定义
+      （market/sector/industry 等非基金级因子也能查到）。
+    """
+    stage = _plain_query(stage)
+    source = _plain_query(source)
+    entity_level = _plain_query(entity_level)
+    q = _plain_query(q)
+    # 直接调用（测试）时 Query 默认值未注入，先解包成原生类型
+    min_abs_ic = float(min_abs_ic) if isinstance(min_abs_ic, (int, float)) else 0.0
+    min_wf_oos_ic = float(min_wf_oos_ic) if isinstance(min_wf_oos_ic, (int, float)) else 0.0
+    has_wf_oos = bool(has_wf_oos) if isinstance(has_wf_oos, bool) else False
+    limit = int(limit) if isinstance(limit, int) else 0
+    offset = int(offset) if isinstance(offset, int) else 0
+    if not isinstance(sort, str):
+        sort = "ic"
+    if not isinstance(order, str):
+        order = "desc"
+    if stage is not None:
+        from core.factor_registry import factor_to_dict, selection_eligible_factors
+
+        registry = _api_factor_registry()
+        if stage == "research_candidate":
+            selected = {
+                name: factor
+                for name, factor in registry.items()
+                if factor.proposal_id and factor.candidate_stage == "research_candidate"
+            }
+        elif stage == "selection_eligible":
+            selected = selection_eligible_factors(registry)
+        else:
+            return _contract_error(
+                "stage must be research_candidate or selection_eligible",
+                400,
+            )
+        return {
+            "schema_version": 1,
+            "stage": stage,
+            "count": len(selected),
+            "factors": {name: factor_to_dict(factor) for name, factor in selected.items()},
+        }
+
+    has_filter = any([
+        source is not None,
+        entity_level is not None,
+        q is not None,
+        min_abs_ic > 0,
+        min_wf_oos_ic > 0,
+        has_wf_oos,
+        sort != "ic",
+        order != "desc",
+        limit > 0,
+        offset > 0,
+    ])
+    if not has_filter:
+        def load_registered_factors():
+            payload = _read_json(DATA / "factor" / "registered_factors.json")
+            return {"schema_version": 1, **payload} if isinstance(payload, dict) else {
+                "schema_version": 1, "factors": payload,
+            }
+
+        return _cached("factors", load_registered_factors)
+
+    # 过滤视图：注册表（含 IC/OOS）叠加上内存注册表/catalog 元数据
+    # （覆盖 market/sector/industry 等非基金级因子定义）。
+    from core.factor_registry import factor_to_dict
+
+    universe: dict[str, dict] = {}
+    for name, fdef in _api_factor_registry().items():
+        universe[name] = factor_to_dict(fdef)
+    reg_payload = _read_json(DATA / "factor" / "registered_factors.json")
+    if isinstance(reg_payload, dict):
+        for name, info in reg_payload.get("factors", {}).items():
+            if name in universe:
+                universe[name].update(info)
+            else:
+                universe[name] = info
+
+    items: list[tuple[str, dict]] = []
+    for name, info in universe.items():
+        if source and info.get("source") != source:
+            continue
+        if entity_level and info.get("entity_level") != entity_level:
+            continue
+        if min_abs_ic > 0 and abs(float(info.get("mean_ic", 0) or 0)) < min_abs_ic:
+            continue
+        if min_wf_oos_ic > 0 and abs(float(info.get("wf_oos_ic", 0) or 0)) < min_wf_oos_ic:
+            continue
+        if has_wf_oos and int(info.get("oos_months", 0) or 0) <= 0:
+            continue
+        if q and q.lower() not in name.lower() and q.lower() not in str(info.get("computation", "")).lower():
+            continue
+        items.append((name, info))
+
+    if sort not in {"ic", "icir", "oos_ic", "name"}:
+        return _contract_error("sort must be ic/icir/oos_ic/name", 400)
+    descending = order == "desc"
+    if sort == "name":
+        items.sort(key=lambda x: x[0])
+    elif sort == "ic":
+        items.sort(key=lambda x: abs(float(x[1].get("mean_ic", 0) or 0)), reverse=descending)
+    elif sort == "icir":
+        items.sort(key=lambda x: abs(float(x[1].get("icir", 0) or 0)), reverse=descending)
+    else:
+        items.sort(key=lambda x: abs(float(x[1].get("wf_oos_ic", 0) or 0)), reverse=descending)
+
+    total = len(items)
+    if offset:
+        items = items[offset:]
+    if limit:
+        items = items[:limit]
+    return {
+        "schema_version": 1,
+        "count": len(items),
+        "total": total,
+        "filters": {
+            "source": source,
+            "entity_level": entity_level,
+            "sort": sort,
+            "order": order,
+            "min_abs_ic": min_abs_ic,
+            "min_wf_oos_ic": min_wf_oos_ic,
+            "has_wf_oos": has_wf_oos,
+            "q": q,
+            "limit": limit,
+            "offset": offset,
+        },
+        "factors": dict(items),
+    }
+
+
+def _latest_ic_entry(name: str) -> tuple[dict | None, str]:
+    """最新全源 IC 条目；因子不在其中时回退 tsfresh as-of IC。"""
+    ic_dir = DATA / "factor" / "ic"
+    files = sorted(ic_dir.glob("ic_all_sources_*.json")) if ic_dir.exists() else []
+    if files:
+        data = _read_json(files[-1])
+        results = data.get("results", data) if isinstance(data, dict) else {}
+        if name in results:
+            return results[name], str(files[-1])
+    tsfresh_dir = DATA / "factor" / "tsfresh"
+    tsf_files = sorted(tsfresh_dir.glob("tsfresh_ic_asof_*.json")) if tsfresh_dir.exists() else []
+    if tsf_files:
+        data = _read_json(tsf_files[-1])
+        results = data.get("results", data) if isinstance(data, dict) else {}
+        if name in results:
+            return results[name], str(tsf_files[-1])
+    return None, ""
+
+
+def _latest_oos_entry(name: str) -> tuple[dict | None, str]:
+    """最新逐因子 walk-forward OOS IC 条目。"""
+    oos_dir = DATA / "factor" / "oos"
+    files = sorted(oos_dir.glob("factor_oos_ic_*.json")) if oos_dir.exists() else []
+    if files:
+        data = _read_json(files[-1])
+        results = data.get("results", {}) if isinstance(data, dict) else {}
+        if name in results:
+            return results[name], str(files[-1])
+    return None, ""
+
+
+@app.get("/api/factors/{name}")
+def api_factor_detail(name: str):
+    """单因子：注册信息 + 最新 IC/OOS 汇总 + 审计来源（供前端详情页）。"""
+    if not name or "/" in name or "\\" in name:
+        return _contract_error("invalid factor name", 400)
+
+    reg_payload = _read_json(DATA / "factor" / "registered_factors.json")
+    reg_factors = reg_payload.get("factors", {}) if isinstance(reg_payload, dict) else {}
+    entry = reg_factors.get(name)
+
+    metadata: dict = {}
+    if entry is None:
+        from core.factor_registry import factor_to_dict
+
+        fdef = _api_factor_registry().get(name)
+        if fdef is None:
+            return _contract_error(f"factor not found: {name}", 404)
+        metadata = factor_to_dict(fdef)
+
+    ic_info, ic_source = _latest_ic_entry(name)
+    oos_info, oos_source = _latest_oos_entry(name)
+    return {
+        "schema_version": 1,
+        "name": name,
+        "registered": entry,
+        "metadata": metadata or (entry or {}),
+        "ic": ic_info,
+        "ic_source": ic_source,
+        "oos": oos_info,
+        "oos_source": oos_source,
+        "audit": {
+            "registered_at": reg_payload.get("date") if isinstance(reg_payload, dict) else None,
+            "ic_source": reg_payload.get("ic_source") if isinstance(reg_payload, dict) else None,
+            "oos_source": reg_payload.get("oos_source") if isinstance(reg_payload, dict) else None,
+        },
+    }
+
+
+def _policy_claim_store():
+    from core.policy_store import PolicyClaimStore
+
+    return PolicyClaimStore(
+        DATA / "policy" / "claims" / "policy_claims.v1.jsonl",
+        document_path=DATA / "policy" / "documents" / "policy_documents.v1.jsonl",
+        require_document=True,
+    )
+
+
+def _policy_document_store():
+    from core.policy_store import PolicyDocumentStore
+
+    return PolicyDocumentStore(DATA / "policy" / "documents" / "policy_documents.v1.jsonl")
+
+
+def _factor_proposal_store():
+    from core.policy_store import FactorProposalStore
+
+    return FactorProposalStore(DATA / "factor" / "proposals" / "factor_proposals.v1.jsonl")
+
+
+def _api_factor_registry():
+    """Use the API data root for proposal views while preserving the singleton."""
+    from core.factor_registry import build_registry, get_registry
+
+    proposal_path = DATA / "factor" / "proposals" / "factor_proposals.v1.jsonl"
+    if proposal_path.exists():
+        return build_registry(proposal_path=proposal_path)
+    return get_registry()
+
+
+def _contract_error(message: str, status: int) -> JSONResponse:
+    return JSONResponse({"schema_version": 1, "error": message}, status_code=status)
+
+
+def _plain_query(value: Any) -> Any:
+    """Keep route helpers usable in direct tests as well as FastAPI calls."""
+    return value if isinstance(value, (str, int)) else None
+
+
+@app.get("/api/policy/documents")
+def api_policy_documents(
+    doc_id: str | None = Query(default=None),
+    document_status: str | None = Query(default=None),
+    issuer: str | None = Query(default=None),
+    source: str | None = Query(default=None),
+):
+    """Persisted policy-document metadata and immutable source hashes."""
+    doc_id = _plain_query(doc_id)
+    document_status = _plain_query(document_status)
+    issuer = _plain_query(issuer)
+    source = _plain_query(source)
+    try:
+        documents = _policy_document_store().list(
+            doc_id=doc_id,
+            document_status=document_status,
+            issuer=issuer,
+            source=source,
+        )
+    except Exception as exc:
+        log.exception("failed to load policy documents")
+        return _contract_error(f"policy documents store error: {exc}", 500)
+    items = [document.to_dict() for document in documents]
+    return {"schema_version": 1, "count": len(items), "documents": items, "items": items}
+
+
+@app.get("/api/policy/documents/{doc_id}")
+def api_policy_document_detail(doc_id: str):
+    """Return one persisted document metadata record."""
+    if not _safe_segment(doc_id):
+        return _contract_error("invalid document id", 400)
+    try:
+        document = _policy_document_store().get(doc_id)
+    except Exception as exc:
+        log.exception("failed to load policy document %s", doc_id)
+        return _contract_error(f"policy documents store error: {exc}", 500)
+    if document is None:
+        return _contract_error(f"document not found: {doc_id}", 404)
+    item = document.to_dict()
+    return {"schema_version": 1, **item, "document": item}
+
+
+@app.post("/api/policy/documents")
+def api_policy_document_create(body: dict):
+    """Append validated document metadata; duplicate content is idempotent."""
+    from core.policy_contracts import ContractValidationError, PolicyDocument
+    from core.policy_store import RecordConflictError
+
+    if not isinstance(body, dict):
+        return _contract_error("document body must be an object", 400)
+    raw = body.get("document") if isinstance(body.get("document"), dict) and "doc_id" not in body else body
+    try:
+        document = PolicyDocument.from_dict(raw)
+        result = _policy_document_store().append(document)
+    except ContractValidationError as exc:
+        return _contract_error(str(exc), 400)
+    except RecordConflictError as exc:
+        return _contract_error(str(exc), 409)
+    except (OSError, ValueError) as exc:
+        return _contract_error(str(exc), 400)
+    item = result.record.to_dict()
+    return {
+        "schema_version": 1,
+        "created": result.created,
+        "idempotent": result.idempotent,
+        **item,
+        "document": item,
+    }
+
+
+@app.get("/api/policy/claims")
+def api_policy_claims(
+    status: str | None = Query(default=None),
+    doc_id: str | None = Query(default=None),
+    target_type: str | None = Query(default=None),
+    target_id: str | None = Query(default=None),
+    source: str | None = Query(default=None),
+    version: int | None = Query(default=None, ge=1),
+):
+    """Policy claims with evidence-bearing statuses and target filters."""
+    status = _plain_query(status)
+    doc_id = _plain_query(doc_id)
+    target_type = _plain_query(target_type)
+    target_id = _plain_query(target_id)
+    source = _plain_query(source)
+    version = version if isinstance(version, int) and not isinstance(version, bool) else None
+    try:
+        claims = _policy_claim_store().list(
+            status=status,
+            doc_id=doc_id,
+            target_type=target_type,
+            target_id=target_id,
+            source=source,
+            version=version,
+        )
+    except Exception as exc:
+        log.exception("failed to load policy claims")
+        return _contract_error(f"policy claims store error: {exc}", 500)
+    items = [claim.to_dict() for claim in claims]
+    return {"schema_version": 1, "count": len(items), "claims": items, "items": items}
+
+
+@app.get("/api/policy/claims/{claim_id}")
+def api_policy_claim_detail(claim_id: str):
+    """Return one evidence-bearing policy claim."""
+    if not _safe_segment(claim_id):
+        return _contract_error("invalid claim id", 400)
+    try:
+        claim = _policy_claim_store().get(claim_id)
+    except Exception as exc:
+        log.exception("failed to load policy claim %s", claim_id)
+        return _contract_error(f"policy claims store error: {exc}", 500)
+    if claim is None:
+        return _contract_error(f"claim not found: {claim_id}", 404)
+    item = claim.to_dict()
+    return {"schema_version": 1, **item, "claim": item}
+
+
+@app.post("/api/policy/claims")
+def api_policy_claim_create(body: dict):
+    """Append a claim only after its PolicyDocument is persisted."""
+    from core.policy_contracts import ContractValidationError, PolicyClaim
+    from core.policy_store import EvidenceReferenceError, RecordConflictError
+
+    if not isinstance(body, dict):
+        return _contract_error("claim body must be an object", 400)
+    raw = body.get("claim") if isinstance(body.get("claim"), dict) and "claim_id" not in body else body
+    try:
+        claim = PolicyClaim.from_dict(raw)
+        result = _policy_claim_store().append(claim)
+    except ContractValidationError as exc:
+        return _contract_error(str(exc), 400)
+    except EvidenceReferenceError as exc:
+        return _contract_error(str(exc), 409)
+    except RecordConflictError as exc:
+        return _contract_error(str(exc), 409)
+    except (OSError, ValueError) as exc:
+        return _contract_error(str(exc), 400)
+    item = result.record.to_dict()
+    return {
+        "schema_version": 1,
+        "created": result.created,
+        "idempotent": result.idempotent,
+        **item,
+        "claim": item,
+    }
+
+
+@app.get("/api/factor/proposals")
+def api_factor_proposals(
+    status: str | None = Query(default=None),
+    target_type: str | None = Query(default=None),
+    target_id: str | None = Query(default=None),
+    source: str | None = Query(default=None),
+    origin: str | None = Query(default=None),
+    version: int | None = Query(default=None, ge=1),
+):
+    """Read-only proposal pool view; it never promotes proposal lifecycle."""
+    status = _plain_query(status)
+    target_type = _plain_query(target_type)
+    target_id = _plain_query(target_id)
+    source = _plain_query(source)
+    origin = _plain_query(origin)
+    version = version if isinstance(version, int) and not isinstance(version, bool) else None
+    try:
+        proposals = _factor_proposal_store().list(
+            status=status,
+            target_type=target_type,
+            target_id=target_id,
+            source=source,
+            origin=origin,
+            version=version,
+        )
+    except Exception as exc:
+        log.exception("failed to load factor proposals")
+        return _contract_error(f"factor proposals store error: {exc}", 500)
+    items = [proposal.to_dict(include_content_hash=True) for proposal in proposals]
+    return {"schema_version": 1, "count": len(items), "proposals": items, "items": items}
+
+
+@app.get("/api/factor/proposals/{proposal_id}")
+def api_factor_proposal_detail(proposal_id: str):
+    """Return one proposal without allowing state transitions."""
+    if not _safe_segment(proposal_id):
+        return _contract_error("invalid proposal id", 400)
+    try:
+        proposal = _factor_proposal_store().get(proposal_id)
+    except Exception as exc:
+        log.exception("failed to load factor proposal %s", proposal_id)
+        return _contract_error(f"factor proposals store error: {exc}", 500)
+    if proposal is None:
+        return _contract_error(f"proposal not found: {proposal_id}", 404)
+    item = proposal.to_dict(include_content_hash=True)
+    return {"schema_version": 1, **item, "proposal": item}
+
+
+@app.post("/api/factor/proposals")
+def api_factor_proposal_create(body: dict):
+    """Append a validated research candidate; promotion is not an API action."""
+    from core.policy_contracts import ContractValidationError, FactorProposal
+    from core.policy_store import RecordConflictError
+
+    if not isinstance(body, dict):
+        return _contract_error("proposal body must be an object", 400)
+    raw = body.get("proposal") if isinstance(body.get("proposal"), dict) and "proposal_id" not in body else body
+    try:
+        proposal = FactorProposal.from_dict(raw)
+        result = _factor_proposal_store().append(proposal)
+    except ContractValidationError as exc:
+        return _contract_error(str(exc), 400)
+    except RecordConflictError as exc:
+        return _contract_error(str(exc), 409)
+    except (OSError, ValueError) as exc:
+        return _contract_error(str(exc), 400)
+
+    # Proposal reads are now stale; the registry remains a read-only view.
+    from core import factor_registry
+
+    factor_registry.reset_registry()
+    _cache.pop("factors", None)
+    item = result.record.to_dict(include_content_hash=True)
+    return {
+        "schema_version": 1,
+        "created": result.created,
+        "idempotent": result.idempotent,
+        **item,
+        "proposal": item,
+    }
 
 
 @app.get("/api/factor_sources")
@@ -1756,10 +2438,14 @@ def api_factor_sources():
     from core.factor_registry import get_registry
     reg = get_registry()
     counts: dict[str, int] = {}
+    domain_counts: dict[str, int] = {}
     for f in reg.values():
         counts[f.source] = counts.get(f.source, 0) + 1
+        if f.domain:
+            domain_counts[f.domain] = domain_counts.get(f.domain, 0) + 1
     sources = [{"name": k, "count": v} for k, v in sorted(counts.items(), key=lambda x: -x[1])]
-    return {"total": len(reg), "sources": sources}
+    domains = [{"name": k, "count": v} for k, v in sorted(domain_counts.items(), key=lambda x: -x[1])]
+    return {"total": len(reg), "sources": sources, "domains": domains}
 
 
 def _cache_axes_match(index: dict, fund_codes: list[str], date_strs: list[str]) -> bool:
@@ -1774,18 +2460,74 @@ def _cache_axes_match(index: dict, fund_codes: list[str], date_strs: list[str]) 
 
 @app.get("/api/ic")
 def api_ic(source: str = "all"):
-    """IC 结果。当前仅支持 source=all；旧 tsfresh 结果已停用。"""
-    if source != "all":
-        return _error("only source=all is supported; legacy tsfresh IC is disabled", 400)
+    """IC 结果。
 
+    - source=all（默认）：最新 ic_all_sources_*.json（gate 合规 panel IC）。
+    - source=tsfresh：最新 tsfresh as-of 快照 IC（无前视）。
+    - source=oos：最新逐因子 walk-forward OOS IC。
+    """
+    if source == "all":
+        def load():
+            ic_dir = DATA / "factor" / "ic"
+            if not ic_dir.exists():
+                return {}
+            files = sorted(ic_dir.glob("ic_all_sources_*.json"))
+            p = files[-1] if files else ic_dir / "ic_results.json"
+            return _read_json(p)
+        return _research_result_payload(_cached("ic_all", load))
+    if source == "tsfresh":
+        def load_tsfresh():
+            tsfresh_dir = DATA / "factor" / "tsfresh"
+            files = sorted(tsfresh_dir.glob("tsfresh_ic_asof_*.json")) if tsfresh_dir.exists() else []
+            return _read_json(files[-1]) if files else {}
+        return _research_result_payload(_cached("ic_tsfresh", load_tsfresh))
+    if source == "oos":
+        def load_oos():
+            oos_dir = DATA / "factor" / "oos"
+            files = sorted(oos_dir.glob("factor_oos_ic_*.json")) if oos_dir.exists() else []
+            return _read_json(files[-1]) if files else {}
+        return _research_result_payload(_cached("ic_oos", load_oos))
+    return _error("source must be all/tsfresh/oos", 400)
+
+
+@app.get("/api/ic/random_baseline")
+def api_ic_random_baseline():
+    """随机因子 IC 基线：置换/随机因子的 |IC| 零分布与真实因子假阳性率。
+
+    产物: data/factor/random/random_factor_baseline_<date>.json
+    (scripts/random_factor_baseline.py，研究用途，Gate 不变)。
+    """
     def load():
-        ic_dir = DATA / "factor" / "ic"
-        if not ic_dir.exists():
+        rnd_dir = DATA / "factor" / "random"
+        if not rnd_dir.exists():
             return {}
-        files = sorted(ic_dir.glob("ic_all_sources_*.json"))
-        p = files[-1] if files else ic_dir / "ic_results.json"
-        return _read_json(p)
-    return _research_result_payload(_cached(f"ic_{source}", load))
+        files = sorted(rnd_dir.glob("random_factor_baseline_*.json"))
+        return _read_json(files[-1]) if files else {}
+    return _research_result_payload(_cached("ic_random_baseline", load))
+
+
+@app.get("/api/industry/factor_specificity")
+def api_industry_factor_specificity():
+    """行业因子按行业基金子池特异性 IC 矩阵（研究产物直读）。
+
+    产物: results/research/industry_fund_ic_specificity.json
+    (scripts/research_industry_fund_ic_specificity.py)。额外附带
+    ths 行业代码->名称映射供前端热力图标签使用。
+    """
+    def load():
+        path = RESEARCH_RESULTS_DIR / "industry_fund_ic_specificity.json"
+        payload = _read_json(path)
+        if not isinstance(payload, dict) or not payload:
+            return {}
+        ths_path = DATA / "reports" / "ths_industry_list.json"
+        names: dict[str, str] = {}
+        ths = _read_json(ths_path)
+        industries = ths.get("industries") if isinstance(ths, dict) else {}
+        if isinstance(industries, dict):
+            names = {str(k): str(v) for k, v in industries.items()}
+        payload["industry_names"] = names
+        return payload
+    return _research_result_payload(_cached("industry_factor_specificity", load))
 
 
 @app.get("/api/nav/{code}")
@@ -1828,6 +2570,114 @@ def api_walkforward():
     if not p.parent.exists():
         return {}
     return _research_result_payload(_cached("walkforward", lambda: _read_json(p)))
+
+
+def _api_research_walkforward_latest(
+    *, include_comparisons: bool = False, include_daily: bool = False
+) -> dict[str, Any]:
+    paths = _walkforward_artifact_dirs()
+    path = paths[0] if paths else None
+    if path is None:
+        return {
+            **_research_api_guard(),
+            "availability": "unavailable",
+            "artifact_type": "RESEARCH_QDII_FACTOR_T_WALK_FORWARD",
+            "config": {},
+            "summary": {},
+            "folds": [],
+            "comparisons": [],
+            "months": [],
+            "equity": [],
+            "trades": [],
+        }
+    payload = _walkforward_result_payload(
+        path,
+        include_comparisons=include_comparisons,
+        include_daily=include_daily,
+    )
+    if payload is None:
+        return {
+            **_research_api_guard(),
+            "availability": "unavailable",
+            "artifact_type": "RESEARCH_QDII_FACTOR_T_WALK_FORWARD",
+            "config": {},
+            "summary": {},
+            "folds": [],
+            "comparisons": [],
+            "months": [],
+            "equity": [],
+            "trades": [],
+        }
+    return payload
+
+
+@app.get("/api/research/walkforward")
+def api_research_walkforward(
+    include_comparisons: bool = False,
+    include_daily: bool = False,
+):
+    """最新 bounded QDII/T Walk-forward 研究产物（只读、紧凑默认响应）。"""
+    return _api_research_walkforward_latest(
+        include_comparisons=include_comparisons,
+        include_daily=include_daily,
+    )
+
+
+@app.get("/api/research/walkforward/latest")
+def api_research_walkforward_latest(
+    include_comparisons: bool = False,
+    include_daily: bool = False,
+):
+    """最新 bounded QDII/T Walk-forward 研究产物的显式别名。"""
+    return _api_research_walkforward_latest(
+        include_comparisons=include_comparisons,
+        include_daily=include_daily,
+    )
+
+
+@app.get("/api/research/walkforward/runs")
+def api_research_walkforward_runs(
+    limit: int = Query(default=20, ge=1, le=100),
+):
+    """列出可供前端选择的 bounded Walk-forward 研究运行。"""
+    items = [_walkforward_run_item(path) for path in _walkforward_artifact_dirs()[:limit]]
+    return {
+        "status": "available" if items else "unavailable",
+        "availability": "available" if items else "unavailable",
+        "research_only": True,
+        "gate_unlock": False,
+        "optimization_allowed": False,
+        "shadow_allowed": False,
+        "production_allowed": False,
+        "source_approval_status": "not_approved",
+        "gate_snapshot": _research_gate_snapshot(),
+        "config": {"limit": limit},
+        "summary": {"count": len(items)},
+        "count": len(items),
+        "items": items,
+    }
+
+
+@app.get("/api/research/walkforward/runs/{run_id}")
+def api_research_walkforward_run(
+    run_id: str,
+    include_comparisons: bool = False,
+    include_daily: bool = False,
+):
+    """读取指定 bounded Walk-forward 运行；默认不返回逐日大数组。"""
+    if not _safe_segment(run_id):
+        return _error("invalid walkforward run id", 400)
+    path = _walkforward_artifact_for_run(run_id)
+    if path is None:
+        return _error("walkforward run not found")
+    payload = _walkforward_result_payload(
+        path,
+        include_comparisons=include_comparisons,
+        include_daily=include_daily,
+    )
+    if payload is None:
+        return _error("walkforward run is malformed", 500)
+    return payload
 
 
 @app.get("/api/ic_rolling")
@@ -2093,23 +2943,44 @@ def _compute_gp_factor_array(
     Returns: (2D array [funds×dates], fund_codes, date_strs, ic_series)
     """
     import math
-    from core.gp_parser import build_compute_fn
+    from core.gp_parser import build_compute_fn, extract_factor_names
     from core.factor_utils import load_nav_data
     from core.ic_engine import build_monthly_dates
+    from scripts.ga_factor_combine import tsfresh_columns
     from scipy.stats import spearmanr
 
     compute_fn = build_compute_fn(expression)
+    needed = extract_factor_names(expression)
+    tsf_cols = set(tsfresh_columns())
+    needed_tsf = [name for name in needed if name in tsf_cols or name.startswith("tsf_")]
+    needed_nav = [name for name in needed if name not in needed_tsf]
+    tsf_row: dict[str, dict[str, float]] = {}
+    if needed_tsf:
+        tsfresh_csv = DATA / "factor" / "tsfresh" / "tsfresh_features.csv"
+        if tsfresh_csv.exists():
+            tsf_df = pd.read_csv(tsfresh_csv, index_col=0)
+            tsf_df.index = tsf_df.index.astype(str).str.zfill(6)
+            for code, row in tsf_df.iterrows():
+                values = {
+                    name: float(row[name])
+                    for name in needed_tsf
+                    if name in tsf_df.columns and pd.notna(row[name])
+                }
+                if values:
+                    tsf_row[str(code)] = values
     nav_data = load_nav_data(min_len=60, max_funds=max_funds)
     if len(nav_data) < 10:
         raise ValueError(f"insufficient funds: {len(nav_data)}")
 
-    nav_data, _, basis_by_code, exclusions = _resolve_factor_nav_inputs(nav_data)
-    if len(nav_data) < 10:
-        raise ValueError(f"insufficient resolved funds: {len(nav_data)}")
-    nav_wide, basis_by_code, exclusions = _factor_nav_wide(nav_data)
+    frames, series_by_code, basis_by_code, exclusions = _resolve_factor_nav_inputs(nav_data)
+    if len(frames) < 10:
+        raise ValueError(f"insufficient resolved funds: {len(frames)}")
+    # research_only 语义：允许 mixed basis（每只基金用自身 return_nav_selection 序列），
+    # 与 GA/GP 面板口径一致；不做全池单 basis 强制（避免 NavBasisError）。
+    nav_wide = pd.DataFrame(series_by_code).sort_index()
     monthly_dates = build_monthly_dates(nav_wide, min_nav=252)
 
-    fund_codes = sorted(nav_data.keys())
+    fund_codes = sorted(frames.keys())
     date_strs = [str(dt) for dt in monthly_dates]
     n_funds = len(fund_codes)
     n_dates = len(date_strs)
@@ -2123,7 +2994,13 @@ def _compute_gp_factor_array(
     for j, dt in enumerate(monthly_dates):
         factor_vals: dict[str, float] = {}
         for code in fund_codes:
-            metrics = _compute_factors(nav_data[code], dt)
+            metrics: dict[str, float] = {}
+            if needed_nav:
+                metrics = _compute_factors(nav_data[code], dt)
+                if not metrics:
+                    continue
+            if code in tsf_row:
+                metrics = {**metrics, **tsf_row[code]}
             if not metrics:
                 continue
             try:
@@ -2499,9 +3376,22 @@ def api_ic_detail(factor: str = Query(..., min_length=1)):
         return _error("no IC results")
     ic_data = _read_json(files[-1])
     results = ic_data.get("results", ic_data)
+    ic_source_label = files[-1].name if files else ""
 
     if factor not in results:
-        return _error(f"factor not found: {factor}", 404)
+        # tsfresh as-of IC 兜底（tsfresh 特征不在 ic_all_sources 中）
+        tsfresh_dir = DATA / "factor" / "tsfresh"
+        tsf_files = sorted(tsfresh_dir.glob("tsfresh_ic_asof_*.json")) if tsfresh_dir.exists() else []
+        if tsf_files:
+            tsf_data = _read_json(tsf_files[-1])
+            tsf_results = tsf_data.get("results", tsf_data)
+            if factor in tsf_results:
+                results = tsf_results
+                ic_source_label = tsf_files[-1].name
+            else:
+                return _error(f"factor not found: {factor}", 404)
+        else:
+            return _error(f"factor not found: {factor}", 404)
 
     entry = results[factor]
 
@@ -2528,6 +3418,11 @@ def api_ic_detail(factor: str = Query(..., min_length=1)):
     else:
         direction = int(raw_dir) if raw_dir else 1
 
+    # 注册表审计 + OOS 证据（与 /api/factors/{name} 对齐）
+    reg_payload = _read_json(DATA / "factor" / "registered_factors.json")
+    reg_factors = reg_payload.get("factors", {}) if isinstance(reg_payload, dict) else {}
+    reg_entry = reg_factors.get(factor, {})
+    oos_info, oos_source = _latest_oos_entry(factor)
     return {
         "name": factor,
         "spearman_ic": entry.get("spearman_ic"),
@@ -2540,7 +3435,25 @@ def api_ic_detail(factor: str = Query(..., min_length=1)):
         "direction": direction,
         "source": entry.get("source", fdef.source if fdef else "-"),
         "category": fdef.category if fdef else "-",
+        "domain": fdef.domain if fdef else "-",
+        "family": fdef.family if fdef else "-",
+        "entity_level": fdef.entity_level if fdef else "-",
+        "kind": fdef.kind if fdef else "-",
+        "timing_status": fdef.timing_status if fdef else "-",
+        "lifecycle": reg_entry.get("lifecycle", fdef.lifecycle if fdef else "-"),
+        "validation_status": fdef.validation_status if fdef else "-",
+        "selection_status": fdef.selection_status if fdef else "-",
         "computation": fdef.computation if fdef else "",
+        "producer": reg_entry.get("producer", ""),
+        "oos_validation_status": reg_entry.get("oos_validation_status", "-"),
+        "oos_months": reg_entry.get("oos_months", 0),
+        "wf_oos_ic": reg_entry.get("wf_oos_ic") if "wf_oos_ic" in reg_entry else (oos_info or {}).get("wf_oos_ic"),
+        "wf_oos_icir": reg_entry.get("wf_oos_icir") if "wf_oos_icir" in reg_entry else (oos_info or {}).get("wf_oos_icir"),
+        "wf_oos_decay": reg_entry.get("wf_oos_decay") if "wf_oos_decay" in reg_entry else (oos_info or {}).get("wf_oos_decay"),
+        "oos_n_periods": (oos_info or {}).get("oos_n_periods"),
+        "ic_source": ic_source_label,
+        "oos_source": oos_source,
+        "registered_at": reg_payload.get("date") if isinstance(reg_payload, dict) else None,
         "ic_methods": ic_methods,
     }
 
@@ -2693,7 +3606,7 @@ def api_factor_combine(body: dict):
         direction = direction_map.get(fname, 1)
         res = compute_panel_ic_multi(
             panels, nav_wide, direction, 20,
-            min_periods=3, return_series=True,
+            return_series=True,
         )
         sp = res.get("spearman", {})
         try:
@@ -3137,7 +4050,7 @@ async def api_batch_ic_significance(body: dict):
         direction = direction_map.get(fname, 1)
         result = compute_panel_ic_multi(
             panels, nav_wide, direction, forward_days,
-            min_periods=3, return_series=True,
+            return_series=True,
         )
         entry = result.get(method_key)
         if not entry or not entry.get("ic_series"):
@@ -3220,24 +4133,18 @@ def _save_ic_status(status: dict) -> None:
 @app.get("/api/ic/factors")
 def api_ic_factors():
     """因子库全部因子 + IC检验状态（pass/fail/untested）。"""
-    from core.factor_registry import get_registry
+    from core.factor_registry import factor_to_dict
 
-    registry = get_registry()
+    registry = _api_factor_registry()
     status = _load_ic_status()
 
     factors = {}
     for name, fdef in registry.items():
-        entry = {
-            "name": name,
-            "source": fdef.source,
-            "direction": fdef.direction,
-            "computation": fdef.computation,
-            "category": fdef.category,
-            "mean_ic": fdef.mean_ic,
-            "icir": fdef.icir,
-            "positive_pct": fdef.positive_pct,
-            "ic_status": "untested",
-        }
+        entry = factor_to_dict(fdef)
+        entry["proposal_source"] = entry.get("proposal_origin", "")
+        entry["candidate_stage"] = entry.get("candidate_stage", "")
+        entry["formal_selection_eligible"] = bool(entry.get("selection_eligible", False))
+        entry["ic_status"] = "untested"
         s = status.get(name)
         if s:
             entry["ic_status"] = s.get("verdict", "untested")
@@ -3254,7 +4161,12 @@ def api_ic_factors():
     for e in factors.values():
         counts[e["ic_status"]] = counts.get(e["ic_status"], 0) + 1
 
-    return {"count": len(factors), "status_counts": counts, "factors": factors}
+    return {
+        "schema_version": 1,
+        "count": len(factors),
+        "status_counts": counts,
+        "factors": factors,
+    }
 
 
 @app.post("/api/ic/test")
@@ -4816,6 +5728,92 @@ async def api_policy_backfill_today():
 # ── 策略对比 ──────────────────────────────────────────────────────────────────
 
 
+@app.get("/api/research/backtests")
+def api_research_backtests():
+    """列出现有回测产物；只读，不触发回测引擎。"""
+    items = [
+        _backtest_result_item(result_id, path)
+        for result_id, path in _backtest_result_paths().items()
+        if path.is_file()
+    ]
+    return {
+        "status": "available" if items else "unavailable",
+        "availability": "available" if items else "unavailable",
+        "research_only": True,
+        "gate_unlock": False,
+        "optimization_allowed": False,
+        "shadow_allowed": False,
+        "production_allowed": False,
+        "source_approval_status": "not_approved",
+        "gate_snapshot": _research_gate_snapshot(),
+        "config": {},
+        "summary": {"count": len(items)},
+        "count": len(items),
+        "items": items,
+    }
+
+
+@app.get("/api/research/backtests/{result_id}")
+def api_research_backtest_result(
+    result_id: str,
+    limit: int = Query(default=1000, ge=1, le=5000),
+    offset: int = Query(default=0, ge=0),
+):
+    """读取已生成回测产物；CSV 按行分页，绝不运行回测。"""
+    if not _safe_segment(result_id):
+        return _error("invalid backtest result id", 400)
+    path = _backtest_result_paths().get(result_id)
+    if path is None or not path.is_file():
+        return _error("backtest result not found")
+    try:
+        rows, total, raw_payload = _read_backtest_result_rows(
+            path, limit=limit, offset=offset
+        )
+    except (OSError, UnicodeDecodeError, ValueError, csv.Error):
+        log.exception("failed to read backtest result %s", result_id)
+        return _error("backtest result is malformed", 500)
+
+    if raw_payload is not None:
+        raw_rows = next(
+            (
+                raw_payload[key]
+                for key in ("months", "periods", "data", "results")
+                if isinstance(raw_payload.get(key), list)
+            ),
+            [],
+        )
+        total = len(raw_rows)
+        rows = raw_rows[offset : offset + limit]
+        source_payload = raw_payload
+    else:
+        source_payload = {}
+    guard = _research_api_guard(source_payload)
+    return {
+        **guard,
+        "availability": "available",
+        "artifact_type": "BACKTEST_RESULT_ARTIFACT",
+        "result_id": result_id,
+        "source": _backtest_result_item(result_id, path),
+        "config": source_payload.get("config", {}),
+        "summary": {
+            **(
+                source_payload.get("summary", {})
+                if isinstance(source_payload.get("summary"), dict)
+                else {}
+            ),
+            "row_count": total,
+            "offset": offset,
+            "returned_count": len(rows),
+        },
+        "data": rows,
+        "folds": source_payload.get("folds") or [],
+        "months": rows,
+        "equity": source_payload.get("equity") or [],
+        "trades": source_payload.get("trades") or [],
+        "result": source_payload if raw_payload is not None else None,
+    }
+
+
 @app.post("/api/backtest/compare")
 def api_backtest_compare(body: dict):
     """策略对比：因子驱动 vs 评分驱动。
@@ -5786,3 +6784,221 @@ def api_research_candidate_run(run_id: str):
     payload["events"] = events
     payload["events_path"] = _relative_path(events_path) if events_path.exists() else None
     return payload
+
+
+# ── 基金行业/政策分类研究 API（独立 SQLite，永不进入交易链路）──────────────
+
+def _fund_classification_repository():
+    from core.fund_classification import ClassificationRepository
+
+    configured = os.environ.get("FUND_CLASSIFICATION_DB_PATH", "").strip()
+    return ClassificationRepository(Path(configured) if configured else FUND_CLASSIFICATION_DB_PATH)
+
+
+def _fund_classification_envelope(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **payload,
+        "research_only": True,
+        "gate_unlock": False,
+        "production_allowed": False,
+    }
+
+
+def _fund_classification_error(message: str, status: int) -> JSONResponse:
+    return JSONResponse(
+        _fund_classification_envelope({"schema_version": 1, "error": message}),
+        status_code=status,
+    )
+
+
+def _admin_token_from_request(request: Request | None) -> str:
+    if request is None:
+        return ""
+    headers = getattr(request, "headers", {})
+    token = str(headers.get("X-Fund-Classification-Admin-Token", "") or headers.get("X-Admin-Token", "")).strip()
+    if not token:
+        authorization = str(headers.get("Authorization", "")).strip()
+        if authorization.lower().startswith("bearer "):
+            token = authorization[7:].strip()
+    return token
+
+
+def _require_fund_classification_admin(request: Request | None) -> JSONResponse | None:
+    import secrets
+
+    expected = os.environ.get("FUND_CLASSIFICATION_ADMIN_TOKEN", "").strip()
+    provided = _admin_token_from_request(request)
+    if not expected or not provided or not secrets.compare_digest(provided, expected):
+        return _fund_classification_error("fund classification admin token is not configured or invalid", 403)
+    return None
+
+
+@app.get("/api/research/fund-classification/runs")
+def api_fund_classification_runs(
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
+    try:
+        repository = _fund_classification_repository()
+        items = repository.list_runs(limit=limit, offset=offset)
+        total = repository.count_runs()
+    except Exception as exc:
+        log.exception("failed to load fund classification runs")
+        return _fund_classification_error(f"fund classification store error: {exc}", 500)
+    return _fund_classification_envelope({
+        "schema_version": 1,
+        "status": "available" if items else "unavailable",
+        "count": len(items),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "runs": items,
+        "items": items,
+    })
+
+
+@app.get("/api/research/fund-classification/funds")
+def api_fund_classification_funds(
+    run_id: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+    classification_status: str | None = Query(default=None),
+    industry_code: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
+    try:
+        repository = _fund_classification_repository()
+        total, items = repository.list_funds(
+            run_id=_plain_query(run_id),
+            status=_plain_query(classification_status or status),
+            industry_code=_plain_query(industry_code),
+            query=_plain_query(q),
+            limit=limit,
+            offset=offset,
+        )
+    except Exception as exc:
+        log.exception("failed to load fund classification funds")
+        return _fund_classification_error(f"fund classification store error: {exc}", 400 if isinstance(exc, ValueError) else 500)
+    return _fund_classification_envelope({
+        "schema_version": 1,
+        "status": "available" if total else "unavailable",
+        "count": len(items),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "funds": items,
+        "items": items,
+    })
+
+
+@app.get("/api/research/fund-classification/funds/{fund_code}")
+def api_fund_classification_fund(
+    fund_code: str,
+    run_id: str | None = Query(default=None),
+):
+    from core.fund_classification import RosterError
+
+    try:
+        item = _fund_classification_repository().get_fund(fund_code, run_id=_plain_query(run_id))
+    except Exception as exc:
+        if isinstance(exc, (ValueError, RosterError)):
+            return _fund_classification_error(str(exc), 400)
+        log.exception("failed to load fund classification detail")
+        return _fund_classification_error(f"fund classification store error: {exc}", 500)
+    if item is None:
+        return _fund_classification_error("fund classification not found", 404)
+    return _fund_classification_envelope({"schema_version": 1, "status": "available", "item": item, **item})
+
+
+@app.get("/api/research/fund-classification/industries/{industry_code}/funds")
+def api_fund_classification_industry_funds(
+    industry_code: str,
+    run_id: str | None = Query(default=None),
+    include_unknown: bool = Query(default=False),
+):
+    try:
+        items = _fund_classification_repository().funds_for_industry(
+            industry_code,
+            run_id=_plain_query(run_id),
+            include_unknown=include_unknown,
+        )
+    except Exception as exc:
+        return _fund_classification_error(str(exc), 400 if isinstance(exc, ValueError) else 500)
+    return _fund_classification_envelope({
+        "schema_version": 1,
+        "status": "available" if items else "unavailable",
+        "industry_code": industry_code,
+        "count": len(items),
+        "items": items,
+    })
+
+
+@app.get("/api/research/fund-classification/policies/{policy_id}/funds")
+def api_fund_classification_policy_funds(
+    policy_id: str,
+    run_id: str | None = Query(default=None),
+    relationship: str | None = Query(default=None),
+):
+    if not policy_id.strip():
+        return _fund_classification_error("policy_id is required", 400)
+    try:
+        items = _fund_classification_repository().funds_for_policy(
+            policy_id.strip(),
+            run_id=_plain_query(run_id),
+            relationship=_plain_query(relationship),
+        )
+    except Exception as exc:
+        log.exception("failed to load policy fund classification")
+        return _fund_classification_error(f"fund classification store error: {exc}", 500)
+    return _fund_classification_envelope({
+        "schema_version": 1,
+        "status": "available" if items else "unavailable",
+        "policy_id": policy_id,
+        "count": len(items),
+        "items": items,
+    })
+
+
+@app.post("/api/research/fund-classification/admin/fund-overrides")
+@app.post("/api/research/fund-classification/overrides/funds")
+def api_fund_classification_fund_override(body: dict[str, Any], request: Request = None):
+    denied = _require_fund_classification_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        override = _fund_classification_repository().append_classification_override(body)
+    except Exception as exc:
+        status = 409 if exc.__class__.__name__ == "ClassificationConflictError" else 400
+        return _fund_classification_error(str(exc), status)
+    return _fund_classification_envelope({"schema_version": 1, "status": "created", "override": override})
+
+
+@app.post("/api/research/fund-classification/funds/{fund_code}/override")
+@app.post("/api/research/fund-classification/funds/{fund_code}/overrides")
+def api_fund_classification_fund_override_for_code(fund_code: str, body: dict[str, Any], request: Request = None):
+    payload = dict(body or {})
+    payload.setdefault("fund_code", fund_code)
+    return api_fund_classification_fund_override(payload, request)
+
+
+@app.post("/api/research/fund-classification/admin/policy-target-overrides")
+@app.post("/api/research/fund-classification/overrides/policy-targets")
+def api_fund_classification_policy_target_override(body: dict[str, Any], request: Request = None):
+    denied = _require_fund_classification_admin(request)
+    if denied is not None:
+        return denied
+    try:
+        override = _fund_classification_repository().append_policy_target_override(body)
+    except Exception as exc:
+        status = 409 if exc.__class__.__name__ == "ClassificationConflictError" else 400
+        return _fund_classification_error(str(exc), status)
+    return _fund_classification_envelope({"schema_version": 1, "status": "created", "override": override})
+
+
+@app.post("/api/research/fund-classification/policies/{policy_id}/target-overrides")
+@app.post("/api/research/fund-classification/policies/{policy_id}/target-override")
+def api_fund_classification_policy_target_override_for_policy(policy_id: str, body: dict[str, Any], request: Request = None):
+    payload = dict(body or {})
+    payload.setdefault("policy_id", policy_id)
+    return api_fund_classification_policy_target_override(payload, request)

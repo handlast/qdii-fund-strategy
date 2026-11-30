@@ -80,6 +80,9 @@ def _validate_manifest(manifest: Any, root: Path) -> dict[str, Any]:
         raise ValueError(f"run manifest must be research_only=true: {root}")
     if manifest.get("gate_unlock") is not False:
         raise ValueError(f"run manifest must keep gate_unlock=false: {root}")
+    for control in ("optimization_allowed", "shadow_allowed"):
+        if control in manifest and manifest.get(control) is not False:
+            raise ValueError(f"run manifest must keep {control}=false: {root}")
     if manifest.get("production_allowed") is not False:
         raise ValueError(f"run manifest must keep production_allowed=false: {root}")
     if manifest.get("repo_writes") != []:
@@ -321,6 +324,8 @@ def _scorecard_delta(baseline: Mapping[str, Any], current: Mapping[str, Any]) ->
         "candidate_attempts_by_http_status",
         "final_outcome_counts",
         "http_status_counts",
+        "interface_response_hash_status_counts",
+        "interface_observation_nav_field_counts",
     ):
         old = baseline.get(key)
         new = current.get(key)

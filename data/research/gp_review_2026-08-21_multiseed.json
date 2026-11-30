@@ -1,0 +1,652 @@
+{
+  "schema": "gp_factor_promotion_v1",
+  "created_at": "2026-08-21T14:55:47+00:00",
+  "source_artifact": {
+    "path": "data\\factor\\ic\\gp_evolve_2026-08-21_multiseed.json",
+    "sha256": "aee4ee7e94fe15cf5f455adb92613c3cc750b4c9104139dbfc6280775c842b2f"
+  },
+  "run_params": {
+    "top_n": 20,
+    "pop": 300,
+    "gen": 8,
+    "train_months": 24,
+    "test_months": 6,
+    "forward": 20,
+    "max_funds": 300,
+    "pool": "approved",
+    "seeds": [
+      7,
+      42,
+      2024
+    ],
+    "n_jobs": 1,
+    "checkpoint": "data\\factor\\ic\\gp_evolve_2026-08-21_repaired_fast_multiseed.checkpoint.json"
+  },
+  "candidate_count": 20,
+  "candidates": [
+    {
+      "candidate_id": "gp_27cda01af7abcaf0",
+      "name": "gp_27cda01af7abcaf0",
+      "expression": "log(sqrt(mom_1m))",
+      "direction": 1,
+      "screen_status": "blocked",
+      "screen_reasons": [
+        "oos_windows_below_minimum"
+      ],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": 0.371752,
+      "oos_windows": 1,
+      "oos_positive_pct": 1.0,
+      "complexity": 2,
+      "train_fitness": 0.179989,
+      "oos_decay": -1.0654,
+      "ics": [
+        0.371752
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    },
+    {
+      "candidate_id": "gp_055e2f56c7bbb08f",
+      "name": "gp_055e2f56c7bbb08f",
+      "expression": "mul(sqrt(value__fft_coefficient__attr_\"angle\"__coeff_38), sqrt(mom_1m))",
+      "direction": 1,
+      "screen_status": "blocked",
+      "screen_reasons": [
+        "oos_windows_below_minimum"
+      ],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": 0.345271,
+      "oos_windows": 1,
+      "oos_positive_pct": 1.0,
+      "complexity": 3,
+      "train_fitness": 0.130345,
+      "oos_decay": -1.6489,
+      "ics": [
+        0.345271
+      ],
+      "source_factors": [
+        "mom_1m",
+        "value__fft_coefficient__attr_\"angle\"__coeff_38"
+      ]
+    },
+    {
+      "candidate_id": "gp_29d107e10644fe6c",
+      "name": "gp_29d107e10644fe6c",
+      "expression": "abs(sqrt(mom_1m))",
+      "direction": 1,
+      "screen_status": "blocked",
+      "screen_reasons": [
+        "oos_windows_below_minimum"
+      ],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": 0.330939,
+      "oos_windows": 2,
+      "oos_positive_pct": 1.0,
+      "complexity": 2,
+      "train_fitness": 0.031491,
+      "oos_decay": -9.5088,
+      "ics": [
+        0.490935,
+        0.170943
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    },
+    {
+      "candidate_id": "gp_973d97bbf2c5d875",
+      "name": "gp_973d97bbf2c5d875",
+      "expression": "div(sqrt(mom_1m), sqrt(value__fft_coefficient__attr_\"angle\"__coeff_5))",
+      "direction": 1,
+      "screen_status": "blocked",
+      "screen_reasons": [
+        "oos_windows_below_minimum"
+      ],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": 0.319587,
+      "oos_windows": 1,
+      "oos_positive_pct": 1.0,
+      "complexity": 3,
+      "train_fitness": 0.138978,
+      "oos_decay": -1.2996,
+      "ics": [
+        0.319587
+      ],
+      "source_factors": [
+        "mom_1m",
+        "value__fft_coefficient__attr_\"angle\"__coeff_5"
+      ]
+    },
+    {
+      "candidate_id": "gp_ccb6e2ebbb3b4df9",
+      "name": "gp_ccb6e2ebbb3b4df9",
+      "expression": "log(abs(mom_1m))",
+      "direction": 1,
+      "screen_status": "pass",
+      "screen_reasons": [],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": 0.298055,
+      "oos_windows": 4,
+      "oos_positive_pct": 1.0,
+      "complexity": 2,
+      "train_fitness": 0.097959,
+      "oos_decay": -2.0427,
+      "ics": [
+        0.199422,
+        0.485081,
+        0.365738,
+        0.141979
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    },
+    {
+      "candidate_id": "gp_92f7b774260ee542",
+      "name": "gp_92f7b774260ee542",
+      "expression": "log(log(mom_1m))",
+      "direction": -1,
+      "screen_status": "blocked",
+      "screen_reasons": [
+        "oos_positive_ratio_below_minimum"
+      ],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": -0.200134,
+      "oos_windows": 6,
+      "oos_positive_pct": 0.166667,
+      "complexity": 2,
+      "train_fitness": 0.112974,
+      "oos_decay": -0.7715,
+      "ics": [
+        -0.199422,
+        -0.485081,
+        -0.365738,
+        -0.117672,
+        0.109279,
+        -0.142168
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    },
+    {
+      "candidate_id": "gp_de98a61c8d230b1a",
+      "name": "gp_de98a61c8d230b1a",
+      "expression": "log(mom_1m)",
+      "direction": 1,
+      "screen_status": "pass",
+      "screen_reasons": [],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": 0.200102,
+      "oos_windows": 6,
+      "oos_positive_pct": 0.833333,
+      "complexity": 1,
+      "train_fitness": 0.122968,
+      "oos_decay": -0.6273,
+      "ics": [
+        0.199422,
+        0.485081,
+        0.365738,
+        0.117672,
+        -0.109279,
+        0.141979
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    },
+    {
+      "candidate_id": "gp_529396d62a6b4bc8",
+      "name": "gp_529396d62a6b4bc8",
+      "expression": "div(-0.936, mom_1m)",
+      "direction": -1,
+      "screen_status": "blocked",
+      "screen_reasons": [
+        "oos_positive_ratio_below_minimum"
+      ],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": -0.165241,
+      "oos_windows": 5,
+      "oos_positive_pct": 0.2,
+      "complexity": 1,
+      "train_fitness": 0.121443,
+      "oos_decay": -0.3606,
+      "ics": [
+        -0.18281,
+        -0.299033,
+        -0.069149,
+        -0.299669,
+        0.024455
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    },
+    {
+      "candidate_id": "gp_157a5772c4380921",
+      "name": "gp_157a5772c4380921",
+      "expression": "sub(neg(sqrt(neg(sqrt(mom_1m)))), mom_1m)",
+      "direction": 1,
+      "screen_status": "blocked",
+      "screen_reasons": [
+        "oos_windows_below_minimum"
+      ],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": 0.152293,
+      "oos_windows": 1,
+      "oos_positive_pct": 1.0,
+      "complexity": 5,
+      "train_fitness": 0.223041,
+      "oos_decay": 0.3172,
+      "ics": [
+        0.152293
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    },
+    {
+      "candidate_id": "gp_62e43688f818cd70",
+      "name": "gp_62e43688f818cd70",
+      "expression": "sub(neg(sqrt(sqrt(mom_1m))), mom_1m)",
+      "direction": 1,
+      "screen_status": "blocked",
+      "screen_reasons": [
+        "oos_windows_below_minimum"
+      ],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": 0.152293,
+      "oos_windows": 1,
+      "oos_positive_pct": 1.0,
+      "complexity": 4,
+      "train_fitness": 0.233041,
+      "oos_decay": 0.3465,
+      "ics": [
+        0.152293
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    },
+    {
+      "candidate_id": "gp_c8ccdccc209d9b78",
+      "name": "gp_c8ccdccc209d9b78",
+      "expression": "sub(sub(neg(sqrt(mom_1m)), mom_1m), mom_1m)",
+      "direction": 1,
+      "screen_status": "blocked",
+      "screen_reasons": [
+        "oos_windows_below_minimum"
+      ],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": 0.147582,
+      "oos_windows": 1,
+      "oos_positive_pct": 1.0,
+      "complexity": 4,
+      "train_fitness": 0.224986,
+      "oos_decay": 0.344,
+      "ics": [
+        0.147582
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    },
+    {
+      "candidate_id": "gp_08eb06701bcf2046",
+      "name": "gp_08eb06701bcf2046",
+      "expression": "sub(neg(sqrt(sub(neg(sqrt(mom_1m)), mom_1m))), mom_1m)",
+      "direction": 1,
+      "screen_status": "blocked",
+      "screen_reasons": [
+        "oos_windows_below_minimum"
+      ],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": 0.147267,
+      "oos_windows": 1,
+      "oos_positive_pct": 1.0,
+      "complexity": 6,
+      "train_fitness": 0.209239,
+      "oos_decay": 0.2962,
+      "ics": [
+        0.147267
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    },
+    {
+      "candidate_id": "gp_58e8ec1ae629cd25",
+      "name": "gp_58e8ec1ae629cd25",
+      "expression": "mul(value__fft_coefficient__attr_\"imag\"__coeff_27, mom_1m)",
+      "direction": -1,
+      "screen_status": "blocked",
+      "screen_reasons": [
+        "oos_windows_below_minimum",
+        "oos_positive_ratio_below_minimum"
+      ],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": -0.113605,
+      "oos_windows": 1,
+      "oos_positive_pct": 0.0,
+      "complexity": 1,
+      "train_fitness": 0.080448,
+      "oos_decay": -0.4122,
+      "ics": [
+        -0.113605
+      ],
+      "source_factors": [
+        "mom_1m",
+        "value__fft_coefficient__attr_\"imag\"__coeff_27"
+      ]
+    },
+    {
+      "candidate_id": "gp_651c5dcb4604d442",
+      "name": "gp_651c5dcb4604d442",
+      "expression": "div(value__fft_coefficient__attr_\"imag\"__coeff_27, mom_1m)",
+      "direction": -1,
+      "screen_status": "blocked",
+      "screen_reasons": [
+        "oos_windows_below_minimum",
+        "oos_positive_ratio_below_minimum"
+      ],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": -0.094935,
+      "oos_windows": 1,
+      "oos_positive_pct": 0.0,
+      "complexity": 1,
+      "train_fitness": 0.08879,
+      "oos_decay": -0.0692,
+      "ics": [
+        -0.094935
+      ],
+      "source_factors": [
+        "mom_1m",
+        "value__fft_coefficient__attr_\"imag\"__coeff_27"
+      ]
+    },
+    {
+      "candidate_id": "gp_6146034c2d38553c",
+      "name": "gp_6146034c2d38553c",
+      "expression": "mom_1m",
+      "direction": -1,
+      "screen_status": "blocked",
+      "screen_reasons": [
+        "oos_positive_ratio_below_minimum"
+      ],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": -0.085949,
+      "oos_windows": 12,
+      "oos_positive_pct": 0.416667,
+      "complexity": 0,
+      "train_fitness": 0.176897,
+      "oos_decay": 0.5141,
+      "ics": [
+        -0.475832,
+        -0.158486,
+        -0.030017,
+        -0.268857,
+        0.41411,
+        0.037003,
+        -0.165436,
+        -0.387375,
+        0.230489,
+        0.107379,
+        -0.381116,
+        0.046748
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    },
+    {
+      "candidate_id": "gp_a1b85206b1548885",
+      "name": "gp_a1b85206b1548885",
+      "expression": "abs(mom_1m)",
+      "direction": 1,
+      "screen_status": "pass",
+      "screen_reasons": [],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": 0.078604,
+      "oos_windows": 25,
+      "oos_positive_pct": 0.52,
+      "complexity": 1,
+      "train_fitness": 0.169989,
+      "oos_decay": 0.5376,
+      "ics": [
+        0.053871,
+        0.199422,
+        -0.074108,
+        -0.261553,
+        0.456926,
+        0.702805,
+        -0.368424,
+        -0.411566,
+        0.490935,
+        0.529027,
+        -0.284263,
+        0.391431,
+        -0.216321,
+        -0.117719,
+        0.261121,
+        -0.148236,
+        0.191659,
+        -0.228759,
+        -0.039952,
+        -0.061271,
+        0.501464,
+        -0.016418,
+        0.03489,
+        0.170943,
+        0.209199
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    },
+    {
+      "candidate_id": "gp_0a4ffdc16c59088f",
+      "name": "gp_0a4ffdc16c59088f",
+      "expression": "sub(mom_1m, sqrt(mom_1m))",
+      "direction": -1,
+      "screen_status": "blocked",
+      "screen_reasons": [
+        "oos_windows_below_minimum",
+        "oos_positive_ratio_below_minimum"
+      ],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": -0.075887,
+      "oos_windows": 1,
+      "oos_positive_pct": 0.0,
+      "complexity": 2,
+      "train_fitness": 0.080002,
+      "oos_decay": 0.0514,
+      "ics": [
+        -0.075887
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    },
+    {
+      "candidate_id": "gp_36292684e0fa0926",
+      "name": "gp_36292684e0fa0926",
+      "expression": "sub(sqrt(mom_1m), mom_1m)",
+      "direction": 1,
+      "screen_status": "blocked",
+      "screen_reasons": [
+        "oos_windows_below_minimum"
+      ],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": 0.075887,
+      "oos_windows": 1,
+      "oos_positive_pct": 1.0,
+      "complexity": 2,
+      "train_fitness": 0.080002,
+      "oos_decay": 0.0514,
+      "ics": [
+        0.075887
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    },
+    {
+      "candidate_id": "gp_6f06114291921b08",
+      "name": "gp_6f06114291921b08",
+      "expression": "sqrt(mom_1m)",
+      "direction": 1,
+      "screen_status": "pass",
+      "screen_reasons": [],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": 0.061424,
+      "oos_windows": 24,
+      "oos_positive_pct": 0.5,
+      "complexity": 1,
+      "train_fitness": 0.175788,
+      "oos_decay": 0.6506,
+      "ics": [
+        0.053871,
+        0.199422,
+        -0.074108,
+        -0.261553,
+        0.456926,
+        0.702805,
+        -0.368424,
+        -0.411566,
+        0.529027,
+        -0.284263,
+        0.391431,
+        -0.216321,
+        -0.117719,
+        0.261121,
+        -0.148236,
+        0.191659,
+        -0.228759,
+        -0.039952,
+        -0.061271,
+        0.501464,
+        -0.016418,
+        0.03489,
+        0.170943,
+        0.209199
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    },
+    {
+      "candidate_id": "gp_87c8cb4783679e1a",
+      "name": "gp_87c8cb4783679e1a",
+      "expression": "abs(abs(mom_1m))",
+      "direction": 1,
+      "screen_status": "pass",
+      "screen_reasons": [],
+      "decision": "pending",
+      "approved_by": "",
+      "approved_at": "",
+      "decision_note": "",
+      "avg_oos_ic": 0.053359,
+      "oos_windows": 22,
+      "oos_positive_pct": 0.5,
+      "complexity": 2,
+      "train_fitness": 0.172438,
+      "oos_decay": 0.6906,
+      "ics": [
+        0.053871,
+        0.199422,
+        -0.074108,
+        -0.261553,
+        0.456926,
+        0.702805,
+        -0.368424,
+        -0.411566,
+        -0.284263,
+        0.391431,
+        -0.216321,
+        -0.117719,
+        0.261121,
+        -0.148236,
+        0.191659,
+        -0.039952,
+        -0.061271,
+        0.501464,
+        -0.016418,
+        0.03489,
+        0.170943,
+        0.209199
+      ],
+      "source_factors": [
+        "mom_1m"
+      ]
+    }
+  ],
+  "screen": {
+    "min_oos_windows": 3,
+    "min_abs_oos_ic": 0.01,
+    "min_positive_pct": 0.5,
+    "max_complexity": 12
+  },
+  "status": "pending_review",
+  "research_only": true,
+  "production_allowed": false,
+  "gate_unlock": false
+}

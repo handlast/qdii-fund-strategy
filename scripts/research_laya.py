@@ -54,6 +54,41 @@ QUESTIONS = {
             "criteria": ["强烈看空", "偏空", "中性或信息不足", "偏多", "强烈看多"],
         },
     },
+    "report-audit": {
+        "evidence_score": {
+            "type": "score",
+            "instructions": "研报正文的逻辑硬度是多少？",
+            "criteria": [
+                "纯口号或复读旧政策，无新数据",
+                "仅有概念和方向，几乎没有可验证数据",
+                "有趋势分析，但缺乏具体业绩、订单或价格数据",
+                "包含较明确的数据或验证线索",
+                "包含明确新增数据，如涨价幅度、中标金额、产能出清或业绩超预期",
+            ],
+        },
+        "trend_direction": {
+            "type": "choice",
+            "instructions": "行业景气度的边际变化是什么？",
+            "criteria": {
+                "恶化": "边际变差",
+                "持平": "没有明确边际变化",
+                "改善": "边际变好",
+            },
+        },
+        "hit_policy_signal": {
+            "type": "choice",
+            "instructions": "研报正文是否直接验证了参考政策验证点？",
+            "criteria": {"true": "有直接、可核对的验证", "false": "没有验证或仅是推断"},
+        },
+        "risk_alert": {
+            "type": "choice",
+            "instructions": "研报正文是否包含实质利空风险？",
+            "criteria": {
+                "true": "包含业绩暴雷、需求不及预期、政策落空、价格大跌或减持等实质利空",
+                "false": "没有实质利空",
+            },
+        },
+    },
     "t-signals": {
         "action": {
             "type": "choice",
@@ -81,7 +116,50 @@ T_FEATURES = (
 
 
 def input_rows(mode, body, raw_root):
-    if mode == "industry":
+    if mode == "report-audit":
+        payload = json.loads(body)
+        items = payload.get("items") if isinstance(payload, dict) else payload
+        if not isinstance(items, list):
+            raise ValueError("report-audit input must contain an items list")
+        for row in items:
+            if not isinstance(row, dict):
+                raise ValueError("report-audit item is not an object")
+            report_id = str(row.get("report_id") or "").strip()
+            title = str(row.get("title") or "").strip()
+            excerpt = str(row.get("excerpt") or "").strip()
+            if not report_id or not title or not excerpt:
+                raise ValueError(
+                    "report-audit item requires report_id, title and excerpt"
+                )
+            points = row.get("policy_verify_signals") or []
+            if isinstance(points, str):
+                points = [points]
+            if not isinstance(points, list) or any(
+                not isinstance(point, str) for point in points
+            ):
+                raise ValueError("policy_verify_signals must be a string list")
+            policy_text = (
+                "；".join(point.strip() for point in points if point.strip()) or "无"
+            )
+            text = (
+                f"报告标题：{title}\n"
+                f"核心摘要：{excerpt[:600]}\n"
+                f"参考政策验证点：{policy_text}"
+            )
+            yield (
+                report_id,
+                text,
+                {
+                    "title": title,
+                    "published_at": row.get("published_at"),
+                    "broker": row.get("broker"),
+                    "sw_industry": row.get("sw_industry"),
+                    "raw_industry": row.get("raw_industry"),
+                    "source_url": row.get("source_url"),
+                    "policy_verify_signals": points,
+                },
+            )
+    elif mode == "industry":
         for row in json.loads(body)["items"]:
             if row["qtype"] == 1:
                 yield (
@@ -154,7 +232,7 @@ def industry_direction_score(answer):
     return round(signed_score, 4), round(1.0 - max(probabilities.values()), 4)
 
 
-def run(args, interpreter, model_dir):
+def run(args, interpreter, model_dir, *, weights_sha256=None):
     path = args.input or PILOT
     raw = path.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
@@ -192,7 +270,7 @@ def run(args, interpreter, model_dir):
         "texts": [text for _, text, _ in inputs],
         "questions": questions,
         "model_dir": str(model_dir),
-        "weights_sha256": WEIGHTS_HASH,
+        "weights_sha256": weights_sha256 or WEIGHTS_HASH,
     }
     child = subprocess.run(
         [
@@ -230,6 +308,18 @@ def run(args, interpreter, model_dir):
                 if answers["action"]["choice"] == meta["baseline_action"]
                 else "hold"
             )
+        elif args.mode == "report-audit":
+            native_raw_score = float(answers["evidence_score"]["score"])
+            meta["laya_native_raw_score"] = round(native_raw_score, 3)
+            meta["evidence_raw_score"] = round(
+                max(1.0, min(5.0, native_raw_score + 1.0)), 3
+            )
+            meta["evidence_score"] = int(round(meta["evidence_raw_score"]))
+            meta["trend_direction"] = answers["trend_direction"]["choice"]
+            for field in ("hit_policy_signal", "risk_alert"):
+                meta[field] = answers[field]["choice"] == "true"
+            if not meta.get("policy_verify_signals"):
+                meta["hit_policy_signal"] = False
         elif args.mode == "industry":
             meta["signed_score"], meta["direction_uncertainty"] = (
                 industry_direction_score(answers["direction"])
@@ -249,12 +339,13 @@ def run(args, interpreter, model_dir):
         "mode": args.mode,
         "source": str(path.resolve()),
         "input_sha256": digest,
-        "model_revision": REVISION,
-        "weights_sha256": WEIGHTS_HASH,
+        "model_revision": REVISION if weights_sha256 is None else str(model_dir),
+        "weights_sha256": weights_sha256 or WEIGHTS_HASH,
         "laya_version": response["laya_version"],
         "torch_version": response["torch_version"],
         "questions": questions,
         "research_only": True,
+        "trade_execution": False,
         "production_allowed": False,
         "gate_unlock": False,
         "count": len(results),
@@ -263,6 +354,15 @@ def run(args, interpreter, model_dir):
     if args.mode == "industry":
         report["score_method"] = "positive_probability_minus_negative_probability"
         report["native_score_method"] = "expected_ordinal_level_0_4"
+    elif args.mode == "report-audit":
+        report["score_method"] = "continuous_expected_ordinal_level_1_5"
+        report["int_score_method"] = "rounded_evidence_raw_score"
+        report["summary_field"] = "excluded"
+        report["input_sections"] = [
+            "title",
+            "first_page_excerpt",
+            "policy_verify_signals",
+        ]
     return report
 
 

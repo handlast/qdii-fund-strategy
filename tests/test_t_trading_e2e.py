@@ -261,6 +261,19 @@ def test_run_t_trading_executes_signal_on_next_nav_day(monkeypatch):
     assert trades[0].date == "2026-07-02"
     assert results[0].trades == []
     assert results[1].diagnostics["executed_signal_date_by_code"]["TEST"] == "2026-07-01"
+    assumptions = results[0].diagnostics["assumptions"]
+    assert assumptions["fund_codes"] == ["TEST"]
+    assert assumptions["date_range"] == {"start": "2026-07-01", "end": "2026-07-02"}
+    assert assumptions["initial_cash"] == 1000.0
+    assert assumptions["base_buy_amount"] == 110.0
+    assert assumptions["t_buy_score"] == 35.0
+    assert assumptions["t_sell_score"] == 65.0
+    assert assumptions["sell_pct"] == 0.30
+    assert assumptions["stop_loss_pct"] == -0.12
+    assert assumptions["take_profit_pct"] == 0.08
+    assert assumptions["execution_model"] == "next_available_unit_nav"
+    assert assumptions["signal_uses_prior_visible_nav"] is True
+    assert assumptions["t_scores_provided"] is True
 
 
 def test_run_t_trading_uses_execution_date_nav_for_shares(monkeypatch):

@@ -211,13 +211,16 @@ def _read_records(path: Path | None, label: str) -> tuple[dict[str, dict[str, An
         return {}, [f"{label}:INVALID:{type(exc).__name__}"]
 
     if isinstance(payload, Mapping):
-        for key in ("records", "items", "funds", "targets", "checks"):
+        for key in ("records", "items", "funds", "targets", "checks", "coverage_records"):
             if key in payload:
                 payload = payload[key]
                 break
         else:
-            # A mapping keyed by fund code is a useful offline shorthand.
-            if all(isinstance(value, Mapping) for value in payload.values()):
+            selected_codes = payload.get("selected_codes")
+            if isinstance(selected_codes, list):
+                payload = [{"fund_code": code} for code in selected_codes]
+            elif all(isinstance(value, Mapping) for value in payload.values()):
+                # A mapping keyed by fund code is a useful offline shorthand.
                 payload = [dict(value, fund_code=key) for key, value in payload.items()]
             else:
                 payload = [payload]
@@ -738,6 +741,15 @@ def _official_check_record(
             official.get("first_visible_datetime") or official.get("first_visible_time")
         ) or UNKNOWN,
         "revision_policy": _text(official.get("revision_policy") or official.get("revision_rule")) or UNKNOWN,
+        "inception_date": _text(
+            official.get("inception_date")
+            or official.get("share_class_inception_date")
+            or official.get("fund_inception_date")
+        ) or UNKNOWN,
+        "inception_evidence_locator": _text(
+            official.get("inception_evidence_locator")
+            or official.get("share_class_inception_evidence_locator")
+        ) or UNKNOWN,
         "access_result": _text(
             official.get("access_result")
             or official.get("access_status")
@@ -786,11 +798,155 @@ def _license_audit(
     return {"status": status, "license_status": value or UNKNOWN, "evidence": evidence, "reason": reason}
 
 
+def _coverage_evidence_audit(record: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Validate explicit official calendar and pagination evidence only."""
+
+    if not record:
+        return {
+            "status": UNKNOWN,
+            "calendar_status": UNKNOWN,
+            "pagination_status": UNKNOWN,
+            "reason": [
+                "OFFICIAL_COVERAGE_RECORD_MISSING",
+                "OFFICIAL_CALENDAR_NOT_PROVEN",
+                "PAGINATION_TERMINATION_NOT_PROVEN",
+                "OFFICIAL_COVERAGE_INTERVAL_NOT_PROVEN",
+            ],
+        }
+
+    def section(*keys: str) -> Mapping[str, Any]:
+        for key in keys:
+            value = record.get(key)
+            if isinstance(value, Mapping):
+                return value
+        return {}
+
+    def text(*values: object) -> str:
+        for value in values:
+            parsed = _text(value)
+            if parsed:
+                return parsed
+        return ""
+
+    calendar = section("official_calendar", "calendar", "calendar_evidence")
+    pagination = section("pagination", "official_pagination", "pagination_evidence")
+    calendar_status = text(
+        calendar.get("status"),
+        calendar.get("verification_status"),
+        record.get("calendar_status"),
+        record.get("official_calendar_status"),
+    ).upper()
+    calendar_locator = text(
+        calendar.get("evidence_locator"),
+        calendar.get("locator"),
+        record.get("calendar_evidence_locator"),
+        record.get("calendar_locator"),
+    )
+    pagination_status = text(
+        pagination.get("termination_status"),
+        pagination.get("status"),
+        pagination.get("verification_status"),
+        record.get("pagination_termination_status"),
+        record.get("pagination_status"),
+    ).upper()
+    pagination_locator = text(
+        pagination.get("termination_evidence_locator"),
+        pagination.get("evidence_locator"),
+        pagination.get("locator"),
+        record.get("pagination_evidence_locator"),
+        record.get("pagination_locator"),
+    )
+    raw_total = (
+        pagination.get("total_pages")
+        or record.get("total_pages")
+        or record.get("page_count")
+    )
+    total_pages: int | None
+    try:
+        total_pages = int(raw_total)
+    except (TypeError, ValueError):
+        total_pages = None
+    raw_pages = (
+        pagination.get("observed_pages")
+        or pagination.get("pages_observed")
+        or record.get("observed_pages")
+        or record.get("pages_observed")
+    )
+    observed_pages: list[int] = []
+    if isinstance(raw_pages, (list, tuple)):
+        for value in raw_pages:
+            try:
+                page = int(value)
+            except (TypeError, ValueError):
+                continue
+            if page > 0:
+                observed_pages.append(page)
+    single_page = bool(
+        pagination.get("single_page")
+        or record.get("single_page")
+    )
+    page_complete = (
+        total_pages is not None
+        and total_pages >= 1
+        and (
+            sorted(set(observed_pages)) == list(range(1, total_pages + 1))
+            or (total_pages == 1 and single_page)
+        )
+    )
+    coverage = section("coverage", "official_coverage")
+    coverage_start = text(
+        coverage.get("start"),
+        coverage.get("coverage_start"),
+        record.get("coverage_start"),
+        record.get("official_start"),
+    )
+    coverage_end = text(
+        coverage.get("end"),
+        coverage.get("coverage_end"),
+        record.get("coverage_end"),
+        record.get("official_end"),
+    )
+    coverage_locator = text(
+        coverage.get("evidence_locator"),
+        coverage.get("locator"),
+        record.get("coverage_evidence_locator"),
+        record.get("evidence_locator"),
+    )
+    explicit_calendar = calendar_status in {PASS, "VERIFIED", "EXPLICIT"} and bool(calendar_locator)
+    explicit_pagination = (
+        pagination_status in {PASS, "VERIFIED", "EXPLICIT"}
+        and bool(pagination_locator)
+        and page_complete
+    )
+    interval_explicit = bool(coverage_start and coverage_end and coverage_locator)
+    reasons: list[str] = []
+    if not explicit_calendar:
+        reasons.append("OFFICIAL_CALENDAR_NOT_PROVEN")
+    if not explicit_pagination:
+        reasons.append("PAGINATION_TERMINATION_NOT_PROVEN")
+    if not interval_explicit:
+        reasons.append("OFFICIAL_COVERAGE_INTERVAL_NOT_PROVEN")
+    return {
+        "status": PASS if explicit_calendar and explicit_pagination and interval_explicit else UNKNOWN,
+        "calendar_status": calendar_status or UNKNOWN,
+        "calendar_evidence_locator": calendar_locator or UNKNOWN,
+        "pagination_status": pagination_status or UNKNOWN,
+        "pagination_evidence_locator": pagination_locator or UNKNOWN,
+        "total_pages": total_pages if total_pages is not None else UNKNOWN,
+        "observed_pages": sorted(set(observed_pages)),
+        "coverage_start": coverage_start or UNKNOWN,
+        "coverage_end": coverage_end or UNKNOWN,
+        "coverage_evidence_locator": coverage_locator or UNKNOWN,
+        "reason": reasons,
+    }
+
+
 def _coverage_audit(
     rows: Sequence[Mapping[str, str]],
     dates: Sequence[pd.Timestamp | None],
     unit: Mapping[str, Any],
     config: AuditConfig,
+    coverage_record: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     invalid_dates = [index for index, value in enumerate(dates, start=2) if value is None]
     valid_dates = [value for value in dates if value is not None]
@@ -829,6 +985,7 @@ def _coverage_audit(
         history_years = 0.0
         max_gap = 0
 
+    evidence = _coverage_evidence_audit(coverage_record)
     severe = bool(invalid_dates or duplicate_dates or non_increasing)
     if history_years < config.min_history_years:
         severe = True
@@ -836,8 +993,9 @@ def _coverage_audit(
         severe = True
     if severe:
         status = FAIL
-    elif gaps:
-        # Holidays and publication calendars are not inferred from a date gap.
+    elif evidence["status"] != PASS:
+        # A local interval is never completeness proof without explicit
+        # official calendar, pagination termination, and bounds evidence.
         status = UNKNOWN
     else:
         status = PASS
@@ -852,12 +1010,24 @@ def _coverage_audit(
         reason.append("HISTORY_SHORTER_THAN_THRESHOLD")
     if max_gap > config.max_gap_days:
         reason.append("MAX_DATE_GAP_EXCEEDS_THRESHOLD")
-    if gaps and not severe:
+    if gaps and evidence["calendar_status"] not in {PASS, "VERIFIED", "EXPLICIT"}:
         reason.append("CALENDAR_GAPS_NOT_EXPLAINED")
+    if evidence["status"] != PASS and not severe:
+        reason.extend(evidence["reason"])
     if unit.get("status") != PASS:
         reason.append("UNIT_NAV_VALUES_NOT_COMPLETE_POSITIVE")
-        if status == PASS:
-            status = FAIL
+        status = FAIL
+    official_start = _parse_date(evidence.get("coverage_start"))
+    official_end = _parse_date(evidence.get("coverage_end"))
+    if (
+        status == PASS
+        and valid_dates
+        and official_start is not None
+        and official_end is not None
+        and (valid_dates[0] < official_start or valid_dates[-1] > official_end)
+    ):
+        status = FAIL
+        reason.append("LOCAL_INTERVAL_OUTSIDE_OFFICIAL_COVERAGE")
     return {
         "status": status,
         "row_count": len(rows),
@@ -868,8 +1038,11 @@ def _coverage_audit(
         "max_gap_days": max_gap,
         "missing_interval_count": len(gaps),
         "missing_intervals": gaps[: config.max_reported_intervals],
-        "calendar_gap_status": UNKNOWN if gaps else PASS,
-        "reason": reason,
+        "calendar_gap_status": (
+            PASS if evidence["calendar_status"] in {PASS, "VERIFIED", "EXPLICIT"} else UNKNOWN
+        ),
+        "official_evidence": evidence,
+        "reason": list(dict.fromkeys(reason)),
         "no_date_filling": True,
     }
 
@@ -959,7 +1132,12 @@ def _as_of_audit(
             "future_nav_not_used": UNKNOWN,
         }
     official = official or {}
-    first_visible = _text(official.get("first_visible_datetime") or official.get("first_visible_time"))
+    first_visible = _text(
+        official.get("first_visible_datetime")
+        or official.get("first_visible_time")
+        or official.get("publication_date")
+        or official.get("published_at")
+    )
     revision = _text(official.get("revision_policy") or official.get("revision_rule"))
     if not first_visible or not revision:
         return {
@@ -968,6 +1146,7 @@ def _as_of_audit(
             "violations": [],
             "reason": "PUBLICATION_OR_REVISION_RULE_UNKNOWN",
             "future_nav_not_used": True,
+            "release_evidence": first_visible or UNKNOWN,
         }
     return {
         "status": PASS,
@@ -975,6 +1154,8 @@ def _as_of_audit(
         "violations": [],
         "reason": "",
         "future_nav_not_used": True,
+        "release_evidence": first_visible,
+        "revision_policy": revision,
     }
 
 
@@ -1114,6 +1295,7 @@ def audit_nav_file(
     official: Mapping[str, Any] | None = None,
     transport: Mapping[str, Any] | None = None,
     as_of: Mapping[str, Any] | None = None,
+    coverage_record: Mapping[str, Any] | None = None,
     config: AuditConfig | None = None,
 ) -> dict[str, Any]:
     """Audit one CSV without modifying it or choosing a replacement value."""
@@ -1158,7 +1340,7 @@ def audit_nav_file(
         local_semantics["acc_nav"] = acc
         local_semantics["adjusted_nav"] = adjusted
         local_semantics["conflicts"] = unit.get("conflicts", [])
-    coverage = _coverage_audit(rows, dates, unit, config)
+    coverage = _coverage_audit(rows, dates, unit, config, coverage_record)
     hash_result = _hash_audit(csv_path, sidecar, sidecar_valid)
     transport_result = _transport_audit(transport)
     identity_result = _official_identity_audit(code, official, sidecar)
@@ -1276,6 +1458,7 @@ def audit_nav_directory(
     official_records_path: Path | None = None,
     transport_records_path: Path | None = None,
     as_of_records_path: Path | None = None,
+    coverage_records_path: Path | None = None,
     config: AuditConfig | None = None,
     repo_root: Path = ROOT,
 ) -> AuditReport:
@@ -1287,8 +1470,18 @@ def audit_nav_directory(
     official_records, official_errors = _read_records(official_records_path, "official_records")
     transport_records, transport_errors = _read_records(transport_records_path, "transport_records")
     as_of_records, as_of_errors = _read_records(as_of_records_path, "as_of_records")
-    selected_codes = {_normalize_code(code) for code in codes if _normalize_code(code)}
-    selected_codes.update(target_records)
+    coverage_records, coverage_errors = _read_records(coverage_records_path, "coverage_records")
+    explicit_codes = {_normalize_code(code) for code in codes if _normalize_code(code)}
+    if target_records:
+        out_of_target_codes = sorted(explicit_codes - set(target_records))
+        if out_of_target_codes:
+            target_errors.append(
+                "target_list:CODE_OUTSIDE_FIXED_TARGET_LIST:"
+                + ",".join(out_of_target_codes)
+            )
+        selected_codes = set(target_records)
+    else:
+        selected_codes = explicit_codes
     if not selected_codes:
         selected_codes = {
             _normalize_code(path.stem)
@@ -1296,11 +1489,26 @@ def audit_nav_directory(
             if path.is_file() and _normalize_code(path.stem)
         }
 
+    fixed_codes = set(selected_codes) if (target_records or explicit_codes) else set()
+    if fixed_codes:
+        for label, records, errors in (
+            ("official_records", official_records, official_errors),
+            ("transport_records", transport_records, transport_errors),
+            ("as_of_records", as_of_records, as_of_errors),
+            ("coverage_records", coverage_records, coverage_errors),
+        ):
+            outside = sorted(set(records) - fixed_codes)
+            if outside:
+                errors.append(
+                    f"{label}:CODE_OUTSIDE_FIXED_TARGET_LIST:" + ",".join(outside)
+                )
+
     input_paths: list[Path] = [
         path
         for path in (target_list_path, official_records_path, transport_records_path, as_of_records_path)
         if path is not None
     ]
+    input_paths.extend([coverage_records_path] if coverage_records_path is not None else [])
     rows: list[dict[str, Any]] = []
     for code in sorted(selected_codes):
         csv_path = nav_dir / f"{code}.csv"
@@ -1313,6 +1521,7 @@ def audit_nav_directory(
             official=_record_for(official_records, code),
             transport=_record_for(transport_records, code),
             as_of=_record_for(as_of_records, code),
+            coverage_record=_record_for(coverage_records, code),
             config=config,
         )
         row["target_record"] = target_records.get(code, {})
@@ -1364,7 +1573,13 @@ def audit_nav_directory(
         "no_sidecar_repair": True,
         "no_date_filling": True,
         "no_conflict_repair": True,
-        "input_errors": target_errors + official_errors + transport_errors + as_of_errors,
+        "input_errors": (
+            target_errors
+            + official_errors
+            + transport_errors
+            + as_of_errors
+            + coverage_errors
+        ),
     }
     stable_result = {"rows": rows, "summary": summary, "config": asdict(config)}
     result_hash = canonical_json_sha256(stable_result)

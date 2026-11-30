@@ -20,6 +20,8 @@ scorecard operational; it is not a research-performance score.
   `adjusted_nav` semantics
 - targets with complete stated coverage and unresolved as-of gaps
 - input manifest hash and per-response body SHA-256 values
+- selected-body hash verification status and parser observation counts by raw
+  NAV field; a mismatch is a parser gap, not a successful observation
 
 The bundled fetcher records the transport counters under
 `run_manifest.json.scorecard`, including `candidate_attempts_by_outcome`,
@@ -29,6 +31,9 @@ The bundled fetcher records the transport counters under
 not a parser result: `field_semantics_status` and `as_of_coverage_status`
 remain explicit `NOT_PARSED_BY_TRANSPORT_HELPER` values until a later review
 step supplies those facts.
+The round controls must also remain explicit: `research_only=true`,
+`gate_unlock=false`, `optimization_allowed=false`, `shadow_allowed=false`, and
+`production_allowed=false`.
 
 For repeated rounds, run `scripts/compare_rounds.py` after the fetcher. Its
 output is an offline transport comparison, not an admission result. Review

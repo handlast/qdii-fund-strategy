@@ -227,8 +227,8 @@ class DailyAggregate(TypedDict):
     policy_composite_score: float
     policy_real_count: int
     policy_fake_count: int
-    policy_report_count: int
-    policy_scored_count: int  # 有五维评分的真政策数（排除研报聚合）
+    policy_report_count: int  # 旧混合文件中的研报项数，仅兼容诊断，不参与政策因子
+    policy_scored_count: int  # 有五维评分的真政策数
     active_sectors: str
     # 五维评分均值（0-10，仅confirmed_real条目）
     policy_fund_scale: float
@@ -292,6 +292,10 @@ class SectorReportDensity(TypedDict):
     date: str
     sector: str
     report_count: int
+    report_attention_surge: int
+    report_attention_surprise: float
+    report_attention_breadth: float
+    report_attention_confirmation: float
     bull_count: int
     bear_count: int
     bull_ratio: float
@@ -300,10 +304,10 @@ class SectorReportDensity(TypedDict):
     stock_count: int
     # 衍生因子（7日滚动）
     heat_7d: float              # 近7天研报数占全市场比例
-    momentum: float             # 近7天report_count线性回归斜率
+    momentum: float             # 近7天report_count线性回归斜率，行业缺席日按0计
     eps_revision: float         # eps_mean_today - eps_mean_7d_avg
     rotation_signal: int        # 连续出现在Top5行业的天数
-    breadth: float              # stock_count / 行业最大stock_count
+    breadth: float              # stock_count / 当前及之前59个有研报日的滚动最大值
     eps_upgrade_rate: float     # EPS上调股票数 / 覆盖股票数
     new_coverage_count: int     # 该行业新被覆盖的股票数
     broker_concentration: float # Top3券商研报数 / 该行业总研报数
