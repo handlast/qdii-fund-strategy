@@ -6,6 +6,14 @@ This file records confirmed project decisions so future work does not reopen set
 
 ## Current Snapshot (2026-11-30)
 
+- **confirmed (research-only Laya first-hand Step 1, 2026-11-30):** 已拉取
+  2019Q1–2026Q3 共 31 个报告期的 110,991 条业绩预告，`业绩变动原因`
+  非空率 94.66%。申万官方分类历史与巨潮行业名称完成映射，27/27 只 ETF
+  均获得行业映射，预告记录覆盖率为 33.52%。行业净预喜率与未来 20/60 日
+  ETF 收益的 Rank IC 在 2019–2022、2023–2026 和全区间均为负，未显示
+  正向预测能力。行业映射为当前分类，非历史 as-of，仍有映射时点偏差；
+  ETF 后复权收盘价不是获批 NAV，Gate 保持关闭。[报告](../reports/laya_firsthand_step1/summary.md) · [归档](../工具与模板/技能迭代/归档/2026-11-30-laya-firsthand-step1/归档报告.md).
+
 - **confirmed (research-only v1.0 decision, 2026-11-30):** 按用户决定锁定 B2：27 只行业 ETF 等权占 60%，`511010` 占 40%，按月再平衡；E1/E2/E3 不纳入 v1.0 核心策略。2019–2022 与 2023–2026 两段研究覆盖八个自然年，但前者为一次性投入、后者为逐日定投，前者未测试 E3，不能表述为同口径连续八年回测或 E3 跨八年验证。Laya V2 epoch-03 定位为独立人工研报精选工具，输出不作为策略交易开关；历史研究脚本和历史结果保留。正式 Gate 仍为 `BACKTEST_CREDIBILITY_BLOCKED`，不允许实盘或生产执行。[2019–2022](../reports/equity_rotation_oos_2019_2022/summary.md) · [2023–2026](../reports/equity_rotation_v1/summary.md).
 
 - **confirmed (research-only equity rotation OOS and suite closure, 2026-11-30):** 27 industry ETFs plus `511010`, `2019-01-02..2022-12-30`, 28/28 HFQ coverage with as-of listing eligibility. Bond-Only/B2/E1/E2 cumulative returns were `10.87%/46.64%/21.10%/14.40%` and maximum drawdowns `-4.87%/-16.36%/-26.63%/-16.12%`; 2023–2026 E2 annual turnover remained `308.77%`. The credential-pattern false positives and module-state order pollution are repaired; full suite passed with `1726 passed, 3 skipped, 0 failed, 52 subtests passed`, and Ruff/format/diff checks passed. `positions.db`, Gate, frozen weights, and production permissions were unchanged. HFQ exchange closes and idealized T+1 close execution remain research limits. [Report](../reports/equity_rotation_oos_2019_2022/summary.md) · [Metrics](../reports/equity_rotation_oos_2019_2022/summary.json) · [Archive](../工具与模板/技能迭代/归档/2026-11-30-equity-rotation-oos-2019-2022/归档报告.md).

@@ -126,6 +126,7 @@ _pytest_tmp_codex/
 
 # Large generated research directories
 data/research/fund_pool_coverage/
+data/research/earnings_forecast_2019_2026/
 
 # Local skill-evolution archives and evidence snapshots
 /工具与模板/
