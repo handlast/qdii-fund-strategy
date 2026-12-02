@@ -314,8 +314,15 @@ def test_credentials_are_not_in_source_and_env_is_ignored() -> None:
         "site-packages",
         "venvs",
     }
+    upstream_snapshot_roots = {
+        "开源投资Skills对比_20261202",
+        "开源量化交易系统逆向_20261202",
+    }
     paths = [
-        path for path in ROOT.rglob("*.py") if not excluded.intersection(path.parts)
+        path
+        for path in ROOT.rglob("*.py")
+        if path.relative_to(ROOT).parts[0] not in upstream_snapshot_roots
+        and not excluded.intersection(path.parts)
     ]
     for path in paths:
         text = path.read_text(encoding="utf-8")
