@@ -13,6 +13,11 @@ import sys
 from pathlib import Path
 from typing import Any, TextIO
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from core.backtest.contract import validate_result_gate
+
 
 STATUS_REJECTED = "BACKTEST_RESULT_ARTIFACT_REJECTED"
 STATUS_CONTRACT_ONLY = "BACKTEST_RESULT_ARTIFACT_CONTRACT_ONLY"
@@ -228,6 +233,11 @@ def build_result_artifact_summary_from_manifest(manifest: Any) -> dict[str, Any]
         manifest = {}
         blockers.append("manifest_not_object")
 
+    try:
+        result_gate = validate_result_gate(manifest)
+    except ValueError as exc:
+        raise ArtifactInputError(str(exc)) from exc
+
     missing_fields.extend(_missing_scalar_fields(manifest))
     missing_fields.extend(_validate_data_sources(manifest))
     raw_missing, raw_missing_checksum = _validate_raw_inputs(manifest)
@@ -297,7 +307,7 @@ def build_result_artifact_summary_from_manifest(manifest: Any) -> dict[str, Any]
         "factor_mining_allowed": False,
         "optimization_allowed": False,
         "shadow_allowed": False,
-        "production_allowed": False,
+        **result_gate,
         "production_grade_credible": False,
         "gate_status_snapshot": gate_snapshot,
         "explicit_non_promotion_statement": NON_PROMOTION_STATEMENT,

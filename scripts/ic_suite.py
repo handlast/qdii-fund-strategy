@@ -31,6 +31,9 @@ sys.path.insert(0, str(_ROOT))
 
 from core.config import DATA_DIR
 from core.ic_engine import (
+    DEFAULT_MIN_CROSS_SECTION_OBS,
+    DEFAULT_MIN_PANEL_IC_PERIODS,
+    DEFAULT_MIN_TS_IC_PERIODS,
     IC_METHODS,
     REGIMES,
     build_monthly_dates,
@@ -214,6 +217,7 @@ def run_full(args: argparse.Namespace) -> None:
 
     log.info("计算IC (forward=%d, 5库)...", args.forward)
     results: list[dict] = []
+    exploratory_results: list[dict] = []
     n_total = len(nav_panels) + len(json_panels)
 
     # NAV + Custom + Composite 因子（截面级）
@@ -228,7 +232,17 @@ def run_full(args: argparse.Namespace) -> None:
             "factor": fname,
             "source": fname.split(".")[0] if "." in fname else "nav",
             "direction": "+" if direction > 0 else "-",
+            "metric_kind": "cross_section",
             "n_periods": spearman_result["n_periods"],
+            "period_samples": {
+                period["evaluation_date"]: len(period["return_end_date_by_code"])
+                for period in spearman_result["chronology"]
+            },
+            "period_ic": {
+                period["evaluation_date"]: period["ic"]
+                for period in spearman_result["ic_observations"]
+            },
+            "invalid_reason_counts": spearman_result["invalid_reason_counts"],
         }
         if "warning" in spearman_result:
             row["warning"] = spearman_result["warning"]
@@ -244,32 +258,63 @@ def run_full(args: argparse.Namespace) -> None:
                 positive_pct = _finite_float(mresult.get("positive_pct"))
                 if positive_pct is not None:
                     row[f"{method_name}_pos"] = positive_pct
-        results.append(row)
+        _record_full_ic(row, results, exploratory_results, DEFAULT_MIN_PANEL_IC_PERIODS)
 
     # JSON因子（市场级，用时间序列IC）
     for j, (fname, date_vals) in enumerate(json_panels.items(), 1):
         print(f"IC {len(nav_panels)+j}/{n_total} {fname}", flush=True)
         direction = json_dir.get(fname, 1)
         ts = pd.Series({dt: v["_m"] for dt, v in date_vals.items()}).sort_index()
-        ts_result = compute_ts_ic(ts, nav_wide, forward_days=args.forward)
-        if ts_result is None:
-            continue
-        mean_ic = ts_result["mean_ic"] * direction
+        ts_result = compute_ts_ic(
+            ts, nav_wide, forward_days=args.forward, include_insufficient=True
+        )
+        assert ts_result is not None
+        mean_ic = _finite_float(ts_result["mean_ic"])
         row = {
             "factor": fname,
             "source": fname.split(".")[0] if "." in fname else "json",
             "direction": "+" if direction > 0 else "-",
+            "metric_kind": "time_series",
             "n_periods": ts_result["n_periods"],
-            "spearman_ic": round(mean_ic, 6),
-            "p_value": ts_result.get("p_value", 1.0),
+            "period_samples": ts_result["period_samples"],
+            "invalid_reason_counts": ts_result["invalid_reason_counts"],
         }
-        if ts_result.get("p_value", 1.0) > 0.05:
-            row["warning"] = f"p={ts_result['p_value']:.3f}>0.05"
-        results.append(row)
+        if mean_ic is not None:
+            row["spearman_ic"] = round(mean_ic * direction, 6)
+            row["p_value"] = ts_result["p_value"]
+            if row["p_value"] > 0.05:
+                row["warning"] = f"p={row['p_value']:.3f}>0.05"
+        _record_full_ic(row, results, exploratory_results, DEFAULT_MIN_TS_IC_PERIODS)
 
     results.sort(key=lambda x: abs(_finite_float(x.get("spearman_ic")) or 0.0), reverse=True)
     _print_full_results(results, args.forward)
-    _save_results("full", results, args)
+    if exploratory_results:
+        print("\n探索性结果（逐期样本量及无效原因见 JSON）")
+        for row in exploratory_results:
+            print(
+                f"  {row['factor']}: IC={_format_ic(row.get('spearman_ic'))}"
+                f"  {row['threshold_reason']}"
+            )
+    _save_results("full", results, args, exploratory_results=exploratory_results)
+
+
+def _record_full_ic(
+    row: dict,
+    results: list[dict],
+    exploratory_results: list[dict],
+    min_periods: int,
+) -> None:
+    row["required_periods"] = min_periods
+    if row["n_periods"] >= min_periods and "spearman_ic" in row:
+        results.append(row)
+        return
+    # The existing factor registration consumer reads only "results".
+    row["threshold_reason"] = (
+        f"有效期数 {row['n_periods']}/{min_periods}"
+        if row["n_periods"] < min_periods
+        else "无有限 Spearman IC"
+    )
+    exploratory_results.append(row)
 
 
 def _print_full_results(results: list[dict], forward: int) -> None:
@@ -513,7 +558,13 @@ def run_combine(args: argparse.Namespace) -> None:
 # ── 保存 ────────────────────────────────────────────────────────────────────
 
 
-def _save_results(mode: str, results: list[dict], args: argparse.Namespace) -> None:
+def _save_results(
+    mode: str,
+    results: list[dict],
+    args: argparse.Namespace,
+    *,
+    exploratory_results: list[dict] | None = None,
+) -> None:
     IC_OUT_DIR.mkdir(parents=True, exist_ok=True)
     today = pd.Timestamp.now().strftime("%Y-%m-%d")
     out_file = IC_OUT_DIR / f"ic_{mode}_{today}.json"
@@ -524,6 +575,35 @@ def _save_results(mode: str, results: list[dict], args: argparse.Namespace) -> N
         "pool": args.pool,
         "results": results,
     }
+    if mode == "full":
+        from core.backtest.contract import research_result_gate
+
+        exploratory = exploratory_results or []
+        calculated = any(
+            any(_finite_float(row.get(f"{method}_ic")) is not None for method in IC_METHODS)
+            for row in (*results, *exploratory)
+        )
+        section = "results" if results else "exploratory_results"
+        calculation = (
+            {"status": "pass", "ref": f"{out_file.name}#/{section}"}
+            if calculated
+            else {"status": "fail", "reason": "no_finite_ic_metrics"}
+        )
+        out_data.update(research_result_gate(calculation))
+        out_data["exploratory_results"] = exploratory
+        out_data["data_basis"] = {
+            "nav_column": "nav",
+            "nav_alignment": "forward_filled_on_union_of_nav_dates",
+            "return_start": "last_nav_at_or_before_evaluation",
+            "horizon_unit": "effective_nav_observations",
+            "min_cross_section_samples": DEFAULT_MIN_CROSS_SECTION_OBS,
+            "cross_section_min_periods": DEFAULT_MIN_PANEL_IC_PERIODS,
+            "time_series_min_periods": DEFAULT_MIN_TS_IC_PERIODS,
+            "time_series_return": "mean_fund_forward_return",
+            "max_months": args.max_months,
+            "max_funds": args.max_funds,
+            "min_nav": args.min_nav,
+        }
     try:
         out_file.write_text(json.dumps(out_data, ensure_ascii=False, indent=2), encoding="utf-8")
         log.info("保存: %s", out_file)

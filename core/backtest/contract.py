@@ -34,6 +34,60 @@ _GATE_BLOCKERS = (
     "qdii_calendar_and_fx_unproven",
 )
 
+_RESULT_LAYERS = ("calculation", "reproducibility", "research_credibility")
+_RESULT_STATUSES = ("pass", "fail", "blocked", "not_run")
+
+
+def validate_result_gate(
+    result: Mapping[str, object], *, trusted_authorization: object = None
+) -> dict[str, object]:
+    """Validate layered evidence and derive permission independently of a report."""
+    layers: dict[str, dict[str, object]] = {}
+    for name in _RESULT_LAYERS:
+        layer = result.get(name, {"status": "not_run", "reason": "evidence_not_recorded"})
+        if not isinstance(layer, Mapping) or layer.get("status") not in _RESULT_STATUSES:
+            raise ValueError(f"invalid result Gate status: {name}")
+        evidence_keys = ("ref",) if layer["status"] == "pass" else ("reason", "ref")
+        if not any(
+            isinstance(value := layer.get(key), str) and value.strip()
+            for key in evidence_keys
+        ):
+            raise ValueError(f"missing result Gate evidence: {name}")
+        layers[name] = dict(layer)
+
+    claimed_authorization = result.get("existing_production_authorization")
+    authorized = (
+        type(claimed_authorization) is str
+        and claimed_authorization == "granted"
+        and type(trusted_authorization) is str
+        and trusted_authorization == "granted"
+    )
+    derived = authorized and all(layer["status"] == "pass" for layer in layers.values())
+    if "production_allowed" in result and result["production_allowed"] is not derived:
+        raise ValueError("production_allowed conflicts with derived result Gate")
+    return {
+        **layers,
+        "existing_production_authorization": "granted" if authorized else "denied",
+        "production_allowed": derived,
+    }
+
+
+def research_result_gate(
+    calculation: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    return validate_result_gate(
+        {
+            "calculation": calculation
+            if calculation is not None
+            else {"status": "not_run", "reason": "calculation_evidence_not_supplied"},
+            "reproducibility": {"status": "not_run", "reason": "replay_comparison_not_run"},
+            "research_credibility": {
+                "status": "blocked",
+                "reason": _GATE_BLOCKERS[0],
+            },
+        }
+    )
+
 
 def research_gate_snapshot() -> dict[str, object]:
     """Return a fresh, complete, fail-closed Gate snapshot."""
@@ -68,8 +122,8 @@ def research_contract_fields(
         "backtest_credibility": BACKTEST_CREDIBILITY_BLOCKED,
         "research_only": True,
         "gate_unlock": False,
-        "production_allowed": False,
         **{field: False for field in PERMISSION_FLAGS},
+        **research_result_gate(),
     }
 
 
@@ -138,4 +192,6 @@ __all__ = [
     "input_manifest_sha256_for_nav",
     "research_contract_fields",
     "research_gate_snapshot",
+    "research_result_gate",
+    "validate_result_gate",
 ]

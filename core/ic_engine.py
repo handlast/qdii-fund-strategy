@@ -50,6 +50,8 @@ REGIMES = [REGIME_ALL, REGIME_BULL, REGIME_BEAR, REGIME_NEUTRAL]
 # override this for small synthetic fixtures, but research defaults must not
 # produce an IC from only a handful of funds.
 DEFAULT_MIN_CROSS_SECTION_OBS = 30
+DEFAULT_MIN_PANEL_IC_PERIODS = 12
+DEFAULT_MIN_TS_IC_PERIODS = 20
 
 
 # ── 5种IC方法 ─────────────────────────────────────────────────────────────────
@@ -542,6 +544,8 @@ def compute_ts_ic(
     nav_wide: pd.DataFrame,
     forward_days: int = 20,
     method: str = "spearman",
+    *,
+    include_insufficient: bool = False,
 ) -> dict | None:
     """时间序列IC：市场级因子值 vs 市场均值收益。
 
@@ -609,15 +613,16 @@ def compute_ts_ic(
 
     n_total = len(factor_frame)
     n_valid = len(market_rets)
-    if n_valid < 20:
+    if n_valid < DEFAULT_MIN_TS_IC_PERIODS and not include_insufficient:
         return None
     ic = compute_ic(factor_vals, market_rets, method)
-    if not np.isfinite(ic):
+    finite_ic = bool(np.isfinite(ic))
+    if not finite_ic and not include_insufficient:
         return None
-    _, pval = spearmanr(factor_vals, market_rets)
+    _, pval = spearmanr(factor_vals, market_rets) if finite_ic else (None, np.nan)
     return {
-        "mean_ic": round(float(ic), 6),
-        "p_value": round(float(pval) if not np.isnan(pval) else 1.0, 4),
+        "mean_ic": round(float(ic), 6) if finite_ic else None,
+        "p_value": round(float(pval) if not np.isnan(pval) else 1.0, 4) if finite_ic else None,
         "n_periods": n_valid,
         "n_total": n_total,
         "n_valid": n_valid,
@@ -625,6 +630,19 @@ def compute_ts_ic(
         "invalid_reason_counts": dict(invalid_reasons),
         "metric_kind": "time_series",
         "chronology": chronology,
+        **(
+            {
+                "period_samples": {
+                    **{dt.strftime("%Y-%m-%d"): 0 for dt in factor_frame.index if pd.notna(dt)},
+                    **{
+                        period["evaluation_date"]: len(period["return_end_date_by_code"])
+                        for period in chronology
+                    },
+                },
+            }
+            if include_insufficient
+            else {}
+        ),
     }
 
 
@@ -813,7 +831,7 @@ def compute_panel_ic_multi(
     nav_wide: pd.DataFrame,
     direction: int,
     forward_days: int = 20,
-    min_periods: int = 12,
+    min_periods: int = DEFAULT_MIN_PANEL_IC_PERIODS,
     return_series: bool = False,
     min_obs: int = DEFAULT_MIN_CROSS_SECTION_OBS,
 ) -> dict[str, dict | None]:
