@@ -98,6 +98,14 @@ def _compare(
                 if column not in a or column not in b:
                     first = first or {**detail, "kind": "missing_column"}
                 elif (
+                    isinstance(old, (float, np.floating))
+                    and not math.isfinite(float(old))
+                ) or (
+                    isinstance(new, (float, np.floating))
+                    and not math.isfinite(float(new))
+                ):
+                    first = first or {**detail, "kind": "non_finite_float"}
+                elif (
                     column in exact_columns
                     or type(old) is not float
                     or type(new) is not float
@@ -192,6 +200,7 @@ def audit_lookahead(
         }
 
     status = "pass"
+    not_evaluable: list[dict[str, object]] = []
     for cutoff in sorted(cutoffs):
         prefix = (
             b"[" + b",".join(payload for at, payload in ordered if at <= cutoff) + b"]"
@@ -210,26 +219,45 @@ def audit_lookahead(
             }
         discrepancy, flip = _compare(baseline, replay, exact, atol, cutoff)
         expected = {(code, cutoff) for code in cutoffs[cutoff]}
-        final_table = replay[next(reversed(replay))] if replay else {}
-        observed = expected.intersection(final_table)
-        unexpected = {
-            code
-            for code, at in final_table
-            if at == cutoff and (code, at) not in expected
+        complete = set(expected)
+        unexpected_keys: set[RowKey] = set()
+        for table in replay.values():
+            observed = {(code, at) for code, at in table if at == cutoff}
+            complete.intersection_update(observed)
+            unexpected_keys.update(key for key in observed if key not in expected)
+        missing_keys = expected - complete
+        coverage_complete = bool(expected) and not missing_keys and not unexpected_keys
+        record: dict[str, object] = {
+            "decision_at": cutoff.isoformat(),
+            "rows_available": sum(at <= cutoff for at, _ in ordered),
+            "assets_evaluated": len(complete),
+            "missing_assets": sorted(code for code, _ in missing_keys),
+            "unexpected_assets": sorted(code for code, _ in unexpected_keys),
+            "first_difference": discrepancy,
+            "signal_flip": flip,
         }
-        audit["cutoffs"].append(
-            {
-                "decision_at": cutoff.isoformat(),
-                "rows_available": sum(at <= cutoff for at, _ in ordered),
-                "assets_evaluated": len(observed),
-                "missing_assets": sorted(code for code, _ in expected - observed),
-                "unexpected_assets": sorted(unexpected),
-                "first_difference": discrepancy,
-                "signal_flip": flip,
-            }
-        )
+        if discrepancy is not None:
+            record["status"] = "candidate_difference"
+        elif not coverage_complete:
+            record["status"] = "not_evaluable"
+        else:
+            record["status"] = "pass"
+        audit["cutoffs"].append(record)
+        if not coverage_complete:
+            not_evaluable.append(
+                {
+                    "decision_at": cutoff.isoformat(),
+                    "missing_assets": record["missing_assets"],
+                    "unexpected_assets": record["unexpected_assets"],
+                }
+            )
         if discrepancy is not None:
             status = "candidate_difference"
-        elif status == "pass" and (not expected or observed != expected or unexpected):
+        elif status == "pass" and not coverage_complete:
             status = "not_evaluable"
-    return {**audit, "status": status}
+    return {
+        **audit,
+        "status": status,
+        "not_evaluable_count": len(not_evaluable),
+        "not_evaluable": not_evaluable,
+    }

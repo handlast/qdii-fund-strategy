@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -30,7 +29,7 @@ from core.trading.engine import (
     load_fund_nav,
     normalize_factor_scores,
 )
-from core.trading.executor import TradingConfig, execute_daily, run_daily_signals
+from core.trading.executor import TradingConfig, execute_daily
 from core.trading.position import Portfolio, Position, Trade
 from core.trading.signal import DailySignal, calc_buy_amount
 
@@ -98,7 +97,7 @@ class FactorIR:
 class DualWeights:
     """买卖双因子权重。"""
     buy_weights: dict[str, float]    # 正IR因子，用于买入评分
-    sell_weights: dict[str, float]   # 负IR因子，用于卖出评分
+    sell_weights: dict[str, float]   # 负IR因子的正权重，用于卖出评分
     buy_factors: list[str]
     sell_factors: list[str]
     factor_irs: list[FactorIR]
@@ -193,7 +192,9 @@ def compute_factor_ic_series(
             observations.append(observation)
             continue
 
-        next_month = dt + pd.offsets.MonthEnd(1)
+        # In the month-start fallback, always advance to the complete end of
+        # the following calendar month instead of collapsing to this month.
+        next_month = (dt.to_period("M") + 1).end_time.normalize()
         ret_vals: dict[str, float] = {}
         return_end_dates: dict[str, str] = {}
         return_start_dates: dict[str, str] = {}
@@ -377,7 +378,9 @@ def select_dual_weights(
     if sell_factors:
         total_ir = sum(abs(f.effective_ir) for f in sell_factors)
         for f in sell_factors:
-            sell_weights[f.name] = round(f.effective_ir / max(total_ir, 1e-8), 4)
+            # A negative effective IR identifies a sell factor. Keep its
+            # magnitude positive so high raw risk produces a high sell score.
+            sell_weights[f.name] = round(abs(f.effective_ir) / max(total_ir, 1e-8), 4)
 
     return DualWeights(
         buy_weights=buy_weights,
@@ -716,58 +719,70 @@ def run_walkforward(
     portfolio = Portfolio(cash=initial_cash, initial_cash=initial_cash)
     all_daily_values: list[tuple[str, float]] = []
     all_trades: list[Trade] = []
-    prev_value = initial_cash
 
     for period in periods:
         test_dates = [d for d in trading_days if period.test_start <= d <= period.test_end]
+        has_valid_factor = bool(period.weights.buy_weights or period.weights.sell_weights)
 
         for date_str in test_dates:
             dt = pd.Timestamp(date_str)
 
-            # 1. 信号只使用 execution_date 之前已可见的 NAV。
             raw_buy: dict[str, float] = {}
             raw_sell: dict[str, float] = {}
-            signal_navs: dict[str, float] = {}
-            nav_changes: dict[str, float] = {}
-
-            for code in fund_codes:
-                s = return_nav_series.get(code)
-                if s is None:
-                    continue
-                signal_nav, _, nav_change_pct = _visible_nav_context(s, dt)
-                if signal_nav is None:
-                    continue
-                visible = s[s.index < dt]
-                raw_buy[code] = compute_daily_factor_score(
-                    visible, dt, period.weights.buy_weights, min_days=120,
-                )
-                raw_sell[code] = compute_daily_factor_score(
-                    visible, dt, period.weights.sell_weights, min_days=120,
-                )
-                signal_navs[code] = signal_nav
-                nav_changes[code] = nav_change_pct
-
-            buy_scores = normalize_factor_scores(raw_buy)
-            sell_scores = normalize_factor_scores(raw_sell)
-
-            # 2. 基于前一可见 NAV 生成信号，不能使用当日 NAV。
             signals: list[DailySignal] = []
-            for code in fund_codes:
-                nav = signal_navs.get(code)
-                if nav is None or nav <= 0:
-                    continue
-                sig = generate_dual_signal(
-                    position=portfolio.get_position(code),
-                    nav=nav,
-                    nav_change_pct=nav_changes.get(code, 0.0),
-                    buy_score=buy_scores.get(code, 0.0),
-                    sell_score=sell_scores.get(code, 0.0),
-                    date=date_str,
-                    code=code,
-                    portfolio_value=portfolio.total_value,
-                    config=config,
-                )
-                signals.append(sig)
+            if has_valid_factor:
+                # 1. 因子只使用 execution_date 之前已可见的 return NAV。
+                for code in fund_codes:
+                    s = return_nav_series.get(code)
+                    if s is None:
+                        continue
+                    visible = s[s.index < dt]
+                    if period.weights.buy_weights:
+                        buy_score = compute_daily_factor_score(
+                            visible, dt, period.weights.buy_weights, min_days=120,
+                        )
+                        if buy_score is not None:
+                            raw_buy[code] = buy_score
+                    if period.weights.sell_weights:
+                        sell_score = compute_daily_factor_score(
+                            visible, dt, period.weights.sell_weights, min_days=120,
+                        )
+                        if sell_score is not None:
+                            raw_sell[code] = sell_score
+
+                buy_scores = normalize_factor_scores(raw_buy)
+                sell_scores = normalize_factor_scores(raw_sell)
+
+                # 2. 为信号提供最后一条已可见的 execution/unit NAV，不能使用
+                # 当日 NAV；该口径与 core.trading.engine.run_trading() 一致。
+                signal_navs: dict[str, float] = {}
+                nav_changes: dict[str, float] = {}
+                for code in fund_codes:
+                    s = execution_nav_series.get(code)
+                    if s is None:
+                        continue
+                    signal_nav, _, nav_change_pct = _visible_nav_context(s, dt)
+                    if signal_nav is None:
+                        continue
+                    signal_navs[code] = signal_nav
+                    nav_changes[code] = nav_change_pct
+
+                for code in fund_codes:
+                    nav = signal_navs.get(code)
+                    if nav is None or nav <= 0:
+                        continue
+                    sig = generate_dual_signal(
+                        position=portfolio.get_position(code),
+                        nav=nav,
+                        nav_change_pct=nav_changes.get(code, 0.0),
+                        buy_score=buy_scores.get(code, 0.0),
+                        sell_score=sell_scores.get(code, 0.0),
+                        date=date_str,
+                        code=code,
+                        portfolio_value=portfolio.total_value,
+                        config=config,
+                    )
+                    signals.append(sig)
 
             # 3. 仅以 execution_date 当天实际公布的 NAV 成交。
             execution_navs: dict[str, float] = {}
@@ -782,19 +797,18 @@ def run_walkforward(
                 nav = execution_navs.get(code)
                 if nav is not None:
                     portfolio.update_nav(code, nav)
-            trades = execute_daily(
-                portfolio,
-                [sig for sig in signals if sig.code in execution_navs],
-                config,
-                navs=execution_navs,
-                initial_cash=portfolio.initial_cash,
-            )
-            all_trades.extend(trades)
+            if has_valid_factor:
+                trades = execute_daily(
+                    portfolio,
+                    [sig for sig in signals if sig.code in execution_navs],
+                    config,
+                    navs=execution_navs,
+                    initial_cash=portfolio.initial_cash,
+                )
+                all_trades.extend(trades)
 
             # 4. 记录
-            daily_ret = (portfolio.total_value / prev_value - 1.0) if prev_value > 0 else 0.0
-            prev_value = portfolio.total_value
-            all_daily_values.append((date_str, round(portfolio.total_value, 2)))
+            all_daily_values.append((date_str, portfolio.total_value))
 
     return WFResult(
         periods=periods,
@@ -835,7 +849,10 @@ def print_wf_report(result: WFResult, initial_cash: float = 100000.0) -> None:
     for i, p in enumerate(result.periods):
         w = p.weights
         buy_str = ", ".join(f"{f}({v:+.2f})" for f, v in sorted(w.buy_weights.items(), key=lambda x: -x[1]))
-        sell_str = ", ".join(f"{f}({v:+.2f})" for f, v in sorted(w.sell_weights.items(), key=lambda x: x[1]))
+        sell_str = ", ".join(
+            f"{f}({v:+.2f})"
+            for f, v in sorted(w.sell_weights.items(), key=lambda x: -x[1])
+        )
         print(f"  周期{i + 1}: {p.train_start}~{p.train_end} → {p.test_start}~{p.test_end}")
         print(f"    买入因子: {buy_str}")
         print(f"    卖出因子: {sell_str}")
@@ -857,7 +874,10 @@ def print_wf_report(result: WFResult, initial_cash: float = 100000.0) -> None:
     # 收益统计
     values = [v for _, v in result.daily_values]
     dates = [d for d, _ in result.daily_values]
-    daily_rets = [values[i] / values[i - 1] - 1.0 for i in range(1, len(values))]
+    daily_rets = [values[0] / initial_cash - 1.0]
+    daily_rets.extend(
+        values[i] / values[i - 1] - 1.0 for i in range(1, len(values))
+    )
     arr = np.array(daily_rets)
 
     total_return = values[-1] / initial_cash - 1.0
@@ -866,7 +886,7 @@ def print_wf_report(result: WFResult, initial_cash: float = 100000.0) -> None:
     max_dd = calc_max_drawdown(values)
 
     print()
-    print(f"  ── 样本外绩效 ──")
+    print("  ── 样本外绩效 ──")
     print(f"  期间:          {dates[0]} ~ {dates[-1]} ({len(values)} 交易日)")
     print(f"  初始资金:      {initial_cash:,.0f}")
     print(f"  最终资产:      {values[-1]:,.0f}")

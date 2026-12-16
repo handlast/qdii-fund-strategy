@@ -184,8 +184,16 @@ class _Ledger:
     ) -> int:
         pricing_day = date.fromisoformat(pricing)
         available = _timestamp(event["nav_available_at"])
+        market_close = datetime.combine(pricing_day, time(15), _MARKET_TZ)
         unit_nav = _scaled(event["nav"], _SCALE, "nav")
-        if available > at or available.astimezone(_MARKET_TZ).date() < pricing_day:
+        if (
+            available > at
+            or available.astimezone(_MARKET_TZ).date() < pricing_day
+            or (
+                available.astimezone(_MARKET_TZ).date() == pricing_day
+                and available < market_close
+            )
+        ):
             raise ValueError("pricing NAV was not yet available")
         if unit_nav <= 0:
             raise ValueError("NAV must be positive")
@@ -277,7 +285,13 @@ class _Ledger:
             elif kind == "redeem_confirm":
                 if order.status != "open" or order.pricing_date is None:
                     raise ValueError("invalid redemption confirmation")
-                if "nav" in event or "nav_available_at" in event:
+                has_nav = "nav" in event
+                has_nav_available_at = "nav_available_at" in event
+                if has_nav != has_nav_available_at:
+                    raise ValueError(
+                        "nav and nav_available_at must be provided together"
+                    )
+                if has_nav:
                     revaluation = self._publish_nav(
                         order.code, order.pricing_date, event, at
                     )
@@ -334,6 +348,7 @@ class _Ledger:
                     "mark": _format_units(self.marks[code], _SCALE),
                 }
                 for code, quantity in self.shares.items()
+                if quantity > 0
             },
             "orders": {
                 order_id: {
@@ -368,6 +383,19 @@ def _publish(path: Path, body: bytes) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def _validate_ledger_paths(run_dir: Path, database: Path) -> None:
+    if run_dir.is_symlink():
+        raise ValueError("paper ledger directory must not be a symbolic link")
+    if run_dir.exists() and not run_dir.is_dir():
+        raise ValueError("paper ledger path must be a directory")
+    if run_dir.exists() and not database.exists() and any(run_dir.iterdir()):
+        raise ValueError("paper ledger requires a dedicated directory")
+    if database.is_symlink():
+        raise ValueError("paper ledger database must be an independent file")
+    if database.exists() and database.stat().st_nlink != 1:
+        raise ValueError("paper ledger database must be an independent file")
+
+
 def run_paper_batch(
     events: Sequence[Mapping[str, Any]], run_dir: Path
 ) -> dict[str, Any]:
@@ -376,13 +404,13 @@ def run_paper_batch(
     snapshot = json.loads(frozen)
     input_hash = sha256(frozen).hexdigest()
     database = run_dir / _DATABASE
-    if run_dir.exists() and not database.exists() and any(run_dir.iterdir()):
-        raise ValueError("paper ledger requires a dedicated directory")
-    if database.is_symlink() or (database.exists() and database.stat().st_nlink != 1):
-        raise ValueError("paper ledger database must be an independent file")
+    _validate_ledger_paths(run_dir, database)
     run_dir.mkdir(parents=True, exist_ok=True)
+    _validate_ledger_paths(run_dir, database)
 
     with closing(sqlite3.connect(database, timeout=30)) as connection:
+        # Recheck immediately after opening to narrow the check/open window.
+        _validate_ledger_paths(run_dir, database)
         connection.execute("BEGIN IMMEDIATE")
         connection.execute(
             "CREATE TABLE IF NOT EXISTS paper_events (seq INTEGER PRIMARY KEY, event_id TEXT UNIQUE, payload BLOB)"

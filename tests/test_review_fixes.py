@@ -208,18 +208,20 @@ def test_tencent_amount_is_volume_only(monkeypatch) -> None:
     assert row["amount"] == 0.0
 
 
-def test_rolling_drawdown_uses_worst_point() -> None:
+def test_rolling_drawdown_uses_four_points_over_three_month_window() -> None:
     from core.regime import _calc_max_dd_3m
 
-    result = _calc_max_dd_3m(pd.Series([100.0, 70.0, 100.0]))
-    assert result.iloc[2] == pytest.approx(-30.0)
+    result = _calc_max_dd_3m(pd.Series([100.0, 80.0, 70.0, 60.0]))
+    assert result.iloc[:3].isna().all()
+    assert result.iloc[3] == pytest.approx(-40.0)
 
 
 def test_rolling_drawdown_ignores_interior_missing_value() -> None:
     from core.regime import _calc_max_dd_3m
 
-    result = _calc_max_dd_3m(pd.Series([100.0, np.nan, 70.0]))
-    assert result.iloc[2] == pytest.approx(-30.0)
+    result = _calc_max_dd_3m(pd.Series([100.0, np.nan, 70.0, 90.0]))
+    assert result.iloc[:3].isna().all()
+    assert result.iloc[3] == pytest.approx(-30.0)
 
 
 def test_explicit_provider_uses_its_model() -> None:

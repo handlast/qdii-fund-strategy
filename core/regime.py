@@ -32,7 +32,9 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
+import tempfile
 
 import numpy as np
 import pandas as pd
@@ -66,8 +68,8 @@ def _calc_max_dd_3m(monthly_close: pd.Series) -> pd.Series:
     """
     result = pd.Series(np.nan, index=monthly_close.index)
     values = monthly_close.values
-    for i in range(2, len(values)):
-        chunk = values[i - 2:i + 1]  # 近3个月
+    for i in range(3, len(values)):
+        chunk = values[i - 3:i + 1]  # 四个采样点，覆盖三个月间隔
         if not np.isfinite(chunk[-1]) or chunk[-1] <= 0:
             continue
         valid_values = chunk[np.isfinite(chunk) & (chunk > 0)]
@@ -107,8 +109,15 @@ def load_regimes(force_recompute: bool = False) -> pd.DataFrame:
     bench = pd.read_csv(idx_path, parse_dates=["date"]).sort_values("date")
     bench["close"] = bench["close"].astype(float)
 
-    # 按月末重采样
-    monthly = bench.set_index("date").resample("ME").last().dropna()
+    # 每个月保留真实最后一个观测日，不能把尚未结束的当月标成未来日历月末。
+    bench = bench.dropna(subset=["date"]).drop_duplicates("date", keep="last")
+    monthly = (
+        bench.groupby(bench["date"].dt.to_period("M"), sort=True)
+        .tail(1)
+        .sort_values("date")
+        .set_index("date")
+    )
+    monthly = monthly.dropna(subset=["close"])
     monthly["close"] = monthly["close"].astype(float)
 
     # 3个月动量
@@ -132,22 +141,54 @@ def load_regimes(force_recompute: bool = False) -> pd.DataFrame:
     monthly["regime"] = monthly.apply(classify, axis=1)
 
     result = monthly.reset_index()[["date", "close", "mom_3m", "max_dd_3m", "regime"]]
-    result.to_csv(REGIME_CACHE, index=False, encoding="utf-8-sig")
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8-sig",
+            newline="",
+            dir=REGIME_CACHE.parent,
+            prefix=".regimes.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            result.to_csv(handle, index=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, REGIME_CACHE)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     log.info("保存regime: %d行", len(result))
     return result
+
+
+def _normalize_regime_date(value: object) -> pd.Timestamp:
+    """Normalize to a timezone-free calendar day for strict prior-day lookup."""
+    timestamp = pd.Timestamp(value)
+    if timestamp.tzinfo is not None:
+        timestamp = timestamp.tz_localize(None)
+    return timestamp.normalize()
 
 
 def get_regime(regimes: pd.DataFrame, dt: pd.Timestamp) -> str:
     """获取指定日期的regime。
 
-    找到 <= dt 的最近一条记录。
+    找到严格早于 dt 的最近一条已过去日历日记录。
     """
     if regimes.empty:
         return "unknown"
-    mask = regimes["date"] <= dt
-    if not mask.any():
+    query_date = _normalize_regime_date(dt)
+    eligible = [
+        (_normalize_regime_date(value), index)
+        for index, value in regimes["date"].items()
+        if _normalize_regime_date(value) < query_date
+    ]
+    if not eligible:
         return "unknown"
-    idx = regimes.loc[mask, "date"].idxmax()
+    _, idx = max(eligible, key=lambda item: item[0])
     return str(regimes.loc[idx, "regime"])
 
 
@@ -169,18 +210,19 @@ def get_regime_mask(
     if target_regime == "all":
         return [True] * len(dates)
 
-    # 建立 date→regime 映射（月末日期）
+    # 建立规范化日历日到 regime 的映射。
     regime_map: dict[pd.Timestamp, str] = {}
     for _, row in regimes.iterrows():
-        regime_map[row["date"]] = row["regime"]
+        regime_map[_normalize_regime_date(row["date"])] = row["regime"]
 
-    # 对每个日期，找 <= 它的最近月末
+    # 对每个日期，只找严格早于该日的最近记录。
     sorted_keys = sorted(regime_map.keys())
     result: list[bool] = []
-    for dt in dates:
+    for raw_dt in dates:
+        dt = _normalize_regime_date(raw_dt)
         matched = "unknown"
         for rk in reversed(sorted_keys):
-            if rk <= dt:
+            if rk < dt:
                 matched = regime_map[rk]
                 break
         result.append(matched == target_regime)
@@ -203,7 +245,7 @@ def validate_regimes(regimes: pd.DataFrame) -> bool:
     log.info("Regime分布: bull=%d, bear=%d, neutral=%d, unknown=%d", bull, bear, neutral, unknown)
 
     # 检查: 不能全是一种
-    if bull == n or bear == n:
+    if bull == n or bear == n or neutral == n or unknown == n:
         log.error("regime单一，无效")
         return False
 
@@ -236,7 +278,7 @@ if __name__ == "__main__":
 
     # 打印最近regime
     print(f"\n阈值: bear={BEAR_MAX_DD_THRESHOLD}% (回撤), bull={BULL_MOM_THRESHOLD}% (动量)")
-    print(f"来源: GA多窗口对比 (500个体×50代×4窗口, 2026-07-01)\n")
+    print("来源: GA多窗口对比 (500个体×50代×4窗口, 2026-07-01)\n")
     print("最近12个月:")
     for _, row in regimes.tail(12).iterrows():
         dd = row.get("max_dd_3m", float("nan"))
