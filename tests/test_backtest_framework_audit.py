@@ -42,16 +42,14 @@ def test_unified_engine_uses_decision_to_month_end_and_full_turnover_cost() -> N
     nav = {
         "A": _engine_nav(
             {
-                "2024-01-31": 100.0,
-                "2024-02-01": 200.0,
-                "2024-02-29": 220.0,
+                "2023-12-31": 100.0,
+                "2024-01-31": 220.0,
             }
         ),
         "B": _engine_nav(
             {
-                "2024-01-31": 100.0,
-                "2024-02-01": 100.0,
-                "2024-02-29": 110.0,
+                "2023-12-31": 100.0,
+                "2024-01-31": 110.0,
             }
         ),
     }
@@ -117,6 +115,7 @@ def test_unified_engine_resets_previous_holdings_after_empty_cycle() -> None:
     nav = {
         "A": _engine_nav(
             {
+                "2023-12-31": 100.0,
                 "2024-01-31": 100.0,
                 "2024-02-29": 110.0,
                 "2024-03-31": 110.0,
@@ -157,8 +156,9 @@ def test_unified_engine_resets_previous_holdings_after_empty_cycle() -> None:
 
     assert [row.month for row in results] == ["2024-01", "2024-02", "2024-03"]
     assert results[1].metadata["cycle_status"] == "cash"
-    # The March signal re-enters after the February empty cycle, so it pays 1%.
-    assert results[-1].strategy_return == pytest.approx(round((120.0 / 110.0 - 1.0) - 0.01, 6))
+    # The March signal re-enters after the February empty cycle, so it pays 1%;
+    # the decision-to-month-end NAV is flat in the newly entered holding month.
+    assert results[-1].strategy_return == pytest.approx(-0.01)
 
 
 def test_unified_engine_does_not_skip_calendar_months_for_sparse_signals() -> None:
@@ -206,7 +206,9 @@ def test_unified_engine_does_not_skip_calendar_months_for_sparse_signals() -> No
 
     assert [row.month for row in results] == ["2024-01", "2024-02", "2024-03"]
     assert results[1].metadata["cash_reason"] == "no_candidates"
-    assert results[-1].strategy_return == pytest.approx(round((120.0 / 110.0 - 1.0) - 0.01, 6))
+    # The March signal re-enters after the February empty cycle and is measured
+    # from the February month-end decision date to the March month-end NAV.
+    assert results[-1].strategy_return == pytest.approx(-0.01)
 
 
 def test_unified_engine_rejects_mixed_nav_basis() -> None:

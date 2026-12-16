@@ -30,6 +30,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections import Counter
 from typing import Any, Mapping, Sequence
 
@@ -100,6 +101,39 @@ def _ic_mutual_info(vals: np.ndarray, rets: np.ndarray) -> float:
         return float(sign * min(mi[0], 1.0))
     except Exception:
         return np.nan
+
+
+def _ic_p_value(vals: np.ndarray, rets: np.ndarray, method: str = "spearman") -> float:
+    """Return the p-value corresponding to the selected IC method."""
+    v = np.asarray(vals, dtype=float)
+    r = np.asarray(rets, dtype=float)
+    mask = np.isfinite(v) & np.isfinite(r)
+    v, r = v[mask], r[mask]
+    if len(v) < 2 or np.std(v) < 1e-10 or np.std(r) < 1e-10:
+        return np.nan
+    selected = str(method or "spearman").lower()
+    try:
+        if selected == "pearson":
+            _, p_value = pearsonr(v, r)
+        elif selected == "kendall":
+            _, p_value = kendalltau(v, r)
+        elif selected == "ols":
+            from statsmodels.regression.linear_model import OLS
+            from statsmodels.tools import add_constant
+
+            fit = OLS(r, add_constant(v)).fit()
+            p_value = fit.pvalues[1]
+        else:
+            # Unknown methods fall back to Spearman in compute_ic; MI also uses
+            # the Spearman sign, so use its test for those diagnostics.
+            _, p_value = spearmanr(v, r)
+    except Exception:
+        return np.nan
+    try:
+        numeric = float(p_value)
+    except (TypeError, ValueError):
+        return np.nan
+    return numeric if np.isfinite(numeric) else np.nan
 
 
 IC_METHODS: dict[str, callable] = {
@@ -221,23 +255,33 @@ def _nav_forward_pair(
     code: str,
     evaluation_date: pd.Timestamp,
     horizon: int,
+    max_gap_days: int = 10,
 ) -> tuple[float, float, pd.Timestamp, pd.Timestamp, str | None]:
     """Build one fund's date-aware forward pair without filling missing NAV."""
     if code not in nav_wide.columns:
         return np.nan, np.nan, pd.NaT, pd.NaT, "missing_code"
     if horizon < 1:
         return np.nan, np.nan, pd.NaT, pd.NaT, "invalid_horizon"
+    try:
+        max_gap_days = int(max_gap_days)
+    except (TypeError, ValueError):
+        return np.nan, np.nan, pd.NaT, pd.NaT, "invalid_max_gap_days"
+    if max_gap_days < 0:
+        return np.nan, np.nan, pd.NaT, pd.NaT, "invalid_max_gap_days"
 
     series = pd.to_numeric(nav_wide[code], errors="coerce")
-    before = series[series.index <= pd.Timestamp(evaluation_date)].dropna()
+    evaluation_date = pd.Timestamp(evaluation_date)
+    before = series[series.index <= evaluation_date].dropna()
     if before.empty:
         return np.nan, np.nan, pd.NaT, pd.NaT, "missing_return_start"
     start_date = before.index[-1]
     start_value = float(before.iloc[-1])
     if not np.isfinite(start_value) or start_value <= 0:
         return np.nan, np.nan, start_date, pd.NaT, "invalid_return_start"
+    if (evaluation_date - start_date).days > max_gap_days:
+        return np.nan, np.nan, start_date, pd.NaT, "stale_return_start"
 
-    future = series[series.index > pd.Timestamp(evaluation_date)].dropna()
+    future = series[series.index > evaluation_date].dropna()
     if len(future) < horizon:
         return np.nan, np.nan, start_date, pd.NaT, "insufficient_forward_coverage"
     future = future.iloc[:horizon]
@@ -246,6 +290,13 @@ def _nav_forward_pair(
         bad = (~np.isfinite(values)) | (values <= 0)
         return np.nan, np.nan, start_date, future.index[int(np.flatnonzero(bad)[0])], "invalid_forward_nav"
     end_date = future.index[-1]
+    observed_dates = pd.DatetimeIndex([start_date, *future.index])
+    gaps = observed_dates.to_series().diff().dt.days.dropna()
+    if not gaps.empty and int(gaps.max()) > max_gap_days:
+        return np.nan, np.nan, start_date, end_date, "excessive_nav_gap"
+    expected_span_days = max(1, math.ceil(horizon * 7 / 5))
+    if (end_date - start_date).days > expected_span_days + max_gap_days:
+        return np.nan, np.nan, start_date, end_date, "horizon_span_exceeds_limit"
     return start_value, float(future.iloc[-1]), start_date, end_date, None
 
 
@@ -256,6 +307,7 @@ def _cross_section_observation(
     forward_days: int,
     min_obs: int = 30,
     train_end: pd.Timestamp | None = None,
+    max_gap_days: int = 10,
 ) -> tuple[np.ndarray, np.ndarray, list[str], dict[str, Any]]:
     """Return one dated cross-section and its explicit invalid reasons."""
     reasons: Counter[str] = Counter()
@@ -273,7 +325,11 @@ def _cross_section_observation(
             reasons["nonfinite_factor"] += 1
             continue
         start, end, start_date, end_date, reason = _nav_forward_pair(
-            nav_wide, str(code), pd.Timestamp(dt), int(forward_days)
+            nav_wide,
+            str(code),
+            pd.Timestamp(dt),
+            int(forward_days),
+            max_gap_days=max_gap_days,
         )
         if reason:
             reasons[reason] += 1
@@ -546,6 +602,7 @@ def compute_ts_ic(
     method: str = "spearman",
     *,
     include_insufficient: bool = False,
+    max_gap_days: int = 10,
 ) -> dict | None:
     """时间序列IC：市场级因子值 vs 市场均值收益。
 
@@ -564,7 +621,10 @@ def compute_ts_ic(
         "gate_snapshot": dict(nav_frame.attrs.get("gate_snapshot") or {}),
     }
     factor_frame = pd.Series(factor_ts, copy=True)
-    factor_frame.index = pd.DatetimeIndex(pd.to_datetime(factor_frame.index, errors="coerce")).normalize()
+    parsed_index = pd.to_datetime(factor_frame.index, errors="coerce")
+    if pd.isna(parsed_index).any():
+        raise ValueError("factor_ts contains NaT or unparseable dates")
+    factor_frame.index = pd.DatetimeIndex(parsed_index).normalize()
     if factor_frame.index.has_duplicates:
         raise ValueError("factor_ts contains duplicate dates")
 
@@ -586,9 +646,14 @@ def compute_ts_ic(
         end_dates: dict[str, str] = {}
         for code in nav_frame.columns:
             start, end, start_date, end_date, reason = _nav_forward_pair(
-                nav_frame, str(code), pd.Timestamp(dt), int(forward_days)
+                nav_frame,
+                str(code),
+                pd.Timestamp(dt),
+                int(forward_days),
+                max_gap_days=max_gap_days,
             )
             if reason:
+                invalid_reasons[reason] += 1
                 continue
             returns.append(end / start - 1.0)
             start_dates[str(code)] = start_date.strftime("%Y-%m-%d")
@@ -619,7 +684,7 @@ def compute_ts_ic(
     finite_ic = bool(np.isfinite(ic))
     if not finite_ic and not include_insufficient:
         return None
-    _, pval = spearmanr(factor_vals, market_rets) if finite_ic else (None, np.nan)
+    pval = _ic_p_value(factor_vals, market_rets, method) if finite_ic else np.nan
     return {
         "mean_ic": round(float(ic), 6) if finite_ic else None,
         "p_value": round(float(pval) if not np.isnan(pval) else 1.0, 4) if finite_ic else None,
@@ -630,6 +695,8 @@ def compute_ts_ic(
         "invalid_reason_counts": dict(invalid_reasons),
         "metric_kind": "time_series",
         "chronology": chronology,
+        "basis_metadata": dict(basis_metadata),
+        **basis_metadata,
         **(
             {
                 "period_samples": {
@@ -672,14 +739,26 @@ def compute_panel_ic_by_regime(
     Returns:
         {"all": IC结果, "bull": IC结果, "bear": IC结果, "neutral": IC结果}
     """
-    from core.regime import get_regime_mask
-
-    sorted_dates = sorted(factor_panels.keys())
+    normalized_panels: list[tuple[pd.Timestamp, dict[str, float]]] = []
+    seen_dates: set[pd.Timestamp] = set()
+    for raw_dt, factor_values in factor_panels.items():
+        parsed_dt = pd.to_datetime(raw_dt, errors="coerce")
+        if pd.isna(parsed_dt):
+            continue
+        dt = pd.Timestamp(parsed_dt).normalize()
+        if dt in seen_dates:
+            continue
+        seen_dates.add(dt)
+        normalized_panels.append((dt, factor_values))
+    normalized_panels.sort(key=lambda item: item[0])
 
     # 建立 date→regime 映射
     regime_map: dict[pd.Timestamp, str] = {}
     for _, row in regimes.iterrows():
-        regime_map[row["date"]] = row["regime"]
+        parsed_dt = pd.to_datetime(row["date"], errors="coerce")
+        if pd.isna(parsed_dt):
+            continue
+        regime_map[pd.Timestamp(parsed_dt).normalize()] = str(row["regime"])
 
     sorted_regime_keys = sorted(regime_map.keys())
 
@@ -694,9 +773,9 @@ def compute_panel_ic_by_regime(
         r: [] for r in REGIMES
     }
 
-    for dt in sorted_dates:
+    for dt, factor_values in normalized_panels:
         ic = _compute_single_cross_section_ic(
-            factor_panels[dt], nav_wide, dt, forward_days, method=method
+            factor_values, nav_wide, dt, forward_days, method=method
         )
         if ic is None or not np.isfinite(ic):
             continue
@@ -1091,11 +1170,12 @@ def compute_panel_ic_walkforward(
     if len(sorted_dates) < min_train + 1:
         return {}
 
+    nav_frame = _normalise_nav_wide(nav_wide)
     ic_list: list[dict[str, object]] = []
     for dt in sorted_dates:
         try:
             vals, rets, _, metadata = _cross_section_observation(
-                factor_panels[dt], _normalise_nav_wide(nav_wide), pd.Timestamp(dt), forward_days, min_obs=min_obs
+                factor_panels[dt], nav_frame, pd.Timestamp(dt), forward_days, min_obs=min_obs
             )
             fatal_reasons = {"insufficient_cross_section", "constant_factor", "constant_forward_return"}
             if fatal_reasons.intersection(metadata["invalid_reason_counts"]):
@@ -1167,13 +1247,14 @@ def compute_panel_ic_multi_period(
     if periods is None:
         periods = [1, 5, 20]
 
+    nav_frame = _normalise_nav_wide(nav_wide)
     results: dict[int, dict | None] = {}
     for fwd in periods:
         ics: list[float] = []
         invalid_reasons: Counter[str] = Counter()
         for dt in sorted(factor_panels.keys()):
             vals, rets, _, metadata = _cross_section_observation(
-                factor_panels[dt], _normalise_nav_wide(nav_wide), pd.Timestamp(dt), fwd, min_obs=min_obs
+                factor_panels[dt], nav_frame, pd.Timestamp(dt), fwd, min_obs=min_obs
             )
             period_reasons = Counter(metadata.get("invalid_reason_counts", {}))
             invalid_reasons.update(period_reasons)
@@ -1247,7 +1328,7 @@ def compute_quantile_returns(
         {
             "quantile_returns": {q: [per_period_returns]},
             "mean_by_quantile": {q: float},
-            "long_short": float,           # Q_max - Q_min
+            "long_short": float,           # directional Q_high - Q_low
             "monotonicity": float,          # 分位收益单调性 [-1, 1]
             "n_periods": int,
         }
@@ -1270,23 +1351,30 @@ def compute_quantile_returns(
             q_labels = pd.qcut(vals, quantiles, labels=False, duplicates="drop") + 1
         except ValueError:
             continue
+        if len(np.unique(q_labels)) != quantiles:
+            continue
 
         for q in range(1, quantiles + 1):
             mask = q_labels == q
             if mask.any():
                 period_q_returns[q].append(float(rets[mask].mean()))
 
-    total_periods = len(next(iter(period_q_returns.values()), []))
+    period_counts = {len(values) for values in period_q_returns.values()}
+    if len(period_counts) != 1:
+        return None
+    total_periods = next(iter(period_counts), 0)
     if total_periods < 12:
         return None
 
-    mean_by_q = {q: round(float(np.mean(v)), 6) if v else 0.0
-                 for q, v in period_q_returns.items()}
+    if any(not values for values in period_q_returns.values()):
+        return None
+    mean_by_q = {
+        q: round(float(np.mean(values)), 6)
+        for q, values in period_q_returns.items()
+    }
 
     # 多空收益 = 最高分位 - 最低分位
-    q_max = max(mean_by_q, key=mean_by_q.get)
-    q_min = min(mean_by_q, key=mean_by_q.get)
-    long_short = round(mean_by_q[q_max] - mean_by_q[q_min], 6)
+    long_short = round(mean_by_q[quantiles] - mean_by_q[1], 6)
 
     # 单调性：Spearman相关（分位号 vs 平均收益）
     q_vals = list(mean_by_q.keys())
@@ -1334,6 +1422,11 @@ def compute_group_ic(
     Returns:
         {分组名: IC统计dict} 或 None
     """
+    nav_frame = _normalise_nav_wide(nav_wide)
+    basis_metadata = {
+        "nav_basis_by_code": dict(nav_frame.attrs.get("nav_basis_by_code") or {}),
+        "gate_snapshot": dict(nav_frame.attrs.get("gate_snapshot") or {}),
+    }
     groups = sorted(groupby.dropna().unique())
     if not groups:
         return None
@@ -1341,34 +1434,34 @@ def compute_group_ic(
     group_ics: dict[str, list[float]] = {g: [] for g in groups}
 
     for dt in sorted(factor_panels.keys()):
-        if pd.Timestamp(dt) not in nav_wide.index:
-            continue
-        cur = nav_wide.loc[dt]
-        future_dates = nav_wide.index[nav_wide.index > dt]
-        if len(future_dates) < forward_days:
-            continue
-        fwd_dt = future_dates[forward_days - 1]
-        fwd = nav_wide.loc[fwd_dt]
+        evaluation_date = pd.Timestamp(dt).normalize()
 
         # 按分组计算
         for g in groups:
             group_codes = set(groupby[groupby == g].index)
-            common = [
-                c for c in factor_panels[dt]
-                if c in group_codes
-                and c in nav_wide.columns
-                and pd.notna(fwd.get(c)) and pd.notna(cur.get(c))
-                and cur[c] > 0 and pd.notna(factor_panels[dt][c])
-            ]
-            if len(common) < min_obs_per_group:
+            grouped_factors = {
+                code: value
+                for code, value in factor_panels[dt].items()
+                if code in group_codes
+            }
+            vals, rets, _, metadata = _cross_section_observation(
+                grouped_factors,
+                nav_frame,
+                evaluation_date,
+                forward_days,
+                min_obs=min_obs_per_group,
+            )
+            fatal_reasons = {
+                "insufficient_cross_section",
+                "constant_factor",
+                "constant_forward_return",
+            }
+            if fatal_reasons.intersection(metadata["invalid_reason_counts"]):
                 continue
 
-            vals = np.array([factor_panels[dt][c] for c in common])
-            rets = np.array([fwd[c] / cur[c] - 1 for c in common])
-            if np.std(vals, ddof=1) == 0 or np.std(rets, ddof=1) == 0:
-                continue
-
-            ic = compute_ic(vals, rets, method) * direction
+            ic = compute_ic(
+                vals, rets, method, min_obs=min_obs_per_group
+            ) * direction
             if np.isfinite(ic):
                 group_ics[g].append(ic)
 
@@ -1387,6 +1480,7 @@ def compute_group_ic(
             "icir_status": icir_status,
             "positive_pct": round(float((arr > 0).mean()), 4),
             "n_periods": len(ics),
+            "basis_metadata": dict(basis_metadata),
         }
 
     return results
@@ -1501,9 +1595,26 @@ def build_nav_factor_panels(
         f: {} for f in nav_factor_names + custom_factor_names + composite_factor_names
     }
 
+    normalized_nav_data: dict[str, pd.DataFrame] = {}
+    for code, frame in nav_data.items():
+        normalized = frame.copy()
+        parsed_dates = pd.to_datetime(normalized["date"], errors="coerce")
+        if parsed_dates.isna().any():
+            raise ValueError(f"{code}: NAV history contains invalid dates")
+        normalized["date"] = parsed_dates.dt.normalize()
+        normalized_nav_data[code] = normalized
+    nav_data = normalized_nav_data
+
+    normalized_monthly_dates: list[pd.Timestamp] = []
+    for raw_dt in monthly_dates:
+        parsed_dt = pd.to_datetime(raw_dt, errors="coerce")
+        if pd.isna(parsed_dt):
+            raise ValueError("monthly_dates contains an invalid date")
+        normalized_monthly_dates.append(pd.Timestamp(parsed_dt).normalize())
+    monthly_dates = normalized_monthly_dates
+
     # ── 预计算 NAV 矩阵（一次性构建，避免每月每基金重复加载） ──
     fund_codes = sorted(nav_data.keys())
-    code_to_idx = {c: i for i, c in enumerate(fund_codes)}
     resolutions = {}
     for code, df in nav_data.items():
         attrs = df.attrs if isinstance(df.attrs, dict) else {}
@@ -1567,7 +1678,11 @@ def build_nav_factor_panels(
             },
             "valid_code_count": len(resolutions),
         }
-    nav_wide = pd.DataFrame({code: resolution.series for code, resolution in resolutions.items()}).sort_index()
+    nav_wide = _normalise_nav_wide(
+        pd.DataFrame(
+            {code: resolution.series for code, resolution in resolutions.items()}
+        )
+    )
     nav_wide.attrs["nav_basis_by_code"] = {
         code: str(resolution.metadata["return_basis"]) for code, resolution in resolutions.items()
     }
@@ -1641,14 +1756,19 @@ def build_nav_factor_panels(
                 continue
             try:
                 sub_df = df[mask].copy()
-                resolved_series = resolutions[code].series
-                sub_df["date"] = pd.to_datetime(sub_df["date"]).dt.normalize()
+                resolved_series = nav_wide[code]
                 sub_df["nav"] = sub_df["date"].map(resolved_series)
                 sub_df = sub_df.dropna(subset=["nav"])
                 cfactors = compute_custom_factors(sub_df, dt)
                 for fname, val in cfactors.items():
-                    if fname in all_panels:
-                        all_panels[fname].setdefault(dt, {})[code] = val
+                    if fname not in all_panels:
+                        continue
+                    try:
+                        numeric_value = float(val)
+                    except (TypeError, ValueError):
+                        continue
+                    if np.isfinite(numeric_value):
+                        all_panels[fname].setdefault(dt, {})[code] = numeric_value
             except Exception as e:
                 log.debug("因子计算失败 %s@%s: %s", code, dt, e)
 

@@ -30,8 +30,6 @@ def _nav(values: dict[str, float]) -> pd.Series:
 
 def _engine_config(*, benchmark: str = "equal_weight", cost_bps: float = 0.0) -> BacktestConfig:
     def select_fn(_data, as_of=None, **_kwargs):
-        if str(as_of).startswith("2024-01"):
-            return []
         return [
             FundCandidate("A", "A", None, "fixture"),
             FundCandidate("B", "B", None, "fixture"),
@@ -60,9 +58,9 @@ def _engine_config(*, benchmark: str = "equal_weight", cost_bps: float = 0.0) ->
 
 def test_monthly_benchmark_modes_record_distinct_memberships() -> None:
     nav = {
-        "A": _nav({"2023-12-31": 100, "2024-01-31": 100, "2024-02-29": 110, "2024-03-31": 110}),
-        "B": _nav({"2023-12-31": 100, "2024-01-31": 100, "2024-02-29": 120, "2024-03-31": 120}),
-        "C": _nav({"2023-12-31": 100, "2024-01-31": 100, "2024-02-29": 130, "2024-03-31": 130}),
+        "A": _nav({"2023-12-31": 100, "2024-01-31": 110, "2024-02-29": 110, "2024-03-31": 110}),
+        "B": _nav({"2023-12-31": 100, "2024-01-31": 120, "2024-02-29": 120, "2024-03-31": 120}),
+        "C": _nav({"2023-12-31": 100, "2024-01-31": 130, "2024-02-29": 130, "2024-03-31": 130}),
     }
     equal_data = BacktestData(universe={code: code for code in nav}, nav_cache=nav)
     equal_data.load_signals = lambda *_args, **_kwargs: {}  # type: ignore[method-assign]
@@ -106,12 +104,13 @@ def test_monthly_missing_selected_nav_stays_cash_and_turnover_is_complete() -> N
     assert first["period_ledger"]["turnover"] == pytest.approx(0.5)
     assert first["lots"] == []
     assert first["daily_ledger"] == []
-    assert results[0].strategy_return == pytest.approx(0.5 * 0.2 - 0.005)
+    assert results[0].strategy_return == pytest.approx(-0.005)
     assert first["turnover"] == pytest.approx(0.5)
     second = results[1].metadata
-    assert second["cycle_status"] == "cash"
-    assert second["turnover"] == pytest.approx(0.5)
-    assert second["cost_basis"]["cost_return"] == pytest.approx(-0.005)
+    assert second["cycle_status"] == "invested"
+    assert second["turnover"] == pytest.approx(0.0)
+    assert second["cost_basis"]["cost_return"] == pytest.approx(0.0)
+    assert results[1].strategy_return == pytest.approx(0.5 * 0.2)
 
 
 def test_monthly_position_contract_rejects_duplicate_and_invalid_weights() -> None:

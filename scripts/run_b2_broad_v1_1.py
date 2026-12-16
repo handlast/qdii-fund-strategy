@@ -1,49 +1,111 @@
 """Generate a manual order estimate from unadjusted Tencent ETF quotes."""
 
 import argparse
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal as D
+from decimal import InvalidOperation
 import json
 from pathlib import Path
-import subprocess
+import urllib.request
 
 OUT = Path(__file__).resolve().parents[1] / "reports/b2_broad_v1_1"
+EQUITY_CODES = ("510300", "510500", "512890")
+BOND_CODES = ("511010",)
 WEIGHTS = {"510300": D(".2"), "510500": D(".2"), "512890": D(".2"), "511010": D(".4")}
 FEE = D(".0005")
+QUOTE_TIMEOUT_SECONDS = 8
+MAX_QUOTE_RESPONSE_BYTES = 64 * 1024
 
 
-def fetch_quotes():
-    url = "https://qt.gtimg.cn/q=" + ",".join("sh" + c for c in WEIGHTS)
-    raw = subprocess.check_output(["curl.exe", "-fsS", "--max-time", "8", url]).decode(
-        "gb18030"
-    )
+def _rounded_fee(amount):
+    return (amount * FEE).quantize(D("0.01"))
+
+
+def _parse_quote_response(raw: str) -> tuple[dict, date]:
+    expected_symbols = {f"sh{code}": code for code in WEIGHTS}
     quotes = {}
-    for line in raw.strip().splitlines():
-        f = line.split('"')[1].split("~")
-        quotes[f[2]] = (
-            f[1],
-            datetime.strptime(f[30], "%Y%m%d%H%M%S").date(),
-            *[D(f[i]) for i in [3, 4, 48, 47]],
-        )
-    return quotes
+    for raw_line in raw.strip().splitlines():
+        line = raw_line.strip()
+        parts = line.split('"')
+        if (
+            len(parts) != 3
+            or not parts[0].startswith("v_")
+            or not parts[0].endswith("=")
+            or parts[2].strip() not in {"", ";"}
+        ):
+            raise ValueError("invalid quote response line")
+        symbol = parts[0][2:-1]
+        expected_code = expected_symbols.get(symbol)
+        fields = parts[1].split("~")
+        if expected_code is None or len(fields) <= 48:
+            raise ValueError(f"{symbol}: unexpected symbol or truncated field list")
+        code = fields[2].strip()
+        if code != expected_code or code in quotes:
+            raise ValueError(f"{symbol}: quote code mismatch or duplicate")
+        stamp = fields[30].strip()
+        if len(stamp) != 14 or not stamp.isdigit():
+            raise ValueError(f"{symbol}: invalid quote timestamp format")
+        try:
+            quote_date = datetime.strptime(stamp, "%Y%m%d%H%M%S").date()
+            current, previous, high, low = (
+                D(fields[index].strip()) for index in (3, 4, 48, 47)
+            )
+        except (InvalidOperation, ValueError) as exc:
+            raise ValueError(f"{symbol}: invalid quote date or numeric field") from exc
+        name = fields[1].strip()
+        if not name or not all(
+            value.is_finite() and value > 0 for value in (current, previous, low, high)
+        ):
+            raise ValueError(f"{symbol}: invalid quote name or price")
+        quotes[code] = (name, quote_date, current, previous, low, high)
+    if set(quotes) != set(WEIGHTS):
+        raise ValueError("quote response is missing required symbols")
+    quote_dates = {quote[1] for quote in quotes.values()}
+    if len(quote_dates) != 1:
+        raise ValueError("quote response contains mixed dates")
+    return quotes, next(iter(quote_dates))
 
 
-def plan(cash, holdings, quotes, today):
+def fetch_quotes() -> tuple[dict, date]:
+    url = "https://qt.gtimg.cn/q=" + ",".join("sh" + c for c in WEIGHTS)
+    with urllib.request.urlopen(url, timeout=QUOTE_TIMEOUT_SECONDS) as response:
+        status = getattr(response, "status", None)
+        if status is not None and not 200 <= int(status) < 300:
+            raise ValueError(f"quote response returned HTTP {status}")
+        body = response.read(MAX_QUOTE_RESPONSE_BYTES + 1)
+    if len(body) > MAX_QUOTE_RESPONSE_BYTES:
+        raise ValueError("quote response exceeds size limit")
+    try:
+        raw = body.decode("gb18030")
+    except UnicodeDecodeError as exc:
+        raise ValueError("quote response is not valid GB18030") from exc
+    return _parse_quote_response(raw)
+
+
+def plan(cash, holdings, quotes, today, *, quote_date=None):
     cash = D(str(cash))
     if (
         not cash.is_finite()
         or cash < 0
         or set(holdings) != set(WEIGHTS)
         or set(quotes) != set(WEIGHTS)
+        or set(EQUITY_CODES) & set(BOND_CODES)
+        or set(EQUITY_CODES) | set(BOND_CODES) != set(WEIGHTS)
     ):
-        raise ValueError("invalid cash, holdings or missing quote")
+        raise ValueError("invalid cash, holdings, quote or asset-class mapping")
     if any(type(q) is not int or q < 0 or q % 100 for q in holdings.values()):
         raise ValueError("holdings must be nonnegative whole lots")
-    if len({q[1] for q in quotes.values()}) != 1:
+    quote_dates = {q[1] for q in quotes.values()}
+    if len(quote_dates) != 1:
         raise ValueError("mixed quote dates")
-    for c, (_, date, p, prev, low, high) in quotes.items():
+    inferred_quote_date = next(iter(quote_dates))
+    if quote_date is None:
+        quote_date = inferred_quote_date
+    elif type(quote_date) is not date or quote_date != inferred_quote_date:
+        raise ValueError("quote_date does not match the quote payload")
+    for c, (_, quote_day, p, prev, low, high) in quotes.items():
         if (
-            not 0 <= (today - date).days <= 5
+            not 0 <= (today - quote_day).days <= 5
             or not all(v.is_finite() and v > 0 for v in [p, prev, low, high])
             or not low < p < high
         ):
@@ -62,7 +124,7 @@ def plan(cash, holdings, quotes, today):
     def record(c, q):
         nonlocal cash
         amount = abs(q) * quotes[c][2]
-        fee = amount * FEE
+        fee = _rounded_fee(amount)
         cash -= q * quotes[c][2] + fee
         orders.append(
             dict(
@@ -80,20 +142,25 @@ def plan(cash, holdings, quotes, today):
         if q < 0:
             record(c, q)
     buys = {c: q for c, q in trades.items() if q > 0}
-    while sum(q * quotes[c][2] * (1 + FEE) for c, q in buys.items()) > cash:
+    while (
+        sum(q * quotes[c][2] + _rounded_fee(q * quotes[c][2]) for c, q in buys.items())
+        > cash
+    ):
         c = max(buys, key=lambda c: buys[c] * quotes[c][2])
         buys[c] -= 100
     for c, q in buys.items():
         trades[c] = q
         if q:
             record(c, q)
-    market = [(holdings[c] + trades[c]) * quotes[c][2] for c in WEIGHTS]
-    total = sum(market) + cash
+    market = {c: (holdings[c] + trades[c]) * quotes[c][2] for c in WEIGHTS}
+    total = sum(market.values()) + cash
+    equity_value = sum(market[code] for code in EQUITY_CODES)
+    bond_value = sum(market[code] for code in BOND_CODES)
     return dict(
-        quote_date=date.isoformat(),
+        quote_date=quote_date.isoformat(),
         cash=float(cash),
-        equity_pct=float(100 * sum(market[:3]) / total),
-        bond_pct=float(100 * market[3] / total),
+        equity_pct=float(100 * equity_value / total),
+        bond_pct=float(100 * bond_value / total),
         orders=orders,
     )
 
@@ -107,7 +174,14 @@ def main():
     parser.add_argument("--dry-run", action="store_true", help="标记为模拟清单")
     args = parser.parse_args()
     today = datetime.now(timezone(timedelta(hours=8))).date()
-    result = plan(args.cash, json.loads(args.holdings), fetch_quotes(), today)
+    quotes, quote_date = fetch_quotes()
+    result = plan(
+        args.cash,
+        json.loads(args.holdings),
+        quotes,
+        today,
+        quote_date=quote_date,
+    )
     result["dry_run"] = args.dry_run
     title = "模拟调仓" if args.dry_run else "人工调仓"
     lines = [
