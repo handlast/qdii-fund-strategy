@@ -674,7 +674,70 @@
             "n_tranches": 1
           },
           "unified_oos_metrics": null,
+          "weight_diagnostics": {
+            "decision_count": 60,
+            "average_weights": {
+              "510300": 0.17652237330063436,
+              "510500": 0.10915088969670667,
+              "512890": 0.2159934036693256,
+              "511010": 0.4983333333333333
+            },
+            "bond_cap_count": 59,
+            "bond_cap_share": 0.9833333333333333
+          },
           "auto_gate": null
+        }
+      },
+      "same_risk_controls": {
+        "static_50_50": {
+          "metrics": {
+            "cagr": 0.057018500124868865,
+            "sharpe": 0.7501427371156131,
+            "max_dd": -0.10109995978369413,
+            "cvar_95": -0.011725326357319113,
+            "annual_turnover": 0.3466652074310902
+          },
+          "rtl_cagr_spread_bps": 15.345890568527754,
+          "changes_vs_static_b2": {
+            "cagr": -0.004988965882735341,
+            "sharpe": 0.06429056196203164,
+            "max_dd": 0.022823767178217436,
+            "cvar_95": 0.0024852161827245214,
+            "annual_turnover": -0.004380633901951869
+          },
+          "comparison_to_cvar_tail_allocation": {
+            "cagr": -0.005514718355921655,
+            "sharpe": -0.04989719438004159,
+            "max_dd": -0.010986480093657658,
+            "cvar_95": 0.0004952072144251436,
+            "annual_turnover": 0.09499895790842555
+          },
+          "unified_oos_metrics": null
+        },
+        "fixed_bond40_cvar": {
+          "metrics": {
+            "cagr": 0.05690913100049855,
+            "sharpe": 0.6458164180437029,
+            "max_dd": -0.14533555955422028,
+            "cvar_95": -0.013734069002947132,
+            "annual_turnover": 0.5633633284886869
+          },
+          "rtl_cagr_spread_bps": 35.447545414517556,
+          "changes_vs_static_b2": {
+            "cagr": -0.005098335007105659,
+            "sharpe": -0.0400357571098785,
+            "max_dd": -0.02141183259230872,
+            "cvar_95": 0.0004764735370965025,
+            "annual_turnover": 0.2123174871556448
+          },
+          "comparison_to_cvar_tail_allocation": {
+            "cagr": -0.005405349231551337,
+            "sharpe": 0.05442912469186856,
+            "max_dd": 0.0332491196768685,
+            "cvar_95": 0.0025039498600531625,
+            "annual_turnover": -0.12169916314917112
+          },
+          "unified_oos_metrics": null
         }
       }
     },
@@ -1429,6 +1492,17 @@
             "Annual_Turnover": 0.532878431320735,
             "RTL_cagr_spread_bps": 70.05220852120297
           },
+          "weight_diagnostics": {
+            "decision_count": 35,
+            "average_weights": {
+              "510300": 0.17735242746312196,
+              "510500": 0.10022865666036145,
+              "512890": 0.22241891587651658,
+              "511010": 0.5
+            },
+            "bond_cap_count": 35,
+            "bond_cap_share": 1.0
+          },
           "auto_gate": {
             "label": "KEEP_CANDIDATE",
             "reasons": [],
@@ -1439,6 +1513,83 @@
               "cvar_95_loss_reduction": -0.003515268835156609,
               "rtl_spread_change_bps": -50.95888263183302
             }
+          },
+          "same_risk_control_gate": {
+            "label": "PASS",
+            "reasons": [],
+            "criteria_met": true,
+            "control": "static_50_50",
+            "improvements": {
+              "sharpe": 0.12181482651219089,
+              "calmar": 0.3244561465627941,
+              "cvar_95_loss_reduction": -0.0013084046256758523
+            }
+          }
+        }
+      },
+      "same_risk_controls": {
+        "static_50_50": {
+          "metrics": {
+            "cagr": 0.06781969012086697,
+            "sharpe": 0.909691504998826,
+            "max_dd": -0.06966495609878365,
+            "cvar_95": -0.010592711813874127,
+            "annual_turnover": 0.4955941557516181
+          },
+          "rtl_cagr_spread_bps": 98.30061826158865,
+          "changes_vs_static_b2": {
+            "cagr": -0.006567950589007943,
+            "sharpe": 0.07294169532877004,
+            "max_dd": 0.015848177718064904,
+            "cvar_95": 0.0022068642094807567,
+            "annual_turnover": -0.01106785785732839
+          },
+          "comparison_to_cvar_tail_allocation": {
+            "cagr": 0.0020109234340055515,
+            "sharpe": 0.12181482651219089,
+            "max_dd": 0.01586502366295328,
+            "cvar_95": 0.0013084046256758523,
+            "annual_turnover": 0.0372842755691169
+          },
+          "unified_oos_metrics": {
+            "OOS_CAGR": 0.06781969012086697,
+            "OOS_Sharpe": 0.909691504998826,
+            "OOS_MaxDD": -0.06966495609878365,
+            "OOS_CVaR_95": -0.010592711813874127,
+            "Annual_Turnover": 0.4955941557516181,
+            "RTL_cagr_spread_bps": 98.30061826158865
+          }
+        },
+        "fixed_bond40_cvar": {
+          "metrics": {
+            "cagr": 0.08413596502200327,
+            "sharpe": 1.0387965448029544,
+            "max_dd": -0.06693962398639985,
+            "cvar_95": -0.011133390515013417,
+            "annual_turnover": 0.5583409342608532
+          },
+          "rtl_cagr_spread_bps": 98.2061863940853,
+          "changes_vs_static_b2": {
+            "cagr": 0.009748324312128354,
+            "sharpe": 0.2020467351328984,
+            "max_dd": 0.018573509830448698,
+            "cvar_95": 0.0016661855083414667,
+            "annual_turnover": 0.05167892065190671
+          },
+          "comparison_to_cvar_tail_allocation": {
+            "cagr": -0.014305351467130745,
+            "sharpe": -0.007290213291937464,
+            "max_dd": 0.013139691550569488,
+            "cvar_95": 0.0018490833268151423,
+            "annual_turnover": -0.025462502940118203
+          },
+          "unified_oos_metrics": {
+            "OOS_CAGR": 0.08413596502200327,
+            "OOS_Sharpe": 1.0387965448029544,
+            "OOS_MaxDD": -0.06693962398639985,
+            "OOS_CVaR_95": -0.011133390515013417,
+            "Annual_Turnover": 0.5583409342608532,
+            "RTL_cagr_spread_bps": 98.2061863940853
           }
         }
       }

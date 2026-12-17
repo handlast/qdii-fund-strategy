@@ -53,12 +53,20 @@ DEFAULT_PRICES = ROOT / "data/research/etf_broad_hfq_2019_2026/close.csv"
 DEFAULT_REGIMES = ROOT / "data/regimes.csv"
 DEFAULT_OUTPUT_DIR = ROOT / "results/b2_research_overlays"
 ASSETS = ("510300", "510500", "512890", "511010")
+EQUITY_ASSETS = ("510300", "510500", "512890")
 BASE_WEIGHTS = {
     "510300": 0.20,
     "510500": 0.20,
     "512890": 0.20,
     "511010": 0.40,
 }
+STATIC_5050_WEIGHTS = {
+    "510300": 1.0 / 6.0,
+    "510500": 1.0 / 6.0,
+    "512890": 1.0 / 6.0,
+    "511010": 0.50,
+}
+FIXED_BOND_WEIGHT = 0.40
 FEE_RATE = 0.0005
 RTL_OFFSETS = (1, 5, 10, 15, 20)
 PERIOD_BOUNDARIES = {
@@ -111,6 +119,10 @@ def _period_prices(prices: pd.DataFrame, period: str) -> pd.DataFrame:
 
 def _static_target(_signal_date: pd.Timestamp) -> Mapping[str, float]:
     return BASE_WEIGHTS
+
+
+def _static_5050_target(_signal_date: pd.Timestamp) -> Mapping[str, float]:
+    return STATIC_5050_WEIGHTS
 
 
 def _target_from_weights(
@@ -275,7 +287,7 @@ def _crowding_target(prices: pd.DataFrame) -> TargetWeightsFn:
     return target
 
 
-def _cvar_target(prices: pd.DataFrame) -> TargetWeightsFn:
+def _cvar_decisions(prices: pd.DataFrame) -> pd.DataFrame:
     asset_returns = prices.pct_change(fill_method=None)
     decisions: dict[pd.Timestamp, dict[str, float]] = {}
     previous = dict(BASE_WEIGHTS)
@@ -295,13 +307,87 @@ def _cvar_target(prices: pd.DataFrame) -> TargetWeightsFn:
         previous = weights
         decisions[signal_date] = weights
 
-    def target(signal_date: pd.Timestamp) -> Mapping[str, float]:
-        eligible = [
-            date for date in decisions if date <= pd.Timestamp(signal_date)
-        ]
-        return decisions[max(eligible)] if eligible else BASE_WEIGHTS
+    return pd.DataFrame.from_dict(decisions, orient="index").reindex(
+        columns=list(ASSETS)
+    )
 
-    return target
+
+def _fixed_bond40_cvar_decisions(prices: pd.DataFrame) -> pd.DataFrame:
+    """Lock 511010 at 40% and allocate only the remaining equity budget."""
+    asset_returns = prices.pct_change(fill_method=None)
+    equity_returns = asset_returns.loc[:, list(EQUITY_ASSETS)]
+    decisions: dict[pd.Timestamp, dict[str, float]] = {}
+    previous_equity = {code: 1.0 / 3.0 for code in EQUITY_ASSETS}
+    equity_budget = 1.0 - FIXED_BOND_WEIGHT
+    relative_bounds = (
+        0.10 / equity_budget,
+        0.50 / equity_budget,
+    )
+    for signal_date in _month_signal_dates(prices):
+        history = equity_returns.loc[
+            equity_returns.index <= signal_date
+        ]
+        if history.empty:
+            equity_weights = previous_equity
+        else:
+            equity_weights = compute_min_cvar_weights(
+                history,
+                alpha=0.95,
+                bounds=relative_bounds,
+                prev_weights=previous_equity,
+                turnover_penalty=0.002,
+                window=120,
+            )
+        previous_equity = equity_weights
+        decisions[signal_date] = {
+            **{
+                code: equity_budget * float(equity_weights[str(code)])
+                for code in EQUITY_ASSETS
+            },
+            "511010": FIXED_BOND_WEIGHT,
+        }
+    return pd.DataFrame.from_dict(decisions, orient="index").reindex(
+        columns=list(ASSETS)
+    )
+
+
+def _cvar_target(prices: pd.DataFrame) -> TargetWeightsFn:
+    return _target_from_weights(_cvar_decisions(prices), fallback=BASE_WEIGHTS)
+
+
+def _cvar_weight_diagnostics(
+    decisions: pd.DataFrame,
+    prices: pd.DataFrame,
+) -> dict[str, Any]:
+    """Summarise the monthly decisions actually used inside a price period."""
+    ordered = decisions.sort_index()
+    used_dates: list[pd.Timestamp] = []
+    for signal_date in _month_signal_dates(prices):
+        eligible = ordered.index[ordered.index <= signal_date]
+        if not eligible.empty:
+            used_dates.append(pd.Timestamp(eligible[-1]))
+    if not used_dates:
+        return {
+            "decision_count": 0,
+            "average_weights": {code: None for code in ASSETS},
+            "bond_cap_count": 0,
+            "bond_cap_share": None,
+        }
+    sample = ordered.loc[used_dates]
+    bond_at_cap = np.isclose(
+        sample["511010"].to_numpy(dtype=float),
+        0.50,
+        atol=1e-6,
+    )
+    return {
+        "decision_count": len(sample),
+        "average_weights": {
+            code: float(sample[code].mean())
+            for code in ASSETS
+        },
+        "bond_cap_count": int(bond_at_cap.sum()),
+        "bond_cap_share": float(bond_at_cap.mean()),
+    }
 
 
 def _read_cache(
@@ -570,6 +656,55 @@ def _auto_gate(
     }
 
 
+def _same_risk_control_gate(
+    *,
+    oos: Mapping[str, float | None],
+    control: Mapping[str, float],
+    status: str,
+    degraded: bool,
+) -> dict[str, Any]:
+    """Require P2-4 to beat the zero-complexity 50/50 control materially."""
+    sharpe = oos["OOS_Sharpe"]
+    max_dd = oos["OOS_MaxDD"]
+    dollars = oos["OOS_CAGR"]
+    cvar = oos["OOS_CVaR_95"]
+    if status != "evaluated" or degraded or sharpe is None or max_dd is None:
+        return {
+            "label": "FAIL",
+            "reasons": ["not_evaluated_or_degraded"],
+            "criteria_met": False,
+        }
+    calmar = None if max_dd >= 0.0 else dollars / abs(max_dd)
+    control_calmar = _calmar(control)
+    sharpe_improvement = sharpe - control["sharpe"]
+    calmar_improvement = (
+        float(calmar - control_calmar)
+        if calmar is not None and control_calmar is not None
+        else 0.0
+    )
+    cvar_improvement = control["cvar_95"] - cvar
+    criteria_met = (
+        sharpe_improvement >= MIN_SHARPE_IMPROVEMENT
+        or calmar_improvement >= MIN_CALMAR_IMPROVEMENT
+        or cvar_improvement >= MIN_CVAR_IMPROVEMENT
+    )
+    return {
+        "label": "PASS" if criteria_met else "FAIL",
+        "reasons": (
+            []
+            if criteria_met
+            else ["no_material_improvement_over_static_50_50"]
+        ),
+        "criteria_met": criteria_met,
+        "control": "static_50_50",
+        "improvements": {
+            "sharpe": sharpe_improvement,
+            "calmar": calmar_improvement,
+            "cvar_95_loss_reduction": cvar_improvement,
+        },
+    }
+
+
 def run_suite(
     prices: pd.DataFrame,
     *,
@@ -582,6 +717,8 @@ def run_suite(
 
     returns = prices.pct_change(fill_method=None)
     regime_labels, regime_status = _load_market_regimes(prices, regime_path)
+    cvar_decisions = _cvar_decisions(prices)
+    fixed_bond40_cvar_decisions = _fixed_bond40_cvar_decisions(prices)
     regime_weights = compute_regime_risk_parity_weights(
         returns,
         regime_labels,
@@ -629,7 +766,10 @@ def run_suite(
         ),
         "etf_crowding_guard": _crowding_target(prices),
         "fx_qdii_tilt": None,
-        "cvar_tail_allocation": _cvar_target(prices),
+        "cvar_tail_allocation": _target_from_weights(
+            cvar_decisions,
+            fallback=BASE_WEIGHTS,
+        ),
     }
     statuses: dict[str, dict[str, Any]] = {
         name: {"status": "evaluated", "degraded": False, "reasons": []}
@@ -685,6 +825,42 @@ def run_suite(
                     else None
                 ),
             }
+        modules["cvar_tail_allocation"]["weight_diagnostics"] = (
+            _cvar_weight_diagnostics(cvar_decisions, scoped)
+        )
+        controls: dict[str, Any] = {}
+        control_targets: dict[str, TargetWeightsFn] = {
+            "static_50_50": _static_5050_target,
+            "fixed_bond40_cvar": _target_from_weights(
+                fixed_bond40_cvar_decisions,
+                fallback=BASE_WEIGHTS,
+            ),
+        }
+        for control_name, control_target in control_targets.items():
+            control_metrics, control_rtl = _fixed_offset(
+                scoped,
+                control_target,
+            )
+            controls[control_name] = {
+                "metrics": control_metrics,
+                "rtl_cagr_spread_bps": float(control_rtl["cagr_spread_bps"]),
+                "changes_vs_static_b2": _metric_changes(
+                    control_metrics,
+                    baseline_metrics,
+                ),
+                "comparison_to_cvar_tail_allocation": _metric_changes(
+                    modules["cvar_tail_allocation"]["metrics"],
+                    control_metrics,
+                ),
+                "unified_oos_metrics": (
+                    _oos_metrics(
+                        control_metrics,
+                        float(control_rtl["cagr_spread_bps"]),
+                    )
+                    if period == "out_of_sample"
+                    else None
+                ),
+            }
         period_results[period] = {
             "range": {
                 "start": scoped.index[0].date().isoformat(),
@@ -696,6 +872,7 @@ def run_suite(
                 "rtl_cagr_spread_bps": float(baseline_rtl["cagr_spread_bps"]),
             },
             "modules": modules,
+            "same_risk_controls": controls,
         }
 
     oos = period_results["out_of_sample"]
@@ -718,6 +895,20 @@ def run_suite(
                 module["auto_gate"]["reasons"].append(
                     "degraded_or_partial_research_inputs"
                 )
+    cvar_module = oos["modules"]["cvar_tail_allocation"]
+    same_risk_gate = _same_risk_control_gate(
+        oos=cvar_module["unified_oos_metrics"],
+        control=oos["same_risk_controls"]["static_50_50"]["metrics"],
+        status=cvar_module["status"],
+        degraded=cvar_module["degraded"],
+    )
+    cvar_module["same_risk_control_gate"] = same_risk_gate
+    if not same_risk_gate["criteria_met"]:
+        cvar_module["auto_gate"]["label"] = "REJECTED"
+        cvar_module["auto_gate"]["criteria_met"] = False
+        for reason in same_risk_gate["reasons"]:
+            if reason not in cvar_module["auto_gate"]["reasons"]:
+                cvar_module["auto_gate"]["reasons"].append(reason)
     for module in period_results["in_sample"]["modules"].values():
         module["auto_gate"] = None
 
@@ -795,6 +986,79 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             f"| {_format_metric(unified['RTL_cagr_spread_bps'])} "
             f"| {gate['label']}：{reasons} |"
         )
+    cvar_module = oos["modules"]["cvar_tail_allocation"]
+    cvar_diagnostics = cvar_module["weight_diagnostics"]
+    same_risk_gate = cvar_module["same_risk_control_gate"]
+    average_weights = "，".join(
+        f"{code} {_format_metric(value, percent=True)}"
+        for code, value in cvar_diagnostics["average_weights"].items()
+    )
+    lines.extend(
+        [
+            "",
+            "## P2-4 同风险对照组证伪",
+            "",
+            f"- 样本外月度决策数：{cvar_diagnostics['decision_count']}。",
+            f"- P2-4 平均目标权重：{average_weights}。",
+            "- `511010` 触及 50% 上限："
+            f"{cvar_diagnostics['bond_cap_count']}/"
+            f"{cvar_diagnostics['decision_count']}，占 "
+            f"{_format_metric(cvar_diagnostics['bond_cap_share'], percent=True)}。",
+            "",
+            "| 同风险对照组 | OOS CAGR | OOS Sharpe | OOS MaxDD | OOS CVaR 95% | "
+            "年换手 | RTL 离散度 bps |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ]
+    )
+    control_labels = {
+        "static_50_50": "静态 50/50（三只权益各 1/6）",
+        "fixed_bond40_cvar": "锁定国债 40%，仅三只权益做 CVaR",
+    }
+    for control_name, control in oos["same_risk_controls"].items():
+        control_unified = control["unified_oos_metrics"]
+        lines.append(
+            f"| {control_labels[control_name]} (`{control_name}`) "
+            f"| {_format_metric(control_unified['OOS_CAGR'], percent=True)} "
+            f"| {_format_metric(control_unified['OOS_Sharpe'])} "
+            f"| {_format_metric(control_unified['OOS_MaxDD'], percent=True)} "
+            f"| {_format_metric(control_unified['OOS_CVaR_95'], percent=True)} "
+            f"| {_format_metric(control_unified['Annual_Turnover'], percent=True)} "
+            f"| {_format_metric(control_unified['RTL_cagr_spread_bps'])} |"
+        )
+    improvements = same_risk_gate.get("improvements", {})
+    if same_risk_gate["criteria_met"]:
+        conclusion = (
+            "PASS：相对静态 50/50 达到预设经济显著性门槛"
+            f"（Sharpe Δ {improvements['sharpe']:.3f}，"
+            f"Calmar Δ {improvements['calmar']:.3f}，"
+            "CVaR 95% 损失改善 "
+            f"{improvements['cvar_95_loss_reduction']:.2%}）。"
+        )
+    else:
+        conclusion = (
+            "FAIL：相对静态 50/50 未达到预设经济显著性门槛，"
+            "P2-4 自动淘汰为 `REJECTED`。"
+        )
+    fixed_control_difference = oos["same_risk_controls"][
+        "fixed_bond40_cvar"
+    ]["comparison_to_cvar_tail_allocation"]
+    lines.extend(
+        [
+            "",
+            f"- 同风险证伪结论：{conclusion}",
+            "- 锁定国债 40% 的对照只用于判断 P2-4 的增量是否来自"
+            "权益内部的 CVaR 优化，而不是把更多仓位推给国债上限。",
+            "- P2-4 减锁定国债 40% 对照：CAGR "
+            f"{_format_metric(fixed_control_difference['cagr'], percent=True)}、"
+            "Sharpe "
+            f"{fixed_control_difference['sharpe']:+.3f}、MaxDD "
+            f"{_format_metric(fixed_control_difference['max_dd'], percent=True)}、"
+            "CVaR 95% "
+            f"{_format_metric(fixed_control_difference['cvar_95'], percent=True)}；"
+            "只有前者同时明显优于静态 50/50，不能把这一结果单独表述为"
+            "相对固定 40% 国债的纯线性规划 Alpha。",
+        ]
+    )
     thresholds = report["gate_thresholds"]
     fx_input = report["fx_input"]
     lines.extend(
@@ -810,6 +1074,8 @@ def render_markdown(report: Mapping[str, Any]) -> str:
             f"{thresholds['maximum_rtl_spread_worsening_bps']:.1f} bps。",
             "- 这是预先设定的经济显著性门槛，不是统计 p 值检验。",
             "- 缺失/部分输入导致的降级项不得标为 `KEEP_CANDIDATE`。",
+            "- P2-4 还必须相对静态 50/50 同风险对照达到上述 Sharpe、"
+            "Calmar 或 CVaR 经济显著性门槛，否则自动淘汰。",
             "",
             "## 数据缺口与边界",
             "",

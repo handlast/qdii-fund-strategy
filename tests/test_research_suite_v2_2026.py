@@ -314,5 +314,73 @@ def test_unified_suite_reports_all_modules_and_research_only_gate(
     )
     assert oos["modules"]["fx_qdii_tilt"]["auto_gate"]["label"] == "REJECTED"
     assert oos["modules"]["risk_premium_allocation"]["auto_gate"]["label"] == "REJECTED"
+    assert set(oos["same_risk_controls"]) == {
+        "static_50_50",
+        "fixed_bond40_cvar",
+    }
+    diagnostics = oos["modules"]["cvar_tail_allocation"]["weight_diagnostics"]
+    assert diagnostics["decision_count"] > 0
+    assert sum(diagnostics["average_weights"].values()) == pytest.approx(1.0)
+    assert 0.0 <= diagnostics["bond_cap_share"] <= 1.0
+    same_risk_gate = oos["modules"]["cvar_tail_allocation"][
+        "same_risk_control_gate"
+    ]
+    assert same_risk_gate["label"] in {"PASS", "FAIL"}
+    if not same_risk_gate["criteria_met"]:
+        assert oos["modules"]["cvar_tail_allocation"]["auto_gate"]["label"] == "REJECTED"
     markdown = suite.render_markdown(report)
-    assert "KEEP_CANDIDATE" in markdown or "REJECTED" in markdown
+    assert "P2-4 同风险对照组证伪" in markdown
+    assert "平均目标权重" in markdown
+    assert "静态 50/50" in markdown
+    assert "锁定国债 40%" in markdown
+
+
+def test_fixed_bond40_control_keeps_bond_locked_and_equities_invested() -> None:
+    returns = _returns(rows=180)
+    prices = 100.0 * (1.0 + returns).cumprod()
+
+    decisions = suite._fixed_bond40_cvar_decisions(prices)
+    cut = prices.index[130]
+    changed = prices.copy()
+    changed.loc[changed.index >= cut] *= 5.0
+    mutated = suite._fixed_bond40_cvar_decisions(changed)
+
+    assert np.allclose(decisions["511010"].to_numpy(), 0.40)
+    assert np.allclose(
+        decisions[list(suite.EQUITY_ASSETS)].sum(axis=1).to_numpy(),
+        0.60,
+    )
+    assert (decisions >= 0.0).all().all()
+    assert np.allclose(decisions.sum(axis=1).to_numpy(), 1.0)
+    assert (decisions[list(suite.EQUITY_ASSETS)] <= 0.50 + 1e-9).all().all()
+    pd.testing.assert_frame_equal(
+        decisions.loc[decisions.index <= cut],
+        mutated.loc[mutated.index <= cut],
+    )
+
+
+def test_same_risk_gate_rejects_static_50_50_lookalike() -> None:
+    control = {
+        "cagr": 0.05,
+        "sharpe": 0.80,
+        "max_dd": -0.10,
+        "cvar_95": -0.015,
+        "annual_turnover": 0.50,
+    }
+    gate = suite._same_risk_control_gate(
+        oos={
+            "OOS_CAGR": control["cagr"],
+            "OOS_Sharpe": control["sharpe"],
+            "OOS_MaxDD": control["max_dd"],
+            "OOS_CVaR_95": control["cvar_95"],
+            "Annual_Turnover": control["annual_turnover"],
+            "RTL_cagr_spread_bps": 100.0,
+        },
+        control=control,
+        status="evaluated",
+        degraded=False,
+    )
+
+    assert gate["label"] == "FAIL"
+    assert gate["criteria_met"] is False
+    assert "no_material_improvement_over_static_50_50" in gate["reasons"]
