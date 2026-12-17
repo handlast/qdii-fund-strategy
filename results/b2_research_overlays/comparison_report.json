@@ -1,0 +1,509 @@
+{
+  "schema": "b2-research-overlays-comparison-v1",
+  "research_only": true,
+  "gate_unlock": false,
+  "production_default_weights_modified": false,
+  "price_basis": "exchange_close_hfq_research_only",
+  "price_source": "data/research/etf_broad_hfq_2019_2026/close.csv",
+  "data_range": {
+    "start": "2019-01-18",
+    "end": "2026-11-27"
+  },
+  "fee_rate_one_way": 0.0005,
+  "base_weights": {
+    "510300": 0.2,
+    "510500": 0.2,
+    "512890": 0.2,
+    "511010": 0.4
+  },
+  "rtl_offsets": [
+    1,
+    5,
+    10,
+    15,
+    20
+  ],
+  "periods": {
+    "in_sample": {
+      "period": {
+        "start": "2019-01-18",
+        "end": "2023-12-29",
+        "trading_days": 1202
+      },
+      "strategies": {
+        "static_b2_60_40": {
+          "cagr": 0.062007466007604206,
+          "sharpe": 0.6858521751535814,
+          "max_dd": -0.12392372696191156,
+          "cvar_95": -0.014210542540043634,
+          "annual_turnover": 0.35104584133304206
+        },
+        "correlation_regime_overlay": {
+          "cagr": 0.061183969192044385,
+          "sharpe": 0.6766420581231908,
+          "max_dd": -0.12392372696191156,
+          "cvar_95": -0.014253501164759909,
+          "annual_turnover": 0.4057550135110722
+        },
+        "vol_target_overlay": {
+          "cagr": 0.059683576734592236,
+          "sharpe": 0.698078614736652,
+          "max_dd": -0.11454996053758815,
+          "cvar_95": -0.01330082791481481,
+          "annual_turnover": 0.6130500815764877
+        }
+      },
+      "changes_vs_static": {
+        "correlation_regime_overlay": {
+          "cagr": -0.000823496815559821,
+          "sharpe": -0.009210117030390652,
+          "max_dd": 0.0,
+          "cvar_95": -4.295862471627443e-05,
+          "annual_turnover": 0.05470917217803012
+        },
+        "vol_target_overlay": {
+          "cagr": -0.00232388927301197,
+          "sharpe": 0.01222643958307057,
+          "max_dd": 0.009373766424323415,
+          "cvar_95": 0.0009097146252288243,
+          "annual_turnover": 0.2620042402434456
+        }
+      },
+      "rtl_static_b2": {
+        "cagr_min": 0.0605983362671616,
+        "cagr_max": 0.062007466007604206,
+        "cagr_spread_bps": 14.09129740442605,
+        "sharpe_std": 0.005916154611682653,
+        "max_dd_worst": -0.12427533288241488,
+        "avg_annual_turnover": 0.33951841537375205,
+        "by_offset": {
+          "1": {
+            "cagr": 0.062007466007604206,
+            "sharpe": 0.6858521751535814,
+            "max_dd": -0.12392372696191156,
+            "cvar_95": -0.014210542540043634,
+            "annual_turnover": 0.35104584133304206,
+            "fee_rate": 0.0005,
+            "n_tranches": 1,
+            "offset": 1
+          },
+          "5": {
+            "cagr": 0.06120970063480935,
+            "sharpe": 0.6810910184180029,
+            "max_dd": -0.12427533288241488,
+            "cvar_95": -0.014148366473146608,
+            "annual_turnover": 0.3424236766851748,
+            "fee_rate": 0.0005,
+            "n_tranches": 1,
+            "offset": 5
+          },
+          "10": {
+            "cagr": 0.06128490452892521,
+            "sharpe": 0.6805146330452313,
+            "max_dd": -0.12368204132330596,
+            "cvar_95": -0.014172005817547045,
+            "annual_turnover": 0.3348927666680627,
+            "fee_rate": 0.0005,
+            "n_tranches": 1,
+            "offset": 10
+          },
+          "15": {
+            "cagr": 0.061582213064758085,
+            "sharpe": 0.6825805345005334,
+            "max_dd": -0.12375525519050379,
+            "cvar_95": -0.014192357468113688,
+            "annual_turnover": 0.33628730877638996,
+            "fee_rate": 0.0005,
+            "n_tranches": 1,
+            "offset": 15
+          },
+          "20": {
+            "cagr": 0.0605983362671616,
+            "sharpe": 0.6701183920754907,
+            "max_dd": -0.12396426000025829,
+            "cvar_95": -0.014300555174975348,
+            "annual_turnover": 0.33294248340609056,
+            "fee_rate": 0.0005,
+            "n_tranches": 1,
+            "offset": 20
+          }
+        },
+        "fee_rate": 0.0005,
+        "n_tranches": 1
+      },
+      "two_tranche_cost_comparison": {
+        "single_day": {
+          "cagr_min": 0.0605983362671616,
+          "cagr_max": 0.062007466007604206,
+          "cagr_spread_bps": 14.09129740442605,
+          "sharpe_std": 0.005916154611682653,
+          "max_dd_worst": -0.12427533288241488,
+          "avg_annual_turnover": 0.33951841537375205,
+          "by_offset": {
+            "1": {
+              "cagr": 0.062007466007604206,
+              "sharpe": 0.6858521751535814,
+              "max_dd": -0.12392372696191156,
+              "cvar_95": -0.014210542540043634,
+              "annual_turnover": 0.35104584133304206,
+              "fee_rate": 0.0005,
+              "n_tranches": 1,
+              "offset": 1
+            },
+            "5": {
+              "cagr": 0.06120970063480935,
+              "sharpe": 0.6810910184180029,
+              "max_dd": -0.12427533288241488,
+              "cvar_95": -0.014148366473146608,
+              "annual_turnover": 0.3424236766851748,
+              "fee_rate": 0.0005,
+              "n_tranches": 1,
+              "offset": 5
+            },
+            "10": {
+              "cagr": 0.06128490452892521,
+              "sharpe": 0.6805146330452313,
+              "max_dd": -0.12368204132330596,
+              "cvar_95": -0.014172005817547045,
+              "annual_turnover": 0.3348927666680627,
+              "fee_rate": 0.0005,
+              "n_tranches": 1,
+              "offset": 10
+            },
+            "15": {
+              "cagr": 0.061582213064758085,
+              "sharpe": 0.6825805345005334,
+              "max_dd": -0.12375525519050379,
+              "cvar_95": -0.014192357468113688,
+              "annual_turnover": 0.33628730877638996,
+              "fee_rate": 0.0005,
+              "n_tranches": 1,
+              "offset": 15
+            },
+            "20": {
+              "cagr": 0.0605983362671616,
+              "sharpe": 0.6701183920754907,
+              "max_dd": -0.12396426000025829,
+              "cvar_95": -0.014300555174975348,
+              "annual_turnover": 0.33294248340609056,
+              "fee_rate": 0.0005,
+              "n_tranches": 1,
+              "offset": 20
+            }
+          },
+          "fee_rate": 0.0005,
+          "n_tranches": 1
+        },
+        "tranched": {
+          "cagr_min": 0.06089461712922706,
+          "cagr_max": 0.06203126274361326,
+          "cagr_spread_bps": 11.366456143862003,
+          "sharpe_std": 0.005148249063226583,
+          "max_dd_worst": -0.12417256934111309,
+          "avg_annual_turnover": 0.344682411746012,
+          "by_offset": {
+            "1": {
+              "cagr": 0.06135679864066712,
+              "sharpe": 0.6805974211196016,
+              "max_dd": -0.12368778442831863,
+              "cvar_95": -0.014193191708038837,
+              "annual_turnover": 0.3490236642243476,
+              "fee_rate": 0.0005,
+              "n_tranches": 2,
+              "offset": 1
+            },
+            "5": {
+              "cagr": 0.06093960652841779,
+              "sharpe": 0.6776359258197017,
+              "max_dd": -0.12383562477818266,
+              "cvar_95": -0.014179499532980254,
+              "annual_turnover": 0.3394193141387497,
+              "fee_rate": 0.0005,
+              "n_tranches": 2,
+              "offset": 5
+            },
+            "10": {
+              "cagr": 0.06168532315026365,
+              "sharpe": 0.6846042690998643,
+              "max_dd": -0.12240460849923507,
+              "cvar_95": -0.014159484489059572,
+              "annual_turnover": 0.3470273575150879,
+              "fee_rate": 0.0005,
+              "n_tranches": 2,
+              "offset": 10
+            },
+            "15": {
+              "cagr": 0.06203126274361326,
+              "sharpe": 0.6859064828339284,
+              "max_dd": -0.12417256934111309,
+              "cvar_95": -0.014213858817148895,
+              "annual_turnover": 0.3477873350815012,
+              "fee_rate": 0.0005,
+              "n_tranches": 2,
+              "offset": 15
+            },
+            "20": {
+              "cagr": 0.06089461712922706,
+              "sharpe": 0.6733047876276347,
+              "max_dd": -0.12398730641558131,
+              "cvar_95": -0.014293737436762117,
+              "annual_turnover": 0.3401543877703735,
+              "fee_rate": 0.0005,
+              "n_tranches": 2,
+              "offset": 20
+            }
+          },
+          "fee_rate": 0.0005,
+          "n_tranches": 2
+        },
+        "rtl_reduction_bps": 2.724841260564048,
+        "extra_cost_bps": 0.025819981861299413,
+        "net_benefit_bps": 2.699021278702749,
+        "cost_aware_verdict": "USE_TRANCHED",
+        "fee_rate": 0.0005,
+        "n_tranches": 2
+      }
+    },
+    "out_of_sample": {
+      "period": {
+        "start": "2024-01-02",
+        "end": "2026-11-27",
+        "trading_days": 703
+      },
+      "strategies": {
+        "static_b2_60_40": {
+          "cagr": 0.07438764070987491,
+          "sharpe": 0.836749809670056,
+          "max_dd": -0.08551313381684855,
+          "cvar_95": -0.012799576023354884,
+          "annual_turnover": 0.5066620136089465
+        },
+        "correlation_regime_overlay": {
+          "cagr": 0.07438764070987491,
+          "sharpe": 0.836749809670056,
+          "max_dd": -0.08551313381684855,
+          "cvar_95": -0.012799576023354884,
+          "annual_turnover": 0.5066620136089465
+        },
+        "vol_target_overlay": {
+          "cagr": 0.07939993939354184,
+          "sharpe": 0.9215529225783325,
+          "max_dd": -0.08551313381684877,
+          "cvar_95": -0.012071151786091963,
+          "annual_turnover": 0.7081136729994023
+        }
+      },
+      "changes_vs_static": {
+        "correlation_regime_overlay": {
+          "cagr": 0.0,
+          "sharpe": 0.0,
+          "max_dd": 0.0,
+          "cvar_95": 0.0,
+          "annual_turnover": 0.0
+        },
+        "vol_target_overlay": {
+          "cagr": 0.005012298683666927,
+          "sharpe": 0.08480311290827658,
+          "max_dd": -2.220446049250313e-16,
+          "cvar_95": 0.0007284242372629212,
+          "annual_turnover": 0.20145165939045584
+        }
+      },
+      "rtl_static_b2": {
+        "cagr_min": 0.07354073394894356,
+        "cagr_max": 0.08564184306424716,
+        "cagr_spread_bps": 121.01109115303599,
+        "sharpe_std": 0.054716947913040034,
+        "max_dd_worst": -0.09147945592461959,
+        "avg_annual_turnover": 0.4882413091394236,
+        "by_offset": {
+          "1": {
+            "cagr": 0.07438764070987491,
+            "sharpe": 0.836749809670056,
+            "max_dd": -0.08551313381684855,
+            "cvar_95": -0.012799576023354884,
+            "annual_turnover": 0.5066620136089465,
+            "fee_rate": 0.0005,
+            "n_tranches": 1,
+            "offset": 1
+          },
+          "5": {
+            "cagr": 0.07420148515096447,
+            "sharpe": 0.8300387587733055,
+            "max_dd": -0.09023678723542039,
+            "cvar_95": -0.012964938695188733,
+            "annual_turnover": 0.48067263214595707,
+            "fee_rate": 0.0005,
+            "n_tranches": 1,
+            "offset": 5
+          },
+          "10": {
+            "cagr": 0.07354073394894356,
+            "sharpe": 0.819510608154288,
+            "max_dd": -0.09147945592461959,
+            "cvar_95": -0.013061109999247457,
+            "annual_turnover": 0.4785500126124525,
+            "fee_rate": 0.0005,
+            "n_tranches": 1,
+            "offset": 10
+          },
+          "15": {
+            "cagr": 0.08564184306424716,
+            "sharpe": 0.9541675868389058,
+            "max_dd": -0.08903686614318351,
+            "cvar_95": -0.012578383334437402,
+            "annual_turnover": 0.48874088809928906,
+            "fee_rate": 0.0005,
+            "n_tranches": 1,
+            "offset": 15
+          },
+          "20": {
+            "cagr": 0.07588788273030667,
+            "sharpe": 0.8663073525138507,
+            "max_dd": -0.08722882997535708,
+            "cvar_95": -0.012452041312736742,
+            "annual_turnover": 0.486580999230473,
+            "fee_rate": 0.0005,
+            "n_tranches": 1,
+            "offset": 20
+          }
+        },
+        "fee_rate": 0.0005,
+        "n_tranches": 1
+      },
+      "two_tranche_cost_comparison": {
+        "single_day": {
+          "cagr_min": 0.07354073394894356,
+          "cagr_max": 0.08564184306424716,
+          "cagr_spread_bps": 121.01109115303599,
+          "sharpe_std": 0.054716947913040034,
+          "max_dd_worst": -0.09147945592461959,
+          "avg_annual_turnover": 0.4882413091394236,
+          "by_offset": {
+            "1": {
+              "cagr": 0.07438764070987491,
+              "sharpe": 0.836749809670056,
+              "max_dd": -0.08551313381684855,
+              "cvar_95": -0.012799576023354884,
+              "annual_turnover": 0.5066620136089465,
+              "fee_rate": 0.0005,
+              "n_tranches": 1,
+              "offset": 1
+            },
+            "5": {
+              "cagr": 0.07420148515096447,
+              "sharpe": 0.8300387587733055,
+              "max_dd": -0.09023678723542039,
+              "cvar_95": -0.012964938695188733,
+              "annual_turnover": 0.48067263214595707,
+              "fee_rate": 0.0005,
+              "n_tranches": 1,
+              "offset": 5
+            },
+            "10": {
+              "cagr": 0.07354073394894356,
+              "sharpe": 0.819510608154288,
+              "max_dd": -0.09147945592461959,
+              "cvar_95": -0.013061109999247457,
+              "annual_turnover": 0.4785500126124525,
+              "fee_rate": 0.0005,
+              "n_tranches": 1,
+              "offset": 10
+            },
+            "15": {
+              "cagr": 0.08564184306424716,
+              "sharpe": 0.9541675868389058,
+              "max_dd": -0.08903686614318351,
+              "cvar_95": -0.012578383334437402,
+              "annual_turnover": 0.48874088809928906,
+              "fee_rate": 0.0005,
+              "n_tranches": 1,
+              "offset": 15
+            },
+            "20": {
+              "cagr": 0.07588788273030667,
+              "sharpe": 0.8663073525138507,
+              "max_dd": -0.08722882997535708,
+              "cvar_95": -0.012452041312736742,
+              "annual_turnover": 0.486580999230473,
+              "fee_rate": 0.0005,
+              "n_tranches": 1,
+              "offset": 20
+            }
+          },
+          "fee_rate": 0.0005,
+          "n_tranches": 1
+        },
+        "tranched": {
+          "cagr_min": 0.07272459066430548,
+          "cagr_max": 0.08408469440017652,
+          "cagr_spread_bps": 113.60103735871041,
+          "sharpe_std": 0.05418528441452744,
+          "max_dd_worst": -0.09128442155593008,
+          "avg_annual_turnover": 0.48791436659232473,
+          "by_offset": {
+            "1": {
+              "cagr": 0.07272459066430548,
+              "sharpe": 0.8153817712865571,
+              "max_dd": -0.08768939402493747,
+              "cvar_95": -0.012907119910296111,
+              "annual_turnover": 0.49539525391482214,
+              "fee_rate": 0.0005,
+              "n_tranches": 2,
+              "offset": 1
+            },
+            "5": {
+              "cagr": 0.0740256238011292,
+              "sharpe": 0.8263740525389485,
+              "max_dd": -0.08982937912036448,
+              "cvar_95": -0.013002205972821566,
+              "annual_turnover": 0.4857017653873665,
+              "fee_rate": 0.0005,
+              "n_tranches": 2,
+              "offset": 5
+            },
+            "10": {
+              "cagr": 0.07325090588089589,
+              "sharpe": 0.8173548068256145,
+              "max_dd": -0.09128442155593008,
+              "cvar_95": -0.013037813911509313,
+              "annual_turnover": 0.4781195030148747,
+              "fee_rate": 0.0005,
+              "n_tranches": 2,
+              "offset": 10
+            },
+            "15": {
+              "cagr": 0.08408469440017652,
+              "sharpe": 0.9383919909803001,
+              "max_dd": -0.08945177728808129,
+              "cvar_95": -0.012609528519820492,
+              "annual_turnover": 0.489065191376229,
+              "fee_rate": 0.0005,
+              "n_tranches": 2,
+              "offset": 15
+            },
+            "20": {
+              "cagr": 0.0777105787324801,
+              "sharpe": 0.8866295067770233,
+              "max_dd": -0.08596279676264973,
+              "cvar_95": -0.01241878848120468,
+              "annual_turnover": 0.4912901192683312,
+              "fee_rate": 0.0005,
+              "n_tranches": 2,
+              "offset": 20
+            }
+          },
+          "fee_rate": 0.0005,
+          "n_tranches": 2
+        },
+        "rtl_reduction_bps": 7.410053794325577,
+        "extra_cost_bps": 0.0,
+        "net_benefit_bps": 7.410053794325577,
+        "cost_aware_verdict": "USE_TRANCHED",
+        "fee_rate": 0.0005,
+        "n_tranches": 2
+      }
+    }
+  },
+  "erp_corridor_status": "not_evaluated: local ETF price cache has no earnings-yield, dividend-yield, or bond-yield panel; missing-data behavior is covered by unit tests"
+}
