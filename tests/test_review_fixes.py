@@ -179,6 +179,59 @@ def test_nav_factor_panels_exclude_funds_below_min_history() -> None:
     assert "late" not in panels["mom_1m"].get(dates[-1], {})
 
 
+def test_nav_factor_panels_normalize_dates_and_drop_nonfinite_custom_values(
+    monkeypatch,
+) -> None:
+    import core.factor_utils as factor_utils
+    import scripts.custom_factors as custom_factors
+    from core.ic_engine import build_nav_factor_panels
+
+    dates = pd.date_range("2024-01-01 12:00", periods=4, freq="D")
+    frame = pd.DataFrame({"date": dates, "nav": [1.0, 1.1, 1.2, 1.3]})
+    frame.attrs.update(
+        {
+            "return_nav_selection": {"return_basis": "unit_nav_unadjusted"},
+            "source_metadata": {
+                "source_id": "synthetic-test:custom",
+                "source_version": "v1",
+            },
+            "gate_snapshot": {
+                "gate_status": "BACKTEST_CREDIBILITY_BLOCKED",
+                "gate_unlock": False,
+                "production_allowed": False,
+            },
+        }
+    )
+    seen_dates: list[list[pd.Timestamp]] = []
+    monkeypatch.setattr(
+        factor_utils, "compute_nav_factors", lambda values: {"nav_test": 0.0}
+    )
+    monkeypatch.setattr(
+        factor_utils,
+        "_compute_nav_factors_vectorized",
+        lambda nav, dd, hurst: {},
+    )
+    monkeypatch.setattr(factor_utils, "_hurst_dfa", lambda returns: 0.5)
+    monkeypatch.setattr(factor_utils, "compute_composite_factors", lambda factors: {})
+
+    def fake_custom_factors(sub_df: pd.DataFrame, dt: pd.Timestamp) -> dict[str, float]:
+        seen_dates.append(sub_df["date"].tolist())
+        return {"nav_skewness": 1.5, "nav_recovery_days": np.inf}
+
+    monkeypatch.setattr(custom_factors, "compute_custom_factors", fake_custom_factors)
+
+    panels, _ = build_nav_factor_panels(
+        {"custom": frame},
+        [pd.Timestamp("2024-01-03 15:00")],
+        min_nav=2,
+    )
+
+    factor_date = pd.Timestamp("2024-01-03")
+    assert seen_dates == [list(pd.date_range("2024-01-01", periods=3, freq="D"))]
+    assert panels["nav_skewness"][factor_date]["custom"] == pytest.approx(1.5)
+    assert "custom" not in panels["nav_recovery_days"].get(factor_date, {})
+
+
 def test_hurst_dfa_flat_series_uses_finite_default() -> None:
     from core.factor_utils import _hurst_dfa
 
