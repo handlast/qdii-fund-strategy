@@ -908,17 +908,6 @@ def run_t_trading(
         portfolio.settle_redemptions(date_str)
         portfolio.confirm_subscriptions(date_str, execution_navs)
 
-        # Signal generation only reads position fields and updates the copied
-        # Position's NAV; avoid deep-copying lots, pending lists, and the fee
-        # table on every day.  Result snapshots below remain deep copies.
-        signal_portfolio = copy.copy(portfolio)
-        signal_portfolio.positions = {
-            code: copy.copy(position) for code, position in portfolio.positions.items()
-        }
-        for code, signal_nav in signal_navs.items():
-            if signal_portfolio.get_position(code) is not None:
-                signal_portfolio.update_nav(code, signal_nav)
-
         executable_codes = [
             code
             for code in fund_codes
@@ -1052,9 +1041,20 @@ def run_t_trading(
             subscribe_confirm_dates=subscribe_confirm_dates,
             redeem_settlement_dates=redeem_settlement_dates,
         )
-        for code in executable_codes:
+        for code in executed_codes:
             pending_signals.pop(code, None)
             pending_signal_meta.pop(code, None)
+
+        # This signal snapshot must reflect today's executions and cash/position
+        # changes. Its positions are marked at the last visible signal NAV, not
+        # at today's execution NAV.
+        signal_portfolio = copy.copy(portfolio)
+        signal_portfolio.positions = {
+            code: copy.copy(position) for code, position in portfolio.positions.items()
+        }
+        for code, signal_nav in signal_navs.items():
+            if signal_portfolio.get_position(code) is not None:
+                signal_portfolio.update_nav(code, signal_nav)
 
         # 评分：外部传入 or 用120日收益率截面百分位
         t_scores_by_code: dict[str, float] = {}
@@ -1117,6 +1117,7 @@ def run_t_trading(
                 base_position_only=base_position_only,
             )
             factor_decision = None
+            factor_event: dict[str, object] | None = None
             if factor_filter_enabled and sig.action in {"buy", "sell"}:
                 raw_factor_scores = (
                     factor_t_scores.get(code)
@@ -1159,6 +1160,13 @@ def run_t_trading(
                     )
                     if is_risk_exit:
                         factor_rejected_risk_exit_count += 1
+                        factor_event.update(
+                            {
+                                "status": "risk_exit_bypass",
+                                "risk_exit": True,
+                                "signal_reason": sig.reason,
+                            }
+                        )
                     rejected_event = {
                         **factor_event,
                         "status": "factor_rejected",
@@ -1166,7 +1174,8 @@ def run_t_trading(
                         "signal_reason": sig.reason,
                     }
                     factor_rejected_signals.append(rejected_event)
-                    continue
+                    if not is_risk_exit:
+                        continue
             if sig.action in {"buy", "sell"}:
                 pending_signals[code] = sig
                 pending_signal_meta[code] = {
@@ -1176,9 +1185,14 @@ def run_t_trading(
                     "action": sig.action,
                 }
                 if factor_decision is not None:
-                    pending_signal_meta[code]["factor_filter"] = (
-                        factor_decision.as_dict()
-                    )
+                    factor_meta = {
+                        **factor_decision.as_dict(),
+                        "status": factor_event.get("status"),
+                    }
+                    if factor_event.get("risk_exit"):
+                        factor_meta["risk_exit"] = True
+                        factor_meta["signal_reason"] = sig.reason
+                    pending_signal_meta[code]["factor_filter"] = factor_meta
                     pending_signal_meta[code]["factor_model_id"] = factor_model_id
 
         daily_ret = (

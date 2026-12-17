@@ -118,7 +118,13 @@ def add_market_indicators(nav_df: pd.DataFrame, market_df: pd.DataFrame | None =
     df["market_volume"] = market_volume
     df["volume_zscore_20d"] = rolling_zscore(np.log(market_volume.replace(0, np.nan)), 20)
     df["obv"] = on_balance_volume(market_close, market_volume)
-    df["obv_momentum_20d"] = df["obv"].pct_change(20, fill_method=None)
+    # OBV is cumulative and can cross zero; pct_change can flip the sign or
+    # divide by zero. Normalize the 20-day OBV change by total traded volume so
+    # the signal is bounded and preserves the direction of net flow.
+    volume_20d = market_volume.rolling(20, min_periods=20).sum().replace(0, np.nan)
+    df["obv_momentum_20d"] = (df["obv"].diff(20) / volume_20d).replace(
+        [np.inf, -np.inf], np.nan
+    )
     df["mfi14"] = money_flow_index(market_high, market_low, market_close, market_volume, 14)
     df["cmf20"] = chaikin_money_flow(market_high, market_low, market_close, market_volume, 20)
     capitulation = pd.Series(np.where(market_return < 0, df["volume_zscore_20d"], -df["volume_zscore_20d"]), index=df.index)
@@ -341,10 +347,22 @@ def classify_score_regime(
             or (pd.notna(credit) and credit >= PANIC_ENTER_CREDIT_SPREAD)
             or dxy_shock
         )
+        drawdown_safe = pd.notna(drawdown) and drawdown >= PANIC_EXIT_DRAWDOWN
+        vix_safe = pd.notna(vix) and vix <= PANIC_EXIT_VIX
+        credit_safe = pd.notna(credit) and credit <= PANIC_EXIT_CREDIT_SPREAD
+        no_exit_breach = (
+            (pd.isna(drawdown) or drawdown_safe)
+            and (pd.isna(vix) or vix_safe)
+            and (pd.isna(credit) or credit_safe)
+        )
+        # A missing indicator is neutral, but missing every relevant
+        # indicator must not release the panic state. At least one observed
+        # metric must actively confirm recovery, and a dollar shock still
+        # vetoes panic exit.
         panic_exit = (
-            (pd.isna(drawdown) or drawdown >= PANIC_EXIT_DRAWDOWN)
-            and (pd.isna(vix) or vix <= PANIC_EXIT_VIX)
-            and (pd.isna(credit) or credit <= PANIC_EXIT_CREDIT_SPREAD)
+            not dxy_shock
+            and no_exit_breach
+            and (drawdown_safe or vix_safe or credit_safe)
         )
         bull_enter = (
             (pd.notna(drawdown) and drawdown >= STRONG_BULL_ENTER_DRAWDOWN)

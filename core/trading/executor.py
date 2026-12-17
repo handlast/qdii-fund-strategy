@@ -138,10 +138,22 @@ def execute_daily(
 
     trades: list[Trade] = []
 
-    # 组合回撤检查：决定是否允许买入
+    # 组合回撤检查：以历史最高总资产为基准，避免盈利后回撤被初始本金
+    # 掩盖。峰值挂在同一 Portfolio 实例上，以跨交易日持续生效。
     skip_buys = False
+    peak_baseline = (
+        initial_cash
+        if initial_cash is not None and initial_cash > 0
+        else portfolio.initial_cash
+    )
+    peak_value = max(
+        float(getattr(portfolio, "_peak_value", peak_baseline)),
+        peak_baseline,
+        portfolio.total_value,
+    )
+    setattr(portfolio, "_peak_value", peak_value)
     if initial_cash is not None and initial_cash > 0:
-        drawdown = portfolio.total_value / initial_cash - 1.0
+        drawdown = portfolio.total_value / peak_value - 1.0
         if drawdown < config.max_portfolio_drawdown:
             skip_buys = True
             log.warning(
@@ -204,6 +216,7 @@ def run_daily_signals(
     date: str,
     config: TradingConfig,
     initial_cash: float | None = None,
+    allow_same_day_naive_execution: bool = False,
 ) -> list[Trade]:
     """生成信号 + 执行交易（一日）。
 
@@ -216,10 +229,18 @@ def run_daily_signals(
         date: 日期。
         config: 交易配置。
         initial_cash: 初始资金（用于组合回撤检查）。None则跳过。
+        allow_same_day_naive_execution: 仅用于复现旧研究结果。默认拒绝用
+            当日未知收盘净值生成并成交；新回测应使用带 T/T+1 语义的引擎。
 
     Returns:
         当日成交列表。
     """
+    if not allow_same_day_naive_execution:
+        raise ValueError(
+            "run_daily_signals uses same-day NAV for signal and execution; "
+            "use the T/T+1 engine, or explicitly pass "
+            "allow_same_day_naive_execution=True for legacy research replay"
+        )
     signals: list[DailySignal] = []
 
     for code in fund_codes:

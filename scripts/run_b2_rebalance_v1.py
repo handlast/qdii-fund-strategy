@@ -7,7 +7,7 @@ import csv
 import json
 from collections.abc import Mapping, Sequence
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from pathlib import Path
 from typing import Any
 
@@ -77,20 +77,31 @@ def load_holdings(path: Path | None) -> dict[str, int]:
 def load_latest_prices(
     path: Path = DEFAULT_PRICES,
     industry_codes: Sequence[str] | None = None,
+    *,
+    allow_hfq_research_only: bool = False,
 ) -> tuple[str, dict[str, Decimal]]:
+    if "hfq" in path.as_posix().lower() and not allow_hfq_research_only:
+        raise ValueError(
+            "refusing to build an executable lot plan from hfq prices; "
+            "provide unadjusted current/close prices or explicitly pass "
+            "--allow-hfq-research-only"
+        )
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
-        latest = None
-        for row in reader:
-            latest = row
-    if latest is None:
+        candidates: list[tuple[date, int, dict[str, str]]] = []
+        for row_number, row in enumerate(reader):
+            raw_date = str(row.get("date", "")).strip()
+            try:
+                row_date = date.fromisoformat(raw_date)
+            except ValueError:
+                raise ValueError(
+                    f"invalid price date on CSV row {row_number + 2}: {raw_date!r}"
+                ) from None
+            candidates.append((row_date, row_number, row))
+    if not candidates:
         raise ValueError("price CSV has no data rows")
 
-    raw_date = str(latest.get("date", "")).strip()
-    try:
-        as_of = date.fromisoformat(raw_date)
-    except ValueError:
-        raise ValueError(f"invalid latest price date: {raw_date!r}") from None
+    as_of, _, latest = max(candidates, key=lambda item: (item[0], item[1]))
 
     headers = [header for header in latest if header and header != "date"]
     required = list(industry_codes) + [BOND_CODE] if industry_codes else headers
@@ -136,15 +147,12 @@ def build_plan(
         raise ValueError("portfolio value must be positive")
 
     rows = []
-    estimated_fees = Decimal("0")
     for code, name in all_names.items():
         weight = BOND_WEIGHT if code == BOND_CODE else EQUITY_WEIGHT / 27
         target_amount = portfolio_value * weight
         current_shares = holdings.get(code, 0)
         target_shares = _whole_lots(target_amount, checked_prices[code])
         trade_shares = target_shares - current_shares
-        estimated_fee = abs(trade_shares) * checked_prices[code] * FEE_RATE
-        estimated_fees += estimated_fee
         rows.append(
             {
                 "etf_code": code,
@@ -155,21 +163,50 @@ def build_plan(
                 "current_shares": current_shares,
                 "target_shares": target_shares,
                 "trade_shares": trade_shares,
-                "estimated_fee": estimated_fee,
+                "estimated_fee": Decimal("0"),
             }
         )
 
-    buy_amount = sum(
-        row["trade_shares"] * row["latest_close"]
-        for row in rows
-        if row["trade_shares"] > 0
-    )
+    sell_rows = [row for row in rows if row["trade_shares"] < 0]
+    buy_rows = [row for row in rows if row["trade_shares"] > 0]
     sell_amount = sum(
-        -row["trade_shares"] * row["latest_close"]
-        for row in rows
-        if row["trade_shares"] < 0
+        -row["trade_shares"] * row["latest_close"] for row in sell_rows
+    )
+    sell_fees = sum(
+        -row["trade_shares"] * row["latest_close"] * FEE_RATE
+        for row in sell_rows
+    )
+    available_buy_cash = initial_cash + sell_amount - sell_fees
+    desired_buy_cost = sum(
+        row["trade_shares"]
+        * row["latest_close"]
+        * (Decimal("1") + FEE_RATE)
+        for row in buy_rows
+    )
+    if desired_buy_cost > available_buy_cash and buy_rows:
+        scale = max(available_buy_cash, Decimal("0")) / desired_buy_cost
+        for row in buy_rows:
+            desired_shares = row["trade_shares"]
+            adjusted_shares = int(
+                (desired_shares * scale / Decimal(LOT_SIZE)).to_integral_value(
+                    rounding=ROUND_FLOOR
+                )
+            ) * LOT_SIZE
+            adjusted_shares = min(adjusted_shares, desired_shares)
+            row["trade_shares"] = adjusted_shares
+            row["target_shares"] = row["current_shares"] + adjusted_shares
+
+    for row in rows:
+        row["estimated_fee"] = (
+            abs(row["trade_shares"]) * row["latest_close"] * FEE_RATE
+        )
+    estimated_fees = sum((row["estimated_fee"] for row in rows), Decimal("0"))
+    buy_amount = sum(
+        row["trade_shares"] * row["latest_close"] for row in buy_rows
     )
     reserved_cash = initial_cash + sell_amount - buy_amount - estimated_fees
+    if reserved_cash < 0:
+        raise ValueError("buy-order adjustment failed to reserve transaction fees")
 
     return {
         "schema": "b2-rebalance-plan-v1",
@@ -259,6 +296,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--prices", type=Path, default=DEFAULT_PRICES)
     parser.add_argument("--cash", default="100000.0", help="Simulation cash")
     parser.add_argument(
+        "--allow-hfq-research-only",
+        action="store_true",
+        help="Explicitly allow an hfq price source for paper-only research output",
+    )
+    parser.add_argument(
         "--holdings",
         type=Path,
         help='Optional JSON object in the form {"etf_code": shares}',
@@ -267,7 +309,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     registry = load_registry(args.registry)
     holdings = load_holdings(args.holdings)
-    as_of, prices = load_latest_prices(args.prices, list(registry))
+    as_of, prices = load_latest_prices(
+        args.prices,
+        list(registry),
+        allow_hfq_research_only=args.allow_hfq_research_only,
+    )
     plan = build_plan(registry, Decimal(args.cash), holdings, prices, as_of)
     markdown_path, json_path = write_plan(plan)
     print(

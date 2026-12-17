@@ -468,11 +468,14 @@ def test_daily_dca_manual_cashflow_fee_and_twr() -> None:
     assert daily["cash_flow"].sum() == pytest.approx(303.0)
     assert daily["invested"].iloc[-1] == pytest.approx(303.0)
     assert daily["market_value"].iloc[-1] == pytest.approx(290.9090909091)
-    assert daily.loc[1, "portfolio_return"] == pytest.approx(0.09)
-    day_three_return = (210.0 * (10.0 / 11.0) - 210.0 - 1.0) / 210.0
+    assert daily.loc[0, "portfolio_return"] == pytest.approx(-0.01)
+    assert daily.loc[1, "portfolio_return"] == pytest.approx(0.045)
+    day_three_return = (210.0 * (10.0 / 11.0) - 210.0 - 1.0) / 310.0
     assert daily.loc[2, "portfolio_return"] == pytest.approx(day_three_return)
     assert summary["总收益率"] == pytest.approx(290.9090909091 / 303.0 - 1.0)
-    assert summary["时间加权收益率"] == pytest.approx((1.09) * (1 + day_three_return) - 1.0)
+    assert summary["时间加权收益率"] == pytest.approx(
+        (1 - 0.01) * 1.045 * (1 + day_three_return) - 1.0
+    )
 
 
 def test_daily_cash_budget_includes_fee_without_overspending() -> None:

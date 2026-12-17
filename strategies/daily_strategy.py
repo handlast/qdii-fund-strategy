@@ -1062,23 +1062,19 @@ def run_strategy(
             lambda s: score_to_amount(s, cfg.min_dynamic_amount, cfg.max_dynamic_amount)
         )
     elif spec.mode == "pause_dynamic":
-        if "pause_dynamic_amount" in execution_frame.columns:
-            daily["amount"] = _validate_amount_values(
-                execution_frame["pause_dynamic_amount"], "precomputed pause_dynamic_amount"
-            ).to_numpy(dtype=float)
-            daily["pause_state"] = execution_frame.get("pause_state", pd.Series("未知", index=execution_frame.index)).to_numpy()
-            daily["pause_reason"] = execution_frame.get("pause_reason", pd.Series("", index=execution_frame.index)).to_numpy()
-        else:
-            anti_smile_guard = build_anti_smile_guard(execution_frame, cfg)
-            pause_plan = pause_dynamic_amounts(
-                daily["execution_score"],
-                cfg,
-                anti_smile_guard["anti_smile_guard_active"],
-                anti_smile_guard["anti_smile_guard_reason"],
-            )
-            daily["amount"] = pause_plan["amount"].to_numpy()
-            daily["pause_state"] = pause_plan["pause_state"].to_numpy()
-            daily["pause_reason"] = pause_plan["pause_reason"].to_numpy()
+        # Always initialize the hysteresis state on the frame supplied to this
+        # run. A precomputed plan may have been produced on a larger interval;
+        # reusing its state would leak the prior split into validation.
+        anti_smile_guard = build_anti_smile_guard(execution_frame, cfg)
+        pause_plan = pause_dynamic_amounts(
+            daily["execution_score"],
+            cfg,
+            anti_smile_guard["anti_smile_guard_active"],
+            anti_smile_guard["anti_smile_guard_reason"],
+        )
+        daily["amount"] = pause_plan["amount"].to_numpy()
+        daily["pause_state"] = pause_plan["pause_state"].to_numpy()
+        daily["pause_reason"] = pause_plan["pause_reason"].to_numpy()
     else:
         raise ValueError(f"未知策略模式: {spec.mode}")
 
@@ -1118,10 +1114,16 @@ def run_strategy(
     previous_value = daily["market_value"].shift(1)
     previous_nav = daily["nav"].shift(1)
     start_value = previous_value.fillna(0.0)
-    end_value_before_flow = start_value * (daily["nav"] / previous_nav)
+    end_value_before_flow = (
+        start_value * (daily["nav"] / previous_nav)
+    ).fillna(start_value)
+    # Modified Dietz denominator: today's contribution is available at the
+    # start of the day, so its fee belongs to the return denominator even
+    # though the newly bought shares do not earn a return on their first day.
+    denominator = start_value + daily["amount"]
     daily["portfolio_return"] = np.where(
-        start_value > 0,
-        (end_value_before_flow - start_value - daily["fee"]) / start_value,
+        denominator > 0,
+        (end_value_before_flow - start_value - daily["fee"]) / denominator,
         np.nan,
     )
 
