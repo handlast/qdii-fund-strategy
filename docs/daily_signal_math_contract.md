@@ -216,11 +216,13 @@ An offline research bridge may test whether lagged daily DCA execution scores ca
 - Scale-sanity boundary: the bridge may run an offline cash / base-buy-amount / cost-bps grid to test whether tiny DCA-to-T returns are explained by position scale, transaction costs, or min-buy / max-position constraints. Scale-sanity outputs are research diagnostics only and must not be written into production daily outputs, recommended thresholds, production settings, shadow mode, or order sizing without a future explicit approval.
 - Pre-fix DCA-to-T bridge, threshold-grid, and scale-sanity returns produced before T signal/execution date separation are not execution-realistic and must be rerun before being used as return evidence.
 
-### Research-Only Laya-To-T Bridge
+### Retired Research-Only Laya-To-T Bridge
 
-`scripts/research_laya_t_bridge.py` consumes the research-only JSON emitted by
-`scripts/research_laya.py t-signals`. It is a decision and execution bridge,
-not a production signal source.
+Historical status: retired on 2026-12-02. The scripts and results remain for
+reproduction only; do not run them for new research or connect them to any
+current decision path. `scripts/research_laya_t_bridge.py` consumed the
+research-only JSON emitted by `scripts/research_laya.py t-signals`. It was a
+decision and execution bridge, not a production signal source.
 
 - Input action names are `buy`, `sell`, and `hold`; the bridge preserves
   `fund_code` and `date` so one file can contain multiple funds.
@@ -232,7 +234,7 @@ not a production signal source.
   `initial_cash * X`, and later buy signals are held instead of adding.
 - `--sell-pct N` sells `N` of the currently held position on each accepted
   sell signal.
-- `--action-source filtered` is the default Laya-confirmed mode;
+- `--action-source filtered` was the default Laya-confirmed mode;
   `--action-source baseline` runs the original T actions under the same sizing
   and execution contract for comparison.
 - `--nav-dir` can load the frozen `unit_nav.csv` inputs from a research run;
@@ -247,7 +249,7 @@ not a production signal source.
 - An industry-to-fund crosswalk is not inferred by this bridge. Any fund/industry
   routing must be supplied explicitly upstream and reviewed before use.
 
-The two-step research command is:
+The historical two-step reproduction command is:
 
 ```powershell
 D:\Python\Python312\python.exe -X utf8 scripts\research_laya.py t-signals --input signals.csv --output laya-t.json

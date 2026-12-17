@@ -1,0 +1,24 @@
+{
+  "peer_group": "嘉实ESG可持续投资混合，同一基金A/C份额费用情景比较",
+  "reference": "017087",
+  "weekly_amount": 10,
+  "max_drawdown": 0.30,
+  "funds": {
+    "017087": {
+      "name": "嘉实ESG可持续投资混合C",
+      "fees": {
+        "purchase": 0,
+        "redemption": [[0, 0.015], [7, 0.005], [30, 0]],
+        "source": "https://www.jsfund.cn/main/a/20260904/484229.shtml"
+      }
+    },
+    "017086": {
+      "name": "嘉实ESG可持续投资混合A",
+      "fees": {
+        "purchase": 0.0015,
+        "redemption": [[0, 0.015], [7, 0.0075], [30, 0.005], [180, 0]],
+        "source": "情景申购费0.15%，参考https://fundf10.eastmoney.com/jjfl_017086.html；赎回档参照https://static.cninfo.com.cn/finalpage/2025-06-25/1223975425.PDF；实际交易前核对当期公告与渠道"
+      }
+    }
+  }
+}

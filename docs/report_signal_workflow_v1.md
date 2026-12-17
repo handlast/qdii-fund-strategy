@@ -1,6 +1,7 @@
 # 行业研报信号工作流 V1
 
-状态：research-only。输出报告与信号状态，不连接交易接口，不执行实盘操作。
+状态：**已退役（2026-12-02）**。本文件保留为历史研究记录，不再用于新的
+Laya 推理或研究信号。当前流程只使用确定性规则和人工核验原文。
 
 ## 输入边界
 
@@ -12,9 +13,9 @@
    `data/reports/pdf_text_cache/`，重复报告不再下载。
 5. 所有日期窗口只读取 `as_of` 当日及以前的数据；未来研报和基金记录会被排除。
 
-## Laya 字段
+## 历史 Laya 字段
 
-Laya 只回答以下四个结构化问题，不再预测 `is_hype`：
+当时 Laya 只回答以下四个结构化问题，不预测 `is_hype`：
 
 - `evidence_score`
 - `trend_direction`
@@ -57,11 +58,11 @@ python scripts/report_signal_daily.py `
   --fund-state path\to\fund_state.json
 ```
 
-入口会：
+历史入口曾会：
 
 1. 从 `data/reports/industry_raw_json/` 读取当前 5 个交易日及此前 60 个交易日；
 2. 对当前窗口研报提取并缓存 PDF 首页文本；
-3. 调用本地 Laya 的四项固定问题并保留连续期望分；
+3. 调用本地 Laya 的四项固定问题并保留连续期望分；该步骤现已停用；
 4. 通过 AKShare 拉取 ETF 日线并计算 10 日累计涨幅与换手率历史分位；
 5. 生成信号状态和 Markdown 报告，不执行任何交易。
 

@@ -60,6 +60,19 @@ _resume_qa_word/
 api/test_e2e.html
 api/test_result.png
 
+# Local credential stores and private keys
+.streamlit/secrets.toml
+credentials.json
+credential.json
+tokens.json
+token.json
+*.p12
+*.pfx
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+
 # Codex option popup runtime
 tools/codex_option_popup/last_capture.png
 tools/codex_option_popup/__pycache__/
@@ -127,6 +140,21 @@ _pytest_tmp_codex/
 # Large generated research directories
 data/research/fund_pool_coverage/
 data/research/earnings_forecast_2019_2026/
+
+# Local market panels, raw downloads, and generated backtest/research caches
+data/cn_equity_panel/
+data/short_term/
+data/research/etf_global_hfq_2019_2026/
+data/research/gold_macro_2014_2026/
+data/research/laya_gold_macro_v1/
+data/research/laya_revision_aligned_v2/
+*.parquet
+*.feather
+*.arrow
+
+# Local third-party source snapshots used only as research evidence
+开源投资Skills对比_20261202/
+开源量化交易系统逆向_20261202/
 
 # Local skill-evolution archives and evidence snapshots
 /工具与模板/

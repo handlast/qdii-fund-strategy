@@ -1,10 +1,67 @@
 # Project Memory
 
-Last updated: 2026-11-30 (Asia/Shanghai)
+Last updated: 2026-12-03 (Asia/Shanghai)
 
 This file records confirmed project decisions so future work does not reopen settled questions.
 
-## Current Snapshot (2026-11-30)
+## Current Snapshot (2026-12-03)
+
+- **confirmed (research-only Shanghai/Shenzhen equity panel smoke, 2026-12-03):**
+  使用 BaoStock `0.9.4`、单连接顺序拉取完成 200 只混合样本，覆盖
+  2018-01-01..2026-12-01、360,097 行、22 只窗口内退市股和 45 只历史 ST 股；
+  9 个年度 Parquet 分片和 manifest 已原子发布。6 个纯量价因子、5/20 日
+  T+1 开盘收益、5-MAD、市值中性化、Z-Score、去最小 20% 市值和可交易压力集
+  均已输出；7 个历史决策日的截断前缀复跑全部 `pass`。BaoStock `0.9.4` 明确
+  不支持 `bj.*`，因此本轮仅为沪深覆盖，不能表述为完整全 A 股。研究可信度仍因
+  缺少历史 PIT 行业中性化而 `blocked`，`gate_unlock=false`、
+  `production_allowed=false`。全市场拉取尚未执行。
+  [Smoke 报告](../reports/cn_equity_panel_smoke/README.md) ·
+  [归档](../工具与模板/技能迭代/归档/2026-12-03-cn-equity-panel-smoke/归档报告.md). 研究首跑约
+  `127.8s`，内容缓存命中约 `1.29s`，纯标准库最终结果快路径实测
+  `0.072–0.075s`；原始日线按缺失日期增量追加，研究缓存按内容指纹失效，
+  `--clean-cache --clean-only` 只把已知缓存移入 `cache_trash`。
+
+- **confirmed (decision, 2026-12-02):** Laya 退出当前研究路线和后续决策链。
+  不再运行新的 Laya 推理、筛选、排序、调参或微调实验，也不再把它接入
+  研究建议、复核名单、配置、T 或生产流程。既有权重、标注、脚本、原始数据
+  和全部报告保留，只作为历史证据与可复现基线；当前人工复核改用确定性规则
+  和原文证据。Gate、`positions.db`、冻结权重和生产权限不变。
+
+- **confirmed (research-only Laya aligned revision pilot v2, 2026-12-02):**
+  重新抓取 31 个报告期、112,139 条业绩预告完整字段，按“同股票、同报告期、
+  利润指标共享同一上年同期基数”构造 16 对修订。CNInfo 新旧原因正文同时
+  命中 10/16，另保留 26 份原文 PDF 并逐份校验 SHA-256。独立模型盲评
+  16 对为 `yes/no/unclear=11/5/0`；冻结 Laya 仍为 `16/0/0` 全判 yes。
+  Laya `P(yes)` 排序 AUC `0.473`，前 5 命中 `3/5`；数值变化为 `4/5`，
+  简单文本规则为 `5/5`。在新旧正文均核验的 10 对子集中，Laya `4/5`、
+  数值规则 `4/5`、简单文本规则 `5/5`。因此当前冻结流程没有显示 Laya
+  相对简单规则的复核增量，不应准入为审批队列；独立人工金标仍待完成，
+  Gate、冻结权重和生产权限均未改变。[报告](../reports/laya_revision_aligned_pilot_v2/summary.md)
+
+- **superseded (research-only Laya revision evidence pointer v1, 2026-12-02):**
+  新增 `scripts/laya_revision_evidence_cards.py`。候选队列继续由确定性规则
+  先选，Laya 只对原文片段做支持度排序并给出变化关系、驱动类别提示，不能
+  决定谁入队，也不输出交易判断。对 10 对公告正文已核验候选中的规则前 5
+  生成证据卡，合计 35 个模型任务，输入截断 0；新版/旧版引文均逐字回填，
+  原文数字 5/5 卡通过来源校验并附 CNInfo 公告链接。由于引文支持概率仍低，
+  5/5 卡均标记 `needs_manual_quote_check`；分类标签只作提示，不作结论。
+  专项测试 `17 passed`，Ruff、格式和编译通过；该岗位已按 2026-12-02
+  退役决策停止使用，入口须显式加 `--historical-replay` 才能复放。
+  [证据卡](../reports/laya_revision_evidence_cards_v1/cards.md)
+
+- **confirmed (research-only gold macro decouple v2, 2026-12-02):** 新增
+  `scripts/laya_gold_timing_v2.py` 与无 Laya 的
+  `scripts/gold_macro_trend.py`。冻结口径为黄金战略仓 10%、战术仓最多 5%、
+  新订单目标总仓 15%，允许 0.5 个百分点价格漂移后风险减仓；只使用
+  `000216`、`511010`、SGE 与宏观/研报数据，不碰股票、期货或杠杆。
+  `2025-01-02..2026-11-27` 探索性回放中，Laya+宏观/趋势累计 `5.10%`、
+  年化对数增长 `2.73%`，仅宏观/趋势为 `5.39%`/`2.87%`，Laya 增量约
+  `-0.15%`；压力费率下为 `4.29%`。当前 `2026-12-01`、组合 10,000 元、
+  黄金底仓 1,000 元为 `HOLD`，买卖 0 元，原因是 Laya 60 日窗口无新研报。
+  数据与策略检查 `PASS`，专项测试 `8 passed`；`2025-2026` 已被实现调试查看，
+  不是纯净盲测，基础 Laya 预训练边界仍未证明。研究-only，Gate 仍为
+  `BACKTEST_CREDIBILITY_BLOCKED`。[报告](../reports/laya_gold_timing_v2/summary.md)
+  · [归档](../工具与模板/技能迭代/归档/2026-12-02-gold-macro-decouple/归档报告.md).
 
 - **confirmed (research-only Laya first-hand Step 1, 2026-11-30):** 已拉取
   2019Q1–2026Q3 共 31 个报告期的 110,991 条业绩预告，`业绩变动原因`
@@ -44,10 +101,23 @@ This file records confirmed project decisions so future work does not reopen set
 - **pending:** 独立人工金标仍缺失；研报行业名称到 THS `881xxx`、再到行业基金池的 crosswalk 仍未统一。V1 的主动基金风控状态要求上游 `fund_state` 提供前三大重仓、最近 5 个共同交易日实际/估算收益和当前持仓盈亏；该内容目前不由本入口自行估算。复核通过前不得把模型结果写入正式研究输入或下游信号。
 - **blocked:** 最近一次运行时核验返回 `BACKTEST_CREDIBILITY_BLOCKED`，复权净值来源尚未批准，`gate_unlock=false`、`production_allowed=false`。
 
+## 2026-12-02 Gold Macro Decoupling
+
+- **verified (research-only):** v2 冻结与归档见
+  [归档报告](../工具与模板/技能迭代/归档/2026-12-02-gold-macro-decouple/归档报告.md)。
+  训练 `2023-01-03..2024-12-31`，探索性回放 `2025-01-02..2026-11-27`；
+  Laya+宏观/趋势累计 `5.10%`，仅宏观/趋势 `5.39%`，结论是 Laya 无增量。
+  数据入口沿用 SGE、东方财富中美国债收益率及基金 NAV 对应的 AKShare 源，
+  并新增 FRED `DFII10`、`DTWEXBGS`、`DEXCHUS`。同日研报不可见，T 收盘信号
+  下一可用净值日执行；FRED 分别滞后 2/5/5 个工作日。归档核验覆盖源码、测试、
+  原始数据、报告和 SHA-256。未提交、未推送、未改 Gate 或 `positions.db`。
+
 ## 2026-11-30 External Filter v1 Closure
 
 - **confirmed (research-only closure):** `external_filter_v1` 结案。27 只 ETF、`2023-01-03..2026-11-27`、每组 200 次干预次数匹配安慰剂中，A 为原策略、B 为同频随机过滤、C 为卖方研报/Laya V2 外挂过滤；按年化收益，DCA 为 A/B 中位数/C=`-2.55%/-2.60%/-2.73%`，T 为 `0.14%/0.06%/-0.09%`。C 相对 B 的收益/Sharpe/回撤单尾 p 为 DCA `1.0000/0.9950/1.0000`、T `0.9900/0.9900/0.7214`，全部落在 `0.7214..1.0000`，即 C 组均未优于同频随机组，DCA 与 T 引擎的 C 组均差于 B。该结果证实卖方研报作为滞后共识，不适合作为 DCA/做 T 的自动化拦截阀。价格仍未复权且信号为回溯产物，Gate 保持关闭。[摘要](../reports/external_filter_v1/backtest_summary.md) · [指标](../reports/external_filter_v1/backtest_summary.json) · [SHA-256](../reports/external_filter_v1/SHA256SUMS) · [归档](../工具与模板/技能迭代/归档/2026-11-30-baseline-diagnosis-closure/归档报告.md)
-- **confirmed (decision):** 将 `Laya V2 (epoch-03)` 正式降级为“人工投研阅读辅助工具”；停止 V3 微调与自动化交易接入。冻结 epoch-03 权重、金标和既有研究证据保留，不改权重、Gate、生产状态或 `positions.db`。
+- **superseded (decision):** `Laya V2 (epoch-03)` 曾降级为“人工投研阅读辅助工具”；
+  2026-12-02 后已进一步退出当前研究路线。冻结 epoch-03 权重、金标和既有
+  研究证据继续保留，仅用于历史复现；不改权重、Gate、生产状态或 `positions.db`。
 - **verified (A baseline read-only diagnosis):** 新增 `scripts/diagnose_baseline_v1.py`，仅重放 A 组并生成 [基线诊断](../reports/external_filter_v1/baseline_diagnosis.md)。T 引擎 3.8987 年内共 `5,562` 次交易（买 `4,405`、卖 `1,157`），年均 `1,426.63` 次，卖出事件胜率 `89.27%`、盈亏比 `0.15`、FIFO 售出份额加权平均持仓 `77.7` 自然日、平均仓位 `2.32%`。DCA 分年收益/年内最大回撤为 2023 `-8.01%/-19.68%`、2024 `10.34%/-15.17%`、2025 `20.54%/-12.29%`、2026YTD `-26.10%/-34.16%`；最大拖累为通信 ETF，净盈亏贡献 `-8,844.26`。脚本内置复算与前次冻结 A 组指标一致性断言；Ruff、格式检查和脚本执行通过。
 
 ## 2026-08-31 Research Checkpoint

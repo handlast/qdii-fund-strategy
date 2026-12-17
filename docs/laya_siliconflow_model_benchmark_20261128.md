@@ -1,6 +1,7 @@
 # Laya 与 SiliconFlow 免费模型实测
 
 日期：2026-11-28
+状态：历史研究；Laya 已于 2026-12-02 退出当前研究路线，本报告仅保留 benchmark 证据。
 范围：研报标题方向判断、政策红头文件识别、速度、输出稳定性与适用路由。
 状态：research-only；`production_allowed=false`，`gate_unlock=false`。
 
