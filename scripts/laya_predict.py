@@ -26,10 +26,33 @@ def main():
         raise ValueError("max_len must be a positive integer")
     torch.set_num_threads(4)
     agent = laya.load(str(model_dir), device="cpu")
-    predictions = [
-        agent.predict(text, request["questions"], max_len=max_len)
-        for text in request["texts"]
-    ]
+    if "items" in request:
+        items = request["items"]
+        if not isinstance(items, list) or not items:
+            raise ValueError("items must be a non-empty list")
+        predictions = []
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValueError("each item must be an object")
+            text = item.get("text")
+            questions = item.get("questions")
+            if not isinstance(text, str) or not text:
+                raise ValueError("each item needs non-empty text")
+            if not isinstance(questions, dict) or not questions:
+                raise ValueError("each item needs non-empty questions")
+            item_max_len = item.get("max_len", max_len)
+            if (
+                not isinstance(item_max_len, int)
+                or isinstance(item_max_len, bool)
+                or item_max_len < 1
+            ):
+                raise ValueError("each item max_len must be a positive integer")
+            predictions.append(agent.predict(text, questions, max_len=item_max_len))
+    else:
+        predictions = [
+            agent.predict(text, request["questions"], max_len=max_len)
+            for text in request["texts"]
+        ]
     json.dump(
         {
             "predictions": predictions,
