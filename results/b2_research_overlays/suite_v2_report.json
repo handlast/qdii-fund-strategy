@@ -1,0 +1,1447 @@
+{
+  "schema": "b2-research-overlay-suite-v2",
+  "research_only": true,
+  "gate_unlock": false,
+  "production_default_weights_modified": false,
+  "price_basis": "exchange_close_hfq_research_only",
+  "price_source": "data\\research\\etf_broad_hfq_2019_2026\\close.csv",
+  "data_range": {
+    "start": "2019-01-18",
+    "end": "2026-11-27"
+  },
+  "fee_rate_one_way": 0.0005,
+  "base_weights": {
+    "510300": 0.2,
+    "510500": 0.2,
+    "512890": 0.2,
+    "511010": 0.4
+  },
+  "rtl_offsets": [
+    1,
+    5,
+    10,
+    15,
+    20
+  ],
+  "gate_thresholds": {
+    "minimum_sharpe_improvement": 0.05,
+    "minimum_calmar_improvement": 0.02,
+    "minimum_cvar95_loss_reduction": 0.001,
+    "maximum_rtl_spread_worsening_bps": 1.0,
+    "nature": "predetermined economic-materiality gate, not p-value"
+  },
+  "market_regime_input": {
+    "status": "loaded",
+    "source": "D:\\CLAUDE工作区\\金融\\data\\regimes.csv",
+    "rows": 121
+  },
+  "valuation_input": {
+    "status": "evaluated_static_fallback",
+    "degraded": true,
+    "source": null,
+    "reason": "missing_local_valuation_cache"
+  },
+  "fx_input": {
+    "status": "skipped",
+    "degraded": true,
+    "reason": "missing_local_combined_fx_and_10y_rate_cache",
+    "cache_path": null
+  },
+  "periods": {
+    "in_sample": {
+      "range": {
+        "start": "2019-01-18",
+        "end": "2023-12-29",
+        "trading_days": 1202
+      },
+      "static_b2_60_40": {
+        "metrics": {
+          "cagr": 0.062007466007604206,
+          "sharpe": 0.6858521751535814,
+          "max_dd": -0.12392372696191156,
+          "cvar_95": -0.014210542540043634,
+          "annual_turnover": 0.35104584133304206
+        },
+        "rtl_cagr_spread_bps": 14.09129740442605
+      },
+      "modules": {
+        "stock_bond_regime": {
+          "label": "B1 股债相关性三态防御",
+          "status": "evaluated",
+          "degraded": false,
+          "status_reasons": [],
+          "metrics": {
+            "cagr": 0.061183969192044385,
+            "sharpe": 0.6766420581231908,
+            "max_dd": -0.12392372696191156,
+            "cvar_95": -0.014253501164759909,
+            "annual_turnover": 0.4057550135110722
+          },
+          "changes_vs_static": {
+            "cagr": -0.000823496815559821,
+            "sharpe": -0.009210117030390652,
+            "max_dd": 0.0,
+            "cvar_95": -4.295862471627443e-05,
+            "annual_turnover": 0.05470917217803012
+          },
+          "rtl_cagr_spread_bps": 12.571267583134649,
+          "rtl": {
+            "cagr_min": 0.060027777770611745,
+            "cagr_max": 0.06128490452892521,
+            "cagr_spread_bps": 12.571267583134649,
+            "sharpe_std": 0.006617814706526204,
+            "max_dd_worst": -0.12427533288241488,
+            "avg_annual_turnover": 0.3841002768020111,
+            "by_offset": {
+              "1": {
+                "cagr": 0.061183969192044385,
+                "sharpe": 0.6766420581231908,
+                "max_dd": -0.12392372696191156,
+                "cvar_95": -0.014253501164759909,
+                "annual_turnover": 0.4057550135110722,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 1
+              },
+              "5": {
+                "cagr": 0.06023686083470192,
+                "sharpe": 0.6702490663415256,
+                "max_dd": -0.12427533288241488,
+                "cvar_95": -0.014180938864209432,
+                "annual_turnover": 0.39803404082811095,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 5
+              },
+              "10": {
+                "cagr": 0.06128490452892521,
+                "sharpe": 0.6805146330452313,
+                "max_dd": -0.12368204132330596,
+                "cvar_95": -0.014172005817547045,
+                "annual_turnover": 0.3348927666680627,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 10
+              },
+              "15": {
+                "cagr": 0.060987993610362556,
+                "sharpe": 0.6758793080968192,
+                "max_dd": -0.12375525519050379,
+                "cvar_95": -0.014236931618778686,
+                "annual_turnover": 0.3929528272083128,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 15
+              },
+              "20": {
+                "cagr": 0.060027777770611745,
+                "sharpe": 0.6635011753858957,
+                "max_dd": -0.12396426000025829,
+                "cvar_95": -0.014341527556622005,
+                "annual_turnover": 0.3888667357944971,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 20
+              }
+            },
+            "fee_rate": 0.0005,
+            "n_tranches": 1
+          },
+          "unified_oos_metrics": null,
+          "auto_gate": null
+        },
+        "risk_premium_allocation": {
+          "label": "B2 ERP 风险溢价走廊",
+          "status": "evaluated_static_fallback",
+          "degraded": true,
+          "status_reasons": [
+            "missing_local_valuation_cache"
+          ],
+          "metrics": {
+            "cagr": 0.062007466007604206,
+            "sharpe": 0.6858521751535814,
+            "max_dd": -0.12392372696191156,
+            "cvar_95": -0.014210542540043634,
+            "annual_turnover": 0.35104584133304206
+          },
+          "changes_vs_static": {
+            "cagr": 0.0,
+            "sharpe": 0.0,
+            "max_dd": 0.0,
+            "cvar_95": 0.0,
+            "annual_turnover": 0.0
+          },
+          "rtl_cagr_spread_bps": 14.09129740442605,
+          "rtl": {
+            "cagr_min": 0.0605983362671616,
+            "cagr_max": 0.062007466007604206,
+            "cagr_spread_bps": 14.09129740442605,
+            "sharpe_std": 0.005916154611682653,
+            "max_dd_worst": -0.12427533288241488,
+            "avg_annual_turnover": 0.33951841537375205,
+            "by_offset": {
+              "1": {
+                "cagr": 0.062007466007604206,
+                "sharpe": 0.6858521751535814,
+                "max_dd": -0.12392372696191156,
+                "cvar_95": -0.014210542540043634,
+                "annual_turnover": 0.35104584133304206,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 1
+              },
+              "5": {
+                "cagr": 0.06120970063480935,
+                "sharpe": 0.6810910184180029,
+                "max_dd": -0.12427533288241488,
+                "cvar_95": -0.014148366473146608,
+                "annual_turnover": 0.3424236766851748,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 5
+              },
+              "10": {
+                "cagr": 0.06128490452892521,
+                "sharpe": 0.6805146330452313,
+                "max_dd": -0.12368204132330596,
+                "cvar_95": -0.014172005817547045,
+                "annual_turnover": 0.3348927666680627,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 10
+              },
+              "15": {
+                "cagr": 0.061582213064758085,
+                "sharpe": 0.6825805345005334,
+                "max_dd": -0.12375525519050379,
+                "cvar_95": -0.014192357468113688,
+                "annual_turnover": 0.33628730877638996,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 15
+              },
+              "20": {
+                "cagr": 0.0605983362671616,
+                "sharpe": 0.6701183920754907,
+                "max_dd": -0.12396426000025829,
+                "cvar_95": -0.014300555174975348,
+                "annual_turnover": 0.33294248340609056,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 20
+              }
+            },
+            "fee_rate": 0.0005,
+            "n_tranches": 1
+          },
+          "unified_oos_metrics": null,
+          "auto_gate": null
+        },
+        "rtl_cost_aware_tranched_rebalance": {
+          "label": "B3 RTL 成本感知分批",
+          "status": "evaluated",
+          "degraded": false,
+          "status_reasons": [],
+          "metrics": {
+            "cagr": 0.06135679864066712,
+            "sharpe": 0.6805974211196016,
+            "max_dd": -0.12368778442831863,
+            "cvar_95": -0.014193191708038837,
+            "annual_turnover": 0.3490236642243476
+          },
+          "changes_vs_static": {
+            "cagr": -0.0006506673669370855,
+            "sharpe": -0.005254754033979792,
+            "max_dd": 0.0002359425335929366,
+            "cvar_95": 1.73508320047977e-05,
+            "annual_turnover": -0.002022177108694456
+          },
+          "rtl_cagr_spread_bps": 11.366456143862003,
+          "rtl": {
+            "cagr_min": 0.06089461712922706,
+            "cagr_max": 0.06203126274361326,
+            "cagr_spread_bps": 11.366456143862003,
+            "sharpe_std": 0.005148249063226583,
+            "max_dd_worst": -0.12417256934111309,
+            "avg_annual_turnover": 0.344682411746012,
+            "by_offset": {
+              "1": {
+                "cagr": 0.06135679864066712,
+                "sharpe": 0.6805974211196016,
+                "max_dd": -0.12368778442831863,
+                "cvar_95": -0.014193191708038837,
+                "annual_turnover": 0.3490236642243476,
+                "fee_rate": 0.0005,
+                "n_tranches": 2,
+                "offset": 1
+              },
+              "5": {
+                "cagr": 0.06093960652841779,
+                "sharpe": 0.6776359258197017,
+                "max_dd": -0.12383562477818266,
+                "cvar_95": -0.014179499532980254,
+                "annual_turnover": 0.3394193141387497,
+                "fee_rate": 0.0005,
+                "n_tranches": 2,
+                "offset": 5
+              },
+              "10": {
+                "cagr": 0.06168532315026365,
+                "sharpe": 0.6846042690998643,
+                "max_dd": -0.12240460849923507,
+                "cvar_95": -0.014159484489059572,
+                "annual_turnover": 0.3470273575150879,
+                "fee_rate": 0.0005,
+                "n_tranches": 2,
+                "offset": 10
+              },
+              "15": {
+                "cagr": 0.06203126274361326,
+                "sharpe": 0.6859064828339284,
+                "max_dd": -0.12417256934111309,
+                "cvar_95": -0.014213858817148895,
+                "annual_turnover": 0.3477873350815012,
+                "fee_rate": 0.0005,
+                "n_tranches": 2,
+                "offset": 15
+              },
+              "20": {
+                "cagr": 0.06089461712922706,
+                "sharpe": 0.6733047876276347,
+                "max_dd": -0.12398730641558131,
+                "cvar_95": -0.014293737436762117,
+                "annual_turnover": 0.3401543877703735,
+                "fee_rate": 0.0005,
+                "n_tranches": 2,
+                "offset": 20
+              }
+            },
+            "fee_rate": 0.0005,
+            "n_tranches": 2
+          },
+          "unified_oos_metrics": null,
+          "auto_gate": null
+        },
+        "vol_target_overlay": {
+          "label": "B4 波动率目标防御",
+          "status": "evaluated",
+          "degraded": false,
+          "status_reasons": [],
+          "metrics": {
+            "cagr": 0.059683576734592236,
+            "sharpe": 0.698078614736652,
+            "max_dd": -0.11454996053758815,
+            "cvar_95": -0.01330082791481481,
+            "annual_turnover": 0.6130500815764877
+          },
+          "changes_vs_static": {
+            "cagr": -0.00232388927301197,
+            "sharpe": 0.01222643958307057,
+            "max_dd": 0.009373766424323415,
+            "cvar_95": 0.0009097146252288243,
+            "annual_turnover": 0.2620042402434456
+          },
+          "rtl_cagr_spread_bps": 19.720959821456496,
+          "rtl": {
+            "cagr_min": 0.05771148075244659,
+            "cagr_max": 0.059683576734592236,
+            "cagr_spread_bps": 19.720959821456496,
+            "sharpe_std": 0.006221917061403467,
+            "max_dd_worst": -0.11898676202116809,
+            "avg_annual_turnover": 0.6137998767758537,
+            "by_offset": {
+              "1": {
+                "cagr": 0.059683576734592236,
+                "sharpe": 0.698078614736652,
+                "max_dd": -0.11454996053758815,
+                "cvar_95": -0.01330082791481481,
+                "annual_turnover": 0.6130500815764877,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 1
+              },
+              "5": {
+                "cagr": 0.057963495066365,
+                "sharpe": 0.690480411795544,
+                "max_dd": -0.11671948539443211,
+                "cvar_95": -0.013139052574659747,
+                "annual_turnover": 0.6084707890972623,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 5
+              },
+              "10": {
+                "cagr": 0.05905167800000477,
+                "sharpe": 0.6978276589669024,
+                "max_dd": -0.11539114274971651,
+                "cvar_95": -0.013225401920293143,
+                "annual_turnover": 0.6164519192445717,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 10
+              },
+              "15": {
+                "cagr": 0.05833525104290116,
+                "sharpe": 0.6882330206508473,
+                "max_dd": -0.11586165431449447,
+                "cvar_95": -0.01323104945358932,
+                "annual_turnover": 0.6214472115217304,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 15
+              },
+              "20": {
+                "cagr": 0.05771148075244659,
+                "sharpe": 0.6837558301661871,
+                "max_dd": -0.11898676202116809,
+                "cvar_95": -0.01323791577207684,
+                "annual_turnover": 0.6095793824392163,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 20
+              }
+            },
+            "fee_rate": 0.0005,
+            "n_tranches": 1
+          },
+          "unified_oos_metrics": null,
+          "auto_gate": null
+        },
+        "regime_risk_parity": {
+          "label": "P2-1 条件风险平价 / 控风险 TAA",
+          "status": "evaluated",
+          "degraded": false,
+          "status_reasons": [],
+          "metrics": {
+            "cagr": 0.06339134010397207,
+            "sharpe": 0.7021416782706741,
+            "max_dd": -0.12309658671240842,
+            "cvar_95": -0.014044939102538019,
+            "annual_turnover": 0.44433195481195736
+          },
+          "changes_vs_static": {
+            "cagr": 0.0013838740963678653,
+            "sharpe": 0.016289503117092652,
+            "max_dd": 0.0008271402495031444,
+            "cvar_95": 0.00016560343750561535,
+            "annual_turnover": 0.0932861134789153
+          },
+          "rtl_cagr_spread_bps": 29.108547940308593,
+          "rtl": {
+            "cagr_min": 0.06142857622500508,
+            "cagr_max": 0.06433943101903594,
+            "cagr_spread_bps": 29.108547940308593,
+            "sharpe_std": 0.013129347595374364,
+            "max_dd_worst": -0.12343444293261518,
+            "avg_annual_turnover": 0.4115987179111887,
+            "by_offset": {
+              "1": {
+                "cagr": 0.06339134010397207,
+                "sharpe": 0.7021416782706741,
+                "max_dd": -0.12309658671240842,
+                "cvar_95": -0.014044939102538019,
+                "annual_turnover": 0.44433195481195736,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 1
+              },
+              "5": {
+                "cagr": 0.06433943101903594,
+                "sharpe": 0.7133093940220694,
+                "max_dd": -0.12343444293261518,
+                "cvar_95": -0.013963289711302276,
+                "annual_turnover": 0.4263656667617948,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 5
+              },
+              "10": {
+                "cagr": 0.061653803009140695,
+                "sharpe": 0.6878918988069839,
+                "max_dd": -0.12282956249448784,
+                "cvar_95": -0.014020203033420062,
+                "annual_turnover": 0.4017944516987041,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 10
+              },
+              "15": {
+                "cagr": 0.0632505600394242,
+                "sharpe": 0.7009008820916214,
+                "max_dd": -0.12291164980801006,
+                "cvar_95": -0.01405121590076751,
+                "annual_turnover": 0.3975820956038743,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 15
+              },
+              "20": {
+                "cagr": 0.06142857622500508,
+                "sharpe": 0.6797045477657019,
+                "max_dd": -0.12313744508719948,
+                "cvar_95": -0.014188994264713744,
+                "annual_turnover": 0.38791942067961266,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 20
+              }
+            },
+            "fee_rate": 0.0005,
+            "n_tranches": 1
+          },
+          "unified_oos_metrics": null,
+          "auto_gate": null
+        },
+        "etf_crowding_guard": {
+          "label": "P2-2 ETF 拥挤度追高阀",
+          "status": "evaluated_partial_inputs",
+          "degraded": true,
+          "status_reasons": [
+            "amount_turnover_and_premium_inputs_unavailable_price_only_score"
+          ],
+          "metrics": {
+            "cagr": 0.0620201326448766,
+            "sharpe": 0.6859792378179951,
+            "max_dd": -0.12396126695174281,
+            "cvar_95": -0.014211381552516781,
+            "annual_turnover": 0.35397701304517376
+          },
+          "changes_vs_static": {
+            "cagr": 1.266663727239603e-05,
+            "sharpe": 0.00012706266441364633,
+            "max_dd": -3.7539989831247844e-05,
+            "cvar_95": -8.390124731465221e-07,
+            "annual_turnover": 0.002931171712131697
+          },
+          "rtl_cagr_spread_bps": 14.529002212337883,
+          "rtl": {
+            "cagr_min": 0.060567232423642814,
+            "cagr_max": 0.0620201326448766,
+            "cagr_spread_bps": 14.529002212337883,
+            "sharpe_std": 0.006056833366570554,
+            "max_dd_worst": -0.124307976842155,
+            "avg_annual_turnover": 0.34609600275553964,
+            "by_offset": {
+              "1": {
+                "cagr": 0.0620201326448766,
+                "sharpe": 0.6859792378179951,
+                "max_dd": -0.12396126695174281,
+                "cvar_95": -0.014211381552516781,
+                "annual_turnover": 0.35397701304517376,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 1
+              },
+              "5": {
+                "cagr": 0.06119671359656964,
+                "sharpe": 0.6809616681850486,
+                "max_dd": -0.124307976842155,
+                "cvar_95": -0.014149112561017302,
+                "annual_turnover": 0.3468224803084528,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 5
+              },
+              "10": {
+                "cagr": 0.06124565535544102,
+                "sharpe": 0.680120932243332,
+                "max_dd": -0.1236952273744445,
+                "cvar_95": -0.014173202548942544,
+                "annual_turnover": 0.3418946447024497,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 10
+              },
+              "15": {
+                "cagr": 0.06157051623985077,
+                "sharpe": 0.6824657720859895,
+                "max_dd": -0.12372303166338272,
+                "cvar_95": -0.014192941669784428,
+                "annual_turnover": 0.34569127072356803,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 15
+              },
+              "20": {
+                "cagr": 0.060567232423642814,
+                "sharpe": 0.6697989769389318,
+                "max_dd": -0.12395203656205211,
+                "cvar_95": -0.014301756986259071,
+                "annual_turnover": 0.3420946049980537,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 20
+              }
+            },
+            "fee_rate": 0.0005,
+            "n_tranches": 1
+          },
+          "unified_oos_metrics": null,
+          "auto_gate": null
+        },
+        "fx_qdii_tilt": {
+          "label": "P2-3 跨境 QDII 汇率三因子",
+          "status": "skipped",
+          "degraded": true,
+          "status_reasons": [],
+          "metrics": null,
+          "changes_vs_static": null,
+          "rtl_cagr_spread_bps": null,
+          "rtl": null,
+          "unified_oos_metrics": null,
+          "auto_gate": null
+        },
+        "cvar_tail_allocation": {
+          "label": "P2-4 左尾 CVaR 最小化",
+          "status": "evaluated",
+          "degraded": false,
+          "status_reasons": [],
+          "metrics": {
+            "cagr": 0.05150378176894721,
+            "sharpe": 0.7002455427355715,
+            "max_dd": -0.11208643987735178,
+            "cvar_95": -0.01123011914289397,
+            "annual_turnover": 0.44166416533951575
+          },
+          "changes_vs_static": {
+            "cagr": -0.010503684238656996,
+            "sharpe": 0.014393367581990058,
+            "max_dd": 0.011837287084559778,
+            "cvar_95": 0.002980423397149665,
+            "annual_turnover": 0.09061832400647368
+          },
+          "rtl_cagr_spread_bps": 24.07090886815011,
+          "rtl": {
+            "cagr_min": 0.05150378176894721,
+            "cagr_max": 0.05391087265576222,
+            "cagr_spread_bps": 24.07090886815011,
+            "sharpe_std": 0.010145572503314404,
+            "max_dd_worst": -0.12040631980585426,
+            "avg_annual_turnover": 0.42909207697930096,
+            "by_offset": {
+              "1": {
+                "cagr": 0.05150378176894721,
+                "sharpe": 0.7002455427355715,
+                "max_dd": -0.11208643987735178,
+                "cvar_95": -0.01123011914289397,
+                "annual_turnover": 0.44166416533951575,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 1
+              },
+              "5": {
+                "cagr": 0.05186740248033983,
+                "sharpe": 0.7073658571157034,
+                "max_dd": -0.11267821438063563,
+                "cvar_95": -0.011161173821486889,
+                "annual_turnover": 0.43146397797814146,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 5
+              },
+              "10": {
+                "cagr": 0.05332316128259329,
+                "sharpe": 0.721932744054634,
+                "max_dd": -0.1100251321984329,
+                "cvar_95": -0.011207571692334991,
+                "annual_turnover": 0.4224133760074613,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 10
+              },
+              "15": {
+                "cagr": 0.05391087265576222,
+                "sharpe": 0.7188464561886851,
+                "max_dd": -0.11815832127212766,
+                "cvar_95": -0.011303064736724334,
+                "annual_turnover": 0.4236778191530262,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 15
+              },
+              "20": {
+                "cagr": 0.05268844373144144,
+                "sharpe": 0.7005546437462145,
+                "max_dd": -0.12040631980585426,
+                "cvar_95": -0.011419723437619716,
+                "annual_turnover": 0.42624104641836025,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 20
+              }
+            },
+            "fee_rate": 0.0005,
+            "n_tranches": 1
+          },
+          "unified_oos_metrics": null,
+          "auto_gate": null
+        }
+      }
+    },
+    "out_of_sample": {
+      "range": {
+        "start": "2024-01-02",
+        "end": "2026-11-27",
+        "trading_days": 703
+      },
+      "static_b2_60_40": {
+        "metrics": {
+          "cagr": 0.07438764070987491,
+          "sharpe": 0.836749809670056,
+          "max_dd": -0.08551313381684855,
+          "cvar_95": -0.012799576023354884,
+          "annual_turnover": 0.5066620136089465
+        },
+        "rtl_cagr_spread_bps": 121.01109115303599
+      },
+      "modules": {
+        "stock_bond_regime": {
+          "label": "B1 股债相关性三态防御",
+          "status": "evaluated",
+          "degraded": false,
+          "status_reasons": [],
+          "metrics": {
+            "cagr": 0.07438764070987491,
+            "sharpe": 0.836749809670056,
+            "max_dd": -0.08551313381684855,
+            "cvar_95": -0.012799576023354884,
+            "annual_turnover": 0.5066620136089465
+          },
+          "changes_vs_static": {
+            "cagr": 0.0,
+            "sharpe": 0.0,
+            "max_dd": 0.0,
+            "cvar_95": 0.0,
+            "annual_turnover": 0.0
+          },
+          "rtl_cagr_spread_bps": 121.01109115303599,
+          "rtl": {
+            "cagr_min": 0.07354073394894356,
+            "cagr_max": 0.08564184306424716,
+            "cagr_spread_bps": 121.01109115303599,
+            "sharpe_std": 0.054716947913040034,
+            "max_dd_worst": -0.09147945592461959,
+            "avg_annual_turnover": 0.4882413091394236,
+            "by_offset": {
+              "1": {
+                "cagr": 0.07438764070987491,
+                "sharpe": 0.836749809670056,
+                "max_dd": -0.08551313381684855,
+                "cvar_95": -0.012799576023354884,
+                "annual_turnover": 0.5066620136089465,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 1
+              },
+              "5": {
+                "cagr": 0.07420148515096447,
+                "sharpe": 0.8300387587733055,
+                "max_dd": -0.09023678723542039,
+                "cvar_95": -0.012964938695188733,
+                "annual_turnover": 0.48067263214595707,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 5
+              },
+              "10": {
+                "cagr": 0.07354073394894356,
+                "sharpe": 0.819510608154288,
+                "max_dd": -0.09147945592461959,
+                "cvar_95": -0.013061109999247457,
+                "annual_turnover": 0.4785500126124525,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 10
+              },
+              "15": {
+                "cagr": 0.08564184306424716,
+                "sharpe": 0.9541675868389058,
+                "max_dd": -0.08903686614318351,
+                "cvar_95": -0.012578383334437402,
+                "annual_turnover": 0.48874088809928906,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 15
+              },
+              "20": {
+                "cagr": 0.07588788273030667,
+                "sharpe": 0.8663073525138507,
+                "max_dd": -0.08722882997535708,
+                "cvar_95": -0.012452041312736742,
+                "annual_turnover": 0.486580999230473,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 20
+              }
+            },
+            "fee_rate": 0.0005,
+            "n_tranches": 1
+          },
+          "unified_oos_metrics": {
+            "OOS_CAGR": 0.07438764070987491,
+            "OOS_Sharpe": 0.836749809670056,
+            "OOS_MaxDD": -0.08551313381684855,
+            "OOS_CVaR_95": -0.012799576023354884,
+            "Annual_Turnover": 0.5066620136089465,
+            "RTL_cagr_spread_bps": 121.01109115303599
+          },
+          "auto_gate": {
+            "label": "REJECTED",
+            "reasons": [
+              "no_material_OOS_sharpe_calmar_or_cvar_improvement"
+            ],
+            "criteria_met": false,
+            "improvements": {
+              "sharpe": 0.0,
+              "calmar": 0.0,
+              "cvar_95_loss_reduction": 0.0,
+              "rtl_spread_change_bps": 0.0
+            }
+          }
+        },
+        "risk_premium_allocation": {
+          "label": "B2 ERP 风险溢价走廊",
+          "status": "evaluated_static_fallback",
+          "degraded": true,
+          "status_reasons": [
+            "missing_local_valuation_cache"
+          ],
+          "metrics": {
+            "cagr": 0.07438764070987491,
+            "sharpe": 0.836749809670056,
+            "max_dd": -0.08551313381684855,
+            "cvar_95": -0.012799576023354884,
+            "annual_turnover": 0.5066620136089465
+          },
+          "changes_vs_static": {
+            "cagr": 0.0,
+            "sharpe": 0.0,
+            "max_dd": 0.0,
+            "cvar_95": 0.0,
+            "annual_turnover": 0.0
+          },
+          "rtl_cagr_spread_bps": 121.01109115303599,
+          "rtl": {
+            "cagr_min": 0.07354073394894356,
+            "cagr_max": 0.08564184306424716,
+            "cagr_spread_bps": 121.01109115303599,
+            "sharpe_std": 0.054716947913040034,
+            "max_dd_worst": -0.09147945592461959,
+            "avg_annual_turnover": 0.4882413091394236,
+            "by_offset": {
+              "1": {
+                "cagr": 0.07438764070987491,
+                "sharpe": 0.836749809670056,
+                "max_dd": -0.08551313381684855,
+                "cvar_95": -0.012799576023354884,
+                "annual_turnover": 0.5066620136089465,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 1
+              },
+              "5": {
+                "cagr": 0.07420148515096447,
+                "sharpe": 0.8300387587733055,
+                "max_dd": -0.09023678723542039,
+                "cvar_95": -0.012964938695188733,
+                "annual_turnover": 0.48067263214595707,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 5
+              },
+              "10": {
+                "cagr": 0.07354073394894356,
+                "sharpe": 0.819510608154288,
+                "max_dd": -0.09147945592461959,
+                "cvar_95": -0.013061109999247457,
+                "annual_turnover": 0.4785500126124525,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 10
+              },
+              "15": {
+                "cagr": 0.08564184306424716,
+                "sharpe": 0.9541675868389058,
+                "max_dd": -0.08903686614318351,
+                "cvar_95": -0.012578383334437402,
+                "annual_turnover": 0.48874088809928906,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 15
+              },
+              "20": {
+                "cagr": 0.07588788273030667,
+                "sharpe": 0.8663073525138507,
+                "max_dd": -0.08722882997535708,
+                "cvar_95": -0.012452041312736742,
+                "annual_turnover": 0.486580999230473,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 20
+              }
+            },
+            "fee_rate": 0.0005,
+            "n_tranches": 1
+          },
+          "unified_oos_metrics": {
+            "OOS_CAGR": 0.07438764070987491,
+            "OOS_Sharpe": 0.836749809670056,
+            "OOS_MaxDD": -0.08551313381684855,
+            "OOS_CVaR_95": -0.012799576023354884,
+            "Annual_Turnover": 0.5066620136089465,
+            "RTL_cagr_spread_bps": 121.01109115303599
+          },
+          "auto_gate": {
+            "label": "REJECTED",
+            "reasons": [
+              "not_evaluated_with_unified_return_engine",
+              "degraded_or_partial_research_inputs"
+            ],
+            "criteria_met": false
+          }
+        },
+        "rtl_cost_aware_tranched_rebalance": {
+          "label": "B3 RTL 成本感知分批",
+          "status": "evaluated",
+          "degraded": false,
+          "status_reasons": [],
+          "metrics": {
+            "cagr": 0.07272459066430548,
+            "sharpe": 0.8153817712865571,
+            "max_dd": -0.08768939402493747,
+            "cvar_95": -0.012907119910296111,
+            "annual_turnover": 0.49539525391482214
+          },
+          "changes_vs_static": {
+            "cagr": -0.0016630500455694364,
+            "sharpe": -0.021368038383498877,
+            "max_dd": -0.0021762602080889204,
+            "cvar_95": -0.00010754388694122693,
+            "annual_turnover": -0.011266759694124329
+          },
+          "rtl_cagr_spread_bps": 113.60103735871041,
+          "rtl": {
+            "cagr_min": 0.07272459066430548,
+            "cagr_max": 0.08408469440017652,
+            "cagr_spread_bps": 113.60103735871041,
+            "sharpe_std": 0.05418528441452744,
+            "max_dd_worst": -0.09128442155593008,
+            "avg_annual_turnover": 0.48791436659232473,
+            "by_offset": {
+              "1": {
+                "cagr": 0.07272459066430548,
+                "sharpe": 0.8153817712865571,
+                "max_dd": -0.08768939402493747,
+                "cvar_95": -0.012907119910296111,
+                "annual_turnover": 0.49539525391482214,
+                "fee_rate": 0.0005,
+                "n_tranches": 2,
+                "offset": 1
+              },
+              "5": {
+                "cagr": 0.0740256238011292,
+                "sharpe": 0.8263740525389485,
+                "max_dd": -0.08982937912036448,
+                "cvar_95": -0.013002205972821566,
+                "annual_turnover": 0.4857017653873665,
+                "fee_rate": 0.0005,
+                "n_tranches": 2,
+                "offset": 5
+              },
+              "10": {
+                "cagr": 0.07325090588089589,
+                "sharpe": 0.8173548068256145,
+                "max_dd": -0.09128442155593008,
+                "cvar_95": -0.013037813911509313,
+                "annual_turnover": 0.4781195030148747,
+                "fee_rate": 0.0005,
+                "n_tranches": 2,
+                "offset": 10
+              },
+              "15": {
+                "cagr": 0.08408469440017652,
+                "sharpe": 0.9383919909803001,
+                "max_dd": -0.08945177728808129,
+                "cvar_95": -0.012609528519820492,
+                "annual_turnover": 0.489065191376229,
+                "fee_rate": 0.0005,
+                "n_tranches": 2,
+                "offset": 15
+              },
+              "20": {
+                "cagr": 0.0777105787324801,
+                "sharpe": 0.8866295067770233,
+                "max_dd": -0.08596279676264973,
+                "cvar_95": -0.01241878848120468,
+                "annual_turnover": 0.4912901192683312,
+                "fee_rate": 0.0005,
+                "n_tranches": 2,
+                "offset": 20
+              }
+            },
+            "fee_rate": 0.0005,
+            "n_tranches": 2
+          },
+          "unified_oos_metrics": {
+            "OOS_CAGR": 0.07272459066430548,
+            "OOS_Sharpe": 0.8153817712865571,
+            "OOS_MaxDD": -0.08768939402493747,
+            "OOS_CVaR_95": -0.012907119910296111,
+            "Annual_Turnover": 0.49539525391482214,
+            "RTL_cagr_spread_bps": 113.60103735871041
+          },
+          "auto_gate": {
+            "label": "REJECTED",
+            "reasons": [
+              "no_material_OOS_sharpe_calmar_or_cvar_improvement"
+            ],
+            "criteria_met": false,
+            "improvements": {
+              "sharpe": -0.021368038383498877,
+              "calmar": -0.040554195576893104,
+              "cvar_95_loss_reduction": 0.00010754388694122693,
+              "rtl_spread_change_bps": -7.410053794325577
+            }
+          }
+        },
+        "vol_target_overlay": {
+          "label": "B4 波动率目标防御",
+          "status": "evaluated",
+          "degraded": false,
+          "status_reasons": [],
+          "metrics": {
+            "cagr": 0.07939993939354184,
+            "sharpe": 0.9215529225783325,
+            "max_dd": -0.08551313381684877,
+            "cvar_95": -0.012071151786091963,
+            "annual_turnover": 0.7081136729994023
+          },
+          "changes_vs_static": {
+            "cagr": 0.005012298683666927,
+            "sharpe": 0.08480311290827658,
+            "max_dd": -2.220446049250313e-16,
+            "cvar_95": 0.0007284242372629212,
+            "annual_turnover": 0.20145165939045584
+          },
+          "rtl_cagr_spread_bps": 139.42864530609444,
+          "rtl": {
+            "cagr_min": 0.07710200480312923,
+            "cagr_max": 0.09104486933373868,
+            "cagr_spread_bps": 139.42864530609444,
+            "sharpe_std": 0.061870224511037915,
+            "max_dd_worst": -0.09147945592461992,
+            "avg_annual_turnover": 0.6934346159825033,
+            "by_offset": {
+              "1": {
+                "cagr": 0.07939993939354184,
+                "sharpe": 0.9215529225783325,
+                "max_dd": -0.08551313381684877,
+                "cvar_95": -0.012071151786091963,
+                "annual_turnover": 0.7081136729994023,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 1
+              },
+              "5": {
+                "cagr": 0.07875572107740259,
+                "sharpe": 0.9041861894198238,
+                "max_dd": -0.09023678723542228,
+                "cvar_95": -0.012272518826774267,
+                "annual_turnover": 0.6859850495583144,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 5
+              },
+              "10": {
+                "cagr": 0.07710200480312923,
+                "sharpe": 0.8803369135826683,
+                "max_dd": -0.09147945592461992,
+                "cvar_95": -0.012521655643364,
+                "annual_turnover": 0.6843419328827358,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 10
+              },
+              "15": {
+                "cagr": 0.09104486933373868,
+                "sharpe": 1.0400548253433735,
+                "max_dd": -0.08903686614318362,
+                "cvar_95": -0.011988884195356332,
+                "annual_turnover": 0.7075883404297806,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 15
+              },
+              "20": {
+                "cagr": 0.07870424981949986,
+                "sharpe": 0.9221186831418802,
+                "max_dd": -0.08722882997535608,
+                "cvar_95": -0.011870070268331402,
+                "annual_turnover": 0.6811440840422835,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 20
+              }
+            },
+            "fee_rate": 0.0005,
+            "n_tranches": 1
+          },
+          "unified_oos_metrics": {
+            "OOS_CAGR": 0.07939993939354184,
+            "OOS_Sharpe": 0.9215529225783325,
+            "OOS_MaxDD": -0.08551313381684877,
+            "OOS_CVaR_95": -0.012071151786091963,
+            "Annual_Turnover": 0.7081136729994023,
+            "RTL_cagr_spread_bps": 139.42864530609444
+          },
+          "auto_gate": {
+            "label": "REJECTED",
+            "reasons": [
+              "RTL_cagr_spread_worsened_beyond_tolerance"
+            ],
+            "criteria_met": false,
+            "improvements": {
+              "sharpe": 0.08480311290827658,
+              "calmar": 0.05861437255243185,
+              "cvar_95_loss_reduction": -0.0007284242372629212,
+              "rtl_spread_change_bps": 18.417554153058447
+            }
+          }
+        },
+        "regime_risk_parity": {
+          "label": "P2-1 条件风险平价 / 控风险 TAA",
+          "status": "evaluated",
+          "degraded": false,
+          "status_reasons": [],
+          "metrics": {
+            "cagr": 0.0758519438312295,
+            "sharpe": 0.8244720950905021,
+            "max_dd": -0.08871411225774628,
+            "cvar_95": -0.013281994577989838,
+            "annual_turnover": 0.5083840362466822
+          },
+          "changes_vs_static": {
+            "cagr": 0.0014643031213545932,
+            "sharpe": -0.012277714579553844,
+            "max_dd": -0.003200978440897728,
+            "cvar_95": -0.00048241855463495437,
+            "annual_turnover": 0.0017220226377356873
+          },
+          "rtl_cagr_spread_bps": 125.97222840314615,
+          "rtl": {
+            "cagr_min": 0.0750572662549629,
+            "cagr_max": 0.08765448909527751,
+            "cagr_spread_bps": 125.97222840314615,
+            "sharpe_std": 0.05484066435119366,
+            "max_dd_worst": -0.0948447878183758,
+            "avg_annual_turnover": 0.4895363674964191,
+            "by_offset": {
+              "1": {
+                "cagr": 0.0758519438312295,
+                "sharpe": 0.8244720950905021,
+                "max_dd": -0.08871411225774628,
+                "cvar_95": -0.013281994577989838,
+                "annual_turnover": 0.5083840362466822,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 1
+              },
+              "5": {
+                "cagr": 0.07575506258222142,
+                "sharpe": 0.8192433089773482,
+                "max_dd": -0.09357630145257467,
+                "cvar_95": -0.01344265903066382,
+                "annual_turnover": 0.48130404649230696,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 5
+              },
+              "10": {
+                "cagr": 0.0750572662549629,
+                "sharpe": 0.8088672928744522,
+                "max_dd": -0.0948447878183758,
+                "cvar_95": -0.01353956437744445,
+                "annual_turnover": 0.4794852336766064,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 10
+              },
+              "15": {
+                "cagr": 0.08765448909527751,
+                "sharpe": 0.9433712790574219,
+                "max_dd": -0.09234754275794299,
+                "cvar_95": -0.013040937695465703,
+                "annual_turnover": 0.4903321436632317,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 15
+              },
+              "20": {
+                "cagr": 0.07750891754221745,
+                "sharpe": 0.8547268652243681,
+                "max_dd": -0.09047864037757136,
+                "cvar_95": -0.012918238611416924,
+                "annual_turnover": 0.4881763774032681,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 20
+              }
+            },
+            "fee_rate": 0.0005,
+            "n_tranches": 1
+          },
+          "unified_oos_metrics": {
+            "OOS_CAGR": 0.0758519438312295,
+            "OOS_Sharpe": 0.8244720950905021,
+            "OOS_MaxDD": -0.08871411225774628,
+            "OOS_CVaR_95": -0.013281994577989838,
+            "Annual_Turnover": 0.5083840362466822,
+            "RTL_cagr_spread_bps": 125.97222840314615
+          },
+          "auto_gate": {
+            "label": "REJECTED",
+            "reasons": [
+              "no_material_OOS_sharpe_calmar_or_cvar_improvement",
+              "RTL_cagr_spread_worsened_beyond_tolerance"
+            ],
+            "criteria_met": false,
+            "improvements": {
+              "sharpe": -0.012277714579553844,
+              "calmar": -0.014881727570510983,
+              "cvar_95_loss_reduction": 0.00048241855463495437,
+              "rtl_spread_change_bps": 4.961137250110156
+            }
+          }
+        },
+        "etf_crowding_guard": {
+          "label": "P2-2 ETF 拥挤度追高阀",
+          "status": "evaluated_partial_inputs",
+          "degraded": true,
+          "status_reasons": [
+            "amount_turnover_and_premium_inputs_unavailable_price_only_score"
+          ],
+          "metrics": {
+            "cagr": 0.07435698367202837,
+            "sharpe": 0.8368169409221591,
+            "max_dd": -0.08551313381684855,
+            "cvar_95": -0.012789307035914264,
+            "annual_turnover": 0.5131212879137692
+          },
+          "changes_vs_static": {
+            "cagr": -3.065703784654872e-05,
+            "sharpe": 6.713125210311421e-05,
+            "max_dd": 0.0,
+            "cvar_95": 1.0268987440619631e-05,
+            "annual_turnover": 0.0064592743048227375
+          },
+          "rtl_cagr_spread_bps": 120.73977112450063,
+          "rtl": {
+            "cagr_min": 0.07355589720364519,
+            "cagr_max": 0.08562987431609526,
+            "cagr_spread_bps": 120.73977112450063,
+            "sharpe_std": 0.05452424611655515,
+            "max_dd_worst": -0.0914794559246187,
+            "avg_annual_turnover": 0.5020957299684531,
+            "by_offset": {
+              "1": {
+                "cagr": 0.07435698367202837,
+                "sharpe": 0.8368169409221591,
+                "max_dd": -0.08551313381684855,
+                "cvar_95": -0.012789307035914264,
+                "annual_turnover": 0.5131212879137692,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 1
+              },
+              "5": {
+                "cagr": 0.0742831929199943,
+                "sharpe": 0.8311120630236086,
+                "max_dd": -0.09023678723542061,
+                "cvar_95": -0.012957442446600385,
+                "annual_turnover": 0.49593890568990584,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 5
+              },
+              "10": {
+                "cagr": 0.07355589720364519,
+                "sharpe": 0.8198901948064411,
+                "max_dd": -0.0914794559246187,
+                "cvar_95": -0.013051108107164977,
+                "annual_turnover": 0.49530811984082745,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 10
+              },
+              "15": {
+                "cagr": 0.08562987431609526,
+                "sharpe": 0.9542909272694688,
+                "max_dd": -0.08903686614318285,
+                "cvar_95": -0.012569218698768416,
+                "annual_turnover": 0.5041097231185591,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 15
+              },
+              "20": {
+                "cagr": 0.0758175695055121,
+                "sharpe": 0.8656685731449402,
+                "max_dd": -0.08722882997535653,
+                "cvar_95": -0.012447632927168047,
+                "annual_turnover": 0.5020006132792035,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 20
+              }
+            },
+            "fee_rate": 0.0005,
+            "n_tranches": 1
+          },
+          "unified_oos_metrics": {
+            "OOS_CAGR": 0.07435698367202837,
+            "OOS_Sharpe": 0.8368169409221591,
+            "OOS_MaxDD": -0.08551313381684855,
+            "OOS_CVaR_95": -0.012789307035914264,
+            "Annual_Turnover": 0.5131212879137692,
+            "RTL_cagr_spread_bps": 120.73977112450063
+          },
+          "auto_gate": {
+            "label": "REJECTED",
+            "reasons": [
+              "not_evaluated_with_unified_return_engine",
+              "degraded_or_partial_research_inputs"
+            ],
+            "criteria_met": false
+          }
+        },
+        "fx_qdii_tilt": {
+          "label": "P2-3 跨境 QDII 汇率三因子",
+          "status": "skipped",
+          "degraded": true,
+          "status_reasons": [],
+          "metrics": null,
+          "changes_vs_static": null,
+          "rtl_cagr_spread_bps": null,
+          "rtl": null,
+          "unified_oos_metrics": {
+            "OOS_CAGR": null,
+            "OOS_Sharpe": null,
+            "OOS_MaxDD": null,
+            "OOS_CVaR_95": null,
+            "Annual_Turnover": null,
+            "RTL_cagr_spread_bps": null
+          },
+          "auto_gate": {
+            "label": "REJECTED",
+            "reasons": [
+              "not_evaluated_with_unified_return_engine"
+            ],
+            "criteria_met": false
+          }
+        },
+        "cvar_tail_allocation": {
+          "label": "P2-4 左尾 CVaR 最小化",
+          "status": "evaluated",
+          "degraded": false,
+          "status_reasons": [],
+          "metrics": {
+            "cagr": 0.06983061355487252,
+            "sharpe": 1.031506331511017,
+            "max_dd": -0.05379993243583037,
+            "cvar_95": -0.009284307188198275,
+            "annual_turnover": 0.532878431320735
+          },
+          "changes_vs_static": {
+            "cagr": -0.004557027155002391,
+            "sharpe": 0.19475652184096093,
+            "max_dd": 0.031713201381018186,
+            "cvar_95": 0.003515268835156609,
+            "annual_turnover": 0.02621641771178851
+          },
+          "rtl_cagr_spread_bps": 70.05220852120297,
+          "rtl": {
+            "cagr_min": 0.06855603874600114,
+            "cagr_max": 0.07556125959812143,
+            "cagr_spread_bps": 70.05220852120297,
+            "sharpe_std": 0.04337667713844287,
+            "max_dd_worst": -0.05391969792968432,
+            "avg_annual_turnover": 0.5186800225499605,
+            "by_offset": {
+              "1": {
+                "cagr": 0.06983061355487252,
+                "sharpe": 1.031506331511017,
+                "max_dd": -0.05379993243583037,
+                "cvar_95": -0.009284307188198275,
+                "annual_turnover": 0.532878431320735,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 1
+              },
+              "5": {
+                "cagr": 0.06893158685851675,
+                "sharpe": 1.0065316913384372,
+                "max_dd": -0.05391969792968432,
+                "cvar_95": -0.009415471833110312,
+                "annual_turnover": 0.5134027365198738,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 5
+              },
+              "10": {
+                "cagr": 0.06869707923802881,
+                "sharpe": 0.996581923581529,
+                "max_dd": -0.05372590479048511,
+                "cvar_95": -0.009477780621043477,
+                "annual_turnover": 0.5179323714560341,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 10
+              },
+              "15": {
+                "cagr": 0.07556125959812143,
+                "sharpe": 1.1072144870804668,
+                "max_dd": -0.053761692019296814,
+                "cvar_95": -0.009127278355507232,
+                "annual_turnover": 0.5130908711117186,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 15
+              },
+              "20": {
+                "cagr": 0.06855603874600114,
+                "sharpe": 1.031357586048533,
+                "max_dd": -0.05362954885965554,
+                "cvar_95": -0.008992493565328295,
+                "annual_turnover": 0.5160957023414409,
+                "fee_rate": 0.0005,
+                "n_tranches": 1,
+                "offset": 20
+              }
+            },
+            "fee_rate": 0.0005,
+            "n_tranches": 1
+          },
+          "unified_oos_metrics": {
+            "OOS_CAGR": 0.06983061355487252,
+            "OOS_Sharpe": 1.031506331511017,
+            "OOS_MaxDD": -0.05379993243583037,
+            "OOS_CVaR_95": -0.009284307188198275,
+            "Annual_Turnover": 0.532878431320735,
+            "RTL_cagr_spread_bps": 70.05220852120297
+          },
+          "auto_gate": {
+            "label": "KEEP_CANDIDATE",
+            "reasons": [],
+            "criteria_met": true,
+            "improvements": {
+              "sharpe": 0.19475652184096093,
+              "calmar": 0.42807116580937665,
+              "cvar_95_loss_reduction": -0.003515268835156609,
+              "rtl_spread_change_bps": -50.95888263183302
+            }
+          }
+        }
+      }
+    }
+  }
+}
